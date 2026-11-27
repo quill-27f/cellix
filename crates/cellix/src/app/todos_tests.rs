@@ -9,7 +9,7 @@ use cellix_render::{FontMeasure, Grid, Icon, Paint, Piece};
 use cellix_review::todos::{self, State};
 use tempfile::TempDir;
 
-use super::{App, SidebarView};
+use super::{App, Overlay, SidebarView};
 
 /// A workspace with a parent and three children, one of them done; an agent's item under
 /// way with its active form; one open item another agent owns; and two finished.
@@ -1150,4 +1150,117 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
                 .any(|item| item.text == "Plan the release")
         );
     }
+}
+
+/// Both fields changed elsewhere while the person changed both settle one after the other:
+/// each confirmation is for the value it was told of, so the two don't take turns telling.
+#[test]
+fn both_fields_changed_meanwhile_settle_one_after_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Fix the sort");
+    click(&mut app, area.x + 5, row);
+    typed(&mut app, "New ");
+    key(&mut app, Key::Tab);
+    typed(&mut app, "Mine.");
+    todos::edit(root, &id, "Sorted by the agent").unwrap();
+    todos::describe(root, &id, "Theirs.").unwrap();
+    // The title is told of first, and nothing is written yet.
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    let item = todos::find(&items, "Sorted by the agent").expect("the agent's");
+    assert_eq!(item.description, "Theirs.", "nothing written yet");
+    let text = screen(&app).text();
+    assert!(text.contains("Its title changed meanwhile"), "{text}");
+    // The second press confirms the title and tells of the description.
+    ctrl_enter(&mut app);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Its description changed meanwhile"),
+        "the second field told of: {text}"
+    );
+    let items = todos::list(root);
+    let item = todos::find(&items, "Sorted by the agent").expect("the agent's still");
+    assert_eq!(item.description, "Theirs.", "still nothing written");
+    // The third press confirms the description, and both of the person's are written.
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    let item = todos::find(&items, "New Fix the sort").expect("the person's title");
+    assert_eq!(item.description, "Mine.");
+    assert!(matches!(app.overlay, Overlay::None), "the dialog closed");
+}
+
+/// A confirmation is for the value the person was shown: changed again after it, the field
+/// is told of again rather than overwritten unseen.
+#[test]
+fn a_change_made_again_after_a_confirmation_is_told_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Fix the sort");
+    click(&mut app, area.x + 5, row);
+    typed(&mut app, "New ");
+    todos::edit(root, &id, "First rename").unwrap();
+    ctrl_enter(&mut app); // told of First rename
+    todos::edit(root, &id, "Second rename").unwrap();
+    ctrl_enter(&mut app); // a new value: told of again
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Second rename"),
+        "told of the new one: {text}"
+    );
+    let items = todos::list(root);
+    assert!(
+        todos::find(&items, "Second rename").is_some(),
+        "nothing overwritten unseen"
+    );
+    ctrl_enter(&mut app); // confirmed for Second rename: the person's title stands
+    let items = todos::list(root);
+    assert!(
+        todos::find(&items, "New Fix the sort").is_some(),
+        "now written"
+    );
+}
+
+/// A child whose parent was removed while its dialog was open is not written at the top:
+/// the store refuses it, and the dialog keeps its words.
+#[test]
+fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
+    use super::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let parent = todos::add(root, "Ship the release", "you", "you", None, "").unwrap();
+    todos::add(root, "Write the notes", "you", "you", Some(&parent), "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    // The + on the parent's row opens the dialog for a child (cells: in the owner's place).
+    let row = row_of(&screen(&app), "Ship the release");
+    click(&mut app, area.right() - 4, row);
+    assert!(
+        screen(&app).text().contains("New To-do"),
+        "the child's dialog"
+    );
+    typed(&mut app, "Check the docs");
+    todos::remove(root, &parent).unwrap();
+    ctrl_enter(&mut app);
+    let text = screen(&app).text();
+    assert!(
+        matches!(app.overlay, Overlay::TodoForm(_)),
+        "the dialog stays: {text}"
+    );
+    assert!(text.contains("Could not save"), "{text}");
+    assert!(
+        !todos::list(root)
+            .iter()
+            .any(|item| item.text == "Check the docs"),
+        "nothing at the top"
+    );
 }

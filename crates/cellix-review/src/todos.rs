@@ -68,7 +68,12 @@ pub struct Item {
     pub text: String,
     /// The agent's active form while doing ("Running the tests").
     pub active: String,
+    /// The state the log last gave it: for a parent, its own word, which its children's
+    /// state overrides in the list, its checkbox and the log's text.
     pub state: State,
+    /// What the list shows: its children's state for a parent, so a reader of
+    /// `list --json` sees the same as the sidebar's checkbox and `list`'s words.
+    pub effective: State,
     /// The tab's name, or "you".
     pub owner: String,
     /// The merge key: "you", or an agent's session ("claude:<session>").
@@ -241,6 +246,11 @@ pub fn list_from(events: &[Event]) -> Vec<Item> {
     for event in events {
         apply(&mut items, event);
     }
+    // Each item's shown state, once the whole log is read: a parent's is its children's.
+    let shown: Vec<State> = items.iter().map(|item| effective(item, &items)).collect();
+    for (item, state) in items.iter_mut().zip(shown) {
+        item.effective = state;
+    }
     items
 }
 
@@ -271,6 +281,7 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
                 text: clip(text),
                 active: clip(active),
                 state: State::Todo,
+                effective: State::Todo,
                 owner: owner.clone(),
                 source: source.clone(),
                 parent,
@@ -425,6 +436,7 @@ fn merge(
                 text: clip(text),
                 active: clip(active),
                 state: *state,
+                effective: *state,
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
@@ -440,6 +452,7 @@ fn merge(
                 text: clip(text),
                 active: clip(active),
                 state: *state,
+                effective: *state,
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
@@ -465,6 +478,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 text: clip(&given.text),
                 active: clip(&given.active),
                 state: given.state,
+                effective: given.state,
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
@@ -484,6 +498,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 text: clip(&given.text),
                 active: clip(&given.active),
                 state: given.state,
+                effective: given.state,
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
@@ -569,6 +584,27 @@ pub fn add_with(
     active: &str,
     description: &str,
 ) -> io::Result<String> {
+    // A child written under a parent that's gone would come back as a top-level row when the
+    // log is read, so the write is refused instead. The read and the append aren't one step:
+    // a parent removed between them is still missed, and the next read shows the child at the
+    // top unless a reader treats a missing parent as a child gone too.
+    if let Some(parent) = parent {
+        match list(root).into_iter().find(|item| item.id == parent) {
+            Some(item) if item.parent.is_none() => {}
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a sub-task can't have sub-tasks",
+                ));
+            }
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the to-do it was a sub-task of is gone",
+                ));
+            }
+        }
+    }
     let id = mint_id();
     let event = Event::Add {
         at: now(),
@@ -918,6 +954,48 @@ mod tests {
         );
     }
 
+    /// A parent's shown state is its children's, in `list --json` too: the stored one stays
+    /// the log's last word on it, and `effective` is what the checkbox and the words show.
+    #[test]
+    fn a_parents_effective_state_is_its_childrens() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let parent = add(root, "Ship", YOU, YOU, None, "").unwrap();
+        let one = add(root, "Notes", YOU, YOU, Some(&parent), "").unwrap();
+        let two = add(root, "Checks", YOU, YOU, Some(&parent), "").unwrap();
+        set(root, &one, State::Done).unwrap();
+        set(root, &two, State::Done).unwrap();
+        let items = list(root);
+        let item = find(&items, &parent).unwrap();
+        assert_eq!(item.state, State::Todo, "the log's own word on it");
+        assert_eq!(item.effective, State::Done, "its children's");
+        // Written to the log's own state, it shows that.
+        set(root, &parent, State::Todo).unwrap();
+        let items = list(root);
+        assert_eq!(find(&items, &parent).unwrap().effective, State::Todo);
+    }
+
+    /// A child can't be written under a parent that's gone, nor under a child: the write is
+    /// refused rather than left to come back at the top when the log is read.
+    #[test]
+    fn a_child_needs_a_parent_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let parent = add(root, "Ship", YOU, YOU, None, "").unwrap();
+        let child = add(root, "Notes", YOU, YOU, Some(&parent), "").unwrap();
+        let missing = add_with(root, "Orphan", YOU, YOU, Some("nope"), "", "");
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+        let under_child = add_with(root, "Deeper", YOU, YOU, Some(&child), "", "");
+        assert_eq!(under_child.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        let items = list(root);
+        assert_eq!(items.len(), 2, "nothing written: {items:#?}");
+        assert!(
+            items
+                .iter()
+                .all(|item| item.text != "Orphan" && item.text != "Deeper")
+        );
+    }
+
     #[test]
     fn find_takes_an_id_a_unique_prefix_or_exact_words() {
         let items = vec![
@@ -926,6 +1004,7 @@ mod tests {
                 text: "One".into(),
                 active: String::new(),
                 state: State::Todo,
+                effective: State::Todo,
                 owner: YOU.into(),
                 source: YOU.into(),
                 parent: None,
@@ -937,6 +1016,7 @@ mod tests {
                 text: "Two".into(),
                 active: String::new(),
                 state: State::Todo,
+                effective: State::Todo,
                 owner: YOU.into(),
                 source: YOU.into(),
                 parent: None,

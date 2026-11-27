@@ -47,9 +47,11 @@ pub struct TodoForm {
     /// 0 while the title has the keyboard, 1 for the description.
     pub field: u8,
     pub error: Option<String>,
-    /// A field whose change made meanwhile the person has been told of and presses Save
-    /// again to keep theirs over: 0 the title, 1 the description.
-    pub confirm: Option<u8>,
+    /// For each field — the title, then the description — the value it had elsewhere when
+    /// the person was told of a change made meanwhile and pressed Save to keep theirs over:
+    /// only that exact value is confirmed. A field changed again since is told of again, and
+    /// confirming one never confirms the other, so both can settle in turn.
+    pub confirmed: [Option<String>; 2],
 }
 
 impl App {
@@ -72,7 +74,7 @@ impl App {
             owner: item.owner.clone(),
             field: 0,
             error: None,
-            confirm: None,
+            confirmed: [None, None],
         });
     }
 
@@ -245,27 +247,25 @@ impl App {
         };
         let edited_title = title != form.opened_title;
         let edited_description = description != form.opened_description;
-        let title_conflict = edited_title
-            && item.text != form.opened_title
-            && item.text != title
-            && form.confirm != Some(0);
-        let description_conflict = edited_description
+        // A change made meanwhile on a field the person also changed, unless the person has
+        // already been told of exactly this value and pressed Save to keep theirs over it.
+        let title_changed = edited_title && item.text != form.opened_title && item.text != title;
+        let description_changed = edited_description
             && item.description != form.opened_description
-            && item.description != description
-            && form.confirm != Some(1);
-        if title_conflict {
+            && item.description != description;
+        if title_changed && form.confirmed[0].as_deref() != Some(item.text.as_str()) {
             form.error = Some(format!(
                 "Its title changed meanwhile to \u{201c}{}\u{201d}. Save again to keep yours.",
                 item.text
             ));
-            form.confirm = Some(0);
+            form.confirmed[0] = Some(item.text.clone());
             self.overlay = Overlay::TodoForm(form);
             return;
         }
-        if description_conflict {
+        if description_changed && form.confirmed[1].as_deref() != Some(item.description.as_str()) {
             form.error =
                 Some("Its description changed meanwhile. Save again to keep yours.".to_string());
-            form.confirm = Some(1);
+            form.confirmed[1] = Some(item.description.clone());
             self.overlay = Overlay::TodoForm(form);
             return;
         }
@@ -332,13 +332,7 @@ impl App {
         } else {
             &mut form.description
         };
-        let before = field.text().to_string();
         field.key_as(key, command);
-        // Words written again after being told of a change made meanwhile are a new
-        // decision, told of again.
-        if field.text() != before {
-            form.confirm = None;
-        }
         self.overlay = Overlay::TodoForm(form);
     }
 

@@ -572,6 +572,14 @@ fn todo_verbs_write_the_workspace_list() {
                 && item["parent"] == parent),
         "{json}"
     );
+    // The parent's own word in the log is its state; what the checkbox and the words show is
+    // its children's, and `--json` carries both.
+    let parent_json = items
+        .iter()
+        .find(|item| item["id"] == parent.as_str())
+        .unwrap_or_else(|| panic!("the parent: {json}"));
+    assert_eq!(parent_json["state"], "doing", "{json}");
+    assert_eq!(parent_json["effective"], "done", "{json}");
     let listed = done(&["todo", "list"]);
     assert!(listed.contains("1/1"), "{listed}");
 

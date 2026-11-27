@@ -7910,6 +7910,34 @@
     "passes": true
   },
   {
+    "id": "todos-both-conflicts",
+    "milestone": 16,
+    "title": "Confirmation of a change made meanwhile is bound to the value the person was shown, per field: both the title and the description changed elsewhere settle one after the other, each told of and then kept, instead of taking turns telling",
+    "test": "both_fields_changed_meanwhile_settle_one_after_the_other",
+    "passes": true
+  },
+  {
+    "id": "todos-confirm-version",
+    "milestone": 16,
+    "title": "A field changed again after a confirmation is told of again with its new value: a confirmation holds only for the value it was given for",
+    "test": "a_change_made_again_after_a_confirmation_is_told_again",
+    "passes": true
+  },
+  {
+    "id": "todos-child-parent-gone",
+    "milestone": 16,
+    "title": "A child written after its parent was removed is refused rather than left to come back as a top-level row: the store checks the parent is there and top-level before writing, and the dialog keeps its words",
+    "test": "a_child_of_a_removed_parent_is_not_written_at_the_top",
+    "passes": true
+  },
+  {
+    "id": "todos-effective-json",
+    "milestone": 16,
+    "title": "cellix todo list --json carries a parent's effective state as well as the log's own: state is the last word on it, effective is what its checkbox and the list's words show, which is its children's",
+    "test": "a_parents_effective_state_is_its_childrens",
+    "passes": true
+  },
+  {
     "id": "todos-create-atomic",
     "milestone": 16,
     "title": "A to-do and its description are one line of the log, so a create that fails leaves nothing and pressing Save again writes exactly one to-do",

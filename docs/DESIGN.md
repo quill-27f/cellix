@@ -2674,11 +2674,18 @@ A save writes only what the person changed, against the words the dialog opened 
 agent's rename made meanwhile stays when the person edits the description (product plan, 27
 November 2026). A change made meanwhile on the field the person also changed is told of, with
 what it is now, and a second Save keeps the person's — nothing is overwritten on the first
-press. A to-do removed meanwhile says so and writes nothing back, keeping its words in the
-dialog to copy; a new to-do and its description are one line of the log, so a failed create
-leaves nothing and a retry writes one. A parent's box reads what the list shows, its children's
-state, so a parent whose children were ticked one by one goes back to to do on the next press,
-and the sidebar, the log and `cellix todo list` agree.
+press. The confirmation is bound to the value it was told of, per field: a field changed again
+since is told of again with the new value, and confirming one field never confirms the other,
+so a title and a description both changed elsewhere settle one after the other rather than
+taking turns telling. A to-do removed meanwhile says so and writes nothing back, keeping its
+words in the dialog to copy; a new to-do and its description are one line of the log, so a
+failed create leaves nothing and a retry writes one, and a child whose parent was removed
+meanwhile is refused rather than written at the top (the read and the append aren't one step,
+so a parent removed between them is still missed — the honest bound of an append-only log
+without locks). A parent's box reads what the list shows, its children's state, so a parent
+whose children were ticked one by one goes back to to do on the next press, and the sidebar,
+the log and `cellix todo list` agree; `list --json` carries both the log's own `state` and the
+`effective` one its checkbox shows.
 
 A right click on a row has Open To-do, Copy Id and Remove, each bound to the to-do's stable id
 and not its place in the list, so a menu open while an agent changes the list still acts on the
