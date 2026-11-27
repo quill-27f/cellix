@@ -12,6 +12,7 @@ mod dock;
 mod editor;
 mod editorconfig;
 mod emoji;
+mod exercise;
 mod explorer;
 mod field;
 mod find;

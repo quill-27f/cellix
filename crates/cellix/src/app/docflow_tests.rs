@@ -1053,3 +1053,103 @@ fn a_comment_becomes_a_to_do_that_opens_it() {
         "the comment shows again:\n{text}"
     );
 }
+
+/// The document-review exercise opens at its comment, with the prepared reply waiting in the
+/// Inbox, and comes back there when the workspace is opened again: a reviewer can quit and
+/// pick it up.
+#[test]
+fn the_document_review_exercise_opens_at_its_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::exercise::create(dir.path()).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("The study sampled 24 plots"),
+        "the changed sentence is open:\n{text}"
+    );
+    assert!(
+        text.contains("The table counts 36 plots"),
+        "its comment is in view:\n{text}"
+    );
+    assert!(
+        text.contains("suggests a rewrite"),
+        "the correction stands beside the passage:\n{text}"
+    );
+    assert!(
+        app.inbox.has("reply:1"),
+        "the reply waits in the Inbox: {:?}",
+        app.inbox.items
+    );
+
+    // Its cited table can be followed, and the sentence come back to.
+    let grid = screen(&app);
+    let (x, y) = find(&grid, "Table 1");
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Left,
+        x,
+        y,
+        fine_x: x as f32,
+        fine_y: y as f32 + 0.5,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+    app.handle(mouse(MouseKind::Up, x, y));
+    assert!(
+        screen(&app).text().contains("Pairs kept"),
+        "the cited table opens:\n{}",
+        screen(&app).text()
+    );
+    // Back to its sentence, from the tab the table opened in.
+    let (x, y) = find(&screen(&app), "methods.md");
+    click(&mut app, x + 1, y);
+    assert!(
+        screen(&app).text().contains("The study sampled 24 plots"),
+        "and back to the sentence:\n{}",
+        screen(&app).text()
+    );
+
+    // From the Inbox, the reply opens the changed sentence.
+    app.run(Command::ShowInbox);
+    let (x, y) = find(&screen(&app), "Claude answered your comment");
+    click(&mut app, x + 1, y);
+    assert!(
+        screen(&app).text().contains("The study sampled 24 plots"),
+        "the Inbox goes to the passage"
+    );
+
+    // Quitting and opening the workspace again comes back to the same comment.
+    drop(app);
+    let app = App::new(dir.path().to_path_buf(), (150, 40));
+    assert!(
+        screen(&app).text().contains("The table counts 36 plots"),
+        "the comment is back"
+    );
+    assert!(app.inbox.has("reply:1"), "and the reply waits again");
+}
+
+/// The palette offers the exercise, and choosing it makes the workspace fresh and opens it.
+#[test]
+fn the_palette_opens_the_document_review_exercise() {
+    let (_dir, mut app) = page("A page.\n");
+    app.run(Command::CommandPalette);
+    typed(&mut app, "Try a Document Review");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Help: Try a Document Review"),
+        "the command is listed:\n{text}"
+    );
+    enter(&mut app);
+    let Some(super::WorkspaceRequest::Open(folder)) = app.workspace_request.clone() else {
+        panic!(
+            "the exercise asks for its workspace: {:?}",
+            app.workspace_request
+        );
+    };
+    assert!(folder.join("methods.md").is_file(), "{folder:?}");
+    assert!(
+        folder.join(".cellix").join("exercise.json").is_file(),
+        "{folder:?}"
+    );
+}

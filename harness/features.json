@@ -8020,5 +8020,12 @@
     "title": "A comment becomes a to-do linked to it: Make a To-do on the card opens the dialog with the comment's first words as the title and the words it's about quoted, the save writes the link with the to-do in one line of the log, and the row's Open Discussion opens the file at that comment and shows it; cellix todo add --comment FILE:ID writes the link and refuses one to a comment that isn't there",
     "test": "a_comment_becomes_a_to_do_that_opens_it",
     "passes": true
+  },
+  {
+    "id": "document-review-exercise",
+    "milestone": 16,
+    "title": "Help: Try a Document Review makes a fresh workspace under the cache and opens it at the comment on the methods section's changed sample size, with the cited table a Ctrl+click follows and returns from, Claude's prepared correction beside the passage, the reply waiting in the Inbox and opening the sentence, and the same comment back when the workspace is opened again",
+    "test": "the_document_review_exercise_opens_at_its_comment",
+    "passes": true
   }
 ]

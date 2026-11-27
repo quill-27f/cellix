@@ -2182,7 +2182,52 @@ impl App {
         app.refresh_tree();
         app.start_workflow();
         app.load_remote_docs();
+        app.open_exercise();
         app
+    }
+
+    /// A workspace the document-review exercise made opens at its comment, with the agent's
+    /// prepared reply waiting in the Inbox as one that arrived while the app was closed, so a
+    /// reviewer who quits comes back where they were.
+    fn open_exercise(&mut self) {
+        let Some(id) = crate::exercise::marker(self.workspace.root()) else {
+            return;
+        };
+        let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
+        let file = self.workspace.root().join(&thread.file);
+        if self.open(&file).is_ok() {
+            let area = self.focused_area();
+            if let Some(editor) = self.editor_mut() {
+                editor.go_to_line(thread.line, area);
+            }
+        }
+        self.dock.open = true;
+        self.dock.show_comments();
+        self.dock.focused = false;
+        let author = thread
+            .replies
+            .iter()
+            .find(|reply| reply.author != cellix_review::todos::YOU)
+            .map(|reply| reply.author.clone());
+        if let Some(author) = author {
+            self.note_reply(id, &author, &thread.quote, &thread.file);
+        }
+    }
+
+    /// Makes the document-review exercise fresh under the cache and opens it as a workspace:
+    /// the methods section, its table, the comment on the changed sentence and the prepared
+    /// reply. Choosing it again starts the exercise over.
+    fn try_review(&mut self) {
+        let Some(folder) = crate::exercise::folder() else {
+            self.say("Could not find a cache folder for the exercise");
+            return;
+        };
+        match crate::exercise::create(&folder) {
+            Ok(()) => self.workspace_request = Some(WorkspaceRequest::Open(folder)),
+            Err(e) => self.say(format!("Could not make the exercise: {e}")),
+        }
     }
 
     /// Says which branch the folder is on, for a test without a repository.
@@ -10187,6 +10232,7 @@ impl App {
                     self.say(format!("Could not open the guide: {e}"));
                 }
             }
+            Command::TryReview => self.try_review(),
             Command::NewDocument => {
                 let root = self.workspace.root().to_path_buf();
                 self.ask(

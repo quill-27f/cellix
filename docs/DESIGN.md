@@ -1013,6 +1013,19 @@ Again: not signed in, the command line's own failure, or no answer in four minut
 (`TIME_LIMIT`), after which it's stopped. Inside Claude Code Ask is the same side question,
 where Ask Agent had filled Claude Code's prompt box.
 
+### A document review to try
+
+"Help: Try a Document Review" makes a small workspace under the person's cache
+(`~/.cache/cellix/try-review`) and opens it as a workspace: a methods section whose sample
+size an agent has changed, the table it cites, the reviewer's unresolved comment on the changed
+sentence, and Claude's prepared reply proposing the correction (`Rewrite: …`). The workspace
+opens at that comment with the comments in view, and the reply waits in the Inbox as one that
+came while the app was closed; the mark in `.cellix/exercise.json` is what the app opens at, so
+a reviewer who quits comes back to the same sentence. The reply is written with the comment
+rather than arriving after an Ask — the exercise has no agent to ask, and the way it teaches is
+the rest: the passage, the cited table and the way back, the correction kept or dismissed, and
+Make a To-do on the card for the fix.
+
 ### Reviewing a remote doc
 
 Docs that live behind a doc tool Cellix can't reach (a web app behind a security key, which

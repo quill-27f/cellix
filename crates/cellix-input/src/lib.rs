@@ -275,6 +275,8 @@ pub enum Command {
     RestartKernel,
     /// Opens the guide to getting started.
     ShowGuide,
+    /// Makes the document-review exercise fresh and opens it as a workspace.
+    TryReview,
     /// Starts a new document.
     NewDocument,
     /// Keeps typing in this document as suggested changes.
