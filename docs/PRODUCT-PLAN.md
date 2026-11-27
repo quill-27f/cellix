@@ -4,7 +4,7 @@ Approved sequencing · 27 November 2026
 
 **Proposed goal.** Authors can revise drafts with agents. Reviewers can evaluate someone else’s document, request evidence and return anchored feedback. Both can resume at the exact passage needing a decision. Both roles carry equal weight.
 
-**Delivery order.** Build sections 1–3 in parallel where independent. The existing Claude Code (DeepSeek) session owns To-do work. Sol sub-agents own performance and other visual fixes. Complete section 4 next in subtasks, followed by section 5. Ship the entire scope together. The measurements, screenshots and competitor comparisons are in the [product review](PRODUCT-REVIEW.md).
+**Delivery order.** One implementation session owns the whole plan: the Claude Code (DeepSeek) session that built the To-do work, now the sole implementer for sections 1–5 after the parallel implementers stopped. The performance instrumentation, program badges, Agent Task header, project-command naming and their tests and scenes they left are integrated on `implementation/document-release`, reviewed and gated here. Sections 1–3 are finished and verified first — with their screenshots read, in both themes where the surfaces reach, and the measured evidence for section 2 taken on this machine — then section 4, then section 5, each in subtasks with a verified commit apiece. A partial release is not published: the entire scope ships together. The measurements, screenshots and competitor comparisons are in the [product review](PRODUCT-REVIEW.md).
 
 ## 1. Make shared Tasks and To-dos dependable
 
