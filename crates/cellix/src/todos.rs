@@ -7,7 +7,7 @@
 //! shared spinner for what's under way. A parent's box groups its children; a child stands
 //! two columns in under an elbow, as the Agents list draws one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -154,18 +154,22 @@ impl Todos {
     /// Every item's place in `items`, in the order the view lists them: what's under way
     /// first, then what's to do, then done, children under their parent, folded or not.
     pub fn ordered(&self) -> Vec<usize> {
+        let kids = self.child_index();
+        let shown = store::effective_states(&self.items);
+        let empty: &[usize] = &[];
         let mut out = Vec::new();
         for state in [State::Doing, State::Todo, State::Done] {
             for (at, item) in self.items.iter().enumerate() {
-                if item.parent.is_some() || store::effective(item, &self.items) != state {
+                if item.parent.is_some() || shown[at] != state {
                     continue;
                 }
                 out.push(at);
-                for (child_at, child) in self.items.iter().enumerate() {
-                    if child.parent.as_deref() == Some(item.id.as_str()) {
-                        out.push(child_at);
-                    }
-                }
+                out.extend(
+                    kids.get(item.id.as_str())
+                        .map_or(empty, Vec::as_slice)
+                        .iter()
+                        .copied(),
+                );
             }
         }
         out
@@ -295,6 +299,10 @@ impl Todos {
 
     /// The list, section by section, as lines to draw: in progress, to do, and done.
     fn lines(&self) -> Vec<Line> {
+        // Each child listed once under its parent, and each item's shown state found once:
+        // a list of thousands was looked through per item before, which its frames felt.
+        let kids = self.child_index();
+        let shown = store::effective_states(&self.items);
         let mut doing = Vec::new();
         let mut todo = Vec::new();
         let mut done = Vec::new();
@@ -302,7 +310,7 @@ impl Todos {
             if item.parent.is_some() {
                 continue;
             }
-            match store::effective(item, &self.items) {
+            match shown[at] {
                 State::Doing => doing.push(at),
                 State::Todo => todo.push(at),
                 State::Done => done.push(at),
@@ -315,7 +323,7 @@ impl Todos {
             }
             lines.push(Line::Section(name, bucket.len()));
             for &at in bucket {
-                self.item_lines(&mut lines, at, 0, false);
+                self.item_lines(&mut lines, at, 0, false, (&kids, &shown));
             }
         }
         // Done folds under one chip, as resolved comments do; open, the finished rows come
@@ -327,7 +335,7 @@ impl Todos {
             });
             if self.done_open {
                 for &at in &done {
-                    self.item_lines(&mut lines, at, 0, false);
+                    self.item_lines(&mut lines, at, 0, false, (&kids, &shown));
                 }
             }
         }
@@ -335,16 +343,29 @@ impl Todos {
         lines
     }
 
+    /// The children of every item, by its id, once for a whole draw.
+    fn child_index(&self) -> HashMap<&str, Vec<usize>> {
+        let mut kids: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (at, item) in self.items.iter().enumerate() {
+            if let Some(parent) = item.parent.as_deref() {
+                kids.entry(parent).or_default().push(at);
+            }
+        }
+        kids
+    }
+
     /// One item's lines: its own, then its children's under it unless it is folded.
-    fn item_lines(&self, lines: &mut Vec<Line>, at: usize, depth: u8, last: bool) {
+    fn item_lines(
+        &self,
+        lines: &mut Vec<Line>,
+        at: usize,
+        depth: u8,
+        last: bool,
+        (kids, shown): (&HashMap<&str, Vec<usize>>, &[State]),
+    ) {
         let item = &self.items[at];
-        let children: Vec<usize> = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, child)| child.parent.as_deref() == Some(item.id.as_str()))
-            .map(|(index, _)| index)
-            .collect();
+        let empty: &[usize] = &[];
+        let children = kids.get(item.id.as_str()).map_or(empty, Vec::as_slice);
         let progress = (!children.is_empty()).then(|| {
             let done = children
                 .iter()
@@ -354,7 +375,7 @@ impl Todos {
         });
         let active = item.state == State::Doing && !item.active.trim().is_empty();
         let muted = if depth == 0 {
-            store::effective(item, &self.items) == State::Done
+            shown[at] == State::Done
         } else {
             item.state == State::Done
         };
@@ -375,7 +396,7 @@ impl Todos {
         }
         for (index, &child) in children.iter().enumerate() {
             let last = index + 1 == children.len();
-            self.item_lines(lines, child, depth + 1, last);
+            self.item_lines(lines, child, depth + 1, last, (kids, shown));
         }
     }
 

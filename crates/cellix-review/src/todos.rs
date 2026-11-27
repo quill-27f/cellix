@@ -247,11 +247,37 @@ pub fn list_from(events: &[Event]) -> Vec<Item> {
         apply(&mut items, event);
     }
     // Each item's shown state, once the whole log is read: a parent's is its children's.
-    let shown: Vec<State> = items.iter().map(|item| effective(item, &items)).collect();
+    let shown = effective_states(&items);
     for (item, state) in items.iter_mut().zip(shown) {
         item.effective = state;
     }
     items
+}
+
+/// Every item's shown state in one pass: `effective` for each, without looking through the
+/// list for its children once per item, which a list of thousands would feel.
+pub fn effective_states(items: &[Item]) -> Vec<State> {
+    // Each parent's children, counted and how many are done, by the parent's id.
+    let mut kids: std::collections::HashMap<&str, (usize, usize)> =
+        std::collections::HashMap::new();
+    for item in items {
+        if let Some(parent) = item.parent.as_deref() {
+            let entry = kids.entry(parent).or_insert((0, 0));
+            entry.0 += 1;
+            if item.state == State::Done {
+                entry.1 += 1;
+            }
+        }
+    }
+    items
+        .iter()
+        .map(|item| match kids.get(item.id.as_str()) {
+            None => item.state,
+            Some((total, done)) if *done == *total => State::Done,
+            Some((_, done)) if *done > 0 => State::Doing,
+            Some(_) => State::Todo,
+        })
+        .collect()
 }
 
 fn apply(items: &mut Vec<Item>, event: &Event) {
@@ -951,6 +977,34 @@ mod tests {
         assert_eq!(
             list(root)[0].description,
             "Two keys, and one of them is wrong."
+        );
+    }
+
+    /// The one pass over the list gives what asking each item in turn does.
+    #[test]
+    fn effective_states_agree_with_each_effective() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mixed = add(root, "Mixed", YOU, YOU, None, "").unwrap();
+        add(root, "One", YOU, YOU, Some(&mixed), "").unwrap();
+        let done = add(root, "Two", YOU, YOU, Some(&mixed), "").unwrap();
+        set(root, &done, State::Done).unwrap();
+        let all = add(root, "All", YOU, YOU, None, "").unwrap();
+        let a = add(root, "Three", YOU, YOU, Some(&all), "").unwrap();
+        set(root, &a, State::Done).unwrap();
+        add(root, "Lone", YOU, YOU, None, "").unwrap();
+        let items = list(root);
+        let once = effective_states(&items);
+        for (at, item) in items.iter().enumerate() {
+            assert_eq!(once[at], effective(item, &items), "{}", item.text);
+        }
+        assert_eq!(
+            once[items.iter().position(|i| i.text == "Mixed").unwrap()],
+            State::Doing
+        );
+        assert_eq!(
+            once[items.iter().position(|i| i.text == "All").unwrap()],
+            State::Done
         );
     }
 
