@@ -6,8 +6,11 @@ use cellix_review::{Change, Commit, GraphRow};
 
 use crate::theme::Theme;
 
-/// Columns each lane takes.
-const LANE: u16 = 2;
+/// Columns each lane takes on cells: its line, and the room a join's arm runs through.
+const LANE_CELLS: u16 = 2;
+/// Columns each lane takes where there are pixels: a hairline is a stroke, not a cell, so
+/// the lanes stand a column apart and the message keeps the room that saved.
+const LANE_PIXELS: u16 = 1;
 /// Lanes past this many are drawn in the last one, so the message keeps its room.
 pub const MOST_LANES: usize = 4;
 /// Columns a message keeps before a branch's name may stand beside it.
@@ -41,13 +44,22 @@ impl Graph {
     }
 
     /// Columns from a row's left edge to its message.
-    pub fn text_from(&self) -> u16 {
-        self.lanes() as u16 * LANE + 1
+    pub fn text_from(&self, measure: &dyn Measure) -> u16 {
+        self.lanes() as u16 * lane_width(measure) + 1
     }
 
     pub fn is_open(&self, index: usize) -> bool {
         let hash = self.commits.get(index).map(|c| c.hash.as_str());
         self.open.as_ref().map(|(h, _)| h.as_str()) == hash
+    }
+}
+
+/// Columns a lane takes on this measure's rows.
+pub fn lane_width(measure: &dyn Measure) -> u16 {
+    if measure.in_cells() {
+        LANE_CELLS
+    } else {
+        LANE_PIXELS
     }
 }
 
@@ -65,15 +77,15 @@ fn lane_colour(lane: usize, theme: &Theme) -> Rgb {
 /// tiers get hairlines and a dot over them.
 pub fn draw_lanes(
     grid: &mut Grid,
-    x: u16,
-    y: u16,
+    (x, y): (u16, u16),
     row: &GraphRow,
     merge: bool,
+    stride: u16,
     theme: &Theme,
     behind: Style,
 ) {
     let clamp = |lane: usize| lane.min(MOST_LANES - 1);
-    let column = |lane: usize| x + clamp(lane) as u16 * LANE;
+    let column = |lane: usize| x + clamp(lane) as u16 * stride;
     let centre = |lane: usize| column(lane) as f32 + LINE_AT;
     let width = row.width();
     let cell = |grid: &mut Grid, at: u16, symbol: &str, colour: Rgb| {
@@ -148,11 +160,12 @@ pub fn draw_through(
     grid: &mut Grid,
     (x, y): (u16, u16),
     lanes: &[bool],
+    stride: u16,
     theme: &Theme,
     behind: Style,
 ) {
     for (lane, _) in lanes.iter().enumerate().filter(|(_, on)| **on) {
-        let at = x + lane.min(MOST_LANES - 1) as u16 * LANE;
+        let at = x + lane.min(MOST_LANES - 1) as u16 * stride;
         let colour = lane_colour(lane, theme);
         let style = Style {
             fg: colour,
@@ -178,7 +191,15 @@ pub fn draw_commit(
     let (Some(commit), Some(lanes)) = (graph.commits.get(index), graph.rows.get(index)) else {
         return;
     };
-    draw_lanes(grid, row.x, row.y, lanes, commit.is_merge(), theme, behind);
+    draw_lanes(
+        grid,
+        (row.x, row.y),
+        lanes,
+        commit.is_merge(),
+        lane_width(measure),
+        theme,
+        behind,
+    );
     let quiet = Style {
         fg: theme.gutter.fg,
         ..behind
@@ -199,7 +220,7 @@ pub fn draw_commit(
         };
         f32::from(right) - measure.width(&age, small) - 1.0
     };
-    let start = f32::from(row.x + graph.text_from());
+    let start = f32::from(row.x + graph.text_from(measure));
     let chips = ref_chips(&commit.refs, (start, stop), measure);
     let colour = lane_colour(lanes.lane, theme);
     let mut x = start;

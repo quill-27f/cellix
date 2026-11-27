@@ -1161,6 +1161,20 @@ mod tests {
         ));
     }
 
+    /// With pictures a lane takes a column, where on cells it takes two: the same two lanes
+    /// put the message three columns in, not five, so a narrow sidebar keeps its words.
+    #[test]
+    fn lanes_stand_a_column_apart_where_there_are_pixels() {
+        let dir = merged();
+        let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+        app.run(Command::ShowHistory);
+        settle_reads(&mut app);
+        assert_eq!(app.source.graph.lanes(), 2);
+        assert_eq!(app.source.graph.text_from(&cellix_render::CellMeasure), 5);
+        let pixels = cellix_render::FontMeasure::new(17, 37).with_type_row(36);
+        assert_eq!(app.source.graph.text_from(&pixels), 3);
+    }
+
     /// 0.11.0's tour (81): git listed an agent branch's tip over main's commits, which took
     /// main's line to the second lane. Main, checked out, keeps the first, straight down.
     #[test]

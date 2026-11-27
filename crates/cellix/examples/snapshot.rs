@@ -156,6 +156,14 @@ fn main() {
             app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
             type_text(&mut app, "claude-ds");
         }
+        // Source Control's commit graph, read away from the screen and scrolled to.
+        Some("source") => {
+            app.run(Command::ShowHistory);
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                app.poll();
+            }
+        }
         Some("plan") => {
             let path = root.join("plan.md");
             let (reply, _decision) = std::sync::mpsc::channel();

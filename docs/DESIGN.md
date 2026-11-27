@@ -1316,8 +1316,12 @@ band and looked sunk), toward the sheet in the light one, where that's lighter.
 
 The commit graph sits at the end of Source Control, as in VS Code. Its lanes are straight
 lines with square joins, box-drawing characters on cells and hairlines on pixels, and a merge
-is a hollow dot. A commit opens to its files under it; a file opens the diff view against the
-commit's first parent. The open file's commits are the Explorer's Timeline.
+is a hollow dot. A lane takes two columns on cells, where a join's arm needs one of its own,
+and one where there are pixels, where a hairline is a stroke: two lanes there put the message
+three columns in, not five, and the space the graph takes from a narrow sidebar's words is
+what the user asked about on 27 November 2026. A commit opens to its files under it; a file
+opens the diff view against the commit's first parent. The open file's commits are the
+Explorer's Timeline.
 
 The branches and tags at a commit stand before its message as chips, as VS Code's graph has
 them: each name in its commit's lane colour on a wash of it, in a chip's words and at a

@@ -559,7 +559,14 @@ impl Source {
                 Line::CommitFile(index, file) => {
                     if let Some(lanes) = self.graph.rows.get(*index) {
                         let style = theme.sidebar;
-                        crate::graph::draw_through(grid, (left, y), &lanes.below, theme, style);
+                        crate::graph::draw_through(
+                            grid,
+                            (left, y),
+                            &lanes.below,
+                            crate::graph::lane_width(measure),
+                            theme,
+                            style,
+                        );
                     }
                     let Some((_, files)) = &self.graph.open else {
                         continue;
@@ -577,7 +584,7 @@ impl Source {
                         let wash = crate::measures::band(whole, 0.0, 0.06, measure);
                         grid.panel(wash, 14, Some(tone), None);
                     }
-                    let indent = left + self.graph.text_from();
+                    let indent = left + self.graph.text_from(measure);
                     self.draw_file(
                         grid,
                         (indent, right, y),
