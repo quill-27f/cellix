@@ -197,6 +197,41 @@ for 10, in two rounds of swapped order; a writer that printed much less than it 
 the run, so back-pressure can't pass for a saving. It runs through the guard, so nothing else
 of the guard's runs meanwhile, and isn't part of `check`.
 
+#### What a person waits for, with four agents writing
+
+The counters say what the loop does; they don't say what a person feels. `PERF_CASES=paper,
+todos-many,todos-history` measures input to visible response with four shells in the side pane's
+tabs printing a line each 60 times a second (`h1`–`h4`), a gate that fires their deadlines, and
+`CELLIX_PTY_TRACE` naming what each stage did with their output. A response is timed from the
+event's write to the first frame after it whose checked change shows on screen, so a frame that
+would have drawn the same thing doesn't count; the run records p50, p95, p99 and the worst, and
+a round whose p95 is over 50 ms fails, as the plan's acceptance asks, while still reporting the
+figures. Every round also checks each writer delivered at least 70% of what its deadline asked
+(the acceptance's bounded queue): a writer short of it fails the run rather than pass a saving
+bought by starving it.
+
+The fixtures are the plan's: `paper` is a Markdown page long enough to scroll, with a passage and
+a table; `todos-many` is a 5,000-item list; `todos-history` is eight items under 50,000 events,
+with an agent's edit appended between each trial as a person opens an item. The to-do cases open
+an item and close it; the paper case types a letter into a passage and backspaces it, selects six
+cells of it, and scrolls a wheel notch and back.
+
+A painted page's words aren't all in cells, so with `CELLIX_SCREEN_TEXT` set the terminal also
+writes each painted text run as `left\tmiddle\twords` in cells (`screen.txt.paint`); the harness
+finds a passage there and clicks it. Without that, a page's click placed from the cells landed at
+the page's start, on the wrong row. The paper case's typing check compares the painted words
+before and after, since the writers keep changing the cells.
+
+Measured on this machine (32–46 frames a second under the writers, load average 1.4–3.5, one
+guarded job at a time), 25 trials a round, two rounds: typing into the paper 26–38 ms p95,
+selecting a passage 43–59 ms, scrolling the page 45–63 ms; opening a to-do in the 5,000-item
+list 41–70 ms, and in the eight-item list backed by 50,000 events 45–63 ms. p99s were 29–79 ms
+and the worst stall 80 ms. The writer gate passed every round at 99–100% of what was due. Which
+round lands under 50 ms follows the machine's load as much as the code: the same build measured
+41–51 ms on the to-do fixtures in a quieter run, and this machine is shared. The release before
+this work (`0.17.0`) opened the 5,000-item list at 109–129 ms p95 here, and the paper case
+couldn't run at all.
+
 Measured with these counters, in the headless terminal at 170 by 46 on the pixel tier, a
 second each (before: the 0.10.2 code, release build; after: the debug build of this work, so
 its CPU isn't comparable and isn't given; one round of 6 s each):
@@ -2638,6 +2673,17 @@ edit, active, remove, clear, and an agent's whole list as a replace — and the 
 from it whenever it's read, as the task log is; a line that can't be read costs only itself.
 Every event carries its source (`you`, or an agent's session), so a replace touches only that
 session's items.
+
+A running Cellix reads only what the log gained. The file only grows, a line at an append, so a
+view keeps the bytes it has read and seeks past them when an agent writes (`todos::load_from`);
+a last line without its newline waits for the rest, and a file gone or grown shorter was
+rewritten and is read whole. The events apply to the list already held (`apply_to`), each
+finding its item by an id found once rather than by looking through the list: five thousand
+adds looked through five thousand items each, on every read, and every agent edit made a
+running Cellix read the log again — that, and a second such pass in the view, were most of a
+5,000-item list's opening frame under four writing agents (the product plan's section 2). Each
+item's shown state is one pass over the list (`effective_states`), with the rule the checkbox
+reads: a child under way makes its parent under way, not to do.
 
 One level of sub-tasks: a parent's state is its children's — done when all are, in progress when
 any is, to do when none is — and its own state is ignored while it has children. A press on its

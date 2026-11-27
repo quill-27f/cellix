@@ -7992,5 +7992,26 @@
     "title": "cellix todo add|set|active|edit|describe|rm|list writes the workspace's log directly, with no Cellix running, with --parent, --owner (CELLIX_AGENT when an agent runs it), --source, --active and --json; a set on a parent moves its children, rm takes them with it, describe keeps what a to-do is about as Markdown, list prints each id's first letters, and a running Cellix shows every change on its next tick",
     "test": "cellix_todo_changes_the_list_a_running_cellix_shows",
     "passes": true
+  },
+  {
+    "id": "badge-ink-centred",
+    "milestone": 16,
+    "title": "A program badge's initial is centred on its visible ink: C, I, J and W at three cell sizes and two row heights, light and dark, have opposing padding within one device pixel",
+    "test": "program_monograms_center_the_visible_ink",
+    "passes": true
+  },
+  {
+    "id": "task-header-wraps",
+    "milestone": 16,
+    "title": "A narrow Agent Task header wraps so the task's name, its approval and its step stay readable",
+    "test": "a_narrow_task_header_wraps_and_keeps_the_approval_and_step_in_view",
+    "passes": true
+  },
+  {
+    "id": "run-project-command-name",
+    "milestone": 16,
+    "title": "Run Task is named Run Project Command, and the palette still finds it by its old name",
+    "test": "the_project_command_picker_matches_its_previous_name",
+    "passes": true
   }
 ]
