@@ -62,6 +62,14 @@ impl State {
     }
 }
 
+/// The comment a to-do was made from, so it can open the discussion it came out of: the file
+/// it's on and the comment's id in `.cellix/threads.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentLink {
+    pub file: String,
+    pub comment: u32,
+}
+
 /// One to-do after the log is replayed. `cellix todo list --json` prints them in this shape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Item {
@@ -83,6 +91,9 @@ pub struct Item {
     pub parent: Option<String>,
     /// What it's about, as Markdown the person wrote in its dialog: empty when none.
     pub description: String,
+    /// The comment it was made from, when it was made from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<CommentLink>,
     /// When it first appeared.
     pub at: u64,
 }
@@ -120,6 +131,9 @@ pub enum Event {
         /// a create that failed leaves nothing to retry twice.
         #[serde(default)]
         description: String,
+        /// The comment it's made from, when it's made from one.
+        #[serde(default)]
+        comment: Option<CommentLink>,
     },
     /// One item changed state.
     Set { at: u64, id: String, state: State },
@@ -350,6 +364,7 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
             parent,
             active,
             description,
+            comment,
         } => {
             if ids.contains_key(id.as_str()) {
                 return;
@@ -370,6 +385,7 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
                 source: source.clone(),
                 parent,
                 description: clip_to(description, DESCRIPTION_LENGTH),
+                comment: comment.clone(),
                 at: *at,
             });
             ids.insert(id.clone(), items.len() - 1);
@@ -535,6 +551,7 @@ fn merge(
                 source: source.to_string(),
                 parent: None,
                 description: item.description.clone(),
+                comment: item.comment.clone(),
                 at: item.at,
             });
         }
@@ -551,6 +568,7 @@ fn merge(
                 source: source.to_string(),
                 parent: None,
                 description: String::new(),
+                comment: None,
                 at,
             });
         }
@@ -577,6 +595,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 source: source.to_string(),
                 parent: None,
                 description: item.description.clone(),
+                comment: item.comment.clone(),
                 at: item.at,
             });
         }
@@ -597,6 +616,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 source: source.to_string(),
                 parent: None,
                 description: String::new(),
+                comment: None,
                 at,
             });
         }
@@ -678,6 +698,22 @@ pub fn add_with(
     active: &str,
     description: &str,
 ) -> io::Result<String> {
+    add_linked(root, text, owner, source, parent, active, description, None)
+}
+
+/// Adds a to-do made from a comment, its link written with it in the same line, for the same
+/// reason its description is: a create that failed leaves nothing to retry twice.
+#[allow(clippy::too_many_arguments)]
+pub fn add_linked(
+    root: &Path,
+    text: &str,
+    owner: &str,
+    source: &str,
+    parent: Option<&str>,
+    active: &str,
+    description: &str,
+    comment: Option<CommentLink>,
+) -> io::Result<String> {
     // A child written under a parent that's gone would come back as a top-level row when the
     // log is read, so the write is refused instead. The read and the append aren't one step:
     // a parent removed between them is still missed, and the next read shows the child at the
@@ -709,6 +745,7 @@ pub fn add_with(
         parent: parent.map(str::to_string),
         active: clip(active),
         description: clip_to(description, DESCRIPTION_LENGTH),
+        comment,
     };
     record(root, &event)?;
     Ok(id)
@@ -830,6 +867,7 @@ mod tests {
             parent: parent.map(str::to_string),
             active: String::new(),
             description: String::new(),
+            comment: None,
         }
     }
 
@@ -1061,6 +1099,7 @@ mod tests {
             parent: None,
             active: String::new(),
             description: String::new(),
+            comment: None,
         };
         let items = list_from(&[
             add(1, "a", "First"),
@@ -1079,6 +1118,49 @@ mod tests {
         let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
         assert_eq!(texts, ["Second", "Again"]);
         assert_eq!(items[0].state, State::Done);
+    }
+
+    /// A to-do's link to a comment is written with it, read back, and left alone by an
+    /// agent's replacement of its own list.
+    #[test]
+    fn a_to_dos_comment_link_survives_a_read_and_a_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let link = CommentLink {
+            file: "methods.md".into(),
+            comment: 7,
+        };
+        let id = add_linked(
+            root,
+            "Fix the sample size",
+            YOU,
+            YOU,
+            None,
+            "",
+            "> 24",
+            Some(link.clone()),
+        )
+        .unwrap();
+        record(
+            root,
+            &Event::Replace {
+                at: 2,
+                source: "claude:s".into(),
+                owner: "Claude".into(),
+                items: vec![Mirrored {
+                    id: None,
+                    text: "Mine".into(),
+                    state: State::Todo,
+                    active: String::new(),
+                }],
+            },
+        )
+        .unwrap();
+        let items = list(root);
+        let item = items.iter().find(|item| item.id == id).unwrap();
+        assert_eq!(item.comment, Some(link));
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["comment"]["comment"], 7, "{json}");
     }
 
     /// The one pass over the list gives what asking each item in turn does.
@@ -1172,6 +1254,7 @@ mod tests {
                 source: YOU.into(),
                 parent: None,
                 description: String::new(),
+                comment: None,
                 at: 1,
             },
             Item {
@@ -1184,6 +1267,7 @@ mod tests {
                 source: YOU.into(),
                 parent: None,
                 description: String::new(),
+                comment: None,
                 at: 2,
             },
         ];

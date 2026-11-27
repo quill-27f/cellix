@@ -3350,14 +3350,22 @@ impl App {
         // to-do it was opened on. Its whole id is copied: the list shows four letters, and
         // the whole one can't be mistaken for another.
         let id = item.id.clone();
-        let items = vec![
-            MenuItem::new("Open To-do", MenuAction::OpenTodo(id.clone())),
-            MenuItem::new(
-                "Copy Id",
-                MenuAction::CopyWords(id.clone(), "Copied the to-do's id"),
-            ),
-            MenuItem::new("Remove", MenuAction::RemoveTodo(id)),
-        ];
+        let comment = item.comment.clone();
+        let mut items = vec![MenuItem::new(
+            "Open To-do",
+            MenuAction::OpenTodo(id.clone()),
+        )];
+        if let Some(link) = comment {
+            items.push(MenuItem::new(
+                "Open Discussion",
+                MenuAction::OpenDiscussion(link.file, link.comment),
+            ));
+        }
+        items.push(MenuItem::new(
+            "Copy Id",
+            MenuAction::CopyWords(id.clone(), "Copied the to-do's id"),
+        ));
+        items.push(MenuItem::new("Remove", MenuAction::RemoveTodo(id)));
         self.show_menu((x, y + 1), items);
     }
 
@@ -14817,6 +14825,7 @@ impl App {
                     self.show_card_menu(id, (panel.x + 2, panel.y + 4));
                 }
             }
+            ThreadHit::MakeTodo(id) => self.make_todo_from_comment(id),
             ThreadHit::ReplyMore(id, n) => {
                 if let Some(panel) = self.dock_panel() {
                     self.show_reply_menu(id, n, (panel.x + 2, panel.y + 4));
@@ -15977,6 +15986,23 @@ impl App {
         });
     }
 
+    /// Opens a comment's file at its words and shows the comments: what a reply in the Inbox
+    /// does, and a to-do made from a comment.
+    fn open_thread(&mut self, id: u32) {
+        if let Some(thread) = self.threads.iter().find(|t| t.id == id) {
+            let (file, line) = (self.workspace.root().join(&thread.file), thread.line);
+            if self.open(&file).is_ok() {
+                let area = self.focused_area();
+                if let Some(editor) = self.editor_mut() {
+                    editor.go_to_line(line, area);
+                }
+            }
+        }
+        self.dock.open = true;
+        self.dock.show_comments();
+        self.dock.focused = false;
+    }
+
     /// A failed run waits until one passes.
     fn note_test(&mut self, run: &TestRun) {
         if run.passed {
@@ -16122,20 +16148,7 @@ impl App {
                     let _ = self.open(&path);
                 }
             }
-            WaitTarget::Thread(id) => {
-                if let Some(thread) = self.threads.iter().find(|t| t.id == *id) {
-                    let (file, line) = (self.workspace.root().join(&thread.file), thread.line);
-                    if self.open(&file).is_ok() {
-                        let area = self.focused_area();
-                        if let Some(editor) = self.editor_mut() {
-                            editor.go_to_line(line, area);
-                        }
-                    }
-                }
-                self.dock.open = true;
-                self.dock.show_comments();
-                self.dock.focused = false;
-            }
+            WaitTarget::Thread(id) => self.open_thread(*id),
             WaitTarget::Tests => self.run(Command::OpenDiff),
         }
         if matches!(item.kind, Waits::Finished | Waits::Reply) {
@@ -18236,6 +18249,14 @@ impl App {
             }
             MenuAction::RejectLine(undo) => self.reject_line(undo),
             MenuAction::OpenTodo(id) => self.open_todo_form_id(&id),
+            MenuAction::OpenDiscussion(file, comment) => {
+                let here = self.workspace.root().join(&file);
+                if self.open(&here).is_ok() {
+                    self.open_thread(comment);
+                } else {
+                    self.say("That comment's file is gone");
+                }
+            }
             MenuAction::RemoveTodo(id) => {
                 // By its id: the list may have changed under an open menu, and a place in
                 // it would name another to-do by now.

@@ -160,6 +160,12 @@ impl App {
                     MenuAction::CopyWords(about.clone(), "Copied the words it's about"),
                 ));
             }
+            // The author's way to track the fix in the shared list, linked to the comment.
+            let id = thread.id;
+            items.push(MenuItem::new(
+                "Make a To-do",
+                MenuAction::Card(ThreadHit::MakeTodo(id)),
+            ));
         }
         let linked = match hit {
             Some(ThreadHit::Link(id, index)) => self.comment_linked(id, index),

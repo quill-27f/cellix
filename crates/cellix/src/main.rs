@@ -405,6 +405,7 @@ fn checkpoint(label: &str) -> ExitCode {
 
 const TODO_USAGE: &str = "\
 Usage: cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--active TEXT]
+                           [--comment FILE:ID]
        cellix todo set <id|text> <todo|doing|done>
        cellix todo active <id|text> <text>
        cellix todo edit <id|text> <new text>
@@ -412,6 +413,31 @@ Usage: cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--activ
        cellix todo rm <id|text>
        cellix todo list [--json]
 ";
+
+/// The comment a to-do is made from, as `file:id`, once the workspace's threads hold it: a
+/// link to a comment that isn't there would open nothing.
+fn comment_link(
+    root: &std::path::Path,
+    value: &str,
+) -> Result<cellix_review::todos::CommentLink, String> {
+    let (file, id) = value
+        .rsplit_once(':')
+        .ok_or("--comment wants the comment as FILE:ID")?;
+    let comment: u32 = id
+        .parse()
+        .map_err(|_| format!("{id:?} isn't a comment's number"))?;
+    let known = cellix_review::threads::load(root)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|thread| thread.id == comment && thread.file == file);
+    if !known {
+        return Err(format!("no comment {comment} on {file:?}"));
+    }
+    Ok(cellix_review::todos::CommentLink {
+        file: file.to_string(),
+        comment,
+    })
+}
 
 /// `cellix todo …`: the workspace's shared to-dos, written straight to `.cellix/todos.jsonl`,
 /// so an agent keeps them with no Cellix running and the next one shows them. `CELLIX_AGENT`
@@ -438,7 +464,8 @@ fn todo(args: &[&str]) -> ExitCode {
         return ExitCode::FAILURE;
     };
     // Flags stand among the words, each with its value; `--json` takes none.
-    let (mut owner, mut source, mut active, mut parent, mut json) = (None, None, None, None, false);
+    let (mut owner, mut source, mut active, mut parent, mut comment, mut json) =
+        (None, None, None, None, None, false);
     let mut rest = Vec::new();
     let mut words = args.iter().copied();
     while let Some(word) = words.next() {
@@ -465,6 +492,10 @@ fn todo(args: &[&str]) -> ExitCode {
             },
             "--parent" => match value() {
                 Some(v) => parent = Some(v),
+                None => return ExitCode::FAILURE,
+            },
+            "--comment" => match value() {
+                Some(v) => comment = Some(v),
                 None => return ExitCode::FAILURE,
             },
             other => rest.push(other),
@@ -501,9 +532,29 @@ fn todo(args: &[&str]) -> ExitCode {
                 },
                 None => None,
             };
+            let comment = match comment {
+                Some(value) => match comment_link(&root, value) {
+                    Ok(link) => Some(link),
+                    Err(e) => {
+                        eprintln!("cellix todo: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => None,
+            };
             let text = text.join(" ");
             let active = active.unwrap_or("");
-            todos::add(&root, &text, &owner, &source, parent.as_deref(), active).map(|id| {
+            todos::add_linked(
+                &root,
+                &text,
+                &owner,
+                &source,
+                parent.as_deref(),
+                active,
+                "",
+                comment,
+            )
+            .map(|id| {
                 println!("{id}");
             })
         }

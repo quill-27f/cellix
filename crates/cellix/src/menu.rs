@@ -111,6 +111,8 @@ pub enum Action {
     ShowTab(usize),
     /// Opens the to-do with this id in its dialog, whatever the list holds by now.
     OpenTodo(String),
+    /// Opens the comment a to-do was made from, at its words.
+    OpenDiscussion(String, u32),
     /// Removes the to-do with this id, whatever the list holds by now.
     RemoveTodo(String),
     /// Opens the transcript of the agent in a tab of the side pane, by its place there.

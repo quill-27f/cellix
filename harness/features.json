@@ -8013,5 +8013,12 @@
     "title": "Run Task is named Run Project Command, and the palette still finds it by its old name",
     "test": "the_project_command_picker_matches_its_previous_name",
     "passes": true
+  },
+  {
+    "id": "todos-from-comments",
+    "milestone": 16,
+    "title": "A comment becomes a to-do linked to it: Make a To-do on the card opens the dialog with the comment's first words as the title and the words it's about quoted, the save writes the link with the to-do in one line of the log, and the row's Open Discussion opens the file at that comment and shows it; cellix todo add --comment FILE:ID writes the link and refuses one to a comment that isn't there",
+    "test": "a_comment_becomes_a_to_do_that_opens_it",
+    "passes": true
   }
 ]

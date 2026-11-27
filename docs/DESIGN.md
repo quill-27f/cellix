@@ -774,8 +774,10 @@ read under 4.5 to 1 there, as the light theme's are. The copy key, Command::Copy
 copies it, the way every copy goes, by OSC 52 through the terminal: as written, with the new lines
 it had where rows wrapped and a new line between a comment's words and an answer's. Any other key,
 or a press off the cards, lets it go, and the copy key is the file's again. A right click on a
-card has Copy where its words are selected, Copy Comment (the comment's own words, as written) and
-Copy Quote (the words it's about, as its agent is told them), with a link's rows over those. What's
+card has Copy where its words are selected, Copy Comment (the comment's own words, as written),
+Copy Quote (the words it's about, as its agent is told them) and Make a To-do, with a link's rows
+over those: the author's way to track the fix in the shared list, which opens the To-do dialog
+with the comment's first words as its title, the quote it was made on, and a link back. What's
 pasted into a comment being written goes in whole, its lines and all, as the terminal pastes it
 or from Cmd+V.
 
@@ -2733,7 +2735,9 @@ whose children were ticked one by one goes back to to do on the next press, and 
 the log and `cellix todo list` agree; `list --json` carries both the log's own `state` and the
 `effective` one its checkbox shows.
 
-A right click on a row has Open To-do, Copy Id and Remove, each bound to the to-do's stable id
+A right click on a row has Open To-do, Copy Id and Remove — and Open Discussion first, for a
+to-do made from a comment, which opens the file at that comment and shows it — each bound to the
+to-do's stable id
 and not its place in the list, so a menu open while an agent changes the list still acts on the
 row it was opened on. Copy Id copies the whole id, which can't be mistaken for another; the
 list shows its first four letters as `#59c1`, and a command takes that hash and all. The

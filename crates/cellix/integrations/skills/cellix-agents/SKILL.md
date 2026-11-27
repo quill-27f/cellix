@@ -77,6 +77,7 @@ cellix todo active <id|text> "Swapping the lists"
 cellix todo set <id|text> done
 cellix todo edit <id|text> "New words"
 cellix todo describe <id|text> "What it's about, as Markdown"
+cellix todo add "Fix the sample size" --comment methods.md:3   # linked to that comment
 cellix todo rm <id|text>
 cellix todo list [--json]   # each line says its id's first four letters
 ```

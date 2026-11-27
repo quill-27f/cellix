@@ -44,6 +44,9 @@ pub struct TodoForm {
     pub opened_description: String,
     /// Who owns it, to show: "you", or the agent's name.
     pub owner: String,
+    /// The comment it's made from, when it's made from one: kept through the save so the
+    /// to-do can open the discussion it came out of.
+    pub comment: Option<cellix_review::todos::CommentLink>,
     /// 0 while the title has the keyboard, 1 for the description.
     pub field: u8,
     pub error: Option<String>,
@@ -72,6 +75,7 @@ impl App {
             opened_title: item.text.clone(),
             opened_description: item.description.clone(),
             owner: item.owner.clone(),
+            comment: item.comment.clone(),
             field: 0,
             error: None,
             confirmed: [None, None],
@@ -114,6 +118,41 @@ impl App {
     }
 
     /// Opens the dialog for a new to-do, under `parent` when it's a child.
+    /// A comment made into a to-do: the dialog opens with the fix named from the comment's
+    /// first words, the words it's on quoted, and the link back to the discussion kept.
+    pub(super) fn make_todo_from_comment(&mut self, id: u32) {
+        let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
+        let title: String = thread
+            .text
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(80)
+            .collect();
+        let quote: String = thread.quote.lines().next().unwrap_or("").trim().to_string();
+        let description = if quote.is_empty() {
+            String::new()
+        } else {
+            format!("> {quote}")
+        };
+        self.open_todo_form_new(None);
+        if let Overlay::TodoForm(form) = &mut self.overlay {
+            let end = title.chars().count();
+            form.title = TextBox::new(&title);
+            form.title.set_caret(end);
+            form.description = TextBox::new(&description);
+            form.owner = cellix_review::todos::YOU.to_string();
+            form.comment = Some(cellix_review::todos::CommentLink {
+                file: thread.file.clone(),
+                comment: id,
+            });
+        }
+    }
+
     pub(super) fn open_todo_form_new(&mut self, parent: Option<String>) {
         if let Some(parent) = &parent {
             self.todos.unfold(parent);
@@ -213,7 +252,7 @@ impl App {
         let Some(id) = form.id.clone() else {
             // A new one, in a line of the log: a create that fails leaves nothing, so a
             // press again writes one and not two.
-            let result = store::add_with(
+            let result = store::add_linked(
                 &root,
                 &title,
                 store::YOU,
@@ -221,6 +260,7 @@ impl App {
                 form.parent.as_deref(),
                 "",
                 &description,
+                form.comment.clone(),
             );
             match result {
                 Ok(_) => {

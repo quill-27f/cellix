@@ -125,6 +125,8 @@ pub enum Hit {
     ReplyMore(u32, usize),
     /// Opens a menu of those two, from the "⋯" that stands for them on a narrow card.
     More(u32),
+    /// Makes a to-do out of the comment, linked to it: the author's way to track the fix.
+    MakeTodo(u32),
     /// Shows the resolved comments too, or hides them again.
     ToggleResolved,
     /// Opens the file a heading names, by a comment on it.
@@ -179,6 +181,8 @@ const USE_THIS: &str = "Use This";
 const KEEP_MINE: &str = "Keep Mine";
 const DISMISS: &str = "Dismiss";
 const OPEN_IN_DOC: &str = "Open in Doc";
+/// On a comment's menu: the author's way to track the fix in the shared list.
+const MAKE_TODO: &str = "Make a To-do";
 /// A card's buttons, the same on a page of the project and on a remote doc, in the same order:
 /// the reviewer's own Validate, Polish, Copy, Ask Agent and Reply, a remote draft's Post to Doc
 /// filled before them, and a page's Resolve after; someone else's Reply and Ask Agent. A
@@ -428,6 +432,7 @@ fn deck_hit(label: &str, id: u32) -> Hit {
         OPEN_IN_DOC => Hit::OpenInDoc(id),
         "Edit" => Hit::Edit(id),
         "Delete" => Hit::Delete(id),
+        MAKE_TODO => Hit::MakeTodo(id),
         _ => Hit::More(id),
     }
 }
@@ -571,14 +576,24 @@ pub fn more_of(
         _ => None,
     });
     let Some(deck) = deck else {
-        return vec![("Edit", Hit::Edit(id)), ("Delete", Hit::Delete(id))];
+        return vec![
+            ("Edit", Hit::Edit(id)),
+            ("Delete", Hit::Delete(id)),
+            (MAKE_TODO, Hit::MakeTodo(id)),
+        ];
     };
     let short = is_short(id, shown.1, shown.4);
-    deck_labels(deck, short, width, measure)
+    let mut menu: Vec<(&'static str, Hit)> = deck_labels(deck, short, width, measure)
         .more
         .into_iter()
         .map(|label| (label, deck_hit(label, id)))
-        .collect()
+        .collect();
+    // A comment's fix belongs in the shared list, and its menu is where a card keeps what
+    // isn't a button.
+    if !menu.iter().any(|(label, _)| *label == MAKE_TODO) {
+        menu.push((MAKE_TODO, Hit::MakeTodo(id)));
+    }
+    menu
 }
 
 /// The cells a chip takes: its words' and, where marks are painted, its mark's.

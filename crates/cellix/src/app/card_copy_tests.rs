@@ -200,7 +200,7 @@ fn a_right_click_on_a_card_copies_it_its_quote_or_whats_selected() {
         Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu:\n{}", screen(&app).text()),
     };
-    assert_eq!(labels, ["Copy Comment", "Copy Quote"]);
+    assert_eq!(labels, ["Copy Comment", "Copy Quote", "Make a To-do"]);
     choose(&mut app, "Copy Comment");
     assert_eq!(
         copied(&mut app).as_deref(),
@@ -225,7 +225,10 @@ fn a_right_click_on_a_card_copies_it_its_quote_or_whats_selected() {
         Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu"),
     };
-    assert_eq!(labels, ["Copy", "Copy Comment", "Copy Quote"]);
+    assert_eq!(
+        labels,
+        ["Copy", "Copy Comment", "Copy Quote", "Make a To-do"]
+    );
     choose(&mut app, "Copy");
     assert_eq!(copied(&mut app).as_deref(), Some("thing"));
 

@@ -606,6 +606,47 @@ fn todo_verbs_write_the_workspace_list() {
     );
     assert!(listed.contains("From the agent"), "{listed}");
 
+    // A to-do made from a comment is linked to it, and a link to a comment that isn't there
+    // isn't written.
+    let threads = vec![cellix_review::threads::Thread {
+        id: 3,
+        file: "note.md".into(),
+        line: 4,
+        quote: "24 plots".into(),
+        text: "This should be 36.".into(),
+        ..Default::default()
+    }];
+    cellix_review::threads::save(root, &threads).unwrap();
+    let linked = done(&[
+        "todo",
+        "add",
+        "Fix",
+        "the",
+        "sample",
+        "size",
+        "--comment",
+        "note.md:3",
+    ])
+    .trim()
+    .to_string();
+    let listed = done(&["todo", "list", "--json"]);
+    let items: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let item = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == linked.as_str())
+        .unwrap();
+    assert_eq!(item["comment"]["file"], "note.md", "{item}");
+    assert_eq!(item["comment"]["comment"], 3, "{item}");
+    let refused = run(&["todo", "add", "Fix", "another", "--comment", "note.md:9"]);
+    assert!(!refused.status.success(), "a link to nothing is refused");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("no comment 9"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+
     // A key nothing matches is an error, said in words.
     let missing = run(&["todo", "set", "nothing", "done"]);
     assert!(!missing.status.success());

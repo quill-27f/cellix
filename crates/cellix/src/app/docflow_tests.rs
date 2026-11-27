@@ -979,3 +979,77 @@ fn what_waits_lists_a_pages_comments_and_kept_suggestions_without_taking_them() 
     let after: Vec<serde_json::Value> = serde_json::from_str(&waiting(&mut app)).unwrap();
     assert_eq!(after.len(), 1, "only the review's comment waits now");
 }
+
+/// A comment becomes a to-do the author keeps in the shared list: Make a To-do on the card
+/// opens the dialog with the fix named and the words it's about quoted, the save writes the
+/// link with the to-do in one line of the log, and the row's Open Discussion comes back to
+/// the comment.
+#[test]
+fn a_comment_becomes_a_to_do_that_opens_it() {
+    let (dir, mut app) = page("The sample held 24 plots.\n");
+    comment(&mut app, "24", "This should be 36 after the recount.");
+    let id = app
+        .threads
+        .iter()
+        .find(|thread| thread.text.contains("36"))
+        .map(|thread| thread.id)
+        .expect("the comment");
+
+    // A right click on the card has Make a To-do.
+    let (x, y) = find(&screen(&app), "This should be 36");
+    app.handle(mouse(MouseKind::Right, x + 1, y));
+    app.handle(mouse(MouseKind::Up, x + 1, y));
+    let (x, y) = find(&screen(&app), "Make a To-do");
+    click(&mut app, x + 1, y);
+
+    // The dialog holds the fix and the words the comment was made on.
+    let text = screen(&app).text();
+    assert!(
+        text.contains("This should be 36 after the recount."),
+        "the comment's words name it:\n{text}"
+    );
+    assert!(text.contains("> 24"), "the words quoted:\n{text}");
+
+    // Ctrl+Enter saves it, with the link, in one line of the log.
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+    let items = cellix_review::todos::list(dir.path());
+    let item = items
+        .iter()
+        .find(|item| item.text == "This should be 36 after the recount.")
+        .unwrap_or_else(|| panic!("the to-do isn't in the log: {items:?}"));
+    assert_eq!(
+        item.comment,
+        Some(cellix_review::todos::CommentLink {
+            file: "note.md".to_string(),
+            comment: id
+        })
+    );
+
+    // Its row's menu opens the discussion it came out of.
+    app.run(Command::ShowTodos);
+    let (x, y) = find(&screen(&app), "This should be 36");
+    app.handle(mouse(MouseKind::Right, x + 1, y));
+    app.handle(mouse(MouseKind::Up, x + 1, y));
+    let labels = match &app.overlay {
+        super::Overlay::Menu(menu) => menu.labels(),
+        _ => panic!("no menu:\n{}", screen(&app).text()),
+    };
+    assert!(
+        labels.iter().any(|label| label == "Open Discussion"),
+        "{labels:?}"
+    );
+    let (x, y) = find(&screen(&app), "Open Discussion");
+    click(&mut app, x + 1, y);
+    assert_eq!(app.dock.front, crate::dock::Front::Comments);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("This should be 36 after the recount."),
+        "the comment shows again:\n{text}"
+    );
+}
