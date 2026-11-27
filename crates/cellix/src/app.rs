@@ -19621,12 +19621,16 @@ impl App {
                     item.owner.as_str()
                 };
                 let room = 2.0 * self.tip_end(0.0) - f32::from(self.size.0);
-                let said = wrap_tip(&item.text, room.max(8.0), |text| {
-                    self.measure.width(text, font)
-                });
-                let line = format!("#{} · {owner}", cellix_review::todos::short(&item.id));
+                // One line, the id and owner with the title, so the tip covers one row and
+                // not the two under it.
+                let line = format!(
+                    "{} · #{} · {owner}",
+                    item.text,
+                    cellix_review::todos::short(&item.id)
+                );
+                let said = wrap_tip(&line, room.max(8.0), |text| self.measure.width(text, font));
                 let left = f32::from(area.x) + 1.0;
-                Some((format!("{said}\n{line}"), left))
+                Some((said, left))
             });
         // Where each one goes: its name, left edge and top, in cells and rows.
         let spot = match &self.overlay {

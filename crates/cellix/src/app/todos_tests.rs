@@ -631,6 +631,7 @@ fn a_parent_is_done_only_when_all_its_children_are() {
     // The + under the pointer opens the dialog for a child, under the parent, and the
     // progress follows.
     let parent = row_of(&grid, "Ship the release");
+    // On cells the + stands in the owner's place, three columns in from the row's end.
     click(&mut app, area.right() - 4, parent);
     assert!(
         screen(&app).text().contains("New To-do"),

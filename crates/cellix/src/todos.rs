@@ -205,7 +205,14 @@ impl Todos {
                 if x >= right.saturating_sub(1) {
                     return Some(Hit::Remove { at: item.at });
                 }
-                if item.depth == 0 && x == right.saturating_sub(OWNER) {
+                // Where the + is drawn: the owner's place on cells, a column further in
+                // from the row's end where it stands beside the ×.
+                let add = if measure.in_cells() {
+                    right.saturating_sub(OWNER)
+                } else {
+                    right.saturating_sub(2)
+                };
+                if item.depth == 0 && x == add {
                     return Some(Hit::AddChild { at: item.at });
                 }
                 let (_, words_cell) = words_left(item.depth);
@@ -711,7 +718,9 @@ impl Todos {
             grid.put_str(cell, y, "+", shown, cell + 1);
             return;
         }
-        let x = f32::from(cell) + 0.15;
+        // Beside the × at the row's end, a gap between them, and clear of the progress's ink
+        // that ends where the owner's place begins: at the owner's edge the two read "1/3 +".
+        let x = f32::from(right) - 2.05;
         let middle = y as f32 + 0.5;
         grid.hairline(Bounds::cells(x, middle, 0.55, 0.0), colour);
         grid.hairline(Bounds::cells(x + 0.27, middle - 0.18, 0.0, 0.36), colour);

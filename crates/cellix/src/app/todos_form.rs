@@ -574,13 +574,11 @@ impl App {
         } else {
             theme.field_line()
         };
-        let outline = Bounds::cells(
-            frame.x as f32,
-            frame.y as f32 - 0.22,
-            frame.w as f32,
-            frame.h as f32 + 0.44,
-        );
-        grid.panel(outline, 8, Some(theme.text.bg), Some(edge));
+        // On the same outline a one-line field draws (`Grid::field`): its border sits
+        // 0.15 columns in and `FIELD_AIR` down, so the two boxes' edges line up and the
+        // label over this one keeps its air.
+        let outline = Bounds::inset(frame, 0.15, cellix_render::FIELD_AIR);
+        grid.panel(outline, 22, Some(theme.text.bg), Some(edge));
         let writing = Style {
             bg: theme.text.bg,
             ..theme.text
