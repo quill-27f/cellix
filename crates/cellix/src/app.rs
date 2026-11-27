@@ -3346,14 +3346,17 @@ impl App {
         let Some(item) = self.todos.items.get(at) else {
             return;
         };
-        let id = cellix_review::todos::short(&item.id).to_string();
+        // Bound to the id, so a menu open while an agent changes the list still acts on the
+        // to-do it was opened on. Its whole id is copied: the list shows four letters, and
+        // the whole one can't be mistaken for another.
+        let id = item.id.clone();
         let items = vec![
-            MenuItem::new("Open To-do", MenuAction::OpenTodo(at)),
+            MenuItem::new("Open To-do", MenuAction::OpenTodo(id.clone())),
             MenuItem::new(
                 "Copy Id",
-                MenuAction::CopyWords(id, "Copied the to-do's id"),
+                MenuAction::CopyWords(id.clone(), "Copied the to-do's id"),
             ),
-            MenuItem::new("Remove", MenuAction::RemoveTodo(at)),
+            MenuItem::new("Remove", MenuAction::RemoveTodo(id)),
         ];
         self.show_menu((x, y + 1), items);
     }
@@ -3379,7 +3382,10 @@ impl App {
                 let Some(item) = self.todos.items.get(at) else {
                     return;
                 };
-                let state = if item.state == State::Done {
+                // A parent's state is its children's: all of them done makes its box tick,
+                // so its press reads what the list shows, not what the log last said of it.
+                let shown = store::effective(item, &self.todos.items);
+                let state = if shown == State::Done {
                     State::Todo
                 } else {
                     State::Done
@@ -9358,6 +9364,8 @@ impl App {
             }
             Some(Item::Symbol(symbol)) => self.go_to_symbol_place(&symbol),
             Some(Item::Task(task)) => self.run_task(task),
+            Some(Item::Todo(_, id, _)) => self.open_todo_form_id(&id),
+
             Some(Item::Recent(path, _, true)) => {
                 let path = dunce::canonicalize(&path).unwrap_or(path);
                 self.workspace_request = Some(WorkspaceRequest::Open(path));
@@ -10406,6 +10414,7 @@ impl App {
                 self.hide_sidebar();
             }
             Command::ShowTodos => self.show_todos(),
+            Command::OpenTodoList => self.open_todo_list(),
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }
@@ -18221,12 +18230,14 @@ impl App {
                 self.say(format!("Applied: {title}"));
             }
             MenuAction::RejectLine(undo) => self.reject_line(undo),
-            MenuAction::OpenTodo(at) => self.open_todo_form(at),
-            MenuAction::RemoveTodo(at) => {
-                let Some(item) = self.todos.items.get(at) else {
+            MenuAction::OpenTodo(id) => self.open_todo_form_id(&id),
+            MenuAction::RemoveTodo(id) => {
+                // By its id: the list may have changed under an open menu, and a place in
+                // it would name another to-do by now.
+                if !self.todos.items.iter().any(|item| item.id == id) {
+                    self.say("That to-do was removed");
                     return;
-                };
-                let id = item.id.clone();
+                }
                 let root = self.workspace.root().to_path_buf();
                 match cellix_review::todos::remove(&root, &id) {
                     Ok(()) => self.todos.reload(&root),
@@ -19590,6 +19601,33 @@ impl App {
             let said: Vec<String> = whole.iter().chain(&context).map(|t| wrap(t)).collect();
             Some((said.join("\n"), left))
         });
+        // A to-do's row, cut short in a narrow sidebar: its whole title, its id and who owns
+        // it, for the pointer. The keyboard's way to the same is To-dos: Open a To-do….
+        let todo_tip = self
+            .sidebar_area()
+            .filter(|_| self.sidebar_view == SidebarView::Todos)
+            .and_then(|area| {
+                let at = match self.todos.hit(area, x, y, &*self.measure)? {
+                    crate::todos::Hit::Box { at }
+                    | crate::todos::Hit::Words { at }
+                    | crate::todos::Hit::Remove { at }
+                    | crate::todos::Hit::AddChild { at } => at,
+                    _ => return None,
+                };
+                let item = self.todos.items.get(at)?;
+                let owner = if item.owner.is_empty() || item.owner == cellix_review::todos::YOU {
+                    "you"
+                } else {
+                    item.owner.as_str()
+                };
+                let room = 2.0 * self.tip_end(0.0) - f32::from(self.size.0);
+                let said = wrap_tip(&item.text, room.max(8.0), |text| {
+                    self.measure.width(text, font)
+                });
+                let line = format!("#{} · {owner}", cellix_review::todos::short(&item.id));
+                let left = f32::from(area.x) + 1.0;
+                Some((format!("{said}\n{line}"), left))
+            });
         // Where each one goes: its name, left edge and top, in cells and rows.
         let spot = match &self.overlay {
             Overlay::Find(find) => {
@@ -19632,6 +19670,10 @@ impl App {
                 let start = self.dock.maximize_button(area) as f32 + 0.5;
                 let left = start.min(self.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), area.y as f32 + 1.2))
+            }
+            Overlay::None if todo_tip.is_some() => {
+                let (text, left) = todo_tip.as_ref().expect("its own");
+                Some((text.as_str(), *left, f32::from(y) + 1.1))
             }
             Overlay::None if cut.is_some() => cut.as_ref().map(|(name, left)| {
                 let top = self.dock_area().map_or(0, |a| a.y) as f32 + 1.2;

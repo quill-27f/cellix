@@ -151,6 +151,26 @@ impl Todos {
         self.folded.remove(parent);
     }
 
+    /// Every item's place in `items`, in the order the view lists them: what's under way
+    /// first, then what's to do, then done, children under their parent, folded or not.
+    pub fn ordered(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        for state in [State::Doing, State::Todo, State::Done] {
+            for (at, item) in self.items.iter().enumerate() {
+                if item.parent.is_some() || store::effective(item, &self.items) != state {
+                    continue;
+                }
+                out.push(at);
+                for (child_at, child) in self.items.iter().enumerate() {
+                    if child.parent.as_deref() == Some(item.id.as_str()) {
+                        out.push(child_at);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Turns a parent's children away, or back.
     pub fn toggle_children(&mut self, parent: &str) {
         if !self.folded.remove(parent) {

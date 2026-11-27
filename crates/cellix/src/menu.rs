@@ -109,10 +109,10 @@ pub enum Action {
     Submenu,
     /// Brings a file's tab to the front, from the list of those out of view.
     ShowTab(usize),
-    /// Opens the to-do at this place of the sidebar's list in its dialog.
-    OpenTodo(usize),
-    /// Removes the to-do at this place of the sidebar's list.
-    RemoveTodo(usize),
+    /// Opens the to-do with this id in its dialog, whatever the list holds by now.
+    OpenTodo(String),
+    /// Removes the to-do with this id, whatever the list holds by now.
+    RemoveTodo(String),
     /// Opens the transcript of the agent in a tab of the side pane, by its place there.
     Transcript(usize),
     /// Closes a tab of the side pane.

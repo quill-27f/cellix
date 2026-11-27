@@ -95,6 +95,8 @@ pub enum Item {
     Git(String, String, GitPick),
     /// A line of the file in view to go to, as Quick Open's `:120` asks, and how it's said.
     Line(String, Place),
+    /// A to-do to open: its line as the list writes it, its id, and who owns it.
+    Todo(String, String, String),
 }
 
 /// A place in a file, as a compiler, a search or a chat names one after its path. Both
@@ -199,7 +201,8 @@ impl Item {
             Self::Branch(name, _)
             | Self::Citation(name, _)
             | Self::Git(name, _, _)
-            | Self::Line(name, _) => name,
+            | Self::Line(name, _)
+            | Self::Todo(name, _, _) => name,
             Self::Symbol(symbol) => &symbol.name,
             Self::NewBranch => "New branch…",
             Self::Gap => "",
@@ -239,6 +242,7 @@ impl Item {
             | Self::Recent(..) => None,
             Self::Command(_, command) => keys_of(*command),
             Self::Branch(_, when) | Self::Citation(_, when) | Self::Git(_, when, _) => Some(when),
+            Self::Todo(_, _, owner) => Some(owner),
             Self::Folder(_, _, note) => (!note.is_empty()).then_some(note),
             Self::Symbol(symbol) => (!symbol.place.is_empty()).then_some(&symbol.place),
             Self::Task(task) => task.default_build.then_some("default build · Ctrl+Shift+B"),
@@ -311,7 +315,7 @@ pub fn goes_by(title: &str, name: &str) -> bool {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 131] = [
+pub const COMMANDS: [(&str, Command); 132] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -377,6 +381,7 @@ pub const COMMANDS: [(&str, Command); 131] = [
     ("View: Show Outline", Command::ShowOutline),
     ("View: Show Source Control", Command::ShowSourceControl),
     ("View: Show To-dos", Command::ShowTodos),
+    ("To-dos: Open a To-do…", Command::OpenTodoList),
     ("Agent: Show Agent Context", Command::ShowAgentContext),
     ("View: Toggle Terminal", Command::ToggleTerminal),
     ("Terminal: New Terminal", Command::NewTerminal),
@@ -2649,7 +2654,8 @@ mod tests {
         let last_open = names.iter().rposition(|l| l.starts_with("Open")).unwrap();
         let pop = names.iter().position(|l| l.starts_with("Pop Stash"));
         assert!(pop.is_some_and(|pop| last_open < pop), "{labels:?}");
-        assert_eq!(names.iter().filter(|l| l.starts_with("Open")).count(), 8);
+        // Nine since To-dos: Open a To-do…, the keyboard's way to a to-do.
+        assert_eq!(names.iter().filter(|l| l.starts_with("Open")).count(), 9);
     }
 
     /// "op" listed Open Codex, Open Gemini CLI, Open in Browser, Open Recent and Open

@@ -31,16 +31,25 @@ fn mark_of(format: Format) -> &'static str {
 }
 
 /// The to-do dialog: a new one, or the one `id` names, which `parent` ties to a to-do when
-/// the new one is its child.
+/// the new one is its child. The words as they were opened are kept, so a save writes only
+/// what the person changed and can tell a change made meanwhile from their own.
 #[derive(Default)]
 pub struct TodoForm {
     pub id: Option<String>,
     pub parent: Option<String>,
     pub title: TextBox,
     pub description: TextBox,
+    /// The title and description as the dialog opened, to know what was edited.
+    pub opened_title: String,
+    pub opened_description: String,
+    /// Who owns it, to show: "you", or the agent's name.
+    pub owner: String,
     /// 0 while the title has the keyboard, 1 for the description.
     pub field: u8,
     pub error: Option<String>,
+    /// A field whose change made meanwhile the person has been told of and presses Save
+    /// again to keep theirs over: 0 the title, 1 the description.
+    pub confirm: Option<u8>,
 }
 
 impl App {
@@ -58,9 +67,48 @@ impl App {
             parent: None,
             title,
             description: TextBox::new(&item.description),
+            opened_title: item.text.clone(),
+            opened_description: item.description.clone(),
+            owner: item.owner.clone(),
             field: 0,
             error: None,
+            confirm: None,
         });
+    }
+
+    /// Lists the to-dos to open one: the keyboard's way to a title and its owner the sidebar
+    /// cuts short. Typing filters them by title or id, and Enter opens the dialog.
+    pub(super) fn open_todo_list(&mut self) {
+        use cellix_review::todos as store;
+        if self.todos.items.is_empty() {
+            self.say("There are no to-dos");
+            return;
+        }
+        let items = self
+            .todos
+            .ordered()
+            .into_iter()
+            .filter_map(|at| self.todos.items.get(at))
+            .map(|item| {
+                let owner = if item.owner.is_empty() || item.owner == store::YOU {
+                    "you".to_string()
+                } else {
+                    item.owner.clone()
+                };
+                let label = format!("#{} · {}", store::short(&item.id), item.text);
+                Item::Todo(label, item.id.clone(), owner)
+            })
+            .collect();
+        self.overlay = Overlay::Palette(Palette::asking(items, "Open a to-do"));
+    }
+
+    /// Opens the to-do `id` names in its dialog, as the palette's row for it does; one
+    /// removed since the list was read says so.
+    pub(super) fn open_todo_form_id(&mut self, id: &str) {
+        match self.todos.items.iter().position(|item| item.id == id) {
+            Some(at) => self.open_todo_form(at),
+            None => self.say("That to-do was removed"),
+        }
     }
 
     /// Opens the dialog for a new to-do, under `parent` when it's a child.
@@ -82,11 +130,17 @@ impl App {
         Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
     }
 
+    /// The row the marks stand on: a row under the description's box, so they have their own
+    /// space below its border rather than touching it.
+    fn todo_form_marks_row(&self) -> u16 {
+        5 + DESCRIPTION_ROWS + 1
+    }
+
     /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks and
     /// then the buttons, a row lower where what went wrong is said.
     fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
-        5 + DESCRIPTION_ROWS + 1 + error + self.card_gap()
+        self.todo_form_marks_row() + 1 + error + self.card_gap()
     }
 
     /// The title's box: its line, and the box itself.
@@ -109,7 +163,7 @@ impl App {
     /// Where each mark's chip stands, and what it writes.
     pub(super) fn todo_form_marks(&self, form: &TodoForm) -> Vec<(Rect, Format)> {
         let area = self.todo_form_area(form);
-        let y = area.y + 5 + DESCRIPTION_ROWS;
+        let y = area.y + self.todo_form_marks_row();
         let mut x = area.x + 2;
         let mut marks = Vec::new();
         for (format, mark) in MARKS {
@@ -154,39 +208,74 @@ impl App {
             return;
         }
         let root = self.workspace.root().to_path_buf();
-        let before = form
-            .id
-            .as_ref()
-            .and_then(|id| self.todos.items.iter().find(|item| &item.id == id));
-        let result = match &form.id {
-            Some(id) => {
-                let renamed = before.is_some_and(|item| item.text != title);
-                let described = before.is_none_or(|item| item.description != description);
-                let mut result = Ok(());
-                if renamed {
-                    result = store::edit(&root, id, &title);
-                }
-                if result.is_ok() && described {
-                    result = store::describe(&root, id, &description);
-                }
-                result
-            }
-            None => store::add(
+        let Some(id) = form.id.clone() else {
+            // A new one, in a line of the log: a create that fails leaves nothing, so a
+            // press again writes one and not two.
+            let result = store::add_with(
                 &root,
                 &title,
                 store::YOU,
                 store::YOU,
                 form.parent.as_deref(),
                 "",
-            )
-            .and_then(|id| {
-                if description.is_empty() {
-                    Ok(())
-                } else {
-                    store::describe(&root, &id, &description)
+                &description,
+            );
+            match result {
+                Ok(_) => {
+                    self.overlay = Overlay::None;
+                    self.todos.reload(&root);
+                    self.say("To-do added");
                 }
-            }),
+                Err(e) => {
+                    form.error = Some(format!("Could not save the to-do: {e}"));
+                    self.overlay = Overlay::TodoForm(form);
+                }
+            }
+            return;
         };
+        // What the log holds now, read afresh: an agent may have renamed or removed it since
+        // the list was drawn. Removed, it says so and keeps these words to copy; changed on
+        // a field the person also changed, it says so before overwriting.
+        let items = store::list(&root);
+        let Some(item) = items.iter().find(|item| item.id == id).cloned() else {
+            form.error =
+                Some("That to-do was removed meanwhile. Its words are kept here to copy.".into());
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        };
+        let edited_title = title != form.opened_title;
+        let edited_description = description != form.opened_description;
+        let title_conflict = edited_title
+            && item.text != form.opened_title
+            && item.text != title
+            && form.confirm != Some(0);
+        let description_conflict = edited_description
+            && item.description != form.opened_description
+            && item.description != description
+            && form.confirm != Some(1);
+        if title_conflict {
+            form.error = Some(format!(
+                "Its title changed meanwhile to \u{201c}{}\u{201d}. Save again to keep yours.",
+                item.text
+            ));
+            form.confirm = Some(0);
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        if description_conflict {
+            form.error =
+                Some("Its description changed meanwhile. Save again to keep yours.".to_string());
+            form.confirm = Some(1);
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        let mut result = Ok(());
+        if edited_title {
+            result = store::edit(&root, &id, &title);
+        }
+        if result.is_ok() && edited_description {
+            result = store::describe(&root, &id, &description);
+        }
         if let Err(e) = result {
             form.error = Some(format!("Could not save the to-do: {e}"));
             self.overlay = Overlay::TodoForm(form);
@@ -243,7 +332,13 @@ impl App {
         } else {
             &mut form.description
         };
+        let before = field.text().to_string();
         field.key_as(key, command);
+        // Words written again after being told of a change made meanwhile are a new
+        // decision, told of again.
+        if field.text() != before {
+            form.confirm = None;
+        }
         self.overlay = Overlay::TodoForm(form);
     }
 
@@ -372,11 +467,17 @@ impl App {
         grid.label(left, area.y + 1, title, strong, right);
         if let Some(id) = &form.id {
             let id = format!("#{}", cellix_review::todos::short(id));
+            let owner = if form.owner.is_empty() || form.owner == cellix_review::todos::YOU {
+                "you"
+            } else {
+                &form.owner
+            };
+            let said = format!("{owner} · {id}");
             grid.label_right_at(
                 right as f32,
                 right,
                 area.y + 1,
-                &id,
+                &said,
                 Style {
                     fg: theme.gutter.fg,
                     ..base
@@ -425,7 +526,7 @@ impl App {
                 fg: theme.error,
                 ..base
             };
-            let row = 5 + DESCRIPTION_ROWS + 1;
+            let row = self.todo_form_marks_row() + 1;
             grid.label(left, area.y + row, error, style, right);
         }
         grid.lift_since(words, lift);

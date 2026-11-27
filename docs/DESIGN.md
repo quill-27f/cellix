@@ -2658,16 +2658,34 @@ icon, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
 under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
-narrow sidebar cuts the row short), the to-do's id at the right as its first four letters, what
-it's about in a Markdown box of six rows that scrolls under the caret, and above the buttons a
-row of marks — bold, italic, struck, code, quote, bullet, numbering, task — that write round
-what's selected in the description or the word at the caret, as the page's toolbar writes in a
-file. Tab goes between the two boxes, Enter from the title to the description, Ctrl+B, I and K
-are the marks' keys, Ctrl+Enter saves and Escape leaves it as it was; a press elsewhere in the
-window leaves the dialog open, so a slip loses nothing. The title is the row's words and the
-description is kept in the log as a `describe` event, so the CLI and every agent read it.
-Nothing that didn't change writes a line. A right click on a row has Open To-do, Copy Id (the
-four letters, as the CLI takes them) and Remove.
+narrow sidebar cuts the row short), the to-do's id at the right as its first four letters with
+who owns it beside them, what it's about in a Markdown box of six rows that scrolls under the
+caret, and a row of marks below the box's border with a row of air between — bold, italic,
+struck, code, quote, bullet, numbering, task — that write round what's selected in the
+description or the word at the caret, as the page's toolbar writes in a file. Tab goes between
+the two boxes, Enter from the title to the description, Ctrl+B, I and K are the marks' keys,
+Ctrl+Enter saves and Escape leaves it as it was; a press elsewhere in the window leaves the
+dialog open, so a slip loses nothing. The title is the row's words and the description is kept
+in the log as a `describe` event, so the CLI and every agent read it.
+
+A save writes only what the person changed, against the words the dialog opened with: an
+agent's rename made meanwhile stays when the person edits the description (product plan, 27
+November 2026). A change made meanwhile on the field the person also changed is told of, with
+what it is now, and a second Save keeps the person's — nothing is overwritten on the first
+press. A to-do removed meanwhile says so and writes nothing back, keeping its words in the
+dialog to copy; a new to-do and its description are one line of the log, so a failed create
+leaves nothing and a retry writes one. A parent's box reads what the list shows, its children's
+state, so a parent whose children were ticked one by one goes back to to do on the next press,
+and the sidebar, the log and `cellix todo list` agree.
+
+A right click on a row has Open To-do, Copy Id and Remove, each bound to the to-do's stable id
+and not its place in the list, so a menu open while an agent changes the list still acts on the
+row it was opened on. Copy Id copies the whole id, which can't be mistaken for another; the
+list shows its first four letters as `#59c1`, and a command takes that hash and all. The
+pointer over a row shows its whole title, its id and its owner in a tip, for a narrow sidebar
+that cuts the row short; the keyboard's way to the same is To-dos: Open a To-do… in the
+palette, which lists every to-do by id, title and owner, filters as words are typed, and opens
+the one in front's dialog.
 
 Claude Code's `TodoWrite` is mirrored by the PostToolUse hook as a replace for its session. New
 items match the old by text and then by list position, so a matched item keeps its id, its time
@@ -2683,7 +2701,8 @@ the same log directly, so it works with no Cellix running and a running one read
 tick. `--parent`, `--owner` (the agent's own name from `CELLIX_AGENT` when it runs it),
 `--source` and `--active`; a set on a parent moves its children, removing one takes its children
 with it, and `describe` keeps what one is about as Markdown. Every id is the first four letters
-to the person — `list` shows them as `#59c1`, and a key can be any prefix that names one.
+to the person — `list` shows them as `#59c1`, and a key can be any prefix that names one, its
+hash taken or not.
 
 ### Agents starting agents
 

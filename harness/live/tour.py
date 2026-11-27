@@ -146,6 +146,7 @@ EXPECT = {
     "162-todos-empty": "No to-dos yet.",
     "163-todos-light": "IN PROGRESS",
     "164-todo-dialog": "Description",
+    "165-todo-title-tip": "TO-DOS",
     "35-hover-review": "Accept",
     "36-hover-accept": "Accept",
     "37-hover-settings": "files save",
@@ -2881,11 +2882,21 @@ with tempfile.TemporaryDirectory() as made:
     seed_todos()
     shoot("163-todos-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True,
           background="eff1f5")
-    # A to-do's dialog: its title, its id and what it's about, with the marks over its buttons.
+    # A to-do's dialog: its title, its owner and id, and what it's about, with the marks in
+    # their own row over its buttons.
     shoot("164-todo-dialog",
           [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the comment")],
            ["until", "Description"], ["wait", 0.4]],
           CODE_FILE, cellix=True)
+    # A narrow sidebar cuts the row short; the pointer over it shows the whole title, its id
+    # and its owner.
+    seed_todos()
+    # The tip's words are painted, not in the cells, so the scene waits on the view and the
+    # picture shows the tip.
+    shoot("165-todo-title-tip",
+          [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Fix the comment")],
+           ["wait", 0.8]],
+          CODE_FILE, size="100x30", cellix=True)
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)

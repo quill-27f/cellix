@@ -533,6 +533,12 @@ fn todo_verbs_write_the_workspace_list() {
     // written as Markdown, and taken away by describ­ing it with nothing.
     let short = &parent[..4];
     assert!(listed.contains(&format!("#{short}")), "the ids:\n{listed}");
+    // The displayed id, hash and all, names it in a command.
+    done(&["todo", "set", &format!("#{short}"), "doing"]);
+    assert!(
+        done(&["todo", "list", "--json"]).contains("\"state\": \"doing\""),
+        "the hash taken"
+    );
     done(&["todo", "edit", &child, "Write", "the", "changelog"]);
     done(&["todo", "describe", short, "The", "first", "pass."]);
     let json = done(&["todo", "list", "--json"]);

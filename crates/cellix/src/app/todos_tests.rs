@@ -766,3 +766,330 @@ fn a_drawer_beside_the_pane_is_a_panel_with_an_edge() {
         grid.paint
     );
 }
+
+/// A menu opened on a to-do acts on it by id: an agent removing another above it while the
+/// menu is open can't make Remove take the wrong row. Copy Id copies the whole id, and Open
+/// To-do opens what the menu was opened on.
+#[test]
+fn a_to_dos_menu_acts_on_the_id_it_was_opened_on() {
+    use super::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = todos::add(root, "A first", "you", "you", None, "").unwrap();
+    let b = todos::add(root, "B second", "you", "you", None, "").unwrap();
+    todos::add(root, "C third", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let right = |app: &mut App, y: u16| {
+        app.handle(Event::Mouse(MouseEvent {
+            kind: cellix_input::MouseKind::Right,
+            x: area.x + 5,
+            y,
+            fine_x: (area.x + 5) as f32 + 0.5,
+            fine_y: y as f32 + 0.5,
+            mods: Mods::default(),
+        }));
+    };
+    let choose = |app: &mut App, words: &str| {
+        let grid = screen(app);
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                row.find(words)
+                    .map(|i| (row[..i].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{words:?} isn't drawn:\n{}", grid.text()));
+        click(app, x, y);
+    };
+    // B's menu, open; an agent removes A above it; Remove still takes B.
+    let b_row = row_of(&screen(&app), "B second");
+    right(&mut app, b_row);
+    assert!(matches!(app.overlay, Overlay::Menu(_)), "the menu opens");
+    todos::remove(root, &a).unwrap();
+    choose(&mut app, "Remove");
+    let text = screen(&app).text();
+    assert!(!text.contains("B second"), "B went:\n{text}");
+    assert!(text.contains("C third"), "C survived:\n{text}");
+    // Copy Id copies the whole id, not the four letters the list shows.
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    right(&mut app, c_row);
+    choose(&mut app, "Copy Id");
+    let c = todos::find(&todos::list(root), "C third")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(app.clipboard, c, "the whole id");
+    // Open To-do opens what it was opened on.
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    right(&mut app, c_row);
+    choose(&mut app, "Open To-do");
+    assert!(
+        matches!(&app.overlay, Overlay::TodoForm(form) if form.id.as_deref() == Some(c.as_str())),
+        "its dialog"
+    );
+    let _ = b;
+}
+
+/// Saving writes only the fields the person changed: an agent's rename made meanwhile stays
+/// when the person edits the description, and the description is written.
+#[test]
+fn a_save_keeps_a_rename_made_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Fix the sort");
+    click(&mut app, area.x + 5, row);
+    key(&mut app, Key::Tab);
+    typed(&mut app, "The two keys disagree.");
+    todos::edit(root, &id, "Fix the sort keys").unwrap();
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    let item = todos::find(&items, "Fix the sort keys").expect("the agent's words");
+    assert_eq!(item.text, "Fix the sort keys");
+    assert_eq!(item.description, "The two keys disagree.");
+    // Reopened, both edits are there: the renamed row, and the description in its dialog.
+    use super::Overlay;
+    let mut later = App::new(root.to_path_buf(), (160, 30));
+    later.run(Command::ShowTodos);
+    let area = later.sidebar_area().unwrap();
+    let row = row_of(&screen(&later), "Fix the sort keys");
+    click(&mut later, area.x + 5, row);
+    match &later.overlay {
+        Overlay::TodoForm(form) => {
+            assert_eq!(form.title.text(), "Fix the sort keys");
+            assert_eq!(form.description.text(), "The two keys disagree.");
+        }
+        _ => panic!("its dialog: {}", screen(&later).text()),
+    }
+}
+
+/// A change made meanwhile on the field the person also changed is told of before it's
+/// overwritten: the first Save keeps the agent's words and says so, and the second keeps
+/// the person's.
+#[test]
+fn a_same_field_change_made_meanwhile_is_told_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Fix the sort");
+    click(&mut app, area.x + 5, row);
+    typed(&mut app, "New ");
+    todos::edit(root, &id, "Sorted by the agent").unwrap();
+    ctrl_enter(&mut app);
+    let text = screen(&app).text();
+    assert!(text.contains("changed meanwhile"), "told of it: {text}");
+    assert!(
+        text.contains("Sorted by the agent"),
+        "what it is now: {text}"
+    );
+    let items = todos::list(root);
+    assert!(
+        todos::find(&items, "Sorted by the agent").is_some(),
+        "the agent's words stood"
+    );
+    // Pressed again, the person's words are kept.
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    assert!(
+        items.iter().any(|item| item.text == "New Fix the sort"),
+        "{:#?}",
+        items.iter().map(|i| &i.text).collect::<Vec<_>>()
+    );
+}
+
+/// A to-do removed while its dialog is open says so and keeps the words to copy; nothing is
+/// written back.
+#[test]
+fn a_to_do_removed_meanwhile_is_not_written_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Fix the sort");
+    click(&mut app, area.x + 5, row);
+    typed(&mut app, "Still wanted");
+    todos::remove(root, &id).unwrap();
+    ctrl_enter(&mut app);
+    let text = screen(&app).text();
+    assert!(text.contains("removed meanwhile"), "{text}");
+    assert!(todos::list(root).is_empty(), "nothing was written");
+}
+
+/// A create that fails leaves nothing, so pressing Save again writes exactly one to-do.
+#[test]
+fn a_failed_create_retried_writes_one_to_do() {
+    use super::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // A file where the log's folder goes, so the write fails.
+    fs::write(root.join(".cellix"), "not a folder").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let add = row_of(&screen(&app), "+ Add a To-do");
+    click(&mut app, area.x + 5, add);
+    typed(&mut app, "Plan the release");
+    ctrl_enter(&mut app);
+    assert!(
+        matches!(app.overlay, Overlay::TodoForm(_)),
+        "the dialog stays with what was written"
+    );
+    assert!(
+        screen(&app).text().contains("Could not save"),
+        "{}",
+        screen(&app).text()
+    );
+    fs::remove_file(root.join(".cellix")).unwrap();
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    assert_eq!(items.len(), 1, "exactly one: {items:#?}");
+    assert_eq!(items[0].text, "Plan the release");
+}
+
+/// A parent whose children are ticked one by one shows done, and its own box then makes the
+/// group to do again: the box, `cellix todo list` and a fresh Cellix agree.
+#[test]
+fn a_parents_box_agrees_with_its_children_ticked_one_by_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let parent = todos::add(root, "Ship the release", "you", "you", None, "").unwrap();
+    todos::add(root, "Write the notes", "you", "you", Some(&parent), "").unwrap();
+    todos::add(root, "Run the checks", "you", "you", Some(&parent), "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    // Tick the two children one by one, each by its own box.
+    for child in ["Write the notes", "Run the checks"] {
+        let row = row_of(&screen(&app), child);
+        click(&mut app, area.x + 4, row);
+    }
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Show 1 done"),
+        "the parent is done now: {text}"
+    );
+    let items = todos::list(root);
+    assert_eq!(
+        todos::effective(todos::find(&items, "Ship the release").unwrap(), &items),
+        State::Done,
+        "the log shows it done"
+    );
+    // Unfold the done parent, and its box makes the whole group to do again.
+    let fold = row_of(&screen(&app), "Show 1 done");
+    click(&mut app, area.x + 5, fold);
+    let grid = screen(&app);
+    let row = row_of(&grid, "Ship the release");
+    assert!(grid.row_text(row).contains('☑'), "{}", grid.row_text(row));
+    click(&mut app, area.x + 2, row);
+    let grid = screen(&app);
+    let row = row_of(&grid, "Ship the release");
+    assert!(grid.row_text(row).contains('☐'), "{}", grid.row_text(row));
+    let items = todos::list(root);
+    assert_eq!(
+        todos::effective(todos::find(&items, "Ship the release").unwrap(), &items),
+        State::Todo,
+        "and the log agrees"
+    );
+    // A fresh Cellix lists it under TO DO.
+    let mut later = App::new(root.to_path_buf(), (160, 30));
+    later.run(Command::ShowTodos);
+    let text = screen(&later).text();
+    let section = text.find("TO DO").expect("the section");
+    assert!(text[section..].contains("Ship the release"), "{text}");
+}
+
+/// A narrow sidebar cuts a to-do's words short; the pointer over the row shows the whole
+/// title, its id and who owns it.
+#[test]
+fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
+    use cellix_render::Paint;
+    let dir = tempfile::tempdir().unwrap();
+    let long = "Fix the refund path so an unpaid order isn't refunded twice by the retry";
+    todos::add(dir.path(), long, "Claude Code", "claude:s1", None, "").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (110, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let grid = screen(&app);
+    assert!(!grid.text().contains(long), "the row is cut short");
+    let row = row_of(&grid, "Fix the refund");
+    assert!(
+        matches!(
+            app.todos.hit(area, area.x + 5, row, &*app.measure),
+            Some(crate::todos::Hit::Words { .. })
+        ),
+        "the row's words"
+    );
+    app.handle(mouse(cellix_input::MouseKind::Move, area.x + 5, row));
+    assert_eq!(
+        app.hover,
+        Some((area.x + 5, row)),
+        "the pointer rests there"
+    );
+    let grid = screen(&app);
+    let painted: Vec<&str> = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let tip = painted.join("\n");
+    let cells = grid.text();
+    assert!(
+        tip.contains("refunded twice") || cells.contains("refunded twice"),
+        "its whole title: {tip:?} / {cells}"
+    );
+    assert!(
+        tip.contains("Claude Code") || cells.contains("Claude Code"),
+        "and its owner: {tip:?} / {cells}"
+    );
+}
+
+/// The keyboard's way to a to-do: To-dos: Open a To-do… lists them by id and title, typing
+/// filters them, and Enter opens the one in front's dialog.
+#[test]
+fn the_palette_opens_a_to_do_by_typing_its_words() {
+    use super::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    todos::add(
+        root,
+        "Write the notes",
+        "Claude Code",
+        "claude:s1",
+        None,
+        "",
+    )
+    .unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    app.run(Command::OpenTodoList);
+    assert!(matches!(app.overlay, Overlay::Palette(_)), "the list");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Write the notes") && text.contains("Claude Code"),
+        "{text}"
+    );
+    typed(&mut app, "notes");
+    key(&mut app, Key::Enter);
+    match &app.overlay {
+        Overlay::TodoForm(form) => {
+            assert_eq!(form.title.text(), "Write the notes");
+            assert_eq!(form.owner, "Claude Code");
+        }
+        _ => panic!("its dialog: {}", screen(&app).text()),
+    }
+}

@@ -7889,6 +7889,55 @@
     "passes": true
   },
   {
+    "id": "todos-menu-id",
+    "milestone": 16,
+    "title": "A to-do's menu acts on the to-do it was opened on by its stable id, whatever the list holds by the time it's chosen: an agent removing another above it can't make Open To-do or Remove take the wrong row, and Copy Id copies the whole id where the list shows four letters",
+    "test": "a_to_dos_menu_acts_on_the_id_it_was_opened_on",
+    "passes": true
+  },
+  {
+    "id": "todos-concurrent-save",
+    "milestone": 16,
+    "title": "The to-do dialog saves only the fields the person changed: an agent's rename made meanwhile stays when the person edits the description, a change made meanwhile on the same field is told of before it's overwritten and a second Save keeps the person's, a to-do removed meanwhile says so and writes nothing back, and a failed save keeps the dialog's words to press again",
+    "test": "a_save_keeps_a_rename_made_meanwhile",
+    "passes": true
+  },
+  {
+    "id": "todos-conflict-save",
+    "milestone": 16,
+    "title": "A same-field change made meanwhile is surfaced in the to-do dialog with what it is now, and pressing Save again keeps the person's words; nothing is overwritten on the first press",
+    "test": "a_same_field_change_made_meanwhile_is_told_of",
+    "passes": true
+  },
+  {
+    "id": "todos-create-atomic",
+    "milestone": 16,
+    "title": "A to-do and its description are one line of the log, so a create that fails leaves nothing and pressing Save again writes exactly one to-do",
+    "test": "a_failed_create_retried_writes_one_to_do",
+    "passes": true
+  },
+  {
+    "id": "todos-parent-agrees",
+    "milestone": 16,
+    "title": "A parent whose children were ticked one by one shows done, and its own box then makes the whole group to do again: the sidebar, the log and a fresh Cellix agree",
+    "test": "a_parents_box_agrees_with_its_children_ticked_one_by_one",
+    "passes": true
+  },
+  {
+    "id": "todos-title-owner",
+    "milestone": 16,
+    "title": "The pointer over a to-do row shows its whole title, its id and who owns it, which a narrow sidebar's row cuts short",
+    "test": "the_pointer_over_a_to_do_shows_its_whole_title_and_owner",
+    "passes": true
+  },
+  {
+    "id": "todos-palette",
+    "milestone": 16,
+    "title": "To-dos: Open a To-do… lists every to-do by id, title and owner for the keyboard, filtering as words are typed, and Enter opens the one in front's dialog with its whole title and owner",
+    "test": "the_palette_opens_a_to_do_by_typing_its_words",
+    "passes": true
+  },
+  {
     "id": "todos-dialog",
     "milestone": 16,
     "title": "A to-do's dialog shows the whole title the sidebar's row cuts short, its id (the first four letters, which cellix todo takes as a key), and its description; a press on the description puts the caret where it lands, Ctrl+A and the marks write Markdown, and the dialog's Save keeps it; a right click on a row has Open To-do, Copy Id and Remove",

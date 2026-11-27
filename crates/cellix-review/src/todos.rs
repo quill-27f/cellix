@@ -110,6 +110,10 @@ pub enum Event {
         parent: Option<String>,
         #[serde(default)]
         active: String,
+        /// What it's about, as Markdown, written with the create so the two are one line:
+        /// a create that failed leaves nothing to retry twice.
+        #[serde(default)]
+        description: String,
     },
     /// One item changed state.
     Set { at: u64, id: String, state: State },
@@ -250,6 +254,7 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
             source,
             parent,
             active,
+            description,
         } => {
             if items.iter().any(|item| item.id == *id) {
                 return;
@@ -269,7 +274,7 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
                 owner: owner.clone(),
                 source: source.clone(),
                 parent,
-                description: String::new(),
+                description: clip_to(description, DESCRIPTION_LENGTH),
                 at: *at,
             });
         }
@@ -550,19 +555,32 @@ pub fn add(
     parent: Option<&str>,
     active: &str,
 ) -> io::Result<String> {
+    add_with(root, text, owner, source, parent, active, "")
+}
+
+/// Adds a to-do with what it's about, in one line of the log: a create and its description
+/// go together or not at all, so a failed one leaves nothing to write twice.
+pub fn add_with(
+    root: &Path,
+    text: &str,
+    owner: &str,
+    source: &str,
+    parent: Option<&str>,
+    active: &str,
+    description: &str,
+) -> io::Result<String> {
     let id = mint_id();
-    record(
-        root,
-        &Event::Add {
-            at: now(),
-            id: id.clone(),
-            text: clip(text),
-            owner: owner.to_string(),
-            source: source.to_string(),
-            parent: parent.map(str::to_string),
-            active: clip(active),
-        },
-    )?;
+    let event = Event::Add {
+        at: now(),
+        id: id.clone(),
+        text: clip(text),
+        owner: owner.to_string(),
+        source: source.to_string(),
+        parent: parent.map(str::to_string),
+        active: clip(active),
+        description: clip_to(description, DESCRIPTION_LENGTH),
+    };
+    record(root, &event)?;
     Ok(id)
 }
 
@@ -648,6 +666,8 @@ pub fn short(id: &str) -> &str {
 /// The item `key` names: its id, a unique prefix of one, or its words exactly. A key that
 /// matches more than one thing names none.
 pub fn find<'a>(items: &'a [Item], key: &str) -> Option<&'a Item> {
+    // The list shows an id as `#59c1`; pasted into a command, that's what names it.
+    let key = key.strip_prefix('#').unwrap_or(key);
     if let Some(item) = items.iter().find(|item| item.id == key) {
         return Some(item);
     }
@@ -679,6 +699,7 @@ mod tests {
             source: source.to_string(),
             parent: parent.map(str::to_string),
             active: String::new(),
+            description: String::new(),
         }
     }
 
@@ -926,6 +947,9 @@ mod tests {
         assert_eq!(find(&items, "ab12").unwrap().text, "One");
         assert!(find(&items, "ab").is_none(), "a prefix of two names none");
         assert_eq!(find(&items, "Two").unwrap().id, "ab34");
+        // The list shows an id as `#ab1`; pasted into a command, its hash is taken too.
+        assert_eq!(find(&items, "#ab12").unwrap().text, "One");
+        assert_eq!(find(&items, "#ab3").unwrap().text, "Two");
         assert!(find(&items, "three").is_none());
     }
 }
