@@ -549,3 +549,68 @@ fn the_pointer_takes_the_hand_over_a_link() {
     hover(&mut app, (x + 1, y), false);
     assert_eq!(app.pointer(), "default", "a card's words are no link");
 }
+
+/// A path a chat names that ran on past the row's end opens whole: Ctrl+click on the row the
+/// path ends on reaches the file, as a press on the row it starts on does.
+#[test]
+#[cfg(unix)]
+fn a_wrapped_path_in_a_chat_opens_whole() {
+    let (dir, mut app, _log) = project();
+    let deep = dir.path().join("notes/deeper/areas");
+    fs::create_dir_all(&deep).unwrap();
+    let file = deep.join("booklet.md");
+    fs::write(&file, "# Booklet\n").unwrap();
+    let shown = file.display();
+    terminal(
+        &mut app,
+        &format!("printf 'Read({shown}) done\\n'; echo ready; sleep 60"),
+        "ready",
+    );
+    let grid = screen(&app);
+    let (_, start) = find(&grid, "notes/deeper");
+    let (x, end) = find(&grid, "let.md");
+    assert_ne!(start, end, "the path wraps: {shown}");
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut app, MouseKind::Left, (x + 1, end), ctrl);
+    press(&mut app, MouseKind::Up, (x + 1, end), ctrl);
+    assert!(
+        in_front(&app, &file),
+        "not opened from the path's last row:\n{}",
+        screen(&app).text()
+    );
+}
+
+/// Ctrl+click in a page opens the file a link points at, as the hand over it promises, and a
+/// bare path a page names opens the file too, as one in a terminal does.
+#[test]
+fn a_pages_file_link_and_a_bare_path_open_their_files() {
+    let (dir, mut app, _log) = project();
+    let file = dir.path().join("docs/guide.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "# Guide\n").unwrap();
+    let page = dir.path().join("page.md");
+    fs::write(
+        &page,
+        "See [the guide](docs/guide.md) first.\n\nThen read docs/guide.md too.\n",
+    )
+    .unwrap();
+    app.open(&page).unwrap();
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    // The link's words open what it points at, not a browser.
+    let (x, y) = find(&screen(&app), "the guide");
+    press(&mut app, MouseKind::Left, (x + 1, y), ctrl);
+    press(&mut app, MouseKind::Up, (x + 1, y), ctrl);
+    assert!(in_front(&app, &file), "{}", screen(&app).text());
+    // A bare path in the page's words does too.
+    app.open(&page).unwrap();
+    let (x, y) = find(&screen(&app), "docs/guide.md");
+    press(&mut app, MouseKind::Left, (x + 1, y), ctrl);
+    press(&mut app, MouseKind::Up, (x + 1, y), ctrl);
+    assert!(in_front(&app, &file), "{}", screen(&app).text());
+}

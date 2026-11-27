@@ -118,12 +118,20 @@ pub fn tokens(count: u64) -> String {
     }
 }
 
+/// Most of a transcript a page reads. A chat can run to hundreds of megabytes, where reading
+/// and laying all of it out would freeze the window for many seconds; what's recent is what a
+/// page is for, and the page says what it leaves out.
+pub const TAIL_BYTES: u64 = 16 * 1_000_000;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Transcript {
     pub title: String,
     pub agent: String,
     pub turns: Vec<Turn>,
     pub usage: Usage,
+    /// How big the transcript is when only its last `TAIL_BYTES` were read: the whole chat,
+    /// which the page says isn't all shown here. None when it was read whole.
+    pub whole: Option<u64>,
 }
 
 impl Transcript {
@@ -161,6 +169,25 @@ impl Transcript {
 pub fn read(path: &Path) -> std::io::Result<Transcript> {
     let text = std::fs::read_to_string(path)?;
     Ok(parse(&text))
+}
+
+/// Reads the last `most` bytes of a transcript, or all of it when it's that small. The line
+/// the tail starts in the middle of is dropped: a chat's turns are what's shown, and its
+/// recent ones are what a person looks through.
+pub fn read_tail(path: &Path, most: u64) -> std::io::Result<Transcript> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    if length <= most {
+        return read(path);
+    }
+    file.seek(SeekFrom::Start(length - most))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.split_once('\n').map_or("", |(_, rest)| rest);
+    let mut transcript = parse(text);
+    transcript.whole = Some(length);
+    Ok(transcript)
 }
 
 pub fn parse(text: &str) -> Transcript {
@@ -774,6 +801,17 @@ pub fn page(transcript: &Transcript) -> (String, Vec<Anchor>) {
     }
     about.push("read only".to_string());
     page.push(&format!("*{}*", about.join(" · ")));
+    // A chat too big to read whole says so here, where reading starts: what's missing is
+    // everything before the tail this page was made from.
+    if let Some(whole) = transcript.whole {
+        let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);
+        page.push(&format!(
+            "> [!NOTE] Earlier turns aren't shown\n\
+             > This chat is {}, and its page holds the last {}.",
+            mb(whole),
+            mb(TAIL_BYTES)
+        ));
+    }
     for (number, turn) in transcript.turns.iter().enumerate() {
         let number = number + 1;
         let context = turn.context.map_or(String::new(), |(start, end)| {
@@ -1412,6 +1450,54 @@ pub mod tests {
 {"type":"user","isSidechain":true,"message":{"role":"user","content":"a subagent's own prompt"}}
 {"type":"user","cwd":"/work/shop","message":{"role":"user","content":"Also reject unpaid orders."}}
 "#;
+
+    /// A chat past the bytes a page reads keeps its last turn and drops the first, with the
+    /// whole size kept so the page can say what's missing.
+    #[test]
+    fn a_big_chat_is_read_from_its_last_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.jsonl");
+        let line = |n: usize| {
+            format!(
+                "{{\"type\":\"user\",\"cwd\":\"/work\",\"message\":{{\"role\":\"user\",\"content\":\"question {n}\"}}}}\n"
+            )
+        };
+        let mut text = String::new();
+        // Each line is about 90 bytes, so 40 of them over a cap of 400 bytes: the first
+        // lines are dropped, and the one the tail starts in the middle of goes too.
+        for n in 0..40 {
+            text.push_str(&line(n));
+        }
+        std::fs::write(&path, &text).unwrap();
+        let transcript = read_tail(&path, 400).unwrap();
+        assert_eq!(transcript.whole, Some(text.len() as u64));
+        assert!(!transcript.turns.is_empty());
+        let first = &transcript.turns[0].prompt;
+        assert_ne!(first, "question 0", "the start is dropped");
+        assert!(
+            transcript.turns.iter().any(|t| t.prompt == "question 39"),
+            "the last turn is kept: {:#?}",
+            transcript.turns
+        );
+        // Under the cap it's read whole, and nothing is missing.
+        let whole = read_tail(&path, 10_000).unwrap();
+        assert_eq!(whole.whole, None);
+        assert_eq!(whole.turns.len(), 40);
+        assert_eq!(whole.turns[0].prompt, "question 0");
+    }
+
+    /// The page says what it leaves out: the whole chat's size, and how much of it shows.
+    #[test]
+    fn a_pages_note_says_what_a_big_chat_leaves_out() {
+        let mut transcript = parse(CLAUDE);
+        assert!(!page(&transcript).0.contains("Earlier turns"));
+        transcript.whole = Some(41_000_000);
+        let (text, _) = page(&transcript);
+        assert!(
+            text.contains("> [!NOTE] Earlier turns aren't shown\n> This chat is 41 MB, and its page holds the last 16 MB."),
+            "{text}"
+        );
+    }
 
     #[test]
     fn a_claude_transcript_reads_as_turns_of_steps() {

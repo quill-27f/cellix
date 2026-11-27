@@ -149,6 +149,13 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(60));
             app.poll();
         }
+        // The Add Agent dialog, its fields filled as someone adding a runner would leave them.
+        Some("agentform") => {
+            app.open_agent_form(None);
+            type_text(&mut app, "Claude (DeepSeek)");
+            app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+            type_text(&mut app, "claude-ds");
+        }
         Some("plan") => {
             let path = root.join("plan.md");
             let (reply, _decision) = std::sync::mpsc::channel();

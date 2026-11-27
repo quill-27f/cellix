@@ -715,7 +715,11 @@ file beside the page, a paper's `\input` row and a comment's picture shown as it
 Picture); a link to a place on the page itself, `#section`, has neither. The places are a comment's
 words and its replies in the Comments pane, a file's text, rendered or as source (transcripts
 are pages), and a terminal's output in the side pane and in peek, where a web address now opens
-on Ctrl+click too, found whole where it wrapped onto the rows under it. Where a right click
+on Ctrl+click too, found whole where it wrapped onto the rows under it. A file path there is
+found whole the same way, so one a chat wrapped onto the rows under it opens. Ctrl+click in a
+file does what the hand promises: a link to a file opens the file, a web address opens in the
+browser, and a bare path the words name (a transcript's step, a page's aside) opens too, as a
+terminal's path does; elsewhere Ctrl+click is the page's own browser, as it was. Where a right click
 already has a menu, as on a page or in code, the link's two rows stand at its top, a rule under
 them; in a terminal, where it had none, a right click off a link still opens none. On a comment's
 card it opens the card's own menu, the link's rows over it where there's a link.
@@ -2917,7 +2921,11 @@ marked, Enter and Shift+Enter step through it from the newest, the view scrolls 
 and what the terminal prints meanwhile is looked through as it comes. There's nothing to replace
 there, so that row can't be opened. An agent that keeps a screen of its own, as Claude Code does,
 leaves the terminal no scrollback: Find in its tab opens its transcript, which holds the whole chat,
-and looks there. As in VS Code, this takes Ctrl+F from the program in the terminal.
+and looks there. As in VS Code, this takes Ctrl+F from the program in the terminal. A chat can run
+to hundreds of megabytes, so a page is made from its last 16 MB and says what it leaves out; over
+2 MB it opens as text, where laying it out whole took seconds, and over 8 MB it isn't followed as
+the agent works but is a snapshot. Find looks through what the page holds, which stays quick at
+any size; before, a big chat's page was read and laid out whole, and the window froze for seconds.
 
 Find follows where the last press landed. On a file it's the file's. In a terminal's tab it
 looks through the terminal's scrollback, and in the tab of an agent that keeps its own screen

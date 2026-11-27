@@ -292,16 +292,23 @@ impl App {
         let at = at.min(rope.len_chars());
         let line = rope.char_to_line(at);
         let text = rope.line(line).to_string();
-        let address = rendered::link_at(text.trim_end(), at - rope.line_to_char(line))?;
-        if address.contains("://") || address.starts_with("mailto:") {
-            return Some(Linked::Web(address));
+        let column = at - rope.line_to_char(line);
+        if let Some(address) = rendered::link_at(text.trim_end(), column) {
+            if address.contains("://") || address.starts_with("mailto:") {
+                return Some(Linked::Web(address));
+            }
+            // A link to a file beside the page, as `[notes](notes.md)`; one to a place on the
+            // page itself, or to nothing that's there, isn't one to open or to copy.
+            let file = address.split('#').next().filter(|file| !file.is_empty())?;
+            let root = self.workspace.root();
+            let folder = editor.buffer.path().and_then(Path::parent).unwrap_or(root);
+            let path = folder.join(file);
+            return path.is_file().then_some(Linked::File(path, None));
         }
-        // A link to a file beside the page, as `[notes](notes.md)`; one to a place on the page
-        // itself, or to nothing that's there, isn't one to open or to copy.
-        let file = address.split('#').next().filter(|file| !file.is_empty())?;
-        let root = self.workspace.root();
-        let folder = editor.buffer.path().and_then(Path::parent).unwrap_or(root);
-        let path = folder.join(file);
-        path.is_file().then_some(Linked::File(path, None))
+        // A bare path the words name, as a transcript's step or a page's aside writes one:
+        // Ctrl+click opens it, as a terminal's path does. Only one that names a file here is.
+        let (file, place) = crate::dock::place_in(text.trim_end(), column)?;
+        let (path, _) = self.file_named(&file)?;
+        Some(Linked::File(path, place))
     }
 }

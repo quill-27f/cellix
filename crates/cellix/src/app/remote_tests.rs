@@ -15,7 +15,7 @@ use cellix_review::threads::{Remote, Sent};
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::App;
+use super::{App, Overlay};
 use crate::remote;
 
 /// How long a test waits for a stand-in, on a loaded machine.
@@ -1669,6 +1669,77 @@ fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
             .iter()
             .any(|a| a.command == "codex-fast")
     );
+}
+
+/// The Add Agent dialog's Add answers a press where the button is: the whole row it stands
+/// on, not only its upper half, and the runner it holds is kept.
+#[test]
+fn the_add_agent_dialogs_add_answers_a_press_on_the_button() {
+    let (dir, mut app) = project();
+    app.open_agent_form(None);
+    typed(&mut app, "DeepSeek");
+    key(&mut app, Key::Tab);
+    typed(&mut app, "claude-ds");
+    let grid = screen(&app);
+    let (_, y) = find(&grid, "Cancel");
+    let (x, _) = find_from(&grid, "Add", y).expect("the Add button");
+    // The middle of the button, as a person presses it.
+    click(&mut app, x + 1, y);
+    assert!(
+        matches!(app.overlay, Overlay::None),
+        "the dialog stayed:\n{}",
+        screen(&app).text()
+    );
+    assert_eq!(app.settings.agents.len(), 1);
+    assert_eq!(app.settings.agents[0].command, "claude-ds");
+    let _ = dir;
+}
+
+/// On rows with air the dialog's parts and buttons are raised in their rows, as a card's are:
+/// a press where the button is painted answers, in the band its paint stands in.
+#[test]
+fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
+    let (dir, mut app) = project();
+    app.set_measure(std::rc::Rc::new(
+        cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+    ));
+    app.open_agent_form(None);
+    typed(&mut app, "DeepSeek");
+    key(&mut app, Key::Tab);
+    typed(&mut app, "claude-ds");
+    let grid = screen(&app);
+    let (x, y) = find(&grid, "Add Agent");
+    // The title is raised over its row, so its paint stands above it.
+    let raised = grid.paint.iter().any(|p| match p {
+        cellix_render::Paint::Text { y: at, .. } => *at < i32::from(y) * cellix_render::UNIT,
+        _ => false,
+    });
+    assert!(raised, "the dialog's words are raised in their rows");
+    let (_, buttons) = find(&grid, "Cancel");
+    let (bx, _) = find_from(&grid, "Add", buttons).expect("the Add button");
+    let _ = x;
+    let (_, raise) = app.agent_form_lifts();
+    // Where it's painted: the button's middle, raised as its paint is.
+    let press = |app: &mut App, fine_y: f32| {
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            app.handle(Event::Mouse(MouseEvent {
+                kind,
+                x: bx + 1,
+                y: buttons,
+                fine_x: (bx + 1) as f32,
+                fine_y,
+                mods: Mods::default(),
+            }));
+        }
+    };
+    press(&mut app, buttons as f32 + 0.5 - raise);
+    assert!(
+        matches!(app.overlay, Overlay::None),
+        "{}",
+        screen(&app).text()
+    );
+    assert_eq!(app.settings.agents.len(), 1);
+    let _ = dir;
 }
 
 /// Polish runs the Default agent: where that's one of the person's runners, the runner's own

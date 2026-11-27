@@ -1780,21 +1780,40 @@ impl Session {
     }
 
     /// The `file:line` or file under a column of a visible row, as tracebacks and compilers
-    /// print them.
+    /// print them, whole where a long one ran on past the row's end onto the rows under it.
     pub fn path_at(&self, (x, y): Spot) -> Option<(String, Option<usize>)> {
         let rows = self.rows();
-        let chars: Vec<char> = rows.get(y as usize)?.chars().collect();
-        let x = x as usize;
-        if chars.get(x).is_none_or(path_edge) {
-            return None;
+        let (y, x) = (y as usize, x as usize);
+        rows.get(y)?;
+        let columns = self.term.columns();
+        let offset = self.term.grid().display_offset() as i32;
+        let wraps = |row: usize| {
+            let line = Line(row as i32 - offset);
+            let last = &self.term.grid()[line][Column(columns - 1)];
+            last.flags.contains(Flags::WRAPLINE)
+        };
+        let (mut first, mut last) = (y, y);
+        while first > 0 && wraps(first - 1) {
+            first -= 1;
         }
-        let start = chars[..x].iter().rposition(path_edge).map_or(0, |i| i + 1);
-        let end = chars[x..]
-            .iter()
-            .position(path_edge)
-            .map_or(chars.len(), |i| x + i);
-        let word: String = chars[start..end].iter().collect();
-        place_of(&word)
+        while last + 1 < rows.len() && wraps(last) {
+            last += 1;
+        }
+        // The rows as the one line they were printed as, each wrapped row its whole width.
+        let mut text = String::new();
+        let mut at = 0;
+        for (row, line) in rows.iter().enumerate().take(last + 1).skip(first) {
+            let mut chars: Vec<char> = line.chars().collect();
+            if row < last {
+                chars.resize(columns, ' ');
+            }
+            if row == y {
+                let before = chars.get(..x).filter(|_| x < chars.len())?;
+                at = text.len() + before.iter().map(|c| c.len_utf8()).sum::<usize>();
+            }
+            text.extend(chars);
+        }
+        place_in(&text, text[..at].chars().count())
     }
 
     /// The web address under `spot`, found as a comment's are, and whole where a long one ran
@@ -2160,6 +2179,22 @@ fn asked_colour(index: usize, theme: &Theme) -> Rgb {
 /// What ends a path in a line of output.
 fn path_edge(c: &char) -> bool {
     c.is_whitespace() || "\"'`()[]<>,".contains(*c)
+}
+
+/// The file, and the line it names when it names one, that the word at char `at` of `line`
+/// is: a chat's output and a page's words are read the same way.
+pub(crate) fn place_in(line: &str, at: usize) -> Option<(String, Option<usize>)> {
+    let chars: Vec<char> = line.chars().collect();
+    if chars.get(at).is_none_or(path_edge) {
+        return None;
+    }
+    let start = chars[..at].iter().rposition(path_edge).map_or(0, |i| i + 1);
+    let end = chars[at..]
+        .iter()
+        .position(path_edge)
+        .map_or(chars.len(), |i| at + i);
+    let word: String = chars[start..end].iter().collect();
+    place_of(&word)
 }
 
 /// A word as a file and the line it names, as in `src/main.rs:12:5`.

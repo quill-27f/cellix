@@ -424,6 +424,12 @@ const MORE_FONT: Font = Font {
 /// Below this width the window is laid out to be docked, as beside Claude Code's chat: the
 /// panels' icons move into the pane's header, and long menus fold into submenus.
 const DOCK_WIDTH: u16 = 80;
+/// A transcript page over this opens as text: laying a bigger one out for the screen takes
+/// long enough to feel, and searching it is what Find in a chat is for.
+const RENDER_BYTES: u64 = 2_000_000;
+/// A transcript over this isn't followed as it grows: its page is a snapshot, and reading and
+/// rewriting it whole every time the agent spoke would cost more than it shows.
+const FOLLOW_BYTES: u64 = 8_000_000;
 /// Columns the status bar gives a branch's name, so a long one can't crowd the message.
 const STATUS_BRANCH_WIDTH: u16 = 28;
 /// The size the status bar's words are set at.
@@ -10876,15 +10882,19 @@ impl App {
         self.open_transcript_file(&name, &id, source);
     }
 
-    /// Opens a transcript, written as a page and followed as it grows.
+    /// Opens a transcript, written as a page and followed as it grows, while it's small
+    /// enough for that. A big chat's page is made from its last `TAIL_BYTES` and stands as it
+    /// is, as text where it's too big to lay out: a page laid out whole froze the window.
     fn open_transcript_file(&mut self, name: &str, id: &str, source: PathBuf) {
-        let transcript = match crate::transcript::read(&source) {
+        let transcript = match crate::transcript::read_tail(&source, crate::transcript::TAIL_BYTES)
+        {
             Ok(transcript) => transcript,
             Err(e) => {
                 self.say(format!("Could not read {name}'s transcript: {e}"));
                 return;
             }
         };
+        let big = transcript.whole;
         let root = self.workspace.root().to_path_buf();
         let named = crate::transcript::page_name(name, id);
         let page = match crate::transcript::write_page(&root, &named, &transcript) {
@@ -10894,14 +10904,40 @@ impl App {
                 return;
             }
         };
+        // A page of the last turns is a snapshot; only one small enough to read whole is
+        // followed, where keeping it true is cheap.
         let length = std::fs::metadata(&source).map_or(0, |m| m.len());
-        self.transcript_pages.insert(page.clone(), (source, length));
+        if length <= FOLLOW_BYTES {
+            self.transcript_pages.insert(page.clone(), (source, length));
+        }
         if let Err(e) = self.open(&page) {
             self.say(format!("Could not open the transcript: {e}"));
             return;
         }
+        // Too big to lay out, it shows as text, where Find and scrolling stay quick. Show
+        // Preview still renders it for whoever wants that.
+        let laid_out = std::fs::metadata(&page).map_or(0, |m| m.len()) <= RENDER_BYTES;
+        if let Some(editor) = self
+            .editors
+            .iter_mut()
+            .find(|e| e.buffer.path() == Some(page.as_path()))
+            && !laid_out
+        {
+            editor.rendered = false;
+        }
         self.dock.focused = false;
-        self.say("Select any step to comment on it, or ask the agent why it did it");
+        match big {
+            Some(whole) => {
+                let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);
+                self.say(format!(
+                    "{} is {}, so its transcript shows its last {} as text. Earlier turns aren't shown",
+                    name,
+                    mb(whole),
+                    mb(crate::transcript::TAIL_BYTES)
+                ))
+            }
+            None => self.say("Select any step to comment on it, or ask the agent why it did it"),
+        }
     }
 
     /// On a transcript's page, the step a line is in, as a comment names it to the agent.
@@ -17407,7 +17443,14 @@ impl App {
                     }
                     if mouse.mods.ctrl {
                         editor.selections.set_single(Selection::cursor(at));
-                        self.open_in_browser();
+                        // A link goes where a press on its hand promises: a file opens, a web
+                        // address opens in a browser. Elsewhere Ctrl+click is the page's own
+                        // browser, as it was.
+                        let linked = self.editor_linked(area, y, at);
+                        match linked {
+                            Some(linked) => self.open_linked(linked),
+                            None => self.open_in_browser(),
+                        }
                         return;
                     }
                     if mouse.mods.alt {
@@ -23323,7 +23366,7 @@ mod waits_tests;
 impl App {
     /// Opens the form to add a runner, or to edit the one at `editing`, filled with what it
     /// is.
-    pub(super) fn open_agent_form(&mut self, editing: Option<usize>) {
+    pub fn open_agent_form(&mut self, editing: Option<usize>) {
         let mut form = AgentForm::default();
         if let Some(index) = editing
             && let Some(agent) = self.settings.agents.get(index)
@@ -23349,10 +23392,37 @@ impl App {
     }
 
     /// The dialog's buttons' row, from its top: a title, two labelled fields, the works-like
-    /// row, then the buttons, as a card's are, a row lower where what went wrong is said.
+    /// segments, which take as many rows as the dialog's width gives them, then the buttons,
+    /// as a card's are, a row lower where what went wrong is said.
     fn agent_form_button_row(&self, form: &AgentForm) -> u16 {
+        let width = 56.min(self.size.0);
         let error = u16::from(form.error.is_some());
-        9 + error + self.card_gap()
+        7 + self.agent_form_segment_rows(width) + error + self.card_gap()
+    }
+
+    /// How many rows the works-like segments take at a dialog `width` columns wide: each as
+    /// wide as its words and the air either side of them, wrapped as `agent_form_segments`
+    /// wraps them.
+    fn agent_form_segment_rows(&self, width: u16) -> u16 {
+        let room = width.saturating_sub(4);
+        let mut rows = 1;
+        let mut x = 0;
+        for (_, program) in crate::agents::AGENTS.iter() {
+            let wide = program.chars().count() as u16 + 2;
+            if x + wide > room {
+                x = 0;
+                rows += 1;
+            }
+            x += wide;
+        }
+        rows
+    }
+
+    /// How far the dialog's parts and its buttons are raised in their rows where a row has
+    /// room: the works-like segments are the last control over its buttons, so the air round
+    /// them is shared as a card's is.
+    fn agent_form_lifts(&self) -> (f32, f32) {
+        measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
     }
 
     /// Where each of the two fields stands, as its line and the field itself, shown as a box
@@ -23558,9 +23628,11 @@ impl App {
     /// What a press in the Add Agent form does: puts the caret in a field, picks the
     /// works-like agent, or presses Add and Cancel.
     fn agent_form_click(&mut self, mut form: AgentForm, at: (f32, f32)) {
-        let (x, fine) = at;
-        let y = (fine + 0.5) as u16;
-        let x = x as u16;
+        let (fine_x, fine_y) = at;
+        let (lift, raise) = self.agent_form_lifts();
+        // What's painted is raised in its row where there's air, so the pointer is read
+        // against where it would stand in the row the thing drawn there lives in.
+        let (x, y) = (fine_x as u16, (fine_y + lift) as u16);
         let area = self.agent_form_area(&form);
         for which in 0..2u8 {
             let (line, _) = self.agent_form_field(&form, which);
@@ -23584,7 +23656,8 @@ impl App {
         let buttons_y = area.y + self.agent_form_button_row(&form);
         for (index, (cells, bx)) in buttons.iter().enumerate() {
             let width = cells.chars().count() as u16;
-            if y == buttons_y && x >= *bx && x < bx + width {
+            // Where it's painted, raised in its row: a press anywhere on the button answers.
+            if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
                 if index == 0 {
                     self.add_agent_from_form(form);
                 } else {
@@ -23602,6 +23675,8 @@ impl App {
         let theme = &self.theme;
         let area = self.agent_form_area(form);
         popup(grid, area, theme);
+        let (lift, raise) = self.agent_form_lifts();
+        let words = grid.painted_so_far();
         let base = Style {
             fg: theme.text.fg,
             bg: theme.popup,
@@ -23648,20 +23723,30 @@ impl App {
                 fg: theme.error,
                 ..base
             };
-            grid.label(left, area.y + 9, error, style, right);
+            let row = 7 + self.agent_form_segment_rows(area.w);
+            grid.label(left, area.y + row, error, style, right);
+        }
+        grid.lift_since(words, lift);
+        // The caret a field set goes up with its words.
+        if let Some(own) = grid.caret.as_mut() {
+            own.y -= cellix_render::units(lift);
         }
         let labels = if form.editing.is_some() {
             ["Save", "Cancel"]
         } else {
             ["Add", "Cancel"]
         };
+        let buttons = grid.painted_so_far();
         let y = area.y + self.agent_form_button_row(form);
         for (index, (cells, x)) in self.agent_form_buttons(form).iter().enumerate() {
             let on = index == 0;
-            let fill = if on {
-                theme.button
-            } else {
-                theme.quiet_button(theme.popup)
+            let width = cells.chars().count() as u16;
+            let hovered = self.over_raised_button((*x, y), width, raise);
+            let quiet = theme.quiet_button(theme.popup);
+            let fill = match (on, hovered) {
+                (true, _) => theme.button,
+                (false, true) => theme.quiet_button(quiet),
+                (false, false) => quiet,
             };
             let style = Style {
                 fg: if on { theme.button_text } else { theme.text.fg },
@@ -23670,6 +23755,7 @@ impl App {
             };
             grid.large_button(*x, y, cells, labels[index], fill, style);
         }
+        grid.lift_since(buttons, raise);
     }
 }
 #[cfg(test)]
@@ -43515,6 +43601,73 @@ while True:
             page.contains("1 of "),
             "what it found there, counted: {page}"
         );
+    }
+
+    /// A big chat's page is its last bytes, opened as text where laying it out whole would
+    /// freeze the window, and it isn't followed as the agent works: Find in it stays quick.
+    /// The page says what it leaves out.
+    #[cfg(unix)]
+    #[test]
+    fn a_big_chats_page_is_its_last_turns_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("session.jsonl");
+        let mut text = String::from(
+            "{\"type\":\"custom-title\",\"customTitle\":\"A big chat\",\"sessionId\":\"abc-123\"}\n",
+        );
+        let said =
+            "the refund path goes through the paid check and leaves the state as it was ".repeat(3);
+        let mut n = 0;
+        while text.len() <= 17_000_000 {
+            text.push_str(&format!(
+                "{{\"type\":\"user\",\"cwd\":\"/work\",\"message\":{{\"role\":\"user\",\"content\":\"question {n} about the refund flow\"}}}}\n"
+            ));
+            text.push_str(&format!(
+                "{{\"type\":\"assistant\",\"cwd\":\"/work\",\"message\":{{\"id\":\"m{n}\",\"model\":\"claude-opus-5-5\",\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{said}\"}}],\"usage\":{{\"input_tokens\":2,\"cache_read_input_tokens\":40000,\"output_tokens\":50}}}}}}\n"
+            ));
+            n += 1;
+        }
+        fs::write(&log, &text).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+        let own_screen = "printf '\\033[?1049hready'; cat".to_string();
+        let argv = ["sh".to_string(), "-c".to_string(), own_screen];
+        let root = dir.path().to_path_buf();
+        app.start_session("Claude Code", &argv, &[], &root);
+        shows(&mut app, "ready");
+        let mut event = agent(cellix_agent::AgentState::Idle, "Finished");
+        event.session = "abc-123".into();
+        event.transcript = log.display().to_string();
+        app.serve(Request::Agent(event));
+        app.dock.focused = true;
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        let page = app
+            .editors
+            .get(app.active())
+            .expect("the transcript's page");
+        let page_path = page
+            .buffer
+            .path()
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+            .expect("a page")
+            .to_path_buf();
+        assert!(
+            !page.rendered,
+            "a big page opens as text, where it stays quick"
+        );
+        assert!(
+            !app.transcript_pages.contains_key(&page_path),
+            "a page of the last turns is a snapshot, not followed"
+        );
+        let page = fs::read_to_string(&page_path).unwrap();
+        assert!(
+            page.contains("Earlier turns aren't shown") && page.contains("17 MB"),
+            "the page says what it leaves out"
+        );
+        assert!(!page.contains("question 0 about"), "the start is left out");
+        // Find looks through it, and finds what the last turns say.
+        typed(&mut app, "refund flow");
+        let screen = screen(&app).text();
+        assert!(screen.contains(" of "), "what it found: {screen}");
+        assert!(!screen.contains("No results"), "what it found: {screen}");
     }
 
     #[test]
