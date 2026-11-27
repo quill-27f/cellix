@@ -1264,3 +1264,52 @@ fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
         "nothing at the top"
     );
 }
+
+/// The view reads only the lines an agent appended since its last read; a log made shorter
+/// was rewritten and is read whole. Either way it holds exactly what a whole read makes.
+#[test]
+fn a_reload_reads_only_what_was_appended_and_a_shorter_log_whole() {
+    let (dir, mut app) = seeded();
+    let root = dir.path();
+    assert_eq!(app.todos.items, todos::list(root));
+
+    // An agent appends: the view applies just those lines, and comes to the whole read.
+    let late = todos::add(root, "Check the bounds", "Codex", "codex:s2", None, "").unwrap();
+    todos::set(root, &late, State::Done).unwrap();
+    assert!(app.poll());
+    assert_eq!(app.todos.items, todos::list(root));
+
+    // A line half written waits for its newline, then is read once.
+    let path = root.join(".cellix").join("todos.jsonl");
+    let log = fs::read_to_string(&path).unwrap();
+    let line = format!(
+        "{{\"kind\":\"edit\",\"at\":1,\"id\":\"{late}\",\"text\":\"Check both bounds\"}}\n"
+    );
+    let (first, rest) = line.split_at(line.len() / 2);
+    fs::write(&path, format!("{log}{first}")).unwrap();
+    assert!(app.poll());
+    assert_eq!(app.todos.items, todos::list(root));
+    fs::write(&path, format!("{log}{line}")).unwrap();
+    assert!(app.poll());
+    assert_eq!(app.todos.items, todos::list(root));
+    assert!(
+        app.todos
+            .items
+            .iter()
+            .any(|item| item.text == "Check both bounds"),
+        "{:?}",
+        app.todos.items
+    );
+    assert!(!rest.is_empty());
+
+    // A log shorter than what was read was rewritten, not appended to: it is read whole.
+    fs::write(
+        &path,
+        "{\"kind\":\"add\",\"at\":1,\"id\":\"fresh\",\"text\":\"Only this one\",\
+         \"owner\":\"you\",\"source\":\"you\"}\n",
+    )
+    .unwrap();
+    assert!(app.poll());
+    assert_eq!(app.todos.items, todos::list(root));
+    assert_eq!(app.todos.items.len(), 1, "{:?}", app.todos.items);
+}

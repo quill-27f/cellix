@@ -3,8 +3,9 @@
 //! writers need to agree. One level of sub-tasks: a parent's state follows its children's.
 //! Times are milliseconds since the epoch.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -243,29 +244,76 @@ pub fn list(root: &Path) -> Vec<Item> {
 /// The list a run of events makes.
 pub fn list_from(events: &[Event]) -> Vec<Item> {
     let mut items = Vec::new();
-    for event in events {
-        apply(&mut items, event);
+    apply_to(&mut items, events);
+    items
+}
+
+/// Applies the log's new events to a list already made, as a view does each time a writer
+/// appends: reading a long log whole for one line made every agent's edit read all of it. The
+/// ids are found again in one pass first, and each item's shown state follows its children's,
+/// as after a whole read.
+pub fn apply_to(items: &mut Vec<Item>, events: &[Event]) {
+    // Where each id is, once, so an event about it doesn't look through the list: five
+    // thousand adds looked through five thousand items each, on every read of the log, and
+    // every agent's edit makes a running Cellix read it again.
+    let mut ids: HashMap<String, usize> = HashMap::with_capacity(items.len());
+    for (at, item) in items.iter().enumerate() {
+        ids.insert(item.id.clone(), at);
     }
-    // Each item's shown state, once the whole log is read: a parent's is its children's.
-    let shown = effective_states(&items);
+    for event in events {
+        apply(items, &mut ids, event);
+    }
+    let shown = effective_states(items);
     for (item, state) in items.iter_mut().zip(shown) {
         item.effective = state;
     }
-    items
+}
+
+/// The events written after `offset`, and where to start next: a line still being written
+/// waits for its newline, so a writer's half line is neither read nor lost. `None` when the
+/// log can't be read or has grown shorter than `offset`, where only a whole read is right.
+pub fn load_from(root: &Path, offset: u64) -> Option<(Vec<Event>, u64)> {
+    // Only what came is read: seeking past the history keeps a long log's bytes off the read.
+    let mut log = fs::File::open(file(root)).ok()?;
+    if log.metadata().ok()?.len() < offset {
+        return None;
+    }
+    log.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = Vec::new();
+    log.read_to_end(&mut bytes).ok()?;
+    let end = if bytes.last() == Some(&b'\n') {
+        bytes.len()
+    } else {
+        // The last line has no newline yet: stop after the one before it, or where we began.
+        bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |at| at + 1)
+    };
+    let events = bytes[..end]
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    Some((events, offset + end as u64))
 }
 
 /// Every item's shown state in one pass: `effective` for each, without looking through the
 /// list for its children once per item, which a list of thousands would feel.
 pub fn effective_states(items: &[Item]) -> Vec<State> {
-    // Each parent's children, counted and how many are done, by the parent's id.
-    let mut kids: std::collections::HashMap<&str, (usize, usize)> =
+    // Each parent's children, counted, how many are done and how many are not still to do, by
+    // the parent's id. A child under way makes the parent under way too: the same rule the
+    // checkbox reads, found once for the whole list.
+    let mut kids: std::collections::HashMap<&str, (usize, usize, usize)> =
         std::collections::HashMap::new();
     for item in items {
         if let Some(parent) = item.parent.as_deref() {
-            let entry = kids.entry(parent).or_insert((0, 0));
+            let entry = kids.entry(parent).or_insert((0, 0, 0));
             entry.0 += 1;
             if item.state == State::Done {
                 entry.1 += 1;
+            }
+            if item.state != State::Todo {
+                entry.2 += 1;
             }
         }
     }
@@ -273,14 +321,25 @@ pub fn effective_states(items: &[Item]) -> Vec<State> {
         .iter()
         .map(|item| match kids.get(item.id.as_str()) {
             None => item.state,
-            Some((total, done)) if *done == *total => State::Done,
-            Some((_, done)) if *done > 0 => State::Doing,
+            Some((total, done, _)) if *done == *total => State::Done,
+            Some((_, _, not_todo)) if *not_todo > 0 => State::Doing,
             Some(_) => State::Todo,
         })
         .collect()
 }
 
-fn apply(items: &mut Vec<Item>, event: &Event) {
+/// Finds each id's place again, after an event that removed or moved items.
+fn reindex(items: &[Item], ids: &mut HashMap<String, usize>) {
+    ids.clear();
+    ids.extend(
+        items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| (item.id.clone(), at)),
+    );
+}
+
+fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event) {
     match event {
         Event::Add {
             at,
@@ -292,15 +351,14 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
             active,
             description,
         } => {
-            if items.iter().any(|item| item.id == *id) {
+            if ids.contains_key(id.as_str()) {
                 return;
             }
             // One level: a parent has to be a top-level item itself.
             let parent = parent.as_ref().and_then(|wanted| {
-                items
-                    .iter()
-                    .find(|item| item.id == *wanted && item.parent.is_none())
-                    .map(|item| item.id.clone())
+                let at = *ids.get(wanted.as_str())?;
+                let item = &items[at];
+                item.parent.is_none().then(|| item.id.clone())
             });
             items.push(Item {
                 id: id.clone(),
@@ -314,10 +372,11 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
                 description: clip_to(description, DESCRIPTION_LENGTH),
                 at: *at,
             });
+            ids.insert(id.clone(), items.len() - 1);
         }
         Event::Set { id, state, .. } => {
-            if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
-                item.state = *state;
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].state = *state;
             }
         }
         Event::Group { parent, state, .. } => {
@@ -328,39 +387,48 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
             }
         }
         Event::Edit { id, text, .. } => {
-            if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
-                item.text = clip(text);
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].text = clip(text);
             }
         }
         Event::Active { id, text, .. } => {
-            if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
-                item.active = clip(text);
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].active = clip(text);
             }
         }
         Event::Describe { id, text, .. } => {
-            if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
-                item.description = clip_to(text, DESCRIPTION_LENGTH);
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].description = clip_to(text, DESCRIPTION_LENGTH);
             }
         }
-        Event::Remove { id, .. } => drop_item(items, id),
+        Event::Remove { id, .. } => {
+            drop_item(items, id);
+            reindex(items, ids);
+        }
         Event::Clear { .. } => {
             // Only finished top-level groups go; a done child under an unfinished parent is
             // part of a group still under way and stays.
+            let shown = effective_states(items);
             let done: Vec<String> = items
                 .iter()
-                .filter(|item| item.parent.is_none() && effective(item, items) == State::Done)
-                .map(|item| item.id.clone())
+                .zip(shown)
+                .filter(|(item, state)| item.parent.is_none() && *state == State::Done)
+                .map(|(item, _)| item.id.clone())
                 .collect();
             for id in done {
                 drop_item(items, &id);
             }
+            reindex(items, ids);
         }
         Event::Replace {
             source,
             owner,
             items: new,
             at,
-        } => apply_replace(items, source, owner, new, *at),
+        } => {
+            apply_replace(items, source, owner, new, *at);
+            reindex(items, ids);
+        }
     }
 }
 
@@ -980,6 +1048,39 @@ mod tests {
         );
     }
 
+    /// A removal re-finds the ids after it: what comes later lands on the right item, and the
+    /// removed id is free again, as it was when the list was looked through for each add.
+    #[test]
+    fn a_removal_re_finds_the_ids_that_follow_it() {
+        let add = |at: u64, id: &str, text: &str| Event::Add {
+            at,
+            id: id.into(),
+            text: text.into(),
+            owner: YOU.into(),
+            source: YOU.into(),
+            parent: None,
+            active: String::new(),
+            description: String::new(),
+        };
+        let items = list_from(&[
+            add(1, "a", "First"),
+            add(2, "b", "Second"),
+            Event::Remove {
+                at: 3,
+                id: "a".into(),
+            },
+            Event::Set {
+                at: 4,
+                id: "b".into(),
+                state: State::Done,
+            },
+            add(5, "a", "Again"),
+        ]);
+        let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(texts, ["Second", "Again"]);
+        assert_eq!(items[0].state, State::Done);
+    }
+
     /// The one pass over the list gives what asking each item in turn does.
     #[test]
     fn effective_states_agree_with_each_effective() {
@@ -992,6 +1093,10 @@ mod tests {
         let all = add(root, "All", YOU, YOU, None, "").unwrap();
         let a = add(root, "Three", YOU, YOU, Some(&all), "").unwrap();
         set(root, &a, State::Done).unwrap();
+        // A parent whose children are all under way is under way: the checkbox's rule.
+        let going = add(root, "Going", YOU, YOU, None, "").unwrap();
+        let b = add(root, "Four", YOU, YOU, Some(&going), "").unwrap();
+        set(root, &b, State::Doing).unwrap();
         add(root, "Lone", YOU, YOU, None, "").unwrap();
         let items = list(root);
         let once = effective_states(&items);
@@ -1005,6 +1110,10 @@ mod tests {
         assert_eq!(
             once[items.iter().position(|i| i.text == "All").unwrap()],
             State::Done
+        );
+        assert_eq!(
+            once[items.iter().position(|i| i.text == "Going").unwrap()],
+            State::Doing
         );
     }
 

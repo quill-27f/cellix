@@ -131,6 +131,9 @@ pub struct Todos {
     folded: HashSet<String>,
     /// When and how big the log was when it was last read, to know when to read it again.
     seen: Option<(SystemTime, u64)>,
+    /// How many bytes of the log the items have read: the log only grows, a line an append,
+    /// so a reload reads what came since rather than the whole of a long history.
+    read: u64,
 }
 
 impl Todos {
@@ -143,7 +146,16 @@ impl Todos {
     /// Reads the log again, keeping the place in it, as after a press the app itself wrote.
     pub fn reload(&mut self, root: &Path) {
         self.seen = store::changed(root);
-        self.items = store::list(root);
+        match store::load_from(root, 0) {
+            Some((events, read)) => {
+                self.items = store::list_from(&events);
+                self.read = read;
+            }
+            None => {
+                self.items.clear();
+                self.read = 0;
+            }
+        }
     }
 
     /// Unfolds a parent's children, so a new child under it shows.
@@ -266,8 +278,18 @@ impl Todos {
         if seen == self.seen {
             return false;
         }
-        self.items = store::list(root);
         self.seen = seen;
+        // The log only grows, a line an append, so a longer one is read from what was read:
+        // reading its whole history for one agent edit is what made a long one's frames slow.
+        // One gone, or no longer than what was read, was rewritten, and is read whole.
+        if seen.is_some_and(|(_, len)| len > self.read)
+            && let Some((events, read)) = store::load_from(root, self.read)
+        {
+            store::apply_to(&mut self.items, &events);
+            self.read = read;
+            return true;
+        }
+        self.reload(root);
         true
     }
 
@@ -286,15 +308,22 @@ impl Todos {
 
     /// The top-level items done, and there are, for the title's count.
     fn counts(&self) -> Option<(usize, usize)> {
-        let tops: Vec<&Item> = store::top_level(&self.items).collect();
-        if tops.is_empty() {
-            return None;
+        // The same one pass the rows use: `effective()` looks through every item for each
+        // item's children, and a list of thousands paid that for each of its tops, twice a
+        // draw, which its frames felt.
+        let shown = store::effective_states(&self.items);
+        let mut done = 0;
+        let mut total = 0;
+        for (at, item) in self.items.iter().enumerate() {
+            if item.parent.is_some() {
+                continue;
+            }
+            total += 1;
+            if shown[at] == State::Done {
+                done += 1;
+            }
         }
-        let done = tops
-            .iter()
-            .filter(|item| store::effective(item, &self.items) == State::Done)
-            .count();
-        Some((done, tops.len()))
+        (total > 0).then_some((done, total))
     }
 
     /// The list, section by section, as lines to draw: in progress, to do, and done.
@@ -411,7 +440,8 @@ impl Todos {
         grid.fill(area, theme.sidebar);
         crate::palette::sidebar_title(grid, area, "To-dos", theme);
         let right = area.right().saturating_sub(RIGHT);
-        if let Some((done, total)) = self.counts() {
+        let counts = self.counts();
+        if let Some((done, total)) = counts {
             let count = format!("{done} of {total}");
             let style = Style {
                 fg: theme.tab.fg,
@@ -419,7 +449,7 @@ impl Todos {
             };
             grid.label_right_at(right as f32, right, area.y, &count, style, COUNT_SIZE);
         }
-        if self.counts().is_none() {
+        if counts.is_none() {
             self.draw_empty(grid, area, (theme, measure), hover);
             return;
         }
