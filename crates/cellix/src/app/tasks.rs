@@ -1,4 +1,4 @@
-//! Run Task: a task runs in a terminal tab of the side pane named for it, and once it ends,
+//! A project command runs in a terminal tab of the side pane named for it. Once it ends,
 //! the errors it printed join the Problems list beside the language servers' own.
 
 use std::collections::HashMap;
@@ -31,18 +31,19 @@ impl App {
         tasks::find(self.workspace.root())
     }
 
-    /// Run Task: the picker.
+    /// Run Project Command: the picker.
     pub(super) fn pick_task(&mut self) {
         let found = self.found_tasks();
         if found.is_empty() {
             self.say(
-                "No tasks here: they come from package.json, Cargo.toml, a Makefile, a \
+                "No project commands here: they come from package.json, Cargo.toml, a Makefile, a \
                  justfile, go.mod, pytest or .vscode/tasks.json",
             );
             return;
         }
         let items = self.task_items(found);
-        self.overlay = Overlay::Palette(Palette::asking(items, "Select the task to run"));
+        self.overlay =
+            Overlay::Palette(Palette::asking(items, "Select the project command to run"));
     }
 
     /// The picker's rows: what ran lately first, then each source's tasks under its name.

@@ -1,27 +1,33 @@
 #!/usr/bin/env python3
-"""Prints a numbered line in place, so many times a second, once a gate file exists: the
-stand-in for a busy program in `harness/x perf`. Every second it notes how many it has
-printed beside the gate, so the run can tell a writer that was held up from one that ran.
+"""Prints numbered updates on a monotonic schedule after the gate opens.
 
-    perf_producer.py <rate> <gate> <label>"""
+    perf_producer.py <rate> <gate> <label> <rewrite|lines>"""
 import os, sys, time
 
-rate, gate, label = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+rate, gate, label, style = sys.argv[1:]
 while not os.path.exists(gate):
     time.sleep(0.01)
-period = 1 / rate
-count, due, noted = 0, time.monotonic(), time.monotonic()
-while True:
-    count += 1
-    sys.stdout.write(f"\rbench-output-{count:08d}-{label}")
-    sys.stdout.flush()
-    now = time.monotonic()
-    if now - noted >= 1:
-        noted = now
-        with open(f"{gate}.{label}", "w") as f:
-            f.write(str(count))
-    due += period
-    if due < now - period:
-        due = now + period
-    if due > now:
-        time.sleep(due - now)
+period = round(1e9 / float(rate))
+sequence, due = 0, time.monotonic_ns()
+with open(f"{gate}.{label}", "wb", buffering=0) as trace:
+    while True:
+        now = time.monotonic_ns()
+        if now < due:
+            time.sleep((due - now) / 1e9)
+            continue
+        # A coalesced timer can wake late. Deliver the missed updates, with a bounded
+        # burst after a long suspension or blocked write. Sequence gaps count dropped deadlines.
+        skipped = max(0, (now - due) // period - 7)
+        due += period * skipped
+        sequence += skipped + 1
+        line = f"bench-output-{sequence:08d}-{label}"
+        update = (line + "\n" if style == "lines" else "\r" + line).encode()
+        began = time.monotonic_ns()
+        sys.stdout.buffer.write(update)
+        sys.stdout.buffer.flush()
+        ended = time.monotonic_ns()
+        # Monotonic clocks can have a different epoch in each macOS process.
+        # Use wall time only to align observations from separate processes.
+        wall = time.time_ns()
+        trace.write(f"{sequence} {wall} {ended - due} {ended - began}\n".encode())
+        due += period

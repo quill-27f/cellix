@@ -1019,7 +1019,7 @@ mod tests {
         assert!(app.settings_page.is_some());
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
         app.handle(Event::Key(ctrl_alt_r));
-        assert!(screen(&app).text().contains("No tasks here"));
+        assert!(screen(&app).text().contains("No project commands here"));
         app.handle(Event::Key(KeyEvent::ctrl('r')));
         assert!(screen(&app).text().contains("Nothing opened lately"));
     }

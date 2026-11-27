@@ -13,6 +13,30 @@ use std::time::{Duration, Instant};
 
 use cellix_term::Work;
 
+/// Raw stage timing for the guarded PTY benchmark. Each file follows one session's output
+/// at one stage so the harness can compare byte counts without logging terminal contents.
+pub struct PtyTrace(File);
+
+impl PtyTrace {
+    pub fn start(socket: &std::path::Path, stage: &str) -> Option<Self> {
+        let folder = PathBuf::from(std::env::var_os("CELLIX_PTY_TRACE")?);
+        let name = socket.with_extension(stage);
+        File::create(folder.join(name.file_name()?)).ok().map(Self)
+    }
+
+    pub fn now() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    }
+
+    pub fn record(&mut self, when: u128, bytes: usize, waiting: usize) {
+        let line = format!("{when} {bytes} {waiting}\n");
+        let _ = self.0.write_all(line.as_bytes());
+    }
+}
+
 /// Why a frame was drawn. A frame can have several reasons, and counts under each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {

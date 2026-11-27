@@ -8691,7 +8691,12 @@ impl App {
                 .map(|review| review.scrolling(stretch(self.main_area())))
                 .collect(),
             Looked::Task => self.task_page.as_ref().map_or_else(Vec::new, |page| {
-                page.scrolling(stretch(self.task_area()), rows.last().copied().unwrap_or(0))
+                page.scrolling(
+                    stretch(self.task_area()),
+                    rows.last().copied().unwrap_or(0),
+                    &self.task_context(),
+                    &self.theme,
+                )
             }),
         }
     }
@@ -22547,7 +22552,11 @@ impl App {
         }
         rows.push(("Open a Terminal", Some("Ctrl+J"), Command::ToggleTerminal));
         rows.extend([
-            ("Run Task…", None, Command::RunTask),
+            (
+                crate::palette::bare(crate::palette::RUN_PROJECT_COMMAND),
+                None,
+                Command::RunTask,
+            ),
             ("Review Changes", Some("Ctrl+G"), Command::OpenDiff),
             (
                 "Search the Project",
@@ -25372,7 +25381,7 @@ mod tests {
             "Agent: Open Claude Code",
             "Git: Stash Changes",
             "Search: Find in Project",
-            "Tasks: Run Task…",
+            crate::palette::RUN_PROJECT_COMMAND,
         ];
         assert_eq!(offered(&mut app, &whatever), whatever);
         // Left out, a command still runs by its keys and says what's missing.

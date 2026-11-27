@@ -1013,18 +1013,40 @@ fn draw_row(
     }
     let color = crate::dock::icon_colour(row.icon, theme);
     // Any other program's square has its initial, the letter itself on cells.
-    let initial = crate::dock::initial(row.icon, &row.name);
-    let mut buffer = [0; 4];
-    let fallback = match initial {
-        Some(letter) => &*letter.encode_utf8(&mut buffer),
-        None => crate::toolbar::fallback(row.icon),
-    };
-    grid.glyph(side as f32, y, row.icon, color, fallback, theme.sidebar);
-    if let Some(letter) = initial.filter(|_| !measure.in_cells()) {
-        // In the middle of the glyph, which stands about its start.
-        let middle = side as f32 + 1.0;
+    if let Some(letter) = crate::dock::initial(row.icon, &row.name) {
         let size = cellix_render::GLYPH;
-        crate::dock::initial_over(grid, (middle, y), (size, letter), theme.sidebar.bg);
+        let bounds = Bounds::cells(
+            side as f32 - cellix_render::GLYPH_LEAD,
+            y as f32 + (1.0 - size) / 2.0,
+            2.0,
+            size,
+        );
+        crate::dock::paint_program_mark(
+            grid,
+            bounds,
+            (row.icon, color, Some(letter)),
+            theme.sidebar.bg,
+        );
+        let style = Style {
+            painted: true,
+            ..theme.sidebar
+        };
+        grid.put_str(
+            side,
+            y,
+            letter.encode_utf8(&mut [0; 4]),
+            style,
+            grid.width(),
+        );
+    } else {
+        grid.glyph(
+            side as f32,
+            y,
+            row.icon,
+            color,
+            crate::toolbar::fallback(row.icon),
+            theme.sidebar,
+        );
     }
     let right = area.right().saturating_sub(2);
     // The state at the very end, and how long ago before it. Where there are pictures, its

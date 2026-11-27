@@ -85,7 +85,7 @@ pub enum Item {
     Folder(PathBuf, String, &'static str),
     /// A symbol to go to, in this file or elsewhere in the workspace.
     Symbol(Box<SymbolRow>),
-    /// A task to run, from Run Task.
+    /// A task to run, from Run Project Command.
     Task(crate::tasks::Task),
     /// A group's name, over its rows, as RECENTLY RUN or CARGO.
     Header(String),
@@ -219,13 +219,8 @@ impl Item {
             // category typed first, and last the letters anywhere in its title. A long
             // name loses nothing by its length, as a long path does: commands that match
             // alike stay in the list's order, which keeps a category's together.
-            Self::Command(..) => {
-                let name = bare(label);
-                let category = &label[..label.len() - name.len()];
-                let whole = matched(typed, label, category.len());
-                let named = matched(typed, name, 0);
-                named.max(whole).max(in_category(typed, category, name))
-            }
+            Self::Command(_, command) => command_score(typed, label)
+                .max(command_alias(*command).and_then(|alias| command_score(typed, alias))),
             _ => fuzzy_score(typed, label),
         }
     }
@@ -306,11 +301,21 @@ pub fn category(title: &str) -> &str {
     title.split_once(": ").map_or("", |(category, _)| category)
 }
 
-/// Whether `name` is what the command titled `title` goes by: its title, or its name
-/// without the category, which is how settings and a folder's state written before
-/// commands had categories know it.
+/// Whether a saved command name points to this title. Settings and a folder's state can
+/// use a name without a category or one the command went by before a rename.
 pub fn goes_by(title: &str, name: &str) -> bool {
-    title == name || bare(title) == name
+    let names = |label| label == name || bare(label) == name;
+    names(title)
+        || title == RUN_PROJECT_COMMAND && command_alias(Command::RunTask).is_some_and(names)
+}
+
+pub const RUN_PROJECT_COMMAND: &str = "Tasks: Run Project Command…";
+
+fn command_alias(command: Command) -> Option<&'static str> {
+    match command {
+        Command::RunTask => Some("Tasks: Run Task…"),
+        _ => None,
+    }
 }
 
 /// Every command the palette can list, as its category and its name. The list is shown by
@@ -427,7 +432,7 @@ pub const COMMANDS: [(&str, Command); 132] = [
         Command::OpenWorkspace,
     ),
     ("File: Open Recent…", Command::OpenRecent),
-    ("Tasks: Run Task…", Command::RunTask),
+    (RUN_PROJECT_COMMAND, Command::RunTask),
     ("Tasks: Run Build Task", Command::RunBuildTask),
     ("Tasks: Rerun Last Task", Command::RerunLastTask),
     ("Workspace: Next Workspace", Command::NextWorkspace),
@@ -783,6 +788,14 @@ fn matched(query: &str, text: &str, name_start: usize) -> Option<i32> {
         }
     }
     Some(score)
+}
+
+fn command_score(typed: &str, label: &str) -> Option<i32> {
+    let name = bare(label);
+    let category = &label[..label.len() - name.len()];
+    matched(typed, name, 0)
+        .max(matched(typed, label, category.len()))
+        .max(in_category(typed, category, name))
 }
 
 /// A command's score for its category typed before a space: "git st" is Git's commands with
@@ -2656,6 +2669,25 @@ mod tests {
         assert!(pop.is_some_and(|pop| last_open < pop), "{labels:?}");
         // Nine since To-dos: Open a To-do…, the keyboard's way to a to-do.
         assert_eq!(names.iter().filter(|l| l.starts_with("Open")).count(), 9);
+    }
+
+    #[test]
+    fn the_project_command_picker_matches_its_previous_name() {
+        let items = COMMANDS
+            .iter()
+            .map(|(label, command)| Item::Command(label, *command))
+            .collect();
+        let mut palette = Palette::new(items);
+        for query in ["run task", "tasks: run task…", "run project command"] {
+            palette.query = query.into();
+            palette.filter();
+            assert_eq!(
+                palette.current(),
+                Some(&Item::Command(RUN_PROJECT_COMMAND, Command::RunTask)),
+                "{query}"
+            );
+        }
+        assert!(goes_by(RUN_PROJECT_COMMAND, "Run Task…"));
     }
 
     /// "op" listed Open Codex, Open Gemini CLI, Open in Browser, Open Recent and Open

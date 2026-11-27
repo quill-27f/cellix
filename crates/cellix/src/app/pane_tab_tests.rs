@@ -624,16 +624,18 @@ fn every_program_has_one_mark_and_none_is_a_box_to_tick() {
         (Icon::AgentCursor, "Cursor CLI"),
         (Icon::AgentKiro, "Kiro CLI"),
         (Icon::Terminal, "a task"),
-        (Icon::Program, "any other program"),
     ] {
         assert!(!icons(&grid, row.y, icon).is_empty(), "{what}'s mark");
     }
     // Any other program's square has its initial cut out of it, in the colour it stands on.
-    let (program, _) = icons(&grid, row.y, Icon::Program)[0];
-    let letter = (words(&grid, row.y).into_iter())
-        .find(|(text, x, ..)| text == "D" && (*x - program).abs() < 1.5)
-        .expect("its initial on its square");
-    assert_eq!(letter.3, app.theme().tab.bg, "cut out of it: {letter:?}");
+    let top = i32::from(row.y) * UNIT;
+    assert!(
+        grid.paint.iter().any(|paint| matches!(paint,
+            Paint::Monogram { bounds, letter: 'D', ground, .. }
+                if (top..top + UNIT).contains(&bounds.y) && *ground == app.theme().tab.bg
+        )),
+        "the program's initial is cut out of its square"
+    );
     // Each one's mark is drawn filled: inked at its middle, where a hollow square isn't.
     for icon in [
         Icon::AgentOpenCode,

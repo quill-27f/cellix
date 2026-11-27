@@ -15,6 +15,7 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use super::{Job, Stopped};
 use crate::clock::Clock;
 use crate::outbox::Outbox;
+use crate::prof::PtyTrace;
 
 /// How much output is kept for the next Cellix to show.
 const KEPT: usize = 4 * 1024 * 1024;
@@ -267,10 +268,14 @@ impl Held {
         let mut stream = self.stream.try_clone()?;
         let at_prompt = self.at_prompt.clone();
         let foreground = self.foreground.clone();
+        let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::spawn(move || {
             while let Ok((kind, payload)) = read_frame(&mut stream) {
                 match kind {
                     OUTPUT => {
+                        if let Some(trace) = &mut trace {
+                            trace.record(PtyTrace::now(), payload.len(), 0);
+                        }
                         if !output.put(payload) {
                             return;
                         }
@@ -546,14 +551,28 @@ impl Log {
 /// What the program printed, kept and sent to every viewer. A viewer far behind holds the
 /// program here, outside the lock, until it catches up; one that has stopped reading is let
 /// go after `STALLED`, and the program carries on.
-fn take_output(shared: &Arc<Mutex<Shared>>, bytes: &[u8]) {
-    let (behind, clock) = match shared.lock() {
+fn take_output(shared: &Arc<Mutex<Shared>>, bytes: &[u8], trace: Option<&mut PtyTrace>) {
+    let read_at = trace.as_ref().map(|_| PtyTrace::now());
+    let (behind, clock, waiting) = match shared.lock() {
         Ok(mut shared) => {
             shared.output(bytes);
-            (shared.behind(), shared.clock.clone())
+            let waiting = if trace.is_some() {
+                shared
+                    .clients
+                    .iter()
+                    .map(|c| c.out.waiting())
+                    .max()
+                    .unwrap_or_default()
+            } else {
+                0
+            };
+            (shared.behind(), shared.clock.clone(), waiting)
         }
         Err(_) => return,
     };
+    if let (Some(trace), Some(read_at)) = (trace, read_at) {
+        trace.record(read_at, bytes.len(), waiting);
+    }
     for (visit, out) in behind {
         if !catches_up(&out, &clock)
             && let Ok(mut shared) = shared.lock()
@@ -691,13 +710,14 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     }));
 
     let from_program = shared.clone();
+    let mut trace = PtyTrace::start(socket, "pty");
     std::thread::spawn(move || {
         let mut buffer = [0; 8192];
         while let Ok(count) = reader.read(&mut buffer) {
             if count == 0 {
                 break;
             }
-            take_output(&from_program, &buffer[..count]);
+            take_output(&from_program, &buffer[..count], trace.as_mut());
         }
     });
 
@@ -890,7 +910,7 @@ mod tests {
             std::thread::spawn(move || {
                 let chunk = vec![b'x'; 8192];
                 for _ in 0..total / chunk.len() {
-                    take_output(&shared, &chunk);
+                    take_output(&shared, &chunk, None);
                 }
             })
         };

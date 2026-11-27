@@ -110,6 +110,11 @@ impl Feed {
 }
 
 impl Fed {
+    /// Chunks queued for the UI, including a sender waiting for room.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
+    }
+
     /// The next chunk waiting, if any.
     pub fn take(&self) -> Option<Vec<u8>> {
         let bytes = self.output.try_recv().ok()?;

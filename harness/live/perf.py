@@ -19,22 +19,31 @@ program would otherwise read as a saving.
     behind    the same with the window behind another (a focus-out sent): nothing at all
     visible   a shell in the side pane printing a line in place 30 times a second
     hidden    four shells in tabs behind the one in front, each printing 60 times a second
+    hidden-lines  the same four writers, with newlines rather than rewriting one row
+    bare, bare-lines  four writers on bare PTYs with their output drained directly
+    paper     typing, passage selection and scrolling, while four hidden writers print
+    todos-many, todos-history  opening a to-do while four hidden writers print, with
+              5,000 live items or eight live items and 50,000 changes behind them
 
-PERF_CASES=idle,visible picks cases, PERF_ROUNDS how many rounds. The table is printed and kept as JSON in PERF_OUT
-(target/perf). It fails if the candidate takes more than a quarter more CPU than the
-baseline and over half a point more, in any case."""
-import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
+PERF_CASES picks cases, PERF_ROUNDS how many rounds, and PERF_TRACE=1 samples per-session
+stages. The reports are kept in PERF_OUT (target/perf)."""
+import fcntl, hashlib, json, math, os, platform, pty, re, select, shlex, shutil, signal
+import struct, subprocess, sys, tempfile, termios, time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRODUCER = os.path.join(HERE, "perf_producer.py")
 COLS, ROWS, CW, CH = 170, 46, 17, 36
 SECONDS = float(os.environ.get("PERF_SECONDS", "10"))
 WARMUP = float(os.environ.get("PERF_WARMUP", "3"))
-CASES = os.environ.get("PERF_CASES", "idle,behind,visible,hidden").split(",")
+CASES = os.environ.get("PERF_CASES", "idle,behind,visible,bare,hidden").split(",")
 ROUNDS = int(os.environ.get("PERF_ROUNDS", "2"))
 OUT = os.environ.get("PERF_OUT", "target/perf")
 CTRL_J = b"\n"
 PALETTE = b"\x1b[112;6u"
+INTERACTIONS = ("paper", "todos-many", "todos-history")
+FRAME_END = b"\x1b[?2026l"
+TRACE = os.environ.get("PERF_TRACE") == "1"
 
 
 class Terminal:
@@ -51,6 +60,8 @@ class Terminal:
         self.tail = b""
         self.bytes = 0
         self.frames = 0
+        self.last_frame = 0
+        self.frame_tail = b""
         self.alive = True
 
     def answer(self, data):
@@ -70,14 +81,17 @@ class Terminal:
         for reply in replies:
             os.write(self.master, reply.encode())
 
-    def pump(self, seconds):
-        deadline = time.time() + seconds
+    def pump(self, seconds, until=None):
+        deadline = time.monotonic() + seconds
         while self.alive:
-            left = deadline - time.time()
+            left = deadline - time.monotonic()
             if left <= 0:
                 return
-            ready, _, _ = select.select([self.master], [], [], min(left, 0.05))
+            wait = 0.003 if until else 0.05
+            ready, _, _ = select.select([self.master], [], [], min(left, wait))
             if not ready:
+                if until and until():
+                    return
                 continue
             try:
                 data = os.read(self.master, 1 << 20)
@@ -87,11 +101,18 @@ class Terminal:
                 self.alive = False
                 return
             self.bytes += len(data)
-            self.frames += data.count(b"\x1b[?2026l")
+            seen = self.frame_tail + data
+            ended = seen.count(FRAME_END)
+            if ended:
+                self.frames += ended
+                self.last_frame = time.monotonic_ns()
+            self.frame_tail = seen[-(len(FRAME_END) - 1):]
             # Questions come at the start and on focus; replies are only looked for while
             # what comes is small, which a frame of tiles isn't.
             if len(data) < 4096:
                 self.answer(data)
+            if until and until():
+                return
 
     def said(self):
         try:
@@ -113,21 +134,68 @@ class Terminal:
         os.write(self.master, data)
         self.pump(0.2)
 
+    def command(self, words):
+        self.keys(PALETTE)
+        if not self.until(lambda text: "Type to search" in text):
+            raise RuntimeError("the command palette did not open")
+        self.keys(words.encode())
+        if not self.until(lambda text: words in text):
+            raise RuntimeError(f"no command named {words!r}")
+        self.keys(b"\r")
+
+    def locate(self, words, offset=0, minimum_x=0):
+        for row, line in enumerate(self.said().splitlines()):
+            col = line.find(words, minimum_x)
+            if col >= 0:
+                return col + offset, row
+        raise RuntimeError(f"never found {words!r} on screen")
+
+    def mouse(self, button, place, press=True):
+        col, row = place
+        try:
+            centers = Path(self.text).with_suffix(".rows").read_text().split()
+            y = int(centers[row])
+        except (IndexError, OSError, ValueError):
+            y = int((row + 0.5) * CH)
+        x = int((col + 0.5) * CW)
+        return f"\x1b[<{button};{x + 1};{y + 1}{'M' if press else 'm'}".encode()
+
+    def click(self, place, button=0):
+        return self.mouse(button, place) + self.mouse(button, place, False)
+
+    def response(self, event, check):
+        if check(self.said()):
+            raise RuntimeError("response already visible before input")
+        began = time.monotonic_ns()
+        os.write(self.master, event)
+        found = False
+
+        def visible():
+            nonlocal found
+            found = self.last_frame >= began and check(self.said())
+            return found
+
+        self.pump(3, until=visible)
+        if not found:
+            raise RuntimeError(f"input had no visible response: {event!r}\n{self.said()[:1500]}")
+        return (time.monotonic_ns() - began) / 1e6
+
     def stop(self):
         try:
-            os.kill(self.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        deadline = time.time() + 5
-        while time.time() < deadline:
-            self.pump(0.05)
             try:
+                os.kill(self.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                self.pump(0.05)
                 done, _ = os.waitpid(self.pid, os.WNOHANG)
-            except ChildProcessError:
-                return
-            if done:
-                return
-        os.kill(self.pid, signal.SIGKILL)
+                if done:
+                    return
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        finally:
+            os.close(self.master)
 
 
 def cpu_seconds(pids):
@@ -175,17 +243,203 @@ def counts(path, start, end):
     return totals
 
 
+def percentile(values, fraction):
+    ordered = sorted(values)
+    return round(ordered[math.ceil(len(ordered) * fraction) - 1], 2) if ordered else None
+
+
+def timing_ms(values):
+    return {name: percentile(values, fraction) for name, fraction in
+            (("p50", 0.5), ("p95", 0.95), ("p99", 0.99), ("worst", 1))}
+
+
+def producer_command(label, rate, gate, style):
+    return [sys.executable, "-I", PRODUCER, str(rate), gate, label, style]
+
+
+def writer_samples(gate, writers, begin, end, style):
+    result = {}
+    written = {}
+    for label, rate in writers:
+        events = rows(f"{gate}.{label}")
+        sample = [(seq, late, duration) for seq, wall, late, duration in events
+                  if begin <= wall < end]
+        written[label] = {seq for seq, _, _ in sample}
+        deadlines = [seq for seq, wall, late, _ in events if begin <= wall - late < end]
+        scheduled = deadlines[-1] - deadlines[0] + 1 if deadlines else 0
+        # The inner PTY's output processing adds a carriage return before each newline.
+        update_bytes = len(f"\rbench-output-00000000-{label}") + (style == "lines")
+        result[label] = {
+            "updates": len(sample), "expected": round(rate * (end - begin) / 1e9),
+            "deadline_gaps": scheduled - len(deadlines),
+            "bytes": len(sample) * update_bytes,
+            "schedule_late_ms": timing_ms([(late - duration) / 1e6 for _, late, duration in sample]),
+            "write_ms": timing_ms([duration / 1e6 for _, _, duration in sample]),
+        }
+    return result, written
+
+
+def rows(path):
+    try:
+        return [tuple(map(int, row.split())) for row in Path(path).read_text().split("\n")[:-1]]
+    except OSError:
+        return []
+
+
+def session_samples(cache, trace, written, begin, end):
+    result = {}
+    for log in Path(cache).rglob("*.log"):
+        output = log.read_bytes()
+        for label, sequences in written.items():
+            marks = re.findall(rb"bench-output-(\d{8})-" + label.encode(), output)
+            if not marks:
+                continue
+            session = {"pty_read_updates": len(sequences.intersection(map(int, marks)))}
+            for stage in ("pty", "received", "consumed"):
+                sample = [(size, waiting) for at, size, waiting in
+                          rows(Path(trace) / f"{log.stem}.{stage}") if begin <= at < end]
+                if sample:
+                    session[stage] = {"bytes": sum(size for size, _ in sample), "reads": len(sample)}
+                    if stage != "received":
+                        unit = "bytes" if stage == "pty" else "chunks"
+                        session[stage][f"queued_{unit}_sample_max"] = max(w for _, w in sample)
+            result[label] = session
+    return result
+
+
+def bare_case(case, scratch):
+    style = "lines" if case.endswith("-lines") else "rewrite"
+    gate = os.path.join(scratch, f"bare-{time.monotonic_ns()}")
+    writers = [(f"h{i+1}", 60) for i in range(4)]
+    controls = []
+    try:
+        for label, rate in writers:
+            pid, master = pty.fork()
+            if pid == 0:
+                for _, inherited in controls:
+                    os.close(inherited)
+                command = producer_command(label, rate, gate, style)
+                os.execv(command[0], command)
+            controls.append((pid, master))
+        Path(gate).touch()
+        began = time.monotonic_ns()
+        begin = time.time_ns() + round(WARMUP * 1e9)
+        end = begin + round(SECONDS * 1e9)
+        deadline = began + round((WARMUP + SECONDS) * 1e9)
+        output = {master: bytearray() for _, master in controls}
+        while (left := deadline - time.monotonic_ns()) > 0:
+            ready, _, _ = select.select(output, [], [], left / 1e9)
+            for master in ready:
+                found = os.read(master, 8192)
+                if time.time_ns() >= begin:
+                    output[master].extend(found)
+        measured, written = writer_samples(gate, writers, begin, end, style)
+        for (_, master), (label, _) in zip(controls, writers):
+            measured[label]["pty_read_bytes"] = len(output[master])
+            marks = re.findall(rb"bench-output-(\d{8})-" + label.encode(), output[master])
+            measured[label]["pty_read_updates"] = len(written[label].intersection(map(int, marks)))
+        return {"writers": measured}
+    finally:
+        for pid, master in controls:
+            os.close(master)
+            os.waitpid(pid, 0)
+
+
+def add_todo(n):
+    return {"kind": "add", "at": n, "id": f"bench{n:05}", "text": f"Review sample {n:05}",
+            "owner": "Bench agent", "source": "bench"}
+
+
+def write_events(path, events, mode="w"):
+    with path.open(mode, encoding="utf8") as f:
+        for event in events:
+            f.write(json.dumps(event, separators=(",", ":")) + "\n")
+
+
+def fixture(project, case):
+    note = Path(project) / "notes.md"
+    if case == "paper":
+        parts = ["# Effects of tidal mixing on eelgrass\n",
+                 "We sampled each plot before restoration and again during spring tides. "
+                 "The same observer recorded biomass and canopy cover at every visit.\n"]
+        for n in range(22):
+            parts += [f"## Evidence row {n:02d}\n",
+                      "We excluded samples when the tidal logger was submerged for less than "
+                      "two hours. Estimates use paired observations from the same transect.\n",
+                      "Each plot was revisited after 30 days. The analysis retained the full "
+                      "range of measurements and recorded the sampling conditions.\n"]
+        note.write_text("\n".join(parts), encoding="utf8")
+    else:
+        note.write_text("# Notes\n\n" + "".join(f"Line {n} of a quiet file.\n" for n in range(60)))
+    if case.startswith("todos-"):
+        folder = Path(project) / ".cellix"
+        folder.mkdir()
+        log = folder / "todos.jsonl"
+        write_events(log, (add_todo(n) for n in range(5_000 if case == "todos-many" else 8)))
+        if case == "todos-history":
+            write_events(log, ({"kind": "edit", "at": 100+n, "id": "bench00007",
+                                "text": f"Recheck plot {n:05} after the spring tide"}
+                               for n in range(50_000)), "a")
+        return log
+    return None
+
+
+def interactions(term, case, log):
+    samples = {}
+    trials = int(os.environ.get("PERF_INPUT_TRIALS", "25"))
+
+    def sample(name, event, check):
+        samples.setdefault(name, []).append(term.response(event, check))
+
+    if case == "paper":
+        passage = "each plot"
+        if not term.until(lambda text: passage in text):
+            raise RuntimeError("paper text did not appear")
+        for _ in range(trials):
+            start = term.locate(passage, 0, 27)
+            term.keys(term.click(start))
+            sample("typing", b"z", lambda text: "zeach plot" in text)
+            term.keys(b"\x7f")
+            start = term.locate(passage, 0, 27)
+            end = term.locate(passage, len(passage), 27)
+            term.keys(term.click(start))
+            sample("selection", term.click(end, 4), lambda text: "Ask (Alt" in text)
+            term.keys(term.click(start))
+            marker = "Evidence row 00"
+            point = term.locate(marker, 3, 27)
+            wheel = term.mouse(65, point) * 10
+            sample("scroll", wheel, lambda text: marker not in text and "Evidence row" in text)
+            term.keys(term.mouse(64, point) * 16)
+            if not term.until(lambda text: passage in text and marker in text):
+                raise RuntimeError("scroll did not return to the first passage")
+    else:
+        term.command("Show To-dos")
+        row = "Review sample 00000"
+        if not term.until(lambda text: row in text):
+            raise RuntimeError("to-do list did not appear")
+        for n in range(trials):
+            # An agent appends just as the author opens another item. The poll that sees
+            # the new file may run at any point relative to the input and is sampled as such.
+            write_events(log, [{"kind": "edit", "at": 100_000+n, "id": "bench00007",
+                                "text": f"Agent updated plot {n}"}], "a")
+            sample("open_todo", term.click(term.locate(row, 4)),
+                   lambda text: "Description" in text and "Cancel" in text)
+            term.keys(b"\x1b")
+            if not term.until(lambda text: "Description" not in text):
+                raise RuntimeError("to-do did not close")
+    return {name: {"samples": values, **timing_ms(values)} for name, values in samples.items()}
+
+
 def run_case(binary, case, scratch):
     home = tempfile.mkdtemp(prefix="home", dir=scratch)
     # Sessions need a host, whose socket needs a short path.
     cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
-    project = os.path.join(scratch, f"project-{case}")
-    os.makedirs(project, exist_ok=True)
-    with open(os.path.join(project, "notes.md"), "w") as f:
-        f.write("# Notes\n\n" + "".join(f"Line {n} of a quiet file.\n" for n in range(60)))
+    project = tempfile.mkdtemp(prefix=f"project-{case}-", dir=scratch)
+    todo_log = fixture(project, case)
     said_dir = tempfile.mkdtemp(prefix="said", dir=scratch)
     prof = os.path.join(scratch, f"prof-{case}-{os.getpid()}-{time.time_ns()}.log")
     gate = os.path.join(scratch, f"gate-{time.time_ns()}")
+    trace = tempfile.mkdtemp(prefix="stages-", dir=scratch)
     env = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "HOME": home,
@@ -200,12 +454,17 @@ def run_case(binary, case, scratch):
         "CELLIX_SCREEN_TEXT": os.path.join(said_dir, "screen.txt"),
         "CELLIX_PROF": prof,
     }
+    if TRACE and case not in ("idle", "behind"):
+        env["CELLIX_PTY_TRACE"] = trace
     term = Terminal(binary, ["notes.md"], env, project)
     writers = []
     try:
         if not term.until(lambda text: "notes.md" in text):
             raise RuntimeError("never drew its first frame")
-        command = lambda label, rate: f"{sys.executable} -I {PRODUCER} {rate} {gate} {label}\r".encode()
+        style = "lines" if case.endswith("-lines") or case in INTERACTIONS else "rewrite"
+
+        def command(label, rate):
+            return (shlex.join(producer_command(label, rate, gate, style)) + "\r").encode()
 
         def answers(n):
             # The shell is there once it runs something: what it prints isn't what was typed.
@@ -224,16 +483,12 @@ def run_case(binary, case, scratch):
                 raise RuntimeError("no shell in the side pane")
             term.keys(command("v1", 30))
             writers.append(("v1", 30))
-        elif case == "hidden":
+        elif case.startswith("hidden") or case in INTERACTIONS:
             for index in range(5):
                 if index == 0:
                     term.keys(CTRL_J)
                 else:
-                    term.keys(PALETTE)
-                    term.until(lambda text: "Type to search" in text)
-                    term.keys(b"New Terminal")
-                    term.until(lambda text: "New Terminal" in text)
-                    term.keys(b"\r")
+                    term.command("New Terminal")
                     # The new tab is in front once what the last one was told is gone.
                     if not term.until(lambda text: "perf_producer" not in text):
                         raise RuntimeError("no new terminal tab")
@@ -244,27 +499,32 @@ def run_case(binary, case, scratch):
                     label = f"h{index + 1}"
                     term.keys(command(label, 60))
                     writers.append((label, 60))
+            if case in INTERACTIONS:
+                term.keys(CTRL_J)
         open(gate, "w").close()
         if case == "visible" and not term.until(lambda text: "bench-output" in text):
             raise RuntimeError("the writer printed nothing")
         # The screen's text is only for setting up: from here, writing it fails at once, and
         # costs both binaries the same.
-        os.chmod(said_dir, 0o500)
+        if case not in INTERACTIONS:
+            os.chmod(said_dir, 0o500)
         term.pump(WARMUP)
         pids = [term.pid, *hosts(cache)]
         before = cpu_seconds(pids)
-        written = {label: count_of(gate, label) for label, _ in writers}
         mark = os.path.getsize(prof) if os.path.exists(prof) else 0
         bytes0, frames0 = term.bytes, term.frames
-        began = time.time()
-        term.pump(SECONDS)
-        took = time.time() - began
+        wall_start = time.time_ns()
+        began = time.monotonic_ns()
+        latency = None
+        if case in INTERACTIONS:
+            latency = interactions(term, case, todo_log)
+        else:
+            term.pump(SECONDS)
+        ended = time.monotonic_ns()
+        wall_end = time.time_ns()
+        took = (ended - began) / 1e9
         after = cpu_seconds(pids)
         end = os.path.getsize(prof) if os.path.exists(prof) else 0
-        for label, rate in writers:
-            printed = count_of(gate, label) - written[label]
-            if printed < rate * SECONDS * 0.7:
-                raise RuntimeError(f"writer {label} printed {printed} of about {rate * SECONDS:.0f}")
         main = (after.get(term.pid, 0) - before.get(term.pid, 0)) / took * 100
         held = sum(after.get(p, 0) - before.get(p, 0) for p in pids[1:]) / took * 100
         result = {
@@ -273,6 +533,13 @@ def run_case(binary, case, scratch):
             "bytes_per_s": round((term.bytes - bytes0) / took),
             "frames_per_s": round((term.frames - frames0) / took, 1),
         }
+        if writers:
+            result["writers"], written = writer_samples(gate, writers, wall_start, wall_end, style)
+            stages = session_samples(cache, trace, written, wall_start, wall_end)
+            for label, sample in result["writers"].items():
+                sample.update(stages.get(label, {"pty_read_updates": 0}))
+        if latency:
+            result["input_latency_ms"] = latency
         kept = counts(prof, mark, end)
         if kept and kept.get("ms"):
             # Per second of what the lines cover, which is whole seconds inside the sample.
@@ -291,12 +558,21 @@ def run_case(binary, case, scratch):
         shutil.rmtree(cache, ignore_errors=True)
 
 
-def count_of(gate, label):
-    try:
-        with open(f"{gate}.{label}") as f:
-            return int(f.read() or 0)
-    except (OSError, ValueError):
-        return 0
+def evidence_failures(found, expect_trace):
+    for writer, data in found.get("writers", {}).items():
+        if data["updates"] < data["expected"] * 0.7:
+            yield f"{writer} wrote {data['updates']} of {data['expected']} expected updates"
+        if data["pty_read_updates"] < data["expected"] * 0.7:
+            yield f"PTY read {data['pty_read_updates']} of {data['expected']} updates from {writer}"
+        if expect_trace:
+            for stage in ("pty", "received", "consumed"):
+                if stage not in data:
+                    yield f"{stage} did not record output from {writer}"
+                elif data[stage]["bytes"] < data["bytes"] * 0.7:
+                    yield f"{stage} measured {data[stage]['bytes']} of {data['bytes']} bytes from {writer}"
+    for action, data in found.get("input_latency_ms", {}).items():
+        if data["p95"] > 50:
+            yield f"{action} p95 was {data['p95']} ms (target 50 ms)"
 
 
 def main():
@@ -304,7 +580,10 @@ def main():
     baseline = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
     variants = {"candidate": candidate, **({"baseline": baseline} if baseline else {})}
     scratch = tempfile.mkdtemp(prefix="cellix-perf-")
-    results = {name: {case: [] for case in CASES} for name in variants}
+    controls = [case for case in CASES if case.startswith("bare")]
+    workloads = [case for case in CASES if case not in controls]
+    results = {name: {case: [] for case in workloads} for name in variants}
+    bare = {case: [] for case in controls}
     failed = []
     try:
         for round_ in range(1, ROUNDS + 1):
@@ -312,15 +591,23 @@ def main():
             if round_ % 2 == 0:
                 order.reverse()
             for case in CASES:
-                for name in order:
+                is_bare = case in controls
+                for name in ["control"] if is_bare else order:
+                    tag = f"{name} {case} round {round_}"
                     try:
-                        found = run_case(variants[name], case, scratch)
+                        if is_bare:
+                            found = bare_case(case, scratch)
+                            bare[case].append(found)
+                        else:
+                            found = run_case(variants[name], case, scratch)
+                            results[name][case].append(found)
                     except RuntimeError as e:
-                        failed.append(f"{name} {case} round {round_}: {e}")
-                        print(f"FAILED {name} {case} round {round_}: {e}", flush=True)
-                        continue
-                    results[name][case].append(found)
-                    print(f"{name} {case} round {round_}: {json.dumps(found)}", flush=True)
+                        failed.append(f"{tag}: {e}")
+                        print(f"FAILED {tag}: {e}", flush=True)
+                    else:
+                        failed.extend(f"{tag}: {e}" for e in evidence_failures(
+                            found, TRACE and name == "candidate"))
+                        print(f"{tag}: {json.dumps(found)}", flush=True)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -334,7 +621,7 @@ def main():
     head += f" {'wakes/s':>8} {'draws/s':>8} {'sent/s':>7} {'tiles/s':>8} {'rows/s':>7}"
     print(head)
     summary = {}
-    for case in CASES:
+    for case in workloads:
         for name in variants:
             runs = results[name][case]
             row = {key: mean(runs, key) for key in ("cpu", "hosts_cpu", "bytes_per_s", "frames_per_s")}
@@ -348,16 +635,30 @@ def main():
                   f"{show(row['draws']):>8} {show(row['sent']):>7} {show(row['tiles']):>8} {show(row['rows']):>7}")
     os.makedirs(OUT, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    with open(os.path.join(OUT, f"perf-{stamp}.json"), "w") as f:
-        json.dump({"variants": variants, "seconds": SECONDS, "runs": results, "summary": summary}, f, indent=1)
     if baseline:
-        for case in CASES:
+        for case in workloads:
+            if case in INTERACTIONS:
+                continue
             before, after = summary[case]["baseline"]["cpu"], summary[case]["candidate"]["cpu"]
             if before is not None and after is not None and after > before * 1.25 and after - before > 0.5:
                 failed.append(f"{case}: the candidate takes {after}% CPU where the baseline took {before}%")
+    path = os.path.join(OUT, f"perf-{stamp}.json")
+    with open(path, "w") as f:
+        hashes = {}
+        for name, binary in variants.items():
+            with open(binary, "rb") as executable:
+                hashes[name] = hashlib.file_digest(executable, "sha256").hexdigest()
+        source = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        json.dump({"variants": variants, "sha256": hashes, "source_head": source,
+                   "machine": platform.platform(), "geometry": [COLS, ROWS, CW, CH],
+                   "transport": "local headless PTY", "seconds": SECONDS, "warmup": WARMUP,
+                   "pty_trace": TRACE, "bare": bare, "runs": results, "summary": summary,
+                   "failures": failed}, f, indent=1)
+    print(f"Report saved to {path}")
     if failed:
         print("\n" + "\n".join(failed))
         sys.exit(1)
 
 
-main()
+if __name__ == "__main__":
+    main()

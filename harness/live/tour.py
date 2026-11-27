@@ -111,7 +111,7 @@ EXPECT = {
     "08-open-file-select": "src/queue",
     "13-source-staged": "STAGED CHANGES",
     "13-stacked-pane": "WORKTREES",
-    "130-run-task": "Select the task",
+    "130-run-task": "Select the project command",
     # What the task printed as it stopped: "make build" is in the task picker too, so a scene
     # whose Enter never ran it passed with the picker open.
     "131-task-failed": "exited with code",
@@ -132,7 +132,9 @@ EXPECT = {
     "151-task-plan": "test run",
     "152-task-turn": "test run",
     "153-task-review-turn": "COMPARE WITH",
-    "154-task-narrow": "Bound the queue",
+    "154-task-narrow": "plan v2 approved",
+    "154-task-narrow-light": "plan v2 approved",
+    "154-task-wide-light": "2 test runs",
     "16-settings-editor": "files save",
     "17-settings-integrations": "Cellix works with",
     "18-settings-keyboard": "command's keys",
@@ -147,6 +149,7 @@ EXPECT = {
     "163-todos-light": "IN PROGRESS",
     "164-todo-dialog": "Description",
     "165-todo-title-tip": "TO-DOS",
+    "166-program-monograms": "watch",
     "35-hover-review": "Accept",
     "36-hover-accept": "Accept",
     "37-hover-settings": "files save",
@@ -240,7 +243,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 354
+SCENES_IN_ALL = 359
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1819,6 +1822,8 @@ def task_scenes(scratch):
                 "2. Keep what is queued; the caller decides what to drop.\n3. Test both.\n")
     plan = f"{plans}/Plan.md"
     prompt(start, "Bound the queue so a fast producer can't outrun its consumer.")
+    record(kind="rename", at=start + 1, task=f"s1@{start}",
+           name="Bound the queue so a fast producer can't outrun its consumer during a burst of writes")
     record(kind="plan", at=start + 60_000, session="s1", agent="Claude Code", file=plan)
     record(kind="answer", at=start + 3 * 60_000, file=plan, approved=False,
            note="Don't drop anything. Refuse the push and let the caller decide.")
@@ -1842,6 +1847,8 @@ def task_scenes(scratch):
     shoot("153-task-review-turn", [*show, up, up, up, ["keys", "\r"], ["wait", 1.5]], cwd=root,
           size="150x44", **cache)
     shoot("154-task-narrow", show, cwd=root, size="72x44", **cache)
+    shoot("154-task-narrow-light", show, cwd=root, size="80x44", background="eff1f5", **cache)
+    shoot("154-task-wide-light", show, cwd=root, size="150x44", background="eff1f5", **cache)
 
 
 with tempfile.TemporaryDirectory() as made:
@@ -2864,7 +2871,7 @@ with tempfile.TemporaryDirectory() as made:
             {"kind": "add", "at": 6, "id": "t5", "text": "Run the tour", "owner": "Claude Code", "source": "claude:s1", "active": "Running the tour"},
             {"kind": "set", "at": 7, "id": "t5", "state": "doing"},
             {"kind": "add", "at": 8, "id": "t6", "text": "Add the export button", "owner": "Codex", "source": "codex:s2"},
-            {"kind": "add", "at": 9, "id": "t7", "text": "Write the release notes", "owner": "you", "source": "you"},
+            {"kind": "add", "at": 9, "id": "t7", "text": "Write the release notes", "owner": "Compiler", "source": "you"},
             {"kind": "add", "at": 10, "id": "t8", "text": "Read the existing tests", "owner": "you", "source": "you"},
             {"kind": "set", "at": 11, "id": "t8", "state": "done"},
             {"kind": "add", "at": 12, "id": "t9", "text": "Ask Claude about the sort", "owner": "Claude Code", "source": "claude:s1"},
@@ -2897,6 +2904,14 @@ with tempfile.TemporaryDirectory() as made:
           [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Fix the comment")],
            ["wait", 0.8]],
           CODE_FILE, size="100x30", cellix=True)
+
+    # Programs with no built-in mark show these four initials in their tabs and Agents rows.
+    names = ("check", "index", "join", "watch")
+    programs = " && ".join(f"'{binary}' agent run --name {name} /bin/sleep 60" for name in names)
+    started = [["keys", CTRL("j")], ["until", "$ "],
+               ["keys", programs + " && printf 'Badges %s\\n' ready\r"], ["until", "Badges ready"]]
+    shoot("166-program-monograms", [*started, *LIST_AGENTS, *[["until", name] for name in names]],
+          CODE_FILE, size="180x44")
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)

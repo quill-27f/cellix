@@ -111,7 +111,6 @@ impl App {
         // Its tab is lit among the files', and the icons at the top right stand in that row.
         self.draw_tabs(grid);
         grid.fill(self.sheet_area(), theme.text);
-        page.title_room.set(0);
         page.draw(
             grid,
             self.task_area(),
@@ -237,7 +236,7 @@ impl App {
     }
 
     /// Lists the tasks here, newest first, to switch to one.
-    fn task_switch_menu(&mut self) {
+    fn task_switch_menu(&mut self, row: u16) {
         let Some(page) = &self.task_page else {
             return;
         };
@@ -259,7 +258,7 @@ impl App {
             .collect();
         items.push(MenuItem::new("Rename This Task…", MenuAction::Task(Act::Rename)).after_rule());
         let area = self.task_area();
-        self.show_menu((area.x + 2, area.y + 1), items);
+        self.show_menu((area.x + 2, row.saturating_add(1)), items);
     }
 
     pub(super) fn run_task_act(&mut self, act: Act) {
@@ -324,7 +323,7 @@ impl App {
             Hit::Step(index) => page.choose(index),
             Hit::Previous => page.step_by(-1),
             Hit::Next => page.step_by(1),
-            Hit::Switch => self.task_switch_menu(),
+            Hit::Switch(row) => self.task_switch_menu(row),
             Hit::ReviewTurn => self.review_task_turn(None),
             Hit::File(path) => self.review_task_turn(Some(path)),
             Hit::ReviewAll => {
@@ -759,6 +758,51 @@ mod tests {
         // The output stands in front of the page; the palette brings the page back as it was.
         app.run(Command::ShowAgentTask);
         assert!(screen(&app).text().contains("TESTS  2 runs"));
+    }
+
+    #[test]
+    fn a_narrow_task_header_wraps_and_keeps_the_approval_and_step_in_view() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        let task = tasks::tasks(&tasks::load(&root), tasks::plan_title)
+            .pop()
+            .unwrap();
+        let name = "Add a refund route for paid orders and cover rejected requests in the integration tests";
+        tasks::record(
+            &root,
+            &Event::Rename {
+                at: tasks::now(),
+                task: task.id,
+                name: name.into(),
+            },
+        )
+        .unwrap();
+        app.run(Command::ShowAgentTask);
+        for width in [72, 80] {
+            app.handle(Input::Resize(width, 40));
+            let text = wait_for(&mut app, "Step 4 of 4");
+            let header: Vec<_> = text
+                .lines()
+                .skip(app.task_area().y as usize)
+                .take_while(|line| !line.contains("Step 4 of 4"))
+                .map(|line| {
+                    line.chars()
+                        .skip(app.task_area().x as usize + 2)
+                        .collect::<String>()
+                })
+                .collect();
+            let words = header
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(words.starts_with(name), "{text}");
+            assert!(words.contains("plan v2 approved"), "{text}");
+            assert!(text.contains("[Review Turn]"), "{text}");
+            press(&mut app, Key::Left);
+            assert!(screen(&app).text().contains("Step 3 of 4"));
+            press(&mut app, Key::Right);
+        }
     }
 
     /// Review's Compare-with rows start where its headings and files do, and one too long for

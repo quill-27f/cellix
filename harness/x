@@ -15,6 +15,9 @@
 #                              side-pane shell printing and with tabs printing behind it,
 #                              against the last release (PERF_BASELINE, else Homebrew's);
 #                              PERF_BUILD=debug measures the debug build, for counts only
+#                              PERF_BASELINE=none measures just the working binary
+#                              PERF_CASES=bare,bare-lines,hidden,hidden-lines compares writers
+#                              PERF_CASES=paper,todos-many,todos-history measures input latency
 #   harness/x verify           check, then prove every passing feature has its test
 #   harness/x next             the next unfinished feature
 #   harness/x status           machine state, feature counts, recent guarded jobs
@@ -81,6 +84,7 @@ case $task in
     fi
     baseline=${1:-${PERF_BASELINE:-}}
     if [ -z "$baseline" ] && [ -x /opt/homebrew/bin/cellix ]; then baseline=/opt/homebrew/bin/cellix; fi
+    [ "$baseline" != none ] || baseline=
     guard perf python3 -I harness/live/perf.py "$binary" "$baseline" ;;
   verify)
     # Results come from the gate's own log, and its exit from PIPESTATUS, so nothing that

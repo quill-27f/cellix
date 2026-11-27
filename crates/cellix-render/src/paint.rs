@@ -151,6 +151,13 @@ pub enum Paint {
         icon: Icon,
         color: Rgb,
     },
+    /// A program badge with its initial centred by the glyph's visible ink.
+    Monogram {
+        bounds: Bounds,
+        color: Rgb,
+        letter: char,
+        ground: Rgb,
+    },
     /// Something under way: a faint ring with a quarter of it in full colour, at a step of its
     /// turn, or with no step a still dot. Sized and placed as an icon is. See `spinner`.
     Spinner {
@@ -205,6 +212,7 @@ impl Paint {
             | Self::Wash { bounds, .. }
             | Self::Hairline { bounds, .. }
             | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
             | Self::Spinner { bounds, .. }
             | Self::Corners { bounds, .. }
             | Self::Strips { bounds, .. }
@@ -220,6 +228,7 @@ impl Paint {
             | Self::Wash { bounds, .. }
             | Self::Hairline { bounds, .. }
             | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
             | Self::Spinner { bounds, .. }
             | Self::Corners { bounds, .. }
             | Self::Strips { bounds, .. } => bounds.y -= by,
@@ -241,6 +250,7 @@ impl Paint {
             Self::Hairline { bounds, .. }
             | Self::Wash { bounds, .. }
             | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
             | Self::Spinner { bounds, .. }
             | Self::Strips { bounds, .. }
             | Self::Corners { bounds, .. } => (bounds.x, bounds.x + bounds.w.max(1)),
@@ -290,6 +300,7 @@ impl Paint {
             }
             Self::Panel { bounds, .. }
             | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
             | Self::Spinner { bounds, .. }
             | Self::Strips { bounds, .. } => bounds.y -= top,
             Self::Image { bounds, clip, .. } => {
@@ -315,6 +326,7 @@ impl Paint {
             Self::Hairline { bounds, .. }
             | Self::Wash { bounds, .. }
             | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
             | Self::Spinner { bounds, .. }
             | Self::Strips { bounds, .. }
             | Self::Corners { bounds, .. } => (bounds.y, bounds.y + bounds.h.max(1)),

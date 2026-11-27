@@ -45,6 +45,7 @@ type Painted = Rc<Vec<(u16, u16, Rgb, u8)>>;
 struct TextKey {
     text: String,
     font: Font,
+    padding: usize,
 }
 
 /// A line of interface text, drawn once and blended wherever it's used.
@@ -71,6 +72,9 @@ const INK: u8 = 85;
 /// without tails stood 2 to 3 px high (the release review of next, 2026-11-20).
 const SPAN: &str = "H";
 
+/// The font size relative to a program icon's full square, before the interface size is applied.
+const MONOGRAM_SIZE: i32 = 80;
+
 /// The first and last rows of a `width`-wide picture whose `alpha` reaches `INK` anywhere.
 fn ink_rows(alpha: &[u8], width: usize) -> Option<(usize, usize)> {
     let mut rows = alpha
@@ -80,6 +84,18 @@ fn ink_rows(alpha: &[u8], width: usize) -> Option<(usize, usize)> {
         .map(|(y, _)| y);
     let first = rows.next()?;
     Some((first, rows.next_back().unwrap_or(first)))
+}
+
+/// The left and right edges of the ink in the already measured rows of a glyph.
+fn ink_columns(mask: &TextMask, first: usize, last: usize) -> (usize, usize) {
+    let (mut left, mut right) = (mask.width, 0);
+    for row in mask.alpha[first * mask.width..(last + 1) * mask.width].chunks_exact(mask.width) {
+        if let Some(first) = row.iter().position(|a| *a >= INK) {
+            left = left.min(first);
+            right = right.max(row.iter().rposition(|a| *a >= INK).unwrap_or(first));
+        }
+    }
+    (left, right)
 }
 
 /// Fonts that hold Chinese and Japanese. The usual choices can be on-demand downloads a
@@ -437,9 +453,15 @@ impl SoftwareRasterizer {
 
     /// A line of painted text, tall enough for its size.
     fn text_mask(&mut self, text: &str, font: Font) -> Rc<TextMask> {
+        self.text_mask_with_padding(text, font, 0)
+    }
+
+    /// Let an initial's overhang extend beyond the font's advance so its full ink can be measured.
+    fn text_mask_with_padding(&mut self, text: &str, font: Font, padding: usize) -> Rc<TextMask> {
         let key = TextKey {
             text: text.to_string(),
             font,
+            padding,
         };
         if let Some(mask) = self.text.get(&key) {
             return mask.clone();
@@ -460,7 +482,8 @@ impl SoftwareRasterizer {
             .next()
             .map_or(0.0, |run| run.line_w)
             .ceil() as usize
-            + 2;
+            + 2
+            + 2 * padding;
         let mut alpha = vec![0; width * height];
         // Text comes out in the colour it's asked for, and an emoji in its own. Drawn in
         // white, anything that isn't white is an emoji's.
@@ -474,7 +497,7 @@ impl SoftwareRasterizer {
             |x, y, w, h, color| {
                 let rgb = Rgb(color.r(), color.g(), color.b());
                 tinted |= color.a() > 0 && rgb != white;
-                for at in spots((width, height), (x, y), (w, h)) {
+                for at in spots((width, height), (x + padding as i32, y), (w, h)) {
                     if color.a() >= alpha[at] {
                         drawn[at] = rgb;
                     }
@@ -493,7 +516,7 @@ impl SoftwareRasterizer {
                 Color::rgb(0, 0, 0),
                 |x, y, w, h, color| {
                     let rgb = Rgb(color.r(), color.g(), color.b());
-                    for at in spots((width, height), (x, y), (w, h)) {
+                    for at in spots((width, height), (x + padding as i32, y), (w, h)) {
                         if color.a() > 0 && (rgb != black || drawn[at] != white) {
                             own[at] = Some(drawn[at]);
                         }
@@ -520,6 +543,12 @@ impl SoftwareRasterizer {
         // taller row.
         let th = self.type_row as f32;
         let scale = |v: i32, cell: f32| v as f32 * cell / UNIT as f32;
+        let square = |bounds: &Bounds| {
+            let side = scale(bounds.h, th);
+            let left = scale(bounds.x, cw);
+            let top = scale(bounds.y, ch) + (scale(bounds.h, ch) - side) / 2.0;
+            (left, top, side)
+        };
         match paint {
             Paint::Panel {
                 bounds,
@@ -640,19 +669,46 @@ impl SoftwareRasterizer {
             } => {
                 // An icon is the size it is on the terminal's own line, in the middle of
                 // where a taller row puts it.
-                let side = scale(bounds.h, th);
-                let left = scale(bounds.x, cw);
-                let top = scale(bounds.y, ch) + (scale(bounds.h, ch) - side) / 2.0;
+                let (left, top, side) = square(bounds);
                 target.icon(*icon, left, top, side, *color);
+            }
+            Paint::Monogram {
+                bounds,
+                color,
+                letter,
+                ground,
+            } => {
+                let (left, top, side) = square(bounds);
+                target.icon(Icon::Program, left, top, side, *color);
+                let font = Font {
+                    bold: true,
+                    size: (bounds.h * MONOGRAM_SIZE / UNIT) as u8,
+                    ..Font::default()
+                };
+                let mask = self.text_mask_with_padding(
+                    letter.encode_utf8(&mut [0; 4]),
+                    font,
+                    self.type_row / 2,
+                );
+                if let Some((first, last)) = mask.ink {
+                    let (start, end) = ink_columns(&mask, first, last);
+                    let x = left + side / 2.0 - (start + end + 1) as f32 / 2.0;
+                    let y = top + side / 2.0 - (first + last + 1) as f32 / 2.0;
+                    target.blit(
+                        &mask,
+                        x.round() as i32,
+                        y.round() as i32,
+                        mask.width,
+                        *ground,
+                    );
+                }
             }
             Paint::Spinner {
                 bounds,
                 color,
                 step,
             } => {
-                let side = scale(bounds.h, th);
-                let left = scale(bounds.x, cw);
-                let top = scale(bounds.y, ch) + (scale(bounds.h, ch) - side) / 2.0;
+                let (left, top, side) = square(bounds);
                 target.spinner(*step, left, top, side, *color);
             }
             Paint::Corners {
@@ -1249,6 +1305,83 @@ mod tests {
         let image = r.row(&grid, 0);
         assert_eq!((image.width, image.height), (80, 20));
         assert_eq!(image.rgb.len(), 80 * 20 * 3);
+    }
+
+    /// Compare the ink seen on screen with the pixels of the same badge before its cutout.
+    #[test]
+    fn program_monograms_center_the_visible_ink() {
+        let ink = |image: &Image, under: &Image| {
+            let mut edges = (usize::MAX, 0, usize::MAX, 0);
+            let pixels = image.rgb.as_chunks::<3>().0;
+            let grounds = under.rgb.as_chunks::<3>().0;
+            for (at, (pixel, background)) in pixels.iter().zip(grounds).enumerate() {
+                if pixel[0].abs_diff(background[0]) >= INK {
+                    let (x, y) = (at % image.width, at / image.width);
+                    edges = (
+                        edges.0.min(x),
+                        edges.1.max(x),
+                        edges.2.min(y),
+                        edges.3.max(y),
+                    );
+                }
+            }
+            assert!(edges.0 <= edges.1 && edges.2 <= edges.3, "no visible ink");
+            edges
+        };
+        for (width, line) in [(10, 20), (17, 36), (21, 46)] {
+            for row in [line, line + 11] {
+                let mut r = SoftwareRasterizer::new(width, row)
+                    .unwrap()
+                    .with_type_row(line);
+                for (color, ground) in [
+                    (Rgb(255, 255, 255), Rgb(0, 0, 0)),
+                    (Rgb(0, 0, 0), Rgb(255, 255, 255)),
+                ] {
+                    let mut grid = Grid::new(
+                        6,
+                        2,
+                        Style {
+                            bg: ground,
+                            ..Style::default()
+                        },
+                    );
+                    let blank = r.row(&grid, 1);
+                    for size in [0.43, 0.7, 0.86] {
+                        let bounds = Bounds::cells(2.17, 1.0 + (1.0 - size) / 2.0, 2.0, size);
+                        grid.paint.push(Paint::Icon {
+                            bounds,
+                            icon: Icon::Program,
+                            color,
+                        });
+                        let badge = r.row(&grid, 1);
+                        let (left, right, top, bottom) = ink(&badge, &blank);
+                        for letter in ['C', 'I', 'J', 'W', 'Ȉ'] {
+                            grid.paint[0] = Paint::Monogram {
+                                bounds,
+                                color,
+                                letter,
+                                ground,
+                            };
+                            let (l, r, t, b) = ink(&r.row(&grid, 1), &badge);
+                            let horizontal =
+                                (l as isize - left as isize, right as isize - r as isize);
+                            let vertical =
+                                (t as isize - top as isize, bottom as isize - b as isize);
+                            assert!(
+                                horizontal.0 >= 0
+                                    && horizontal.1 >= 0
+                                    && vertical.0 >= 0
+                                    && vertical.1 >= 0
+                                    && horizontal.0.abs_diff(horizontal.1) <= 1
+                                    && vertical.0.abs_diff(vertical.1) <= 1,
+                                "{letter} at {width}×{line} in a {row}px row ({size}): {horizontal:?} across, {vertical:?} down"
+                            );
+                        }
+                        grid.paint.clear();
+                    }
+                }
+            }
+        }
     }
 
     #[test]

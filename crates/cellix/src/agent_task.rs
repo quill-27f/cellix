@@ -25,8 +25,8 @@ const TIMELINE_MIN: u16 = 34;
 const TIMELINE_MAX: u16 = 50;
 /// Rows a step takes in the timeline: two of text and one of air.
 const STEP_ROWS: u16 = 3;
-/// Rows the header takes: the name, what it is, and air before the line under it.
-const HEADER_ROWS: u16 = 3;
+/// Leave room for the selected step even when a task was given a very long name.
+const TITLE_ROWS: usize = 3;
 /// How far over the columns the header's rule stands, in rows, and so how far short of the
 /// page's foot the line between the columns stops.
 const RULE_GAP: f32 = 0.7;
@@ -44,7 +44,7 @@ const RADIUS: u8 = 20;
 pub enum Hit {
     Step(usize),
     /// The arrow after the name, which lists the other tasks.
-    Switch,
+    Switch(u16),
     ReviewAll,
     ReviewTurn,
     UndoTurn,
@@ -106,8 +106,6 @@ pub struct TaskPage {
     /// Each session's prompts with how full the context was across each, from its transcript.
     contexts: HashMap<String, Prompts>,
     reading_context: Option<Receiver<(String, Prompts)>>,
-    /// Columns the title row leaves free at its end, for the pane's icons.
-    pub title_room: Cell<u16>,
     hover: Cell<Option<(u16, u16)>>,
 }
 
@@ -292,6 +290,21 @@ enum Line<'a> {
     Thread(&'a Thread),
 }
 
+struct Header {
+    title: Vec<String>,
+    title_right: u16,
+    buttons: Vec<(u16, &'static str, Hit)>,
+    status: Option<(String, Style)>,
+    status_on_own_row: bool,
+    metadata: Vec<String>,
+}
+
+impl Header {
+    fn rows(&self) -> u16 {
+        self.title.len() as u16 + u16::from(self.status_on_own_row) + self.metadata.len() as u16 + 1
+    }
+}
+
 /// Draws while it lays out, or only lays out when there's no grid, so a click always lands
 /// on what was drawn.
 struct Pen<'g> {
@@ -451,7 +464,6 @@ impl TaskPage {
             reading: None,
             contexts: HashMap::new(),
             reading_context: None,
-            title_room: Cell::new(0),
             hover: Cell::new(None),
         };
         page.reload();
@@ -722,9 +734,20 @@ impl TaskPage {
 
     /// Its columns, for Find: each one's place in `area`, how far it's scrolled and the
     /// furthest it goes. The step's side has no end of its own, so it's given `rows`.
-    pub fn scrolling(&self, area: Rect, rows: usize) -> Vec<(Rect, usize, usize)> {
-        let (timeline, detail) = Self::columns(area);
-        let steps = self.task().map_or(0, |t| t.steps.len());
+    pub fn scrolling(
+        &self,
+        area: Rect,
+        rows: usize,
+        context: &Context,
+        theme: &Theme,
+    ) -> Vec<(Rect, usize, usize)> {
+        let (header, steps) = self.task().map_or((0, 0), |task| {
+            (
+                self.header(area, task, context, theme).rows(),
+                task.steps.len(),
+            )
+        });
+        let (timeline, detail) = Self::columns(area, header);
         let mut parts = Vec::new();
         if let Some(timeline) = timeline {
             parts.push((timeline, self.top, steps.saturating_sub(1)));
@@ -735,8 +758,7 @@ impl TaskPage {
 
     /// Scrolls one of those columns to `top`.
     pub fn scroll_to(&mut self, area: Rect, part: usize, top: usize) {
-        let timeline = Self::columns(area).0.is_some();
-        if timeline && part == 0 {
+        if area.w >= NARROW && part == 0 {
             self.top = top;
         } else {
             self.detail_top = top;
@@ -744,7 +766,7 @@ impl TaskPage {
     }
 
     pub fn scroll_by(&mut self, area: Rect, x: u16, delta: isize) {
-        let (timeline, _) = Self::columns(area);
+        let (timeline, _) = Self::columns(area, 0);
         if timeline.is_some_and(|t| x < t.right()) {
             let count = self.task().map_or(0, |t| t.steps.len());
             self.top =
@@ -755,8 +777,8 @@ impl TaskPage {
     }
 
     /// The timeline's column, if there's room for one, and the step's.
-    fn columns(area: Rect) -> (Option<Rect>, Rect) {
-        let top = area.y + HEADER_ROWS;
+    fn columns(area: Rect, header: u16) -> (Option<Rect>, Rect) {
+        let top = area.y + header.min(area.h);
         let height = area.bottom().saturating_sub(top);
         if area.w < NARROW {
             return (None, Rect::new(area.x, top, area.w, height));
@@ -807,12 +829,19 @@ impl TaskPage {
     }
 
     fn walk(&self, pen: &mut Pen, area: Rect, context: &Context, theme: &Theme) {
+        if area.h == 0 {
+            return;
+        }
         let Some(task) = self.task() else {
             self.walk_empty(pen, area, theme);
             return;
         };
-        self.walk_header(pen, area, task, context, theme);
-        let (timeline, detail) = Self::columns(area);
+        let header = self.header(area, task, context, theme);
+        self.walk_header(pen, area, &header, theme);
+        let (timeline, detail) = Self::columns(area, header.rows());
+        if detail.h == 0 {
+            return;
+        }
         if let Some(timeline) = timeline {
             self.walk_timeline(pen, timeline, task, context, theme);
             if let Some(grid) = pen.grid.as_deref_mut() {
@@ -890,59 +919,61 @@ impl TaskPage {
         }
     }
 
-    fn walk_header(
-        &self,
-        pen: &mut Pen,
-        area: Rect,
-        task: &Task,
-        context: &Context,
-        theme: &Theme,
-    ) {
-        let y = area.y;
-        let heading = Style {
+    fn header(&self, area: Rect, task: &Task, context: &Context, theme: &Theme) -> Header {
+        let measure = context.measure;
+        let left = area.x + 2;
+        let right = area.right().saturating_sub(2);
+        let mut buttons = Vec::new();
+        let mut title_edge = right;
+        if area.w >= NARROW {
+            for (show, label, hit) in [
+                (
+                    self.first_commit().is_some(),
+                    "Review All Changes",
+                    Hit::ReviewAll,
+                ),
+                (!task.session.is_empty(), "Open Transcript", Hit::Transcript),
+            ] {
+                if show {
+                    let width = crate::measures::button_cells(label, measure).width() as u16;
+                    buttons.push((title_edge, label, hit));
+                    title_edge = title_edge.saturating_sub(width + BUTTON_GAP);
+                }
+            }
+        }
+        let switch_room = if self.tasks.len() > 1 { 3 } else { 0 };
+        let title_right = title_edge.saturating_sub(switch_room);
+        let title_font = Font {
             bold: true,
-            fg: theme.heading,
-            ..theme.text
+            ..Font::default()
         };
-        let dim = Style {
-            fg: theme.status.fg,
-            ..theme.text
-        };
-        // Two columns from the page's edge, as its title is from the other, and as the
-        // step's own buttons under it are.
-        let right = area.right().saturating_sub(self.title_room.get() + 2);
-        let mut buttons = right;
-        if self.first_commit().is_some() && area.w >= NARROW {
-            buttons = pen.button(right, y, "Review All Changes", false, theme, Hit::ReviewAll);
+        let room = title_right.saturating_sub(left) as f32;
+        let mut title = crate::threads::wrap_in(&task.name, room, title_font, measure);
+        if title.is_empty() {
+            title.push(String::new());
+        } else if title.len() > TITLE_ROWS {
+            let rest = title.split_off(TITLE_ROWS - 1).join(" ");
+            title.push(rest);
         }
-        if !task.session.is_empty() && area.w >= NARROW {
-            let at = if buttons == right {
-                right
-            } else {
-                buttons.saturating_sub(BUTTON_GAP)
-            };
-            buttons = pen.button(at, y, "Open Transcript", false, theme, Hit::Transcript);
-        }
-        let end = pen.label(
-            area.x + 2,
-            y,
-            &task.name,
-            heading,
-            buttons.saturating_sub(4),
-        );
-        let switch = Rect::new(end + 1, y, 2, 1);
-        if self.tasks.len() > 1 {
-            pen.row(switch, false, theme, Hit::Switch);
-            pen.label(end + 1, y, "▾", dim, end + 3);
-        }
-        let after = if self.tasks.len() > 1 {
-            end + 4
-        } else {
-            end + 2
-        };
-        if let Some((text, style)) = self.status(task, context, theme) {
-            pen.label_sized(after, y, &text, style, buttons.saturating_sub(1), SMALL);
-        }
+        let status = self.status(task, context, theme);
+        let status_on_own_row = status.as_ref().is_some_and(|(text, _)| {
+            let name = title.first().map_or("", String::as_str);
+            let title_width = measure
+                .width(name, title_font)
+                .ceil()
+                .max(name.width() as f32);
+            let status_width = measure.width(
+                text,
+                Font {
+                    size: SMALL,
+                    ..Font::default()
+                },
+            );
+            title.len() > 1
+                || title_width + switch_room as f32 + 2.0 + status_width
+                    > title_edge.saturating_sub(left) as f32
+        });
+
         let turns = task.turns().count();
         let tests: usize = task.turns().map(|t| t.tests.len()).sum();
         let mut meta = vec![task.agent.clone()];
@@ -967,20 +998,94 @@ impl TaskPage {
                 if tests == 1 { "" } else { "s" }
             ));
         }
-        pen.label(
-            area.x + 2,
-            y + 1,
-            &meta.join("  ·  "),
-            dim,
-            area.right().saturating_sub(1),
-        );
-        if let Some(grid) = pen.grid.as_deref_mut() {
-            let line = Bounds::cells(
-                area.x as f32,
-                (y + HEADER_ROWS) as f32 - RULE_GAP,
-                area.w as f32,
-                0.0,
+        // Break between metadata fields so an approval time stays with its status.
+        let mut metadata: Vec<String> = Vec::new();
+        let room = right.saturating_sub(left) as f32;
+        for item in meta {
+            if let Some(line) = metadata.last_mut() {
+                let joined = format!("{line}  ·  {item}");
+                if measure.width(&joined, Font::default()) <= room {
+                    *line = joined;
+                    continue;
+                }
+            }
+            metadata.push(item);
+        }
+        Header {
+            title,
+            title_right,
+            buttons,
+            status,
+            status_on_own_row,
+            metadata,
+        }
+    }
+
+    fn walk_header(&self, pen: &mut Pen, area: Rect, header: &Header, theme: &Theme) {
+        let heading = Style {
+            bold: true,
+            fg: theme.heading,
+            ..theme.text
+        };
+        let dim = Style {
+            fg: theme.status.fg,
+            ..theme.text
+        };
+        let left = area.x + 2;
+        let right = area.right().saturating_sub(2);
+        let mut y = area.y;
+        let mut end = left;
+        for (right, label, hit) in &header.buttons {
+            pen.button(*right, y, label, false, theme, hit.clone());
+        }
+        for line in &header.title {
+            if y >= area.bottom() {
+                return;
+            }
+            end = pen.label(left, y, line, heading, header.title_right);
+            let font = Font {
+                bold: true,
+                ..Font::default()
+            };
+            let painted_end = left.saturating_add(pen.measure.width(line, font).ceil() as u16);
+            end = end.max(painted_end.min(header.title_right));
+            y += 1;
+        }
+        if self.tasks.len() > 1 {
+            let row = y.saturating_sub(1).max(area.y);
+            pen.row(
+                Rect::new(end + 1, row, 2, 1),
+                false,
+                theme,
+                Hit::Switch(row),
             );
+            pen.label(end + 1, row, "▾", dim, end + 3);
+            end += 2;
+        }
+        if let Some((text, style)) = &header.status {
+            if header.status_on_own_row {
+                if y >= area.bottom() {
+                    return;
+                }
+                pen.label_sized(left, y, text, *style, right, SMALL);
+                y += 1;
+            } else {
+                let edge = header.title_right + if self.tasks.len() > 1 { 3 } else { 0 };
+                pen.label_sized(end + 2, area.y, text, *style, edge, SMALL);
+            }
+        }
+        for line in &header.metadata {
+            if y >= area.bottom() {
+                return;
+            }
+            pen.label(left, y, line, dim, right);
+            y += 1;
+        }
+        if y >= area.bottom() {
+            return;
+        }
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            let line = Bounds::cells(area.x as f32, (y + 1) as f32 - RULE_GAP, area.w as f32, 0.0);
             grid.hairline(line, theme.border);
         }
     }

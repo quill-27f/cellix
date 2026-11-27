@@ -2625,8 +2625,10 @@ opens the session's transcript as the transcript page does, and each turn shows 
 agent's context grew over it, from that transcript. The line between the two columns is a
 hairline, as the header's rule is, and stops as far short of the page's foot as it starts under
 that rule. A plan's words, and what was said about it, are wrapped as they're drawn, measured,
-and a heading in it has no empty line under it, so it stands nearer what it heads. Narrow, the
-step's place stands in the middle between the two buttons that step, whose chevrons are icons.
+and a heading in it has no empty line under it, so it stands nearer what it heads. The task
+name wraps to three lines as needed and the metadata wraps between fields, keeping a plan's
+approval together with its time. Narrow, the step's place stands in the middle between the two
+buttons that step, whose chevrons are icons.
 
 ### To-dos: what is left
 

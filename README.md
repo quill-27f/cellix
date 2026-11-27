@@ -800,8 +800,9 @@ command's keys as they are now:
 { "keybindings": { "Rerun Last Task": ["Ctrl+Alt+R"], "Toggle Sidebar": [] } }
 ```
 
-Run Task (in the palette) finds the tasks in package.json, Cargo.toml, a Makefile, a justfile,
-go.mod, pytest's config and `.vscode/tasks.json`, and runs one in a tab of the side pane. Errors
+Run Project Command… (in the palette, also found by searching `run task`) finds the tasks in
+package.json, Cargo.toml, a Makefile, a justfile, go.mod, pytest's config and `.vscode/tasks.json`,
+and runs one in a tab of the side pane. Errors
 it prints go to Problems with their file and line. Ctrl+Shift+B runs the default build task, and
 Rerun Last Task runs the last one again.
 

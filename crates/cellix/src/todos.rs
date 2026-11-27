@@ -1062,19 +1062,12 @@ impl Todos {
         } else {
             // Its ink ends where the owner's does, one column clear of the sidebar's edge.
             let x = f32::from(right) - 16.0 / CELL;
-            grid.paint.push(Paint::Icon {
-                bounds: Bounds::cells(x, y as f32 + (1.0 - MARK) / 2.0, 1.0, MARK),
-                icon,
-                color: colour,
-            });
-            if let Some(letter) = initial {
-                crate::dock::initial_over(
-                    grid,
-                    (x + 8.0 / CELL, y),
-                    (MARK, letter),
-                    theme.sidebar.bg,
-                );
-            }
+            crate::dock::paint_program_mark(
+                grid,
+                Bounds::cells(x, y as f32 + (1.0 - MARK) / 2.0, 1.0, MARK),
+                (icon, colour, initial),
+                theme.sidebar.bg,
+            );
         }
     }
 }

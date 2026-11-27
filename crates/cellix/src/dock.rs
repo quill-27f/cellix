@@ -316,6 +316,7 @@ pub struct Session {
     /// Left running if Cellix goes without saying otherwise, as when a connection drops.
     keep: bool,
     output: crate::wake::Fed,
+    output_trace: Option<crate::prof::PtyTrace>,
     finished: Receiver<()>,
     pub exited: bool,
     /// When it last wrote anything, which says when it's settled.
@@ -723,6 +724,9 @@ impl Session {
         );
         let channels = (output, finished);
         let mut session = Self::around(name, Link::Held(held), writer, channels, (size, cell));
+        session.output_trace = session
+            .socket()
+            .and_then(|socket| crate::prof::PtyTrace::start(socket, "consumed"));
         session.keep = true;
         Ok(session)
     }
@@ -750,6 +754,7 @@ impl Session {
             link,
             keep: false,
             output,
+            output_trace: None,
             finished,
             exited: false,
             born: std::time::Instant::now(),
@@ -1404,6 +1409,13 @@ impl Session {
         let mut came = false;
         while let Some(bytes) = self.output.take() {
             changed |= self.take_in(&bytes);
+            if let Some(trace) = &mut self.output_trace {
+                trace.record(
+                    crate::prof::PtyTrace::now(),
+                    bytes.len(),
+                    self.output.waiting() + 1,
+                );
+            }
             if let Some(kept) = &mut self.printed {
                 kept.extend_from_slice(&bytes);
                 // A task that prints without end keeps its last few megabytes.
@@ -4271,10 +4283,6 @@ pub fn initial(icon: Icon, name: &str) -> Option<char> {
         .map(|c| c.to_uppercase().next().unwrap_or(c))
 }
 
-/// How large a program's initial is beside its mark's height, in percent of the interface's
-/// words per row of mark: about 7 pt on a mark of 13 pt.
-const INITIAL_SIZE: f32 = 80.0;
-
 /// A program's mark on its tab: a shape whose middle is at `middle` where there are pictures,
 /// and its letter in `cell` on cells. Any other program's square has its initial cut out of
 /// it, and on cells is that letter.
@@ -4287,11 +4295,8 @@ fn tab_icon(
 ) {
     let across = ICON_SIZE * 2.0;
     let top = y as f32 + (1.0 - ICON_SIZE) / 2.0;
-    grid.paint.push(Paint::Icon {
-        bounds: Bounds::cells(middle - across / 2.0, top, across, ICON_SIZE),
-        icon,
-        color,
-    });
+    let bounds = Bounds::cells(middle - across / 2.0, top, across, ICON_SIZE);
+    paint_program_mark(grid, bounds, (icon, color, letter), style.bg);
     let shown = Style {
         fg: color,
         painted: true,
@@ -4303,36 +4308,27 @@ fn tab_icon(
         None => crate::toolbar::fallback(icon),
     };
     grid.put_str(cell, y, fallback, shown, cell + 1);
-    if let Some(letter) = letter {
-        initial_over(grid, (middle, y), (ICON_SIZE, letter), style.bg);
-    }
 }
 
-/// A program's initial cut out of its square: the letter painted in the colour of what the
-/// square stands on, in the middle of the mark standing about `middle`, `size` rows tall.
-/// On cells, where nothing is painted, the letter itself stands for the mark.
-pub fn initial_over(
+/// A program's own mark, or a square with its initial cut out in the colour behind it.
+pub(crate) fn paint_program_mark(
     grid: &mut Grid,
-    (middle, y): (f32, u16),
-    (size, letter): (f32, char),
+    bounds: Bounds,
+    (icon, color, letter): ProgramMark,
     ground: Rgb,
 ) {
-    let font = cellix_render::Font {
-        bold: true,
-        size: (size * INITIAL_SIZE) as u8,
-        ..cellix_render::Font::default()
-    };
-    grid.paint.push(Paint::Text {
-        x: cellix_render::units(middle),
-        y: i32::from(y) * cellix_render::UNIT,
-        max_width: cellix_render::units(2.0),
-        text: letter.to_string(),
-        color: ground,
-        font,
-        align_right: false,
-        centred: true,
-        underline: false,
-        span_centred: false,
+    grid.paint.push(match letter {
+        Some(letter) => Paint::Monogram {
+            bounds,
+            color,
+            letter,
+            ground,
+        },
+        None => Paint::Icon {
+            bounds,
+            icon,
+            color,
+        },
     });
 }
 

@@ -560,6 +560,7 @@ impl Grid {
                 | Paint::Wash { bounds, .. }
                 | Paint::Hairline { bounds, .. }
                 | Paint::Icon { bounds, .. }
+                | Paint::Monogram { bounds, .. }
                 | Paint::Spinner { bounds, .. }
                 | Paint::Corners { bounds, .. }
                 | Paint::Strips { bounds, .. } => bounds.x += by,
