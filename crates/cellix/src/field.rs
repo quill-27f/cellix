@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
 use cellix_core::{Buffer, Motion, Selection, Selections};
-use cellix_input::{Command, Direction, Key, KeyEvent, Vim, VimMode, simple_keymap};
+use cellix_input::{Command, Direction, Format, Key, KeyEvent, Vim, VimMode, simple_keymap};
 
 /// The file's motion for a direction, `page` lines to a page. The file and every box move
 /// through this one table.
@@ -227,6 +227,93 @@ impl TextBox {
         self.buffer.replace(&mut self.selections, "");
         self.sync();
         true
+    }
+
+    /// A formatting mark on what's selected, or on the word at the caret: wraps it in `mark`,
+    /// or takes the mark off when it's already round it. A line's marker is put on, or taken
+    /// off, every line the selection spans.
+    pub fn format(&mut self, format: Format) {
+        match format {
+            Format::Bold => self.toggle_mark("**"),
+            Format::Italic => self.toggle_mark("*"),
+            Format::Strikethrough => self.toggle_mark("~~"),
+            Format::Code => self.toggle_mark("`"),
+            Format::Quote => self.toggle_lines("> "),
+            Format::Bullet => self.toggle_lines("- "),
+            Format::Numbered => self.toggle_lines("1. "),
+            Format::Task => self.toggle_lines("- [ ] "),
+            _ => {}
+        }
+    }
+
+    fn toggle_mark(&mut self, mark: &str) {
+        let (start, end) = self.marked_span();
+        let text = self.text.clone();
+        let around =
+            start >= mark.len() && text[..start].ends_with(mark) && text[end..].starts_with(mark);
+        if around {
+            let inside = text[start..end].to_string();
+            self.replace(start - mark.len(), end + mark.len(), &inside);
+            let (a, b) = (start - mark.len(), end - mark.len());
+            self.select(a, b);
+        } else {
+            let inside = text[start..end].to_string();
+            self.replace(start, end, &format!("{mark}{inside}{mark}"));
+            self.select(start + mark.len(), end + mark.len());
+        }
+    }
+
+    /// What the mark goes round: the selection, or the word at the caret when nothing is
+    /// selected. With no word there, the caret's own place, so a pair of marks is written to
+    /// type between.
+    fn marked_span(&self) -> (usize, usize) {
+        if let Some((a, b)) = self.selection() {
+            let (a, b) = (a.min(b), a.max(b));
+            if a < b {
+                return (a, b);
+            }
+        }
+        let text = self.text.as_str();
+        let caret = self.caret();
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+        let start = text[..caret]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !word(*c))
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let end = text[caret..]
+            .char_indices()
+            .find(|(_, c)| !word(*c))
+            .map_or(text.len(), |(at, _)| caret + at);
+        (start, end)
+    }
+
+    fn toggle_lines(&mut self, marker: &str) {
+        let text = self.text.clone();
+        let (a, b) = self.marked_span();
+        // The lines the span stands on, from the start of its first to the end of its last.
+        let first = text[..a].rfind('\n').map_or(0, |at| at + 1);
+        let last = text[b..].find('\n').map_or(text.len(), |at| b + at);
+        let block = &text[first..last];
+        let lines: Vec<&str> = block.split('\n').collect();
+        let all = lines.iter().all(|line| line.starts_with(marker));
+        let changed: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                if all {
+                    line.strip_prefix(marker).unwrap_or(line).to_string()
+                } else if line.trim().is_empty() {
+                    line.to_string()
+                } else {
+                    format!("{marker}{line}")
+                }
+            })
+            .collect();
+        let changed = changed.join("\n");
+        self.replace(first, last, &changed);
+        let delta: isize = changed.chars().count() as isize - block.chars().count() as isize;
+        let head = (b as isize + delta).max(first as isize) as usize;
+        self.select(first, head);
     }
 
     /// Applies a key. Returns whether it meant anything here; Enter, Esc and Tab are the

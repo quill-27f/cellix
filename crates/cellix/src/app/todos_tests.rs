@@ -90,6 +90,16 @@ fn key(app: &mut App, key: Key) {
     app.handle(Event::Key(KeyEvent::plain(key)));
 }
 
+fn ctrl_enter(app: &mut App) {
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+}
+
 #[test]
 fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let (dir, mut app) = seeded();
@@ -387,51 +397,48 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
 }
 
 #[test]
-fn a_to_do_can_be_added_renamed_and_removed() {
+fn a_to_do_opens_in_its_dialog_to_be_added_renamed_and_removed() {
     let (dir, mut app) = worked();
     let area = app.sidebar_area().unwrap();
 
-    // The control at the list's end opens a box; Enter writes the to-do and keeps the box
-    // open for another.
+    // The add control opens the dialog for a new one; its Add writes what it holds, its
+    // title and its description.
     let grid = screen(&app);
     let add = row_of(&grid, "+ Add a To-do");
     click(&mut app, area.x + 5, add);
+    let text = screen(&app).text();
+    assert!(text.contains("New To-do"), "the dialog opens: {text}");
     typed(&mut app, "Plan the release");
-    key(&mut app, Key::Enter);
+    key(&mut app, Key::Tab);
+    typed(&mut app, "Ship it after the tests.");
+    ctrl_enter(&mut app);
     let grid = screen(&app);
     let text = grid.text();
+    assert!(!text.contains("New To-do"), "saved and closed: {text}");
     assert!(text.contains("Plan the release"), "{text}");
     assert!(text.contains("1 of 4"), "the new to-do counted:\n{text}");
-    assert!(
-        text.contains("+ Add a To-do"),
-        "the box stays open:\n{text}"
-    );
-    key(&mut app, Key::Esc);
+    let saved = todos::list(dir.path());
+    let plan = todos::find(&saved, "Plan the release").expect("it's in the log");
+    assert_eq!(plan.description, "Ship it after the tests.");
+    assert!(!plan.id.is_empty(), "with an id to name it by");
 
-    // A press on the words opens the row's box; a press in the box puts the caret where it
-    // lands, and Enter writes the new words.
-    let grid = screen(&app);
+    // A press on the words opens the dialog with the title, its caret at the start; the
+    // title is edited there and the description with it.
     let notes = row_of(&grid, "Write notes");
     click(&mut app, area.x + 5, notes);
-    click(&mut app, area.x + 3, notes);
+    let text = screen(&app).text();
+    assert!(text.contains("To-do"), "the dialog opens on it: {text}");
+    assert!(text.contains("Write notes"), "its title: {text}");
     typed(&mut app, "New ");
-    key(&mut app, Key::Enter);
+    ctrl_enter(&mut app);
     let grid = screen(&app);
     assert!(
         grid.text().contains("New Write notes"),
-        "the words renamed:\n{}",
+        "the title renamed: {}",
         grid.text()
     );
 
-    // The × at the row's end removes it, leaving the rest.
-    let notes = row_of(&grid, "New Write notes");
-    click(&mut app, area.right() - 2, notes);
-    let grid = screen(&app);
-    let text = grid.text();
-    assert!(!text.contains("Write notes"), "removed:\n{text}");
-    assert!(text.contains("1 of 3"), "{text}");
-
-    // Escape leaves the words as they were.
+    // Escape leaves it as it was.
     let plan = row_of(&grid, "Plan the release");
     click(&mut app, area.x + 5, plan);
     typed(&mut app, " changed");
@@ -441,7 +448,15 @@ fn a_to_do_can_be_added_renamed_and_removed() {
     assert!(text.contains("Plan the release"), "{text}");
     assert!(!text.contains("Plan the release changed"), "{text}");
 
-    // The log has all of it: the added to-do, the new words gone, the plan as it was.
+    // The × at the row's end removes it, leaving the rest.
+    let notes = row_of(&grid, "New Write notes");
+    click(&mut app, area.right() - 2, notes);
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(!text.contains("Write notes"), "removed:\n{text}");
+    assert!(text.contains("1 of 3"), "{text}");
+
+    // The log has all of it.
     let mut later = App::new(dir.path().to_path_buf(), (160, 30));
     later.run(Command::ShowTodos);
     let grid = screen(&later);
@@ -449,6 +464,70 @@ fn a_to_do_can_be_added_renamed_and_removed() {
     assert!(text.contains("Plan the release"), "{text}");
     assert!(!text.contains("Write notes"), "{text}");
     assert!(text.contains("1 of 3"), "{text}");
+}
+
+/// The dialog shows the whole title, which the sidebar's row cuts short, the to-do's id, and
+/// its description; the marks above the buttons write Markdown on what's selected.
+#[test]
+fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
+    use super::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let long = "Fix the refund path so an unpaid order can't be refunded twice by the retry";
+    let id = todos::add(dir.path(), long, "you", "you", None, "").unwrap();
+    todos::describe(dir.path(), &id, "The state stays Paid when the retry runs.").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let grid = screen(&app);
+    // The row cuts it short; the dialog doesn't.
+    assert!(!grid.text().contains(long), "the row is too narrow for it");
+    let row = row_of(&grid, "Fix the refund");
+    click(&mut app, area.x + 5, row);
+    let text = screen(&app).text();
+    assert!(
+        text.contains(&long[..70]),
+        "the dialog shows far more of it: {text}"
+    );
+    assert!(
+        text.contains("The state stays Paid"),
+        "its description: {text}"
+    );
+    let short = format!("#{}", todos::short(&id));
+    assert!(text.contains(&short), "its id: {text}");
+    // Select the description's words and make them bold with the first mark.
+    let marks = match &app.overlay {
+        Overlay::TodoForm(form) => app.todo_form_marks(form),
+        _ => panic!("the dialog"),
+    };
+    let (bold, _) = marks[0];
+    // A press in the description takes the keyboard there; Ctrl+A selects its words.
+    let grid = screen(&app);
+    let line = row_of(&grid, "The state stays Paid");
+    let x = grid.row_text(line).find("The state").expect("its words") as u16;
+    click(&mut app, x + 1, line);
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Char('a'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+    click(&mut app, bold.x + 1, bold.y);
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog stays");
+    };
+    assert_eq!(
+        form.description.text(),
+        "**The state stays Paid when the retry runs.**",
+        "the mark went round the selection"
+    );
+    ctrl_enter(&mut app);
+    let saved = todos::list(dir.path());
+    let item = todos::find(&saved, long).expect("it's in the log");
+    assert_eq!(
+        item.description,
+        "**The state stays Paid when the retry runs.**"
+    );
 }
 
 /// A parent with two children, one of them done.
@@ -549,11 +628,16 @@ fn a_parent_is_done_only_when_all_its_children_are() {
         grid.row_text(row_of(&grid, "Ship the release"))
     );
 
-    // The + under the pointer adds a child, under the parent, and the progress follows.
+    // The + under the pointer opens the dialog for a child, under the parent, and the
+    // progress follows.
     let parent = row_of(&grid, "Ship the release");
     click(&mut app, area.right() - 4, parent);
+    assert!(
+        screen(&app).text().contains("New To-do"),
+        "the child's dialog"
+    );
     typed(&mut app, "Check the docs");
-    key(&mut app, Key::Enter);
+    ctrl_enter(&mut app);
     let grid = screen(&app);
     let text = grid.text();
     assert!(text.contains("Check the docs"), "{text}");

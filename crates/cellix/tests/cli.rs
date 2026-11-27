@@ -523,11 +523,36 @@ fn todo_verbs_write_the_workspace_list() {
         "its active form:\n{listed}"
     );
     assert!(
-        listed.contains("\u{25d0}  Ship") && listed.contains("\u{25d0}  Write"),
+        listed.contains("\u{25d0}  #")
+            && listed.contains("Ship the release")
+            && listed.contains("Write the notes"),
         "the group under way:\n{listed}"
     );
 
+    // Its id's first letters stand in the list, and name it in commands; what it's about is
+    // written as Markdown, and taken away by describ­ing it with nothing.
+    let short = &parent[..4];
+    assert!(listed.contains(&format!("#{short}")), "the ids:\n{listed}");
     done(&["todo", "edit", &child, "Write", "the", "changelog"]);
+    done(&["todo", "describe", short, "The", "first", "pass."]);
+    let json = done(&["todo", "list", "--json"]);
+    let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["text"] == "Ship the release"
+                && item["description"] == "The first pass."),
+        "{json}"
+    );
+    done(&["todo", "describe", &parent]);
+    let json = done(&["todo", "list", "--json"]);
+    let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["text"] == "Ship the release" && item["description"] == ""),
+        "taken away: {json}"
+    );
     done(&["todo", "set", &child, "done"]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();

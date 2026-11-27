@@ -8,7 +8,6 @@
 //! two columns in under an elbow, as the Agents list draws one.
 
 use std::collections::HashSet;
-use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -16,7 +15,6 @@ use cellix_render::{Bounds, Grid, Icon, Measure, Paint, Rect, Rgb, Style};
 use cellix_review::todos as store;
 use cellix_review::todos::{Item, State};
 
-use crate::field::TextBox;
 use crate::theme::Theme;
 
 /// The title's count, set as the title is but not bold.
@@ -66,26 +64,14 @@ const CLEAR: &str = "Clear done";
 const CLEAR_CELLS: &str = "Clear";
 /// The control at the list's end that opens a box for a new to-do.
 const ADD: &str = "+ Add a To-do";
-const ADD_CHILD: &str = "+ Add a Sub-task";
-/// The room a field stands in from the words' column, in columns: the canvas's 8 px.
-const FIELD_LEAD: f32 = 8.0 / 17.0;
 
 /// One line of the list, in the order it is drawn. An item under way with an active form
 /// takes a second line under it, the form quiet.
 enum Line {
     Section(&'static str, usize),
     Item(ItemRow),
-    Active {
-        at: usize,
-    },
-    /// The box a child is written in, under the parent the + was pressed on.
-    ChildAdd {
-        parent: String,
-    },
-    Fold {
-        count: usize,
-        open: bool,
-    },
+    Active { at: usize },
+    Fold { count: usize, open: bool },
     Add,
 }
 
@@ -102,13 +88,6 @@ pub enum Hit {
     Fold,
     Clear,
     Add,
-}
-
-/// The box the view has open: a new to-do, at the list's end or under a parent when `parent`
-/// names one, or one being renamed.
-enum Editing {
-    Add { parent: Option<String> },
-    Rename(String),
 }
 
 /// Where the fold's parts stand, in columns from the sidebar's left edge and on its cells.
@@ -150,8 +129,6 @@ pub struct Todos {
     top: usize,
     /// The children of a parent folded away, by the parent's id.
     folded: HashSet<String>,
-    /// The box writing a new to-do or renaming one, while it has the keyboard.
-    field: Option<(Editing, TextBox)>,
     /// When and how big the log was when it was last read, to know when to read it again.
     seen: Option<(SystemTime, u64)>,
 }
@@ -169,26 +146,9 @@ impl Todos {
         self.items = store::list(root);
     }
 
-    /// The box with the keyboard, to read.
-    pub fn field(&self) -> Option<&TextBox> {
-        self.field.as_ref().map(|(_, field)| field)
-    }
-
-    /// The same, to change.
-    pub fn field_mut(&mut self) -> Option<&mut TextBox> {
-        self.field.as_mut().map(|(_, field)| field)
-    }
-
-    /// Opens a box for a new to-do at the list's end.
-    pub fn start_add(&mut self) {
-        self.field = Some((Editing::Add { parent: None }, TextBox::default()));
-    }
-
-    /// Opens a box for a new child under `parent`, unfolding it first if it was folded.
-    pub fn start_child(&mut self, parent: &str) {
+    /// Unfolds a parent's children, so a new child under it shows.
+    pub fn unfold(&mut self, parent: &str) {
         self.folded.remove(parent);
-        let parent = Some(parent.to_string());
-        self.field = Some((Editing::Add { parent }, TextBox::default()));
     }
 
     /// Turns a parent's children away, or back.
@@ -196,112 +156,6 @@ impl Todos {
         if !self.folded.remove(parent) {
             self.folded.insert(parent.to_string());
         }
-    }
-
-    /// Opens the box that renames the item at `at`, its words in it and the caret after them.
-    pub fn start_rename(&mut self, at: usize) {
-        let Some(item) = self.items.get(at) else {
-            return;
-        };
-        self.field = Some((Editing::Rename(item.id.clone()), TextBox::new(&item.text)));
-    }
-
-    /// Closes the box without writing anything, as Escape does.
-    pub fn cancel(&mut self) {
-        self.field = None;
-    }
-
-    /// Writes what the box holds: a new to-do, after which the box stays open and empty for
-    /// another, or the new words of one being renamed, after which it closes. Empty words
-    /// write nothing.
-    pub fn commit(&mut self, root: &Path) -> io::Result<()> {
-        let Some((editing, field)) = self.field.take() else {
-            return Ok(());
-        };
-        let text = field.text().trim().to_string();
-        let written = match &editing {
-            Editing::Add { parent } if !text.is_empty() => {
-                let parent = parent.as_deref();
-                store::add(root, &text, store::YOU, store::YOU, parent, "").map(|_| ())
-            }
-            Editing::Add { .. } => Ok(()),
-            Editing::Rename(id) if !text.is_empty() => store::edit(root, id, &text),
-            Editing::Rename(_) => Ok(()),
-        };
-        if let Err(e) = written {
-            self.field = Some((editing, field));
-            return Err(e);
-        }
-        // The add box stays open for another, under the same parent if it was one's child.
-        if let Editing::Add { parent } = editing {
-            self.field = Some((Editing::Add { parent }, TextBox::default()));
-        }
-        Ok(())
-    }
-
-    /// The byte of the box with the keyboard a press or drag at `(x, y)` stands at: when it's
-    /// on that box, or with `clamp`, anywhere.
-    pub fn place(
-        &self,
-        area: Rect,
-        (x, y): (f32, u16),
-        (measure, theme): (&dyn Measure, &Theme),
-        clamp: bool,
-    ) -> Option<usize> {
-        let (editing, field) = self.field.as_ref()?;
-        let rect = self.field_rect(area, editing, measure)?;
-        if !clamp && !rect.contains(x as u16, y) {
-            return None;
-        }
-        let shown = crate::palette::Input::of(field, "", true, theme.sidebar.bg);
-        Some(crate::palette::input_press(rect, &shown, x, measure))
-    }
-
-    /// Where the open box stands, when it is on screen: on the row of the item renamed, or at
-    /// the list's end, or where an empty list's button stands.
-    fn field_rect(&self, area: Rect, editing: &Editing, measure: &dyn Measure) -> Option<Rect> {
-        let lines = self.lines();
-        let visible = area.h.saturating_sub(1) as usize;
-        let top = self.top.min(lines.len().saturating_sub(1));
-        let (y, words_x, words_cell) = match editing {
-            Editing::Rename(id) => {
-                let at = lines.iter().position(
-                    |line| matches!(line, Line::Item(row) if &self.items[row.at].id == id),
-                )?;
-                let row = at.checked_sub(top)?;
-                if row >= visible {
-                    return None;
-                }
-                let depth = match &lines[at] {
-                    Line::Item(item) => item.depth,
-                    _ => 0,
-                };
-                let (words_x, words_cell) = words_left(depth);
-                (area.y + 1 + row as u16, words_x, words_cell)
-            }
-            Editing::Add { parent: Some(id) } => {
-                let at = lines
-                    .iter()
-                    .position(|line| matches!(line, Line::ChildAdd { parent } if parent == id))?;
-                let row = at.checked_sub(top)?;
-                if row >= visible {
-                    return None;
-                }
-                let (words_x, words_cell) = words_left(1);
-                (area.y + 1 + row as u16, words_x, words_cell)
-            }
-            Editing::Add { parent: None } if self.counts().is_some() => {
-                let row = lines.len().checked_sub(1)?.checked_sub(top)?;
-                if row >= visible {
-                    return None;
-                }
-                (area.y + 1 + row as u16, WORDS_LEFT, WORDS_CELL)
-            }
-            Editing::Add { parent: None } => {
-                (self.empty_parts(area, measure).1, WORDS_LEFT, WORDS_CELL)
-            }
-        };
-        Some(field_rect(area, y, words_x, words_cell, measure))
     }
 
     /// The box, the words, the remove mark, the fold, Clear done or the add control at
@@ -358,7 +212,7 @@ impl Todos {
                 })
             }
             Line::Add => self.add_hit(area, x, measure),
-            Line::Section(..) | Line::Active { .. } | Line::ChildAdd { .. } => None,
+            Line::Section(..) | Line::Active { .. } => None,
         }
     }
 
@@ -489,14 +343,6 @@ impl Todos {
             lines.push(Line::Active { at });
         }
         let folded = progress.is_some() && self.folded.contains(&item.id);
-        if !folded
-            && depth == 0
-            && matches!(&self.field, Some((Editing::Add { parent: Some(id) }, _)) if id == &item.id)
-        {
-            lines.push(Line::ChildAdd {
-                parent: item.id.clone(),
-            });
-        }
         if folded {
             return;
         }
@@ -554,12 +400,6 @@ impl Todos {
                 }
                 Line::Active { at } => {
                     self.draw_active(grid, area, y, *at, (theme, measure));
-                }
-                Line::ChildAdd { .. } => {
-                    let (mark_x, _) = mark_left(area, 1);
-                    draw_elbow(grid, area, y, (mark_x, false), (theme, measure));
-                    let (words_x, words_cell) = words_left(1);
-                    self.draw_field(grid, area, y, words_x, words_cell, (theme, measure));
                 }
                 Line::Fold { count, open } => {
                     self.draw_fold(grid, area, y, (*count, *open), hover, (theme, measure));
@@ -636,10 +476,6 @@ impl Todos {
         hover: Option<(u16, u16)>,
         (theme, measure): (&Theme, &dyn Measure),
     ) {
-        if let Some((Editing::Add { parent: None }, _)) = &self.field {
-            self.draw_field(grid, area, y, WORDS_LEFT, WORDS_CELL, (theme, measure));
-            return;
-        }
         let (left, cell, wide, cells) = self.add_parts(area, measure);
         let over = hover.is_some_and(|(hx, hy)| {
             if measure.in_cells() {
@@ -724,29 +560,6 @@ impl Todos {
         (area.x as f32 + WORDS_LEFT, area.x + WORDS_CELL, wide, cells)
     }
 
-    /// The open box, at the words' column of `y`: the field a to-do is written or renamed in.
-    fn draw_field(
-        &self,
-        grid: &mut Grid,
-        area: Rect,
-        y: u16,
-        words_x: f32,
-        words_cell: u16,
-        (theme, measure): (&Theme, &dyn Measure),
-    ) {
-        let Some((editing, field)) = &self.field else {
-            return;
-        };
-        let hint = match editing {
-            Editing::Add { parent: None } => ADD,
-            Editing::Add { parent: Some(_) } => ADD_CHILD,
-            Editing::Rename(_) => "",
-        };
-        let rect = field_rect(area, y, words_x, words_cell, measure);
-        let shown = crate::palette::Input::of(field, hint, true, theme.sidebar.bg);
-        crate::palette::input(grid, rect, &shown, measure, theme);
-    }
-
     fn draw_item(
         &self,
         grid: &mut Grid,
@@ -765,10 +578,6 @@ impl Todos {
             row.active,
         );
         let item = &self.items[at];
-        let editing = self
-            .field
-            .as_ref()
-            .is_some_and(|(editing, _)| matches!(editing, Editing::Rename(id) if id == &item.id));
         let tall = 1 + u16::from(active);
         let row = Rect::new(area.x, y, area.w, tall);
         let hovered = hover.is_some_and(|h| row.contains(h.0, h.1));
@@ -795,10 +604,6 @@ impl Todos {
         }
         self.draw_mark(grid, (mark_x, mark_cell), y, at, progress, (theme, measure));
         let (words_x, words_cell) = words_left(depth);
-        if editing {
-            self.draw_field(grid, area, y, words_x, words_cell, (theme, measure));
-            return;
-        }
         let right = area.right().saturating_sub(RIGHT);
         let max_x = words_right(area, measure, progress);
         let space = words_room(measure, max_x, area.x + words_cell, area.x as f32 + words_x);
@@ -1261,17 +1066,6 @@ fn words_left(depth: u8) -> (f32, u16) {
     } else {
         (CHILD_WORDS_LEFT, WORDS_CELL + INDENT)
     }
-}
-
-/// The row a box stands in, from the words' column less its lead to the row's far edge.
-fn field_rect(area: Rect, y: u16, words_x: f32, words_cell: u16, measure: &dyn Measure) -> Rect {
-    let left = if measure.in_cells() {
-        area.x + words_cell
-    } else {
-        (area.x as f32 + words_x - FIELD_LEAD).floor() as u16
-    };
-    let right = area.right().saturating_sub(RIGHT);
-    Rect::new(left, y, right.saturating_sub(left), 1)
 }
 
 /// The furthest column an item's words may reach: before the owner, or before the owner and

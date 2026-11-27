@@ -7884,8 +7884,15 @@
   {
     "id": "todos-add-edit-remove",
     "milestone": 16,
-    "title": "The To-dos view adds one at the list's end (and on an empty list's button), renames one on a press on its words with a press in its box placing the caret, and removes one with the × that comes at the hovered row's end; Enter writes, Escape leaves it as it was, and the add box stays open for the next, all written to .cellix/todos.jsonl",
-    "test": "a_to_do_can_be_added_renamed_and_removed",
+    "title": "The To-dos view opens a to-do's dialog with its title and a Markdown description, its marks writing bold, italic, strike, code, quote, bullet, numbering and tasks round what's selected; the add rows open it empty, under the parent for a child's +, Add and Save write the title and description to .cellix/todos.jsonl, Escape leaves it as it was, and the × at the hovered row's end removes one",
+    "test": "a_to_do_opens_in_its_dialog_to_be_added_renamed_and_removed",
+    "passes": true
+  },
+  {
+    "id": "todos-dialog",
+    "milestone": 16,
+    "title": "A to-do's dialog shows the whole title the sidebar's row cuts short, its id (the first four letters, which cellix todo takes as a key), and its description; a press on the description puts the caret where it lands, Ctrl+A and the marks write Markdown, and the dialog's Save keeps it; a right click on a row has Open To-do, Copy Id and Remove",
+    "test": "a_to_do_dialog_shows_its_long_title_its_id_and_its_marks",
     "passes": true
   },
   {
@@ -7905,7 +7912,7 @@
   {
     "id": "todos-cli",
     "milestone": 16,
-    "title": "cellix todo add|set|active|edit|rm|list writes the workspace's log directly, with no Cellix running, with --parent, --owner (CELLIX_AGENT when an agent runs it), --source, --active and --json; a set on a parent moves its children, rm takes them with it, and a running Cellix shows every change on its next tick",
+    "title": "cellix todo add|set|active|edit|describe|rm|list writes the workspace's log directly, with no Cellix running, with --parent, --owner (CELLIX_AGENT when an agent runs it), --source, --active and --json; a set on a parent moves its children, rm takes them with it, describe keeps what a to-do is about as Markdown, list prints each id's first letters, and a running Cellix shows every change on its next tick",
     "test": "cellix_todo_changes_the_list_a_running_cellix_shows",
     "passes": true
   }

@@ -145,6 +145,7 @@ EXPECT = {
     "161-todos-drawer": "TO-DOS",
     "162-todos-empty": "No to-dos yet.",
     "163-todos-light": "IN PROGRESS",
+    "164-todo-dialog": "Description",
     "35-hover-review": "Accept",
     "36-hover-accept": "Accept",
     "37-hover-settings": "files save",
@@ -2854,6 +2855,7 @@ with tempfile.TemporaryDirectory() as made:
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         events = [
             {"kind": "add", "at": 1, "id": "t1", "text": "Fix the comment order", "owner": "you", "source": "you"},
+            {"kind": "describe", "at": 1, "id": "t1", "text": "The two lists disagree about tie order.\n\n- Sort by name, then by time\n- Keep the newest first"},
             {"kind": "add", "at": 2, "id": "t2", "text": "Read the sort code", "owner": "you", "source": "you", "parent": "t1"},
             {"kind": "set", "at": 3, "id": "t2", "state": "done"},
             {"kind": "add", "at": 4, "id": "t3", "text": "Swap the two lists", "owner": "you", "source": "you", "parent": "t1"},
@@ -2879,6 +2881,11 @@ with tempfile.TemporaryDirectory() as made:
     seed_todos()
     shoot("163-todos-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True,
           background="eff1f5")
+    # A to-do's dialog: its title, its id and what it's about, with the marks over its buttons.
+    shoot("164-todo-dialog",
+          [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the comment")],
+           ["until", "Description"], ["wait", 0.4]],
+          CODE_FILE, cellix=True)
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)

@@ -142,6 +142,8 @@ Usage: cellix [--wait] [files]
                             Moves one; on a parent, all its children
   cellix todo active|edit|rm <id|text> …
                             Sets the form under way, renames, or removes one
+  cellix todo describe <id|text> <description…>
+                            What it's about, as Markdown; names take the id's first letters
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix review <link>      Reviews a doc that lives elsewhere, read through Claude Code
@@ -406,6 +408,7 @@ Usage: cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--activ
        cellix todo set <id|text> <todo|doing|done>
        cellix todo active <id|text> <text>
        cellix todo edit <id|text> <new text>
+       cellix todo describe <id|text> <description…>
        cellix todo rm <id|text>
        cellix todo list [--json]
 ";
@@ -529,6 +532,13 @@ fn todo(args: &[&str]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["describe", key, text @ ..] => match found(key) {
+            Some(id) => todos::describe(&root, &id, &text.join(" ")),
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
         ["rm", key] => match found(key) {
             Some(id) => todos::remove(&root, &id),
             None => {
@@ -599,14 +609,21 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
             format!("  {done}/{}", children.len())
         };
         println!(
-            "{}  {}{}{}",
+            "{}  #{:<4}  {}{}{}",
             mark(todos::effective(top, items)),
+            todos::short(&top.id),
             top.text,
             progress,
             tail(top)
         );
         for child in children {
-            println!("   {}  {}{}", mark(child.state), child.text, tail(child));
+            println!(
+                "   {}  #{:<4}  {}{}",
+                mark(child.state),
+                todos::short(&child.id),
+                child.text,
+                tail(child)
+            );
         }
     }
 }

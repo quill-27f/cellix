@@ -82,7 +82,10 @@ mod reviewer;
 mod side;
 mod start;
 mod team;
+mod todos_form;
 mod worktree;
+
+use self::todos_form::TodoForm;
 use crate::theme::Theme;
 use crate::threads::{self, Draft, Hit as ThreadHit};
 use crate::toolbar::{self, Bar, Tool};
@@ -717,6 +720,8 @@ enum Overlay {
     NewWorktree(NewWorktree),
     /// A runner of the person's own: its name, command and the agent it works like.
     AgentForm(AgentForm),
+    /// A to-do's title and description, or a new one's.
+    TodoForm(TodoForm),
 }
 
 /// The Add Agent form, which also edits: a runner's name, its command, and the agent it
@@ -3297,7 +3302,6 @@ impl App {
     /// Shows Agent Context, for the agent running beside the file if there is one.
     fn show_agent_context(&mut self) {
         self.search.focus = None;
-        self.todos.cancel();
         self.review = None;
         self.sidebar_view = SidebarView::Context;
         self.show_sidebar = true;
@@ -3316,7 +3320,6 @@ impl App {
     fn show_todos(&mut self) {
         self.search.focus = None;
         self.source.focused = false;
-        self.todos.cancel();
         self.review = None;
         self.sidebar_view = SidebarView::Todos;
         self.show_sidebar = true;
@@ -3324,9 +3327,40 @@ impl App {
         self.todos.show(self.workspace.root());
     }
 
-    /// Takes a press in the To-dos view: a box ticks or unticks what it marks, the words
-    /// rename it, its × removes it, the fold opens or closes the done items, Clear done
-    /// empties them, and the add control opens a box at the list's end.
+    /// The menu a right click on a to-do opens: Open To-do, Copy Id (its first letters, as
+    /// `cellix todo` takes them) and Remove. A press off a row opens none.
+    fn todo_row_menu(&mut self, x: u16, y: u16) {
+        let Some(area) = self.sidebar_area() else {
+            return;
+        };
+        let measure = self.measure.clone();
+        let at = match self.todos.hit(area, x, y, measure.as_ref()) {
+            Some(
+                crate::todos::Hit::Box { at }
+                | crate::todos::Hit::Words { at }
+                | crate::todos::Hit::Remove { at }
+                | crate::todos::Hit::AddChild { at },
+            ) => at,
+            _ => return,
+        };
+        let Some(item) = self.todos.items.get(at) else {
+            return;
+        };
+        let id = cellix_review::todos::short(&item.id).to_string();
+        let items = vec![
+            MenuItem::new("Open To-do", MenuAction::OpenTodo(at)),
+            MenuItem::new(
+                "Copy Id",
+                MenuAction::CopyWords(id, "Copied the to-do's id"),
+            ),
+            MenuItem::new("Remove", MenuAction::RemoveTodo(at)),
+        ];
+        self.show_menu((x, y + 1), items);
+    }
+
+    /// Takes a press in the To-dos view: a box ticks or unticks what it marks, the words open
+    /// the to-do's dialog, its × removes it, the fold opens or closes the done items, Clear
+    /// done empties them, and the add control opens the dialog for a new one.
     fn click_todos(&mut self, x: u16, y: u16) {
         use cellix_review::todos::{self as store, State};
         let Some(area) = self.sidebar_area() else {
@@ -3336,7 +3370,6 @@ impl App {
         let hit = self.todos.hit(area, x, y, measure.as_ref());
         // A press anywhere else takes the keyboard from an open box; a press on the box
         // itself was the box's before it came here.
-        self.todos.cancel();
         let Some(hit) = hit else {
             return;
         };
@@ -3358,7 +3391,7 @@ impl App {
                 }
             }
             crate::todos::Hit::Words { at } => {
-                self.todos.start_rename(at);
+                self.open_todo_form(at);
                 return;
             }
             crate::todos::Hit::Remove { at } => {
@@ -3384,11 +3417,11 @@ impl App {
                     return;
                 };
                 let id = item.id.clone();
-                self.todos.start_child(&id);
+                self.open_todo_form_new(Some(id));
                 return;
             }
             crate::todos::Hit::Add => {
-                self.todos.start_add();
+                self.open_todo_form_new(None);
                 return;
             }
             crate::todos::Hit::Fold => {
@@ -4321,7 +4354,6 @@ impl App {
             });
         }
         self.search.show(word, found);
-        self.todos.cancel();
         self.sidebar_view = SidebarView::Search;
         self.show_sidebar = true;
         self.drawer = self.view_drawer();
@@ -5528,6 +5560,16 @@ impl App {
                 }
                 return;
             }
+            Overlay::TodoForm(form) => {
+                // The title is one line; the description takes what's pasted whole, its
+                // lines and all, as a box written in does.
+                if form.field == 0 {
+                    form.title.insert(text.lines().next().unwrap_or_default());
+                } else {
+                    form.description.insert(text);
+                }
+                return;
+            }
             Overlay::Prompt(prompt) => {
                 prompt.input.insert(text);
                 return;
@@ -5581,13 +5623,6 @@ impl App {
             page.filter.insert(line);
             page.found_top = 0;
             page.focus = None;
-            return;
-        }
-        if self.sidebar_area().is_some()
-            && self.sidebar_view == SidebarView::Todos
-            && let Some(field) = self.todos.field_mut()
-        {
-            field.insert(text.lines().next().unwrap_or_default());
             return;
         }
         if self.sidebar_area().is_some()
@@ -5951,6 +5986,13 @@ impl App {
                     &form.name
                 });
             }
+            Overlay::TodoForm(form) => {
+                return Some(if form.field == 0 {
+                    &form.title
+                } else {
+                    &form.description
+                });
+            }
             Overlay::Emoji(picker) => return Some(&picker.query),
             Overlay::None => {}
             _ => return None,
@@ -5960,9 +6002,6 @@ impl App {
         }
         if let Some(page) = &self.settings_page {
             return Some(&page.filter);
-        }
-        if self.sidebar_area().is_some() && self.sidebar_view == SidebarView::Todos {
-            return self.todos.field();
         }
         if self.sidebar_area().is_some() {
             return self.search.field();
@@ -5977,7 +6016,6 @@ impl App {
         let shown = self.sidebar_area().is_some();
         (self.source.focused && self.sidebar_view == SidebarView::Source)
             || (shown && self.search.focus.is_some() && self.sidebar_view == SidebarView::Search)
-            || (shown && self.todos.field().is_some() && self.sidebar_view == SidebarView::Todos)
     }
 
     /// `focused_box`, to change.
@@ -6003,6 +6041,11 @@ impl App {
                 } else {
                     &mut form.name
                 }),
+                Overlay::TodoForm(form) => Some(if form.field == 0 {
+                    &mut form.title
+                } else {
+                    &mut form.description
+                }),
                 Overlay::Emoji(picker) => Some(&mut picker.query),
                 _ => None,
             };
@@ -6012,9 +6055,6 @@ impl App {
         }
         if self.settings_page.is_some() {
             return self.settings_page.as_mut().map(|page| &mut page.filter);
-        }
-        if self.sidebar_area().is_some() && self.sidebar_view == SidebarView::Todos {
-            return self.todos.field_mut();
         }
         if self.sidebar_area().is_some() {
             return self.search.field_mut();
@@ -6103,13 +6143,6 @@ impl App {
                 }
                 if let Some(page) = &self.settings_page {
                     return page.filter_place(self.sheet_area(), (mouse.fine_x, y), measure, clamp);
-                }
-                if let Some(area) = self
-                    .sidebar_area()
-                    .filter(|_| self.sidebar_view == SidebarView::Todos)
-                {
-                    let look = (measure, &self.theme);
-                    return self.todos.place(area, (mouse.fine_x, y), look, clamp);
                 }
                 if let Some(area) = self
                     .sidebar_area()
@@ -7591,12 +7624,6 @@ impl App {
         if self.search.focus.is_some() && self.sidebar_area().is_some() && self.search_key(key) {
             return;
         }
-        if self.sidebar_view == SidebarView::Todos
-            && self.sidebar_area().is_some()
-            && self.todos_key(key)
-        {
-            return;
-        }
         if self.suggest_key(key) {
             return;
         }
@@ -8402,6 +8429,7 @@ impl App {
             Overlay::Confirm(confirm) => self.confirm_key(confirm, key),
             Overlay::NewWorktree(form) => self.new_worktree_key(form, key),
             Overlay::AgentForm(form) => self.agent_form_key(form, key),
+            Overlay::TodoForm(form) => self.todo_form_key(form, key),
             Overlay::TablePicker(mut picker) => match key.key {
                 Key::Esc => {}
                 Key::Enter => self.insert_table(picker.size),
@@ -10037,7 +10065,6 @@ impl App {
                         let room = self.size.0.saturating_sub(left);
                         if !self.compact() && room >= crate::review::MIN_SIDE_BY_SIDE {
                             self.search.focus = None;
-                            self.todos.cancel();
                             self.show_sidebar = true;
                             self.sidebar_view = SidebarView::Source;
                             self.source_age = 0;
@@ -10364,7 +10391,6 @@ impl App {
             }
             Command::ShowSourceControl => {
                 self.search.focus = None;
-                self.todos.cancel();
                 self.review = None;
                 self.sidebar_view = SidebarView::Source;
                 self.show_sidebar = true;
@@ -10385,7 +10411,6 @@ impl App {
             }
             Command::ShowOutline => {
                 self.search.focus = None;
-                self.todos.cancel();
                 self.review = None;
                 self.sidebar_view = SidebarView::Outline;
                 self.show_sidebar = true;
@@ -13350,7 +13375,6 @@ impl App {
 
     fn show_search(&mut self, field: Field) {
         self.review = None;
-        self.todos.cancel();
         self.sidebar_view = SidebarView::Search;
         self.show_sidebar = true;
         self.drawer = self.view_drawer();
@@ -13432,7 +13456,6 @@ impl App {
     /// until its own × or Esc.
     fn hide_sidebar(&mut self) {
         self.search.focus = None;
-        self.todos.cancel();
         self.show_sidebar = false;
         self.drawer = false;
         if let Some(review) = &mut self.review {
@@ -13477,7 +13500,6 @@ impl App {
 
     fn show_explorer(&mut self) {
         self.search.focus = None;
-        self.todos.cancel();
         self.review = None;
         self.sidebar_view = SidebarView::Explorer;
     }
@@ -13530,35 +13552,6 @@ impl App {
 
     /// The keys of the box a to-do is written or renamed in: Enter writes it and Escape
     /// leaves it as it was; the rest are the box's, as in every box.
-    fn todos_key(&mut self, key: KeyEvent) -> bool {
-        if self.todos.field().is_none() {
-            return false;
-        }
-        let plain = !key.mods.ctrl && !key.mods.alt;
-        match key.key {
-            Key::Esc if plain => self.todos.cancel(),
-            Key::Enter if plain => {
-                let root = self.workspace.root().to_path_buf();
-                match self.todos.commit(&root) {
-                    Ok(()) => self.todos.reload(&root),
-                    Err(e) => self.say(format!("Could not save the to-do: {e}")),
-                }
-            }
-            _ => {
-                let command = self.workflow.keys.command(key);
-                let Some(field) = self.todos.field_mut() else {
-                    return false;
-                };
-                if matches!(key.key, Key::Up | Key::Down | Key::PageUp | Key::PageDown)
-                    || !field.key_as(key, command)
-                {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
     /// Results follow the query as it's typed, and don't depend on the replacement.
     fn search_edited(&mut self) {
         if self.search.focus == Some(Field::Query) {
@@ -17410,7 +17403,9 @@ impl App {
             MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Todos => {
                 self.click_todos(mouse.x, mouse.y);
             }
-            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Todos => {}
+            MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Todos => {
+                self.todo_row_menu(x, y);
+            }
             MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Explorer => {
                 self.open_explorer_menu(x, y);
             }
@@ -17761,6 +17756,7 @@ impl App {
             }
             Overlay::NewWorktree(form) => self.new_worktree_click(form, mouse.at()),
             Overlay::AgentForm(form) => self.agent_form_click(form, mouse.at()),
+            Overlay::TodoForm(form) => self.todo_form_click(form, mouse),
             // A press in its box puts the caret at the letter pressed, as in any text box.
             Overlay::Prompt(mut prompt) => {
                 let (_, line) = self.prompt_area();
@@ -18225,6 +18221,18 @@ impl App {
                 self.say(format!("Applied: {title}"));
             }
             MenuAction::RejectLine(undo) => self.reject_line(undo),
+            MenuAction::OpenTodo(at) => self.open_todo_form(at),
+            MenuAction::RemoveTodo(at) => {
+                let Some(item) = self.todos.items.get(at) else {
+                    return;
+                };
+                let id = item.id.clone();
+                let root = self.workspace.root().to_path_buf();
+                match cellix_review::todos::remove(&root, &id) {
+                    Ok(()) => self.todos.reload(&root),
+                    Err(e) => self.say(format!("Could not remove the to-do: {e}")),
+                }
+            }
             MenuAction::Task(act) => self.run_task_act(act),
             MenuAction::Learn(word) => {
                 if let Some(spell) = &self.spell {
@@ -20496,6 +20504,7 @@ impl App {
             Overlay::Emoji(picker) => picker.draw(grid, self.hover, &*self.measure, theme),
             Overlay::NewWorktree(form) => self.draw_new_worktree(grid, form),
             Overlay::AgentForm(form) => self.draw_agent_form(grid, form),
+            Overlay::TodoForm(form) => self.draw_todo_form(grid, form),
             Overlay::None => {}
         }
     }

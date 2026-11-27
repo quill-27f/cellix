@@ -16,6 +16,9 @@ const FILE: &str = ".cellix/todos.jsonl";
 /// Longest item text kept. A pasted log can be megabytes; the start says what it's for. The
 /// hook caps an agent's own words with it too.
 pub const TEXT_LENGTH: usize = 2000;
+/// Longest description kept: Markdown, so room for a few screens of it, and still a bound on
+/// what one line of the log can hold.
+pub const DESCRIPTION_LENGTH: usize = 20_000;
 /// The person's own name, as `owner` and `source`.
 pub const YOU: &str = "you";
 
@@ -72,6 +75,8 @@ pub struct Item {
     pub source: String,
     /// One level only.
     pub parent: Option<String>,
+    /// What it's about, as Markdown the person wrote in its dialog: empty when none.
+    pub description: String,
     /// When it first appeared.
     pub at: u64,
 }
@@ -118,6 +123,8 @@ pub enum Event {
     Edit { at: u64, id: String, text: String },
     /// An item's active form changed.
     Active { at: u64, id: String, text: String },
+    /// What an item is about: its description, as Markdown.
+    Describe { at: u64, id: String, text: String },
     /// An item was removed, and a parent takes its children with it.
     Remove { at: u64, id: String },
     /// Every finished top-level group went, as Clear done does.
@@ -139,6 +146,7 @@ impl Event {
             | Event::Group { at, .. }
             | Event::Edit { at, .. }
             | Event::Active { at, .. }
+            | Event::Describe { at, .. }
             | Event::Remove { at, .. }
             | Event::Clear { at }
             | Event::Replace { at, .. } => *at,
@@ -169,7 +177,12 @@ pub fn mint_id() -> String {
 
 /// The most of a to-do's words kept.
 pub fn clip(text: &str) -> String {
-    match text.char_indices().nth(TEXT_LENGTH) {
+    clip_to(text, TEXT_LENGTH)
+}
+
+/// `text` kept to `most` characters, its end marked with an ellipsis where it was cut.
+fn clip_to(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text.to_string(),
     }
@@ -256,6 +269,7 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
                 owner: owner.clone(),
                 source: source.clone(),
                 parent,
+                description: String::new(),
                 at: *at,
             });
         }
@@ -279,6 +293,11 @@ fn apply(items: &mut Vec<Item>, event: &Event) {
         Event::Active { id, text, .. } => {
             if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
                 item.active = clip(text);
+            }
+        }
+        Event::Describe { id, text, .. } => {
+            if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
+                item.description = clip_to(text, DESCRIPTION_LENGTH);
             }
         }
         Event::Remove { id, .. } => drop_item(items, id),
@@ -404,6 +423,7 @@ fn merge(
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
+                description: item.description.clone(),
                 at: item.at,
             });
         }
@@ -418,6 +438,7 @@ fn merge(
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
+                description: String::new(),
                 at,
             });
         }
@@ -442,6 +463,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
+                description: item.description.clone(),
                 at: item.at,
             });
         }
@@ -460,6 +482,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 owner: owner.to_string(),
                 source: source.to_string(),
                 parent: None,
+                description: String::new(),
                 at,
             });
         }
@@ -579,6 +602,18 @@ pub fn edit(root: &Path, id: &str, text: &str) -> io::Result<()> {
     )
 }
 
+/// Writes what a to-do is about: its description, as Markdown.
+pub fn describe(root: &Path, id: &str, text: &str) -> io::Result<()> {
+    record(
+        root,
+        &Event::Describe {
+            at: now(),
+            id: id.to_string(),
+            text: clip_to(text, DESCRIPTION_LENGTH),
+        },
+    )
+}
+
 pub fn active(root: &Path, id: &str, text: &str) -> io::Result<()> {
     record(
         root,
@@ -602,6 +637,12 @@ pub fn remove(root: &Path, id: &str) -> io::Result<()> {
 
 pub fn clear_done(root: &Path) -> io::Result<()> {
     record(root, &Event::Clear { at: now() })
+}
+
+/// The id as a person says it: its first four letters, which the CLI takes as a prefix. Two
+/// to-dos can share one, so a key is checked to match one.
+pub fn short(id: &str) -> &str {
+    id.get(..4).unwrap_or(id)
 }
 
 /// The item `key` names: its id, a unique prefix of one, or its words exactly. A key that
@@ -826,6 +867,36 @@ mod tests {
         assert_eq!(ids.len(), 40, "ids are not minted twice");
     }
 
+    /// What a to-do is about is kept as it was last written, and survives the agent's next
+    /// whole list.
+    #[test]
+    fn a_description_is_kept_and_the_mirror_leaves_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let id = add(root, "Fix the sort", YOU, YOU, None, "").unwrap();
+        describe(root, &id, "The list has two sort keys.").unwrap();
+        let items = list(root);
+        assert_eq!(items[0].description, "The list has two sort keys.");
+        // The agent states its whole list again with the same words: the id and the
+        // description stay.
+        let mirrored = [Mirrored {
+            id: Some(id.clone()),
+            text: "Fix the sort".into(),
+            state: State::Doing,
+            active: "Fixing".into(),
+        }];
+        mirror(root, "claude:s1", "Claude Code", &mirrored, 2).unwrap();
+        let items = list(root);
+        assert_eq!(items[0].id, id);
+        assert_eq!(items[0].description, "The list has two sort keys.");
+        // Written again, the last one is what shows.
+        describe(root, &id, "Two keys, and one of them is wrong.").unwrap();
+        assert_eq!(
+            list(root)[0].description,
+            "Two keys, and one of them is wrong."
+        );
+    }
+
     #[test]
     fn find_takes_an_id_a_unique_prefix_or_exact_words() {
         let items = vec![
@@ -837,6 +908,7 @@ mod tests {
                 owner: YOU.into(),
                 source: YOU.into(),
                 parent: None,
+                description: String::new(),
                 at: 1,
             },
             Item {
@@ -847,6 +919,7 @@ mod tests {
                 owner: YOU.into(),
                 source: YOU.into(),
                 parent: None,
+                description: String::new(),
                 at: 2,
             },
         ];

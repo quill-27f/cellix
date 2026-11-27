@@ -1,0 +1,545 @@
+//! The dialog a to-do opens in: its title, its id, and what it's about as Markdown, with the
+//! marks a to-do needs in a tool row above the buttons. The same dialog adds one, at the
+//! list's end or under the parent whose + was pressed.
+
+use super::*;
+
+/// Columns the dialog takes, up to the window's.
+const FORM_WIDTH: u16 = 76;
+/// Rows the description's box shows; it scrolls under the caret for the rest.
+const DESCRIPTION_ROWS: u16 = 6;
+/// The marks under the description, each a chip: bold, italic, struck, code, quote, bullet,
+/// numbered and a task.
+const MARKS: [(Format, &str); 8] = [
+    (Format::Bold, "B"),
+    (Format::Italic, "I"),
+    (Format::Strikethrough, "S"),
+    (Format::Code, "`"),
+    (Format::Quote, "\""),
+    (Format::Bullet, "•"),
+    (Format::Numbered, "1."),
+    (Format::Task, "☐"),
+];
+
+/// The chip's own letter for a mark.
+fn mark_of(format: Format) -> &'static str {
+    MARKS
+        .iter()
+        .find(|(f, _)| *f == format)
+        .map(|(_, mark)| *mark)
+        .unwrap_or("")
+}
+
+/// The to-do dialog: a new one, or the one `id` names, which `parent` ties to a to-do when
+/// the new one is its child.
+#[derive(Default)]
+pub struct TodoForm {
+    pub id: Option<String>,
+    pub parent: Option<String>,
+    pub title: TextBox,
+    pub description: TextBox,
+    /// 0 while the title has the keyboard, 1 for the description.
+    pub field: u8,
+    pub error: Option<String>,
+}
+
+impl App {
+    /// Opens the to-do at `at` of the list, its title and description in the dialog.
+    pub(super) fn open_todo_form(&mut self, at: usize) {
+        let Some(item) = self.todos.items.get(at) else {
+            return;
+        };
+        let mut title = TextBox::new(&item.text);
+        // Read from its start: its end is what a box scrolled to the caret would show, and
+        // the start is what a long name is read from.
+        title.set_caret(0);
+        self.overlay = Overlay::TodoForm(TodoForm {
+            id: Some(item.id.clone()),
+            parent: None,
+            title,
+            description: TextBox::new(&item.description),
+            field: 0,
+            error: None,
+        });
+    }
+
+    /// Opens the dialog for a new to-do, under `parent` when it's a child.
+    pub(super) fn open_todo_form_new(&mut self, parent: Option<String>) {
+        if let Some(parent) = &parent {
+            self.todos.unfold(parent);
+        }
+        self.overlay = Overlay::TodoForm(TodoForm {
+            parent,
+            ..TodoForm::default()
+        });
+    }
+
+    fn todo_form_area(&self, form: &TodoForm) -> Rect {
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let width = FORM_WIDTH.min(screen.w);
+        let height = self.todo_form_button_row(form) + self.dialog_foot();
+        let y = (screen.h / 5).min(screen.h.saturating_sub(height));
+        Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
+    }
+
+    /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks and
+    /// then the buttons, a row lower where what went wrong is said.
+    fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
+        let error = u16::from(form.error.is_some());
+        5 + DESCRIPTION_ROWS + 1 + error + self.card_gap()
+    }
+
+    /// The title's box: its line, and the box itself.
+    fn todo_form_title(&self, form: &TodoForm) -> Rect {
+        let area = self.todo_form_area(form);
+        Rect::new(area.x + 2, area.y + 3, area.w.saturating_sub(4), 1)
+    }
+
+    /// The description's box on the dialog, its outline's row span included in the height.
+    fn todo_form_description(&self, form: &TodoForm) -> Rect {
+        let area = self.todo_form_area(form);
+        Rect::new(
+            area.x + 2,
+            area.y + 5,
+            area.w.saturating_sub(4),
+            DESCRIPTION_ROWS,
+        )
+    }
+
+    /// Where each mark's chip stands, and what it writes.
+    pub(super) fn todo_form_marks(&self, form: &TodoForm) -> Vec<(Rect, Format)> {
+        let area = self.todo_form_area(form);
+        let y = area.y + 5 + DESCRIPTION_ROWS;
+        let mut x = area.x + 2;
+        let mut marks = Vec::new();
+        for (format, mark) in MARKS {
+            let wide = mark.chars().count() as u16 + 2;
+            marks.push((Rect::new(x, y, wide, 1), format));
+            x += wide + 1;
+        }
+        marks
+    }
+
+    /// The dialog's Save (or Add) and Cancel, as (cells, x) from its right edge.
+    fn todo_form_buttons(&self, form: &TodoForm) -> Vec<(String, u16)> {
+        let area = self.todo_form_area(form);
+        let mut x = area.right().saturating_sub(2);
+        let mut placed = Vec::new();
+        let labels: [&str; 2] = [if form.id.is_some() { "Save" } else { "Add" }, "Cancel"];
+        for label in labels.into_iter().rev() {
+            let cells = measures::button_cells(label, &*self.measure);
+            x = x.saturating_sub(cells.chars().count() as u16);
+            placed.push((cells, x));
+            x = x.saturating_sub(BUTTON_GAP);
+        }
+        placed.reverse();
+        placed
+    }
+
+    /// How far its parts and its buttons are raised in their rows: the marks are the last
+    /// control over its buttons, as a card's are.
+    fn todo_form_lifts(&self) -> (f32, f32) {
+        measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
+    }
+
+    /// Writes what the dialog holds: a new to-do, or the words and the description of the one
+    /// it edits. Nothing is written for what didn't change.
+    fn save_todo_form(&mut self, mut form: TodoForm) {
+        use cellix_review::todos as store;
+        let title = form.title.text().trim().to_string();
+        let description = form.description.text().trim_end().to_string();
+        if title.is_empty() {
+            form.error = Some("Name the to-do".to_string());
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        let root = self.workspace.root().to_path_buf();
+        let before = form
+            .id
+            .as_ref()
+            .and_then(|id| self.todos.items.iter().find(|item| &item.id == id));
+        let result = match &form.id {
+            Some(id) => {
+                let renamed = before.is_some_and(|item| item.text != title);
+                let described = before.is_none_or(|item| item.description != description);
+                let mut result = Ok(());
+                if renamed {
+                    result = store::edit(&root, id, &title);
+                }
+                if result.is_ok() && described {
+                    result = store::describe(&root, id, &description);
+                }
+                result
+            }
+            None => store::add(
+                &root,
+                &title,
+                store::YOU,
+                store::YOU,
+                form.parent.as_deref(),
+                "",
+            )
+            .and_then(|id| {
+                if description.is_empty() {
+                    Ok(())
+                } else {
+                    store::describe(&root, &id, &description)
+                }
+            }),
+        };
+        if let Err(e) = result {
+            form.error = Some(format!("Could not save the to-do: {e}"));
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        self.overlay = Overlay::None;
+        self.todos.reload(&root);
+        self.say("To-do saved");
+    }
+
+    /// What the dialog's keys do: typing in the box with the keyboard, Tab between the two,
+    /// Ctrl+B, I and K for the marks, Enter from the title to the description, Ctrl+Enter to
+    /// save, and Esc to leave it as it was.
+    pub(super) fn todo_form_key(&mut self, mut form: TodoForm, key: KeyEvent) {
+        if key.key == Key::Esc && !key.mods.ctrl {
+            self.overlay = Overlay::None;
+            return;
+        }
+        if key.key == Key::Tab {
+            form.field = 1 - form.field.min(1);
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        if key.key == Key::Enter && (key.mods.ctrl || key.mods.alt) {
+            self.save_todo_form(form);
+            return;
+        }
+        if key.key == Key::Enter && form.field == 0 {
+            form.field = 1;
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        if key.mods.ctrl && form.field == 1 {
+            let format = match key.key {
+                Key::Char('b' | 'B') => Some(Format::Bold),
+                Key::Char('i' | 'I') => Some(Format::Italic),
+                Key::Char('k' | 'K') => Some(Format::Code),
+                _ => None,
+            };
+            if let Some(format) = format {
+                form.description.format(format);
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
+        }
+        if form.field == 0 && matches!(key.key, Key::Up | Key::Down) {
+            form.field = 1;
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        let command = self.workflow.keys.command(key);
+        let field = if form.field == 0 {
+            &mut form.title
+        } else {
+            &mut form.description
+        };
+        field.key_as(key, command);
+        self.overlay = Overlay::TodoForm(form);
+    }
+
+    /// A press in the dialog: a box takes the caret where it lands, a mark writes its mark,
+    /// and the buttons save or leave. A press elsewhere leaves the dialog as it is, so a slip
+    /// doesn't lose what was written.
+    pub(super) fn todo_form_click(&mut self, mut form: TodoForm, mouse: MouseEvent) {
+        let (fine_x, fine_y) = mouse.at();
+        let (lift, raise) = self.todo_form_lifts();
+        let (x, y) = (fine_x as u16, (fine_y + lift) as u16);
+        let area = self.todo_form_area(&form);
+        let title = self.todo_form_title(&form);
+        if title.contains(x, y) {
+            form.field = 0;
+            let shown = Input::of(&form.title, "", true, self.theme.popup);
+            let at = crate::palette::input_press(title, &shown, fine_x, &*self.measure);
+            form.title.set_caret(at);
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        let description = self.todo_form_description(&form);
+        if description.contains(x, y) {
+            form.field = 1;
+            if let Some(at) = self.description_place(&form, description, (fine_x, y)) {
+                form.description.set_caret(at);
+            }
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        for (rect, format) in self.todo_form_marks(&form) {
+            if rect.contains(x, y) {
+                form.field = 1;
+                form.description.format(format);
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
+        }
+        let buttons = self.todo_form_buttons(&form);
+        let buttons_y = area.y + self.todo_form_button_row(&form);
+        for (index, (cells, bx)) in buttons.iter().enumerate() {
+            let width = cells.chars().count() as u16;
+            if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
+                if index == 0 {
+                    self.save_todo_form(form);
+                } else {
+                    self.overlay = Overlay::None;
+                }
+                return;
+            }
+        }
+        self.overlay = Overlay::TodoForm(form);
+    }
+
+    /// The byte of the description a press at `(x, y)` on its box stands at: measured along
+    /// the row pressed, in what's scrolled into view.
+    fn description_place(
+        &self,
+        form: &TodoForm,
+        box_rect: Rect,
+        (x, y): (f32, u16),
+    ) -> Option<usize> {
+        let (rows, _, top) = self.description_rows(form, box_rect, &*self.measure);
+        let (start, end) = *rows.get((y - box_rect.y) as usize + top)?;
+        let slice = &form.description.text()[start..end];
+        let mut edge = f32::from(box_rect.x + 1);
+        let mut letters = 0;
+        for advance in self.measure.advances(slice, Font::default()).iter() {
+            if x < edge + advance / 2.0 {
+                break;
+            }
+            edge += advance;
+            letters += 1;
+        }
+        let at = slice
+            .char_indices()
+            .nth(letters)
+            .map_or(slice.len(), |(at, _)| at);
+        Some(start + at)
+    }
+
+    /// The description as it wraps in its box, the row the caret is on, and how many rows are
+    /// out of sight over it: the box shows the rows up to the caret's.
+    fn description_rows(
+        &self,
+        form: &TodoForm,
+        box_rect: Rect,
+        measure: &dyn Measure,
+    ) -> (Vec<(usize, usize)>, usize, usize) {
+        let inner = box_rect.w.saturating_sub(2).max(1) as f32;
+        let rows = crate::threads::wrap_spans(form.description.text(), inner, measure);
+        let caret = form.description.caret();
+        let on = rows
+            .iter()
+            .rposition(|(start, _)| *start <= caret)
+            .unwrap_or(0);
+        let top = (on + 1).saturating_sub(DESCRIPTION_ROWS as usize);
+        (rows, on, top)
+    }
+
+    pub(super) fn draw_todo_form(&self, grid: &mut Grid, form: &TodoForm) {
+        let theme = &self.theme;
+        let area = self.todo_form_area(form);
+        popup(grid, area, theme);
+        let (lift, raise) = self.todo_form_lifts();
+        let words = grid.painted_so_far();
+        let base = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.bar
+        };
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..base
+        };
+        let dim = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
+        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
+        let title = if form.id.is_some() {
+            "To-do"
+        } else {
+            "New To-do"
+        };
+        grid.label(left, area.y + 1, title, strong, right);
+        if let Some(id) = &form.id {
+            let id = format!("#{}", cellix_review::todos::short(id));
+            grid.label_right_at(
+                right as f32,
+                right,
+                area.y + 1,
+                &id,
+                Style {
+                    fg: theme.gutter.fg,
+                    ..base
+                },
+                90,
+            );
+        }
+        grid.label(left, area.y + 2, "Title", dim, right);
+        let title_box = self.todo_form_title(form);
+        let field = Input::of(
+            &form.title,
+            "What needs doing",
+            form.field == 0,
+            theme.popup,
+        );
+        crate::palette::input(grid, title_box, &field, &*self.measure, theme);
+        grid.label(left, area.y + 4, "Description", dim, right);
+        self.draw_description(grid, form, (theme, &*self.measure));
+        // The marks' chips, each its own letter, quiet until pointed at.
+        let (px, py) = self.pointer;
+        let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
+        for (rect, format) in self.todo_form_marks(form) {
+            let over = hover.is_some_and(|h| rect.contains(h.0, h.1));
+            let ground = Bounds::cells(rect.x as f32, rect.y as f32, rect.w as f32, 1.0);
+            let fill = if over { theme.row_hover } else { theme.popup };
+            grid.panel(ground, 10, Some(fill), None);
+            let style = Style {
+                fg: if over { theme.text.fg } else { theme.gutter.fg },
+                bg: fill,
+                ..base
+            };
+            let mark = mark_of(format);
+            let centre = f32::from(rect.x) + f32::from(rect.w) / 2.0;
+            grid.label_at(
+                centre - self.measure.width(mark, Font::default()) / 2.0,
+                rect.x + 1,
+                rect.y,
+                mark,
+                style,
+                rect.right(),
+                90,
+            );
+        }
+        if let Some(error) = &form.error {
+            let style = Style {
+                fg: theme.error,
+                ..base
+            };
+            let row = 5 + DESCRIPTION_ROWS + 1;
+            grid.label(left, area.y + row, error, style, right);
+        }
+        grid.lift_since(words, lift);
+        if let Some(own) = grid.caret.as_mut() {
+            own.y -= cellix_render::units(lift);
+        }
+        let buttons = grid.painted_so_far();
+        let labels = if form.id.is_some() {
+            ["Save", "Cancel"]
+        } else {
+            ["Add", "Cancel"]
+        };
+        let y = area.y + self.todo_form_button_row(form);
+        for (index, (cells, x)) in self.todo_form_buttons(form).iter().enumerate() {
+            let on = index == 0;
+            let width = cells.chars().count() as u16;
+            let hovered = self.over_raised_button((*x, y), width, raise);
+            let quiet = theme.quiet_button(theme.popup);
+            let fill = match (on, hovered) {
+                (true, _) => theme.button,
+                (false, true) => theme.quiet_button(quiet),
+                (false, false) => quiet,
+            };
+            let style = Style {
+                fg: if on { theme.button_text } else { theme.text.fg },
+                bg: fill,
+                ..base
+            };
+            grid.large_button(*x, y, cells, labels[index], fill, style);
+        }
+        grid.lift_since(buttons, raise);
+    }
+
+    /// The description's box: its outline, the rows that show, what's selected on them, and
+    /// the caret.
+    fn draw_description(
+        &self,
+        grid: &mut Grid,
+        form: &TodoForm,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) {
+        let frame = self.todo_form_description(form);
+        let edge = if form.field == 1 {
+            theme.focus
+        } else {
+            theme.field_line()
+        };
+        let outline = Bounds::cells(
+            frame.x as f32,
+            frame.y as f32 - 0.22,
+            frame.w as f32,
+            frame.h as f32 + 0.44,
+        );
+        grid.panel(outline, 8, Some(theme.text.bg), Some(edge));
+        let writing = Style {
+            bg: theme.text.bg,
+            ..theme.text
+        };
+        let (rows, on, top) = self.description_rows(form, frame, measure);
+        let visible = rows.iter().skip(top).take(DESCRIPTION_ROWS as usize);
+        let selected = form.description.selection().filter(|_| form.field == 1);
+        let text = form.description.text();
+        if text.is_empty() {
+            let quiet = Style {
+                fg: theme.gutter.fg,
+                ..writing
+            };
+            grid.label(
+                frame.x + 1,
+                frame.y,
+                "What it's about, as Markdown",
+                quiet,
+                frame.right(),
+            );
+        }
+        for (offset, (start, end)) in visible.enumerate() {
+            let row = &text[*start..*end];
+            let y = frame.y + offset as u16;
+            let on_row = selected
+                .map(|(a, b)| (a.clamp(*start, *end) - start, b.clamp(*start, *end) - start));
+            let mark = |grid: &mut Grid, drawn| {
+                if let Some(range) = on_row {
+                    let place = (f32::from(frame.x + 1), frame.x + 1, y);
+                    let size = (100, frame.right(), crate::palette::ROWS_SELECTION_INSET);
+                    let pair = (measure, theme);
+                    crate::palette::box_selection(
+                        grid, place, row, range, size, writing.bg, pair, drawn,
+                    );
+                }
+            };
+            mark(grid, false);
+            grid.label(frame.x + 1, y, row, writing, frame.right());
+            mark(grid, true);
+        }
+        if form.field == 1 {
+            let start = rows.get(on).map_or(0, |(start, _)| *start);
+            let end = rows.get(on).map_or(start, |(_, end)| *end);
+            let caret = form.description.caret().min(end);
+            let across = measure.width(&text[start..caret], Font::default());
+            let edge = f32::from(frame.x + 1) + across;
+            let advances = measure.advances(&text[start..end], Font::default());
+            let before = text[start..caret].chars().count();
+            let selected = form.description.selection().is_some();
+            let x = match crate::palette::caret_nudge_in(
+                &text[start..end],
+                &advances,
+                before,
+                selected,
+            ) {
+                Some(nudge) if !measure.in_cells() => (edge + nudge).max(f32::from(frame.x + 1)),
+                _ => edge,
+            };
+            let row = (on.saturating_sub(top)) as u16;
+            grid.set_caret(x, frame.y + row, 0.62);
+        }
+    }
+}

@@ -76,13 +76,16 @@ cellix todo set <id|text> doing        # on a parent, all its children
 cellix todo active <id|text> "Swapping the lists"
 cellix todo set <id|text> done
 cellix todo edit <id|text> "New words"
+cellix todo describe <id|text> "What it's about, as Markdown"
 cellix todo rm <id|text>
-cellix todo list [--json]
+cellix todo list [--json]   # each line says its id's first four letters
 ```
 
 - `--owner` names who owns a to-do: it defaults to `$CELLIX_AGENT`, or `you` for the person.
 - One level of sub-tasks only: `--parent` takes a top-level item, whose state follows its
   children's.
+- A to-do's id is its first four letters to the person: `list` shows them (`#59c1`), and
+  `set 59c1 done` takes them. Any prefix that names one to-do works.
 - Keep it to a few items, with the step under way `doing` and its `--active` form in the
   present tense; update the list as you go, rather than writing it once and leaving it.
 - It's written to the project's log directly, so it works with no Cellix open; a running

@@ -2643,16 +2643,31 @@ box groups them; a done child under an unfinished parent stays visible. Done top
 fold under "Show N done", and Clear done takes only those.
 
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
-column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the words start 76 px in —
-4.47 columns, the next cell on cells — and a parent's children stand two columns further under
-an elbow, as the Agents list draws one. A parent's progress and every row's owner — an agent's
-own mark, or a quiet "you" — end at the right; on cells a parent's progress takes the owner's
-place. A Doing row with an active form is two cells tall, the form quiet under it. A list ends
-with a quiet "Add a To-do" and an empty one offers it as a chip; a press on a row's words renames
-it in place, the row under the pointer shows + (add a child) and × (remove), and the views'
+column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
+title's column, two columns in from the sidebar's edge, and the words at 59 px — 3.47 columns,
+the next cell on cells — with a parent's children two columns further under an elbow, as the
+Agents list draws one (the canvas had the marks a column further in; the user, 27 November
+2026: "we can move tasks to the left more and could aligned with TO-DO title"). A parent's
+progress and every row's owner — an agent's own mark, or a quiet "you" — end at the right; on
+cells a parent's progress takes the owner's place. A Doing row with an active form is two cells
+tall, the form quiet under it. A list ends with a quiet "Add a To-do" and an empty one offers it
+as a chip; the row under the pointer shows + (add a child) and × (remove), and the views'
 checklist carries the count under way where there are pictures — at a 28-column views row or a
 drawer. At 23 to 27 columns the badge would sit on the checklist's right lines or the Settings
 icon, so the title and section counts carry it there.
+
+A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
+under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
+narrow sidebar cuts the row short), the to-do's id at the right as its first four letters, what
+it's about in a Markdown box of six rows that scrolls under the caret, and above the buttons a
+row of marks — bold, italic, struck, code, quote, bullet, numbering, task — that write round
+what's selected in the description or the word at the caret, as the page's toolbar writes in a
+file. Tab goes between the two boxes, Enter from the title to the description, Ctrl+B, I and K
+are the marks' keys, Ctrl+Enter saves and Escape leaves it as it was; a press elsewhere in the
+window leaves the dialog open, so a slip loses nothing. The title is the row's words and the
+description is kept in the log as a `describe` event, so the CLI and every agent read it.
+Nothing that didn't change writes a line. A right click on a row has Open To-do, Copy Id (the
+four letters, as the CLI takes them) and Remove.
 
 Claude Code's `TodoWrite` is mirrored by the PostToolUse hook as a replace for its session. New
 items match the old by text and then by list position, so a matched item keeps its id, its time
@@ -2663,10 +2678,12 @@ when it is a repository — and the app reads its own workspace's log: a Cellix 
 folder an agent runs in is the one the hook finds, and an agent working elsewhere in the
 repository writes at the top, which the app shows when that is the workspace it opened.
 
-Other agents keep theirs with `cellix todo add|set|active|edit|rm|list`, which writes the same
-log directly, so it works with no Cellix running and a running one reads it on its next tick.
-`--parent`, `--owner` (the agent's own name from `CELLIX_AGENT` when it runs it), `--source` and
-`--active`; a set on a parent moves its children, and removing one takes its children with it.
+Other agents keep theirs with `cellix todo add|set|active|edit|describe|rm|list`, which writes
+the same log directly, so it works with no Cellix running and a running one reads it on its next
+tick. `--parent`, `--owner` (the agent's own name from `CELLIX_AGENT` when it runs it),
+`--source` and `--active`; a set on a parent moves its children, removing one takes its children
+with it, and `describe` keeps what one is about as Markdown. Every id is the first four letters
+to the person — `list` shows them as `#59c1`, and a key can be any prefix that names one.
 
 ### Agents starting agents
 
