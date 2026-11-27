@@ -1458,6 +1458,29 @@ pub fn run(options: Options) -> io::Result<()> {
                     if std::fs::write(&fresh, grid.text()).is_ok() {
                         let _ = std::fs::rename(&fresh, path);
                     }
+                    // The words painted in pixels, a run a line with where its left and its
+                    // middle are in cells: a proportional word's letters don't all land in
+                    // the cells the text above reads, and a harness looking for a page's
+                    // words, or placing a click on one, would miss them. Cells keep their own
+                    // text above.
+                    let unit = cellix_render::UNIT as f32;
+                    let painted: String = grid
+                        .paint
+                        .iter()
+                        .filter_map(|paint| match paint {
+                            cellix_render::Paint::Text { x, y, text, .. } => Some(format!(
+                                "{:.3}\t{:.3}\t{}\n",
+                                *x as f32 / unit,
+                                *y as f32 / unit,
+                                text
+                            )),
+                            _ => None,
+                        })
+                        .collect();
+                    let fresh = path.with_extension("paint.new");
+                    if std::fs::write(&fresh, painted).is_ok() {
+                        let _ = std::fs::rename(&fresh, path.with_extension("paint"));
+                    }
                 }
                 shown = Some(grid);
                 if let Some(text) = spaces.app_mut().outgoing_clipboard.take() {

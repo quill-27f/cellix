@@ -143,6 +143,42 @@ class Terminal:
             raise RuntimeError(f"no command named {words!r}")
         self.keys(b"\r")
 
+    def painted(self):
+        """What the pixel tiers painted, as (x, y, text): positions in cells, a run a line.
+        A proportional page's letters aren't all in cells, so its words are found here."""
+        try:
+            lines = Path(self.text).with_suffix(".paint").read_text().splitlines()
+        except OSError:
+            return []
+        runs = []
+        for line in lines:
+            parts = line.split("\t", 2)
+            if len(parts) != 3:
+                continue
+            try:
+                runs.append((float(parts[0]), float(parts[1]), parts[2]))
+            except ValueError:
+                continue
+        return runs
+
+    def painted_at(self, words):
+        """Where a run holding `words` starts: the place to click to put the caret in it."""
+        for x, y, text in self.painted():
+            if words in text:
+                return x + 0.2, round(y)
+        raise RuntimeError(f"never painted {words!r}")
+
+    def words(self):
+        """The screen's text, and the words painted in pixels where there are pictures: a
+        proportional page's letters don't all land in cells, so a check for its words needs
+        the paint too."""
+        return self.said() + "\n" + "\n".join(run for _, _, run in self.painted())
+
+    def painted_text(self):
+        """What the pixel tiers painted, without the positions: the page's own words only,
+        where the writers in the side pane can't change it."""
+        return [run for _, _, run in self.painted()]
+
     def locate(self, words, offset=0, minimum_x=0):
         for row, line in enumerate(self.said().splitlines()):
             col = line.find(words, minimum_x)
@@ -392,25 +428,32 @@ def interactions(term, case, log):
         samples.setdefault(name, []).append(term.response(event, check))
 
     if case == "paper":
-        passage = "each plot"
-        if not term.until(lambda text: passage in text):
-            raise RuntimeError("paper text did not appear")
+        passage = "We sampled each plot"
+        if not term.until(lambda _text: passage in term.words()):
+            raise RuntimeError(f"paper text did not appear; the screen says:\n{term.said()[:1500]}")
+        # The page's words are painted, and each run says where its left is in cells, so a
+        # click can put the caret in the paragraph. The row the harness reads from cells is
+        # the wrong one for a proportional page: its click landed at the page's start.
+        marker = "Evidence row 00"
         for _ in range(trials):
-            start = term.locate(passage, 0, 27)
-            term.keys(term.click(start))
-            sample("typing", b"z", lambda text: "zeach plot" in text)
+            # The click places the caret, and that frame settles before the sample: what the
+            # typing check compares against is the page as it stands with the caret in it.
+            term.keys(term.click(term.painted_at(passage)))
+            before = term.painted_text()
+            sample("typing", b"z", lambda _text: term.painted_text() != before)
             term.keys(b"\x7f")
-            start = term.locate(passage, 0, 27)
-            end = term.locate(passage, len(passage), 27)
+            if not term.until(lambda _text: term.painted_text() == before):
+                raise RuntimeError(f"backspace did not take the letter back:\n{term.words()[:1500]}")
+            start = term.painted_at(passage)
             term.keys(term.click(start))
-            sample("selection", term.click(end, 4), lambda text: "Ask (Alt" in text)
+            end = (start[0] + 6.0, start[1])
+            sample("selection", term.click(end, 4), lambda _text: "Ask (Alt" in term.said())
             term.keys(term.click(start))
-            marker = "Evidence row 00"
-            point = term.locate(marker, 3, 27)
+            point = term.painted_at(marker)
             wheel = term.mouse(65, point) * 10
-            sample("scroll", wheel, lambda text: marker not in text and "Evidence row" in text)
+            sample("scroll", wheel, lambda _text: marker not in term.words() and "Evidence row" in term.words())
             term.keys(term.mouse(64, point) * 16)
-            if not term.until(lambda text: passage in text and marker in text):
+            if not term.until(lambda _text: passage in term.words() and marker in term.words()):
                 raise RuntimeError("scroll did not return to the first passage")
     else:
         term.command("Show To-dos")
