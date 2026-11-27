@@ -104,6 +104,12 @@ fn main() {
         app.in_pane = true;
         app.compact_width = 110;
     }
+    if let Some(columns) = std::env::var("CELLIX_SIDEBAR")
+        .ok()
+        .and_then(|c| c.parse().ok())
+    {
+        app.set_sidebar_width(columns);
+    }
     if let Ok(theme) = std::env::var("CELLIX_THEME") {
         app.follow_terminal_theme(Some(theme == "light"));
     }
@@ -157,6 +163,7 @@ fn main() {
             type_text(&mut app, "claude-ds");
         }
         // Source Control's commit graph, read away from the screen and scrolled to.
+        Some("todos") => app.run(Command::ShowTodos),
         Some("source") => {
             app.run(Command::ShowHistory);
             for _ in 0..40 {

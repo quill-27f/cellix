@@ -460,6 +460,8 @@ enum Drag {
     Scrollbar,
     /// The side pane's edge.
     Dock,
+    /// The sidebar's edge.
+    Sidebar,
     /// A selection in a session.
     Session,
     /// A selection among the cards' words in the Comments pane.
@@ -1761,6 +1763,11 @@ pub struct App {
     /// Where the pane's edge would stand if it were let go now, and the width or height
     /// that asks for, while it's dragged over such a link.
     dock_guide: Option<(u16, u16)>,
+    /// The sidebar's width, once its edge is dragged: None takes a quarter of the window,
+    /// within its bounds.
+    sidebar_asked: Option<u16>,
+    /// Where a dragged sidebar's edge would land, while it's dragged over an SSH link.
+    sidebar_guide: Option<u16>,
     /// The comment whose words were last pressed in the document, lit in the Comments pane.
     lit_thread: Option<u32>,
     /// What's selected among the cards' words in the Comments pane: where it was begun, where
@@ -2025,6 +2032,8 @@ impl App {
             hid_maximized: false,
             over_ssh: !cfg!(test) && crate::pane::over_ssh(),
             dock_guide: None,
+            sidebar_asked: None,
+            sidebar_guide: None,
             lit_thread: None,
             card_selection: None,
             lit_range: None,
@@ -4883,9 +4892,98 @@ impl App {
             .then(|| Rect::new(activity.right(), 0, self.sidebar_width(), activity.h))
     }
 
-    /// Every sidebar's width, Review's list's too: a quarter of the window, within bounds.
+    /// Every sidebar's width, Review's list's too: a quarter of the window within its bounds,
+    /// or what its edge was dragged to, which may be wider than the quarter would be.
     fn sidebar_width(&self) -> u16 {
-        (self.size.0 / 4).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH)
+        match self.sidebar_asked {
+            Some(asked) => asked.clamp(SIDEBAR_MIN_WIDTH, self.sidebar_most()),
+            None => {
+                (self.size.0 / 4).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH.min(self.sidebar_most()))
+            }
+        }
+    }
+
+    /// The widest the sidebar goes: the file keeps `MIN_MAIN` columns, and the side pane,
+    /// where it's open, `MIN_WIDTH` of its own.
+    fn sidebar_most(&self) -> u16 {
+        let pane = if self.dock.open {
+            crate::dock::MIN_WIDTH
+        } else {
+            0
+        };
+        self.size
+            .0
+            .saturating_sub(self.rail().w + crate::dock::MIN_MAIN + pane)
+            .max(SIDEBAR_MIN_WIDTH)
+    }
+
+    /// Whether the pointer is on the line between the sidebar and the file: its last column,
+    /// or the file's first. It's easy to miss, so both count, as the pane's edge does.
+    fn on_sidebar_edge(&self, x: u16, y: u16) -> bool {
+        if self.in_drawer() || self.compact() || self.crowded() {
+            return false;
+        }
+        let Some(frame) = self.sidebar_frame() else {
+            return false;
+        };
+        let edge = frame.right();
+        (x + 1 == edge || x == edge) && y < frame.bottom() && y >= frame.y
+    }
+
+    /// The sidebar's edge: a press on it takes the drag, a drag moves the edge, and letting
+    /// go leaves it there. Over SSH the sides are laid out once it's let go, as the pane's
+    /// are, with a line where it would land.
+    fn sidebar_edge_mouse(&mut self, mouse: MouseEvent) -> bool {
+        let Some(frame) = self.sidebar_frame() else {
+            return false;
+        };
+        match (mouse.kind, self.drag) {
+            (MouseKind::Left, _) if self.on_sidebar_edge(mouse.x, mouse.y) => {
+                self.drag = Drag::Sidebar;
+                self.sidebar_guide = None;
+                true
+            }
+            (MouseKind::Drag, Drag::Sidebar) => {
+                if self.over_ssh {
+                    self.sidebar_guide = Some(mouse.x.clamp(frame.x, self.size.0));
+                } else {
+                    self.sidebar_asked = Some(mouse.x.saturating_sub(frame.x));
+                }
+                true
+            }
+            (MouseKind::Up, Drag::Sidebar) => {
+                if let Some(landing) = self.sidebar_guide.take() {
+                    self.sidebar_asked = Some(landing.saturating_sub(frame.x));
+                }
+                self.drag = Drag::None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The sidebar's edge while it's dragged over SSH, in the accent as the pane's is:
+    /// where it would land.
+    fn draw_sidebar_drag(&self, grid: &mut Grid) {
+        let (Some(landing), Drag::Sidebar) = (self.sidebar_guide, self.drag) else {
+            return;
+        };
+        let height = self.size.1.saturating_sub(1);
+        let accent = self.theme.accent;
+        if !self.measure.in_cells() {
+            let left = f32::from(landing) - DRAG_LINE / 4.0;
+            let line = Bounds::cells(left, 0.0, DRAG_LINE / 2.0, f32::from(height));
+            grid.panel(line, 0, Some(accent), None);
+            return;
+        }
+        for y in 0..height {
+            let style = Style {
+                fg: accent,
+                painted: false,
+                ..grid.cell(landing, y).style
+            };
+            grid.put_str(landing, y, "│", style, landing + 1);
+        }
     }
 
     /// Where the main area starts. A drawer stands over the file and pushes nothing, so the
@@ -12178,6 +12276,11 @@ impl App {
     }
 
     /// Sets the side pane as wide as dragging its edge would, for a picture of it at a width.
+    /// As wide as the sidebar's edge is dragged, for pictures of what a wide one holds.
+    pub fn set_sidebar_width(&mut self, columns: u16) {
+        self.sidebar_asked = Some(columns);
+    }
+
     pub fn set_pane_width(&mut self, columns: u16) {
         self.dock.width = Some(columns);
         self.fit_dock();
@@ -17094,6 +17197,9 @@ impl App {
             self.drawer = false;
             return;
         }
+        if mouse.x != u16::MAX && self.sidebar_edge_mouse(mouse) {
+            return;
+        }
         if mouse.x != u16::MAX && self.dock_mouse(mouse) {
             return;
         }
@@ -20348,6 +20454,7 @@ impl App {
     fn draw_overlay(&self, grid: &mut Grid) {
         let theme = &self.theme;
         self.draw_dock_drag(grid);
+        self.draw_sidebar_drag(grid);
         // The text's caret would stand on top of anything that floats over it.
         if matches!(
             self.overlay,
@@ -22922,6 +23029,9 @@ impl App {
             } else {
                 "ew-resize"
             };
+        }
+        if self.on_sidebar_edge(x, y) {
+            return "ew-resize";
         }
         // A link takes the hand: with Ctrl over a page's or a terminal's, where a press needs
         // it, and on a comment's card, where a plain press opens it (the user, 25 November).
@@ -38157,6 +38267,54 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.sidebar_view == SidebarView::Outline,
             "on the view it had"
         );
+    }
+
+    /// The sidebar's edge is dragged as the side pane's is, only its width: the views widen
+    /// with it, it stops leaving the file its room, it never goes under its least, and a
+    /// press on the edge takes the drag rather than what's under it (the user, 27 November).
+    #[test]
+    fn the_sidebars_edge_drags_its_width() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        let frame = app.sidebar_frame().expect("the sidebar");
+        let y = frame.y + 3;
+        let edge = frame.right();
+        let drag = |app: &mut App, kind: MouseKind, x: u16| {
+            app.handle(Event::Mouse(MouseEvent {
+                kind,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+        };
+        drag(&mut app, MouseKind::Left, edge);
+        assert!(matches!(app.drag, Drag::Sidebar), "the edge took the press");
+        drag(&mut app, MouseKind::Drag, edge + 10);
+        let widened = app.sidebar_frame().expect("the sidebar");
+        assert_eq!(
+            widened.w,
+            frame.w + 10,
+            "ten columns wider, the edge under the pointer"
+        );
+        assert_eq!(
+            app.activity_area().y,
+            0,
+            "its view starts where the sidebar does"
+        );
+        // Never past what leaves the file its room, and never under its least.
+        let most = app.size().0 - 2;
+        drag(&mut app, MouseKind::Drag, most);
+        assert_eq!(app.sidebar_frame().unwrap().w, app.sidebar_most());
+        assert!(app.main_area().w >= crate::dock::MIN_MAIN);
+        drag(&mut app, MouseKind::Up, most);
+        assert!(matches!(app.drag, Drag::None), "let go");
+        let frame = app.sidebar_frame().unwrap();
+        drag(&mut app, MouseKind::Left, frame.right());
+        drag(&mut app, MouseKind::Drag, 1);
+        drag(&mut app, MouseKind::Up, 1);
+        assert_eq!(app.sidebar_frame().unwrap().w, SIDEBAR_MIN_WIDTH);
     }
 
     /// The sidebar hid only by Ctrl+B or a second press on the view in front, and nothing on

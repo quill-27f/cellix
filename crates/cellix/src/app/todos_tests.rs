@@ -300,7 +300,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
     // The box at the start of a to-do's row ticks it: it goes to done and folds away.
     let area = app.sidebar_area().unwrap();
     let notes = row_of(&grid, "Write notes");
-    click(&mut app, area.x + 3, notes);
+    click(&mut app, area.x + 2, notes);
     let grid = screen(&app);
     let text = grid.text();
     assert!(text.contains("2 of 3"), "{text}");
@@ -337,7 +337,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
         "{}",
         grid.row_text(notes)
     );
-    click(&mut again, area.x + 3, notes);
+    click(&mut again, area.x + 2, notes);
     let grid = screen(&again);
     let text = grid.text();
     assert!(text.contains("1 of 3"), "{text}");
@@ -350,7 +350,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
 
     // What is under way goes to done with a press on its mark too.
     let run = row_of(&grid, "Run the tests");
-    click(&mut again, area.x + 3, run);
+    click(&mut again, area.x + 2, run);
     let grid = screen(&again);
     let text = grid.text();
     assert!(text.contains("2 of 3"), "{text}");
@@ -413,7 +413,7 @@ fn a_to_do_can_be_added_renamed_and_removed() {
     let grid = screen(&app);
     let notes = row_of(&grid, "Write notes");
     click(&mut app, area.x + 5, notes);
-    click(&mut app, area.x + 4, notes);
+    click(&mut app, area.x + 3, notes);
     typed(&mut app, "New ");
     key(&mut app, Key::Enter);
     let grid = screen(&app);
@@ -498,7 +498,7 @@ fn a_parent_is_done_only_when_all_its_children_are() {
 
     // The chevron folds the children away and brings them back where it stands.
     let area = app.sidebar_area().unwrap();
-    click(&mut app, area.x + 2, parent);
+    click(&mut app, area.x + 1, parent);
     let grid = screen(&app);
     assert!(
         !grid.text().contains("Write the notes"),
@@ -506,12 +506,12 @@ fn a_parent_is_done_only_when_all_its_children_are() {
         grid.text()
     );
     assert!(grid.text().contains("Ship the release"), "{}", grid.text());
-    click(&mut app, area.x + 2, row_of(&grid, "Ship the release"));
+    click(&mut app, area.x + 1, row_of(&grid, "Ship the release"));
     let grid = screen(&app);
     assert!(grid.text().contains("Write the notes"), "{}", grid.text());
 
     // The box groups: every child done makes the parent done, so it folds away.
-    click(&mut app, area.x + 3, row_of(&grid, "Ship the release"));
+    click(&mut app, area.x + 2, row_of(&grid, "Ship the release"));
     let grid = screen(&app);
     let text = grid.text();
     assert!(text.contains("1 of 1"), "{text}");
@@ -538,7 +538,7 @@ fn a_parent_is_done_only_when_all_its_children_are() {
     );
 
     // A second press makes the whole group to do again, and the parent is not done.
-    click(&mut app, area.x + 3, parent);
+    click(&mut app, area.x + 2, parent);
     let grid = screen(&app);
     let text = grid.text();
     assert!(text.contains("0 of 1"), "{text}");

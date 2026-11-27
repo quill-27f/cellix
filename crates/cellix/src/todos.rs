@@ -35,14 +35,17 @@ const MARK: f32 = 16.0 / 37.0;
 /// by it. The words start 76 px from the sidebar's edge, a mark at 51 px and 16 px wide with
 /// 9 px after it; a child's mark stands two columns further in.
 const CELL: f32 = 17.0;
-const MARK_LEFT: f32 = 3.0;
-const WORDS_LEFT: f32 = 76.0 / CELL;
-const CHILD_WORDS_LEFT: f32 = 110.0 / CELL;
+/// The marks, and so every row, start on the title's column: the user, 27 November, "we can
+/// move tasks to the left more and could aligned with TO-DO title". The canvas had them a
+/// column in.
+const MARK_LEFT: f32 = 2.0;
+const WORDS_LEFT: f32 = 59.0 / CELL;
+const CHILD_WORDS_LEFT: f32 = 93.0 / CELL;
 const INDENT: u16 = 2;
-const MARK_CELL: u16 = 3;
-const WORDS_CELL: u16 = 4;
+const MARK_CELL: u16 = 2;
+const WORDS_CELL: u16 = 3;
 /// The column a parent's chevron stands in, one before its box.
-const CHEVRON: u16 = 2;
+const CHEVRON: u16 = 1;
 
 /// One column clear at the sidebar's far edge, and three for the owner at a row's end.
 const RIGHT: u16 = 1;

@@ -41,8 +41,8 @@ fn term_config() -> Config {
 }
 
 /// Columns the file beside the pane keeps, and the pane's own least, at the width it opens.
-const MIN_MAIN: u16 = 44;
-const MIN_WIDTH: u16 = 40;
+pub(crate) const MIN_MAIN: u16 = 44;
+pub(crate) const MIN_WIDTH: u16 = 40;
 /// Columns each side keeps however far the line between them is dragged. Less than what the
 /// pane opens with: in a window of 90 columns, as inside Claude Code, those two leave the
 /// line 6 columns to move in, which is no resize at all.

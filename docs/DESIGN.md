@@ -1583,7 +1583,13 @@ window of 104 columns or more. In a narrower one the sidebar keeps its 23 and th
 at the start of the tabs, filled, "Hide Sidebar", in the place where the button that brings it
 back stands once it's hidden (decided after 0.11.0's review: a minimum of 26 for the button at
 the views' row took a 72-column window's file 50 px, and the Task page's details were cut short
-for it; the 72-column window keeps 49 columns for the file). Without pictures the rail ends with it, ◧ under Settings at the rail's foot, and keeps it
+for it; the 72-column window keeps 49 columns for the file). The edge between the sidebar and
+the file is dragged as the side pane's edge is, and what it's dragged to is the width both
+kinds of sidebar take from then on (the user, 27 November 2026: long to-do names couldn't be
+read in 23 columns). Only the width: its button and the views stay where they are. The edge
+stops leaving the file `MIN_MAIN` columns, and the side pane `MIN_WIDTH` of its own where it's
+open, and it never goes under the 23. Over SSH the sides are laid out once it's let go, as the
+pane's are, with a line in the accent where it would land. Without pictures the rail ends with it, ◧ under Settings at the rail's foot, and keeps it
 as ◫ while the sidebar is hidden, since there the tabs have no button. Ctrl+B does the same.
 Both themes are two surfaces: the frame (the views, the sidebar, the status bar) and the
 sheets on it (the file and the side pane, whatever it shows, a terminal too, each with its
