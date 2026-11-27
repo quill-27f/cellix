@@ -1093,3 +1093,60 @@ fn the_palette_opens_a_to_do_by_typing_its_words() {
         _ => panic!("its dialog: {}", screen(&app).text()),
     }
 }
+
+/// The dialog's buttons answer on all of what's painted, raised in its row and a little past
+/// its top: a press at the paint's top edge and one at its foot both save.
+#[test]
+fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
+    use super::Overlay;
+    use cellix_input::MouseKind;
+    for edge in ["top", "foot"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        todos::add(root, "Existing", "you", "you", None, "").unwrap();
+        let mut app = App::new(root.to_path_buf(), (160, 30));
+        app.set_measure(Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+        app.run(Command::ShowTodos);
+        let area = app.sidebar_area().unwrap();
+        let add = row_of(&screen(&app), "+ Add a To-do");
+        click(&mut app, area.x + 5, add);
+        typed(&mut app, "Plan the release");
+        let (buttons, row, raise) = match &app.overlay {
+            Overlay::TodoForm(form) => (
+                app.todo_form_buttons(form),
+                app.todo_form_area(form).y + app.todo_form_button_row(form),
+                app.todo_form_lifts().1,
+            ),
+            _ => panic!("the dialog"),
+        };
+        let (_, x) = &buttons[0];
+        // The paint's edges, in the pointer's own place: top just inside 0.06, foot inside
+        // 0.94, each raised as the paint is.
+        let fine_y = match edge {
+            "top" => row as f32 + 0.07 - raise,
+            _ => row as f32 + 0.93 - raise,
+        };
+        let at = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                x: x + 1,
+                y: row,
+                fine_x: (x + 1) as f32,
+                fine_y,
+                mods: Mods::default(),
+            })
+        };
+        app.handle(at(MouseKind::Left));
+        app.handle(at(MouseKind::Up));
+        assert!(
+            matches!(app.overlay, Overlay::None),
+            "the {edge} edge saved: {}",
+            screen(&app).text()
+        );
+        assert!(
+            todos::list(root)
+                .iter()
+                .any(|item| item.text == "Plan the release")
+        );
+    }
+}

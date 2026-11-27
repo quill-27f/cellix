@@ -122,7 +122,7 @@ impl App {
         });
     }
 
-    fn todo_form_area(&self, form: &TodoForm) -> Rect {
+    pub(super) fn todo_form_area(&self, form: &TodoForm) -> Rect {
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         let width = FORM_WIDTH.min(screen.w);
         let height = self.todo_form_button_row(form) + self.dialog_foot();
@@ -138,7 +138,7 @@ impl App {
 
     /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks and
     /// then the buttons, a row lower where what went wrong is said.
-    fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
+    pub(super) fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
         self.todo_form_marks_row() + 1 + error + self.card_gap()
     }
@@ -175,7 +175,7 @@ impl App {
     }
 
     /// The dialog's Save (or Add) and Cancel, as (cells, x) from its right edge.
-    fn todo_form_buttons(&self, form: &TodoForm) -> Vec<(String, u16)> {
+    pub(super) fn todo_form_buttons(&self, form: &TodoForm) -> Vec<(String, u16)> {
         let area = self.todo_form_area(form);
         let mut x = area.right().saturating_sub(2);
         let mut placed = Vec::new();
@@ -192,7 +192,7 @@ impl App {
 
     /// How far its parts and its buttons are raised in their rows: the marks are the last
     /// control over its buttons, as a card's are.
-    fn todo_form_lifts(&self) -> (f32, f32) {
+    pub(super) fn todo_form_lifts(&self) -> (f32, f32) {
         measures::dialog_lifts(measures::DialogLast::Control, &*self.measure)
     }
 

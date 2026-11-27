@@ -164,6 +164,12 @@ fn main() {
         }
         // Source Control's commit graph, read away from the screen and scrolled to.
         Some("todos") => app.run(Command::ShowTodos),
+        // The To-dos view, and the first to-do's dialog, opened as the keyboard would.
+        Some("tododialog") => {
+            app.run(Command::ShowTodos);
+            app.run(Command::OpenTodoList);
+            app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        }
         Some("source") => {
             app.run(Command::ShowHistory);
             for _ in 0..40 {
