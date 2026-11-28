@@ -5187,3 +5187,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - **Evidence split.** No live provider, Word, reference machine or human run is involved, and none is claimed; the gates in `docs/ACCEPTANCE.md` stay open. No tour retake: the change is words and input mapping, the touched scenes (31, 64–67) draw the same pixels, and the new surfaces are read in the tests' screens.
 - `harness/x check` passes; 1219 features.
 - Next: the release the user authorized.
+
+## 0.18.0 is out (2026-11-29)
+
+- **Released.** v0.18.0, tagged and published from 97f93055: PDFs as document tabs read locally with notes and page-cited Ask; shared documents reviewed through the agent's own doc tool with comments anchored to their words and version and safe retries; citations and references followed and returned from; every turn of a big chat searchable; Markdown to PDF and Word exports; file transfer through kitty; and Section 3's fixes. The release notes are the CHANGELOG's 0.18.0 section.
+- **Verified.** GitHub release `v0.18.0` holds the four archives (macOS arm and Intel, Linux x86-64 and arm, static on Linux), `checksums.txt` and `cellix.rb`, with notes from `harness/notes.py`. The macOS arm archive's checksum matches and its `cellix --version` prints `cellix 0.18.0`. Homebrew's tap has `cellix 0.18.0` (ea09d298), and crates.io has 0.18.0 for all nine crates (cellix, cellix-doc, cellix-agent, cellix-term, cellix-core, cellix-input, cellix-lang, cellix-render, cellix-review). CI on main passed check, macOS and the TeX Live job; Windows stayed skipped by the 2026-11-09 pause.
+- **Open, as `docs/ACCEPTANCE.md` records.** Word itself (the sample is textutil-checked), the five-person exercise, a live document provider, live kitty and an authorized SSH host, the reference-machine performance rounds, and the embedded browser's PDF toolbar while the installed terminal-browser lacks `pixel.node`. No live or human result is claimed here.
+- **The main worktree's edits, preserved.** Before fast-forwarding main, its uncommitted changes went to `stash@{0}` ("main worktree edits preserved before the 0.18.0 release, 2026-11-28"). Nothing was discarded.
+- Next: the design calls Section 3 left open (a per-ground quiet token, the pointed problem's Ask chip, a Commit control on the Review Turn page), and the gates above.
