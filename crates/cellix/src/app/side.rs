@@ -129,8 +129,12 @@ enum Row {
     Words(String),
     /// What it's doing, quietly, while nothing's come.
     Doing(String),
-    /// The pages a PDF's answer cites, each a press away from opening in the reader.
-    Evidence(Vec<usize>),
+    /// The pages the question was sent, and the pages the answer cites among them — what a
+    /// claim rests on. A supplied page alone is context, not evidence.
+    Evidence { sent: Vec<usize>, cited: Vec<usize> },
+    /// Pages the answer names that were never sent with the question: references the card
+    /// can't back with the material the answer was given.
+    Unsupported(Vec<usize>),
 }
 
 /// The card as it stands.
@@ -139,16 +143,18 @@ pub(super) struct Card {
     rows: Vec<Row>,
     /// The buttons, each as (label, cells, column), on their rows.
     buttons: Vec<Vec<(&'static str, String, u16)>>,
-    /// The pages an answer cites, where each is drawn and what it opens.
-    evidence: Vec<(usize, Rect)>,
+    /// The pages shown under an answer, where each is drawn and whether the answer cites it
+    /// (evidence) or it was only sent (context).
+    evidence: Vec<(usize, Rect, bool)>,
     /// Which button on the last row is the one to press, filled.
     filled: Option<&'static str>,
 }
 
 impl Card {
-    /// The pages an answer cites, as drawn, with where a press opens each.
+    /// The pages shown under an answer, as drawn: each with where a press opens it, and
+    /// whether the answer cites it rather than it being only what was sent.
     #[cfg(test)]
-    pub(super) fn evidence(&self) -> &[(usize, Rect)] {
+    pub(super) fn evidence(&self) -> &[(usize, Rect, bool)] {
         &self.evidence
     }
 
@@ -222,6 +228,16 @@ fn cited_pages(answer: &str) -> Vec<usize> {
         }
     }
     pages
+}
+
+/// What a page under an answer says: the supplied context, or the answer's evidence for a
+/// claim among what was sent.
+fn evidence_label(page: usize, cited: bool) -> String {
+    if cited {
+        format!("Cited p. {page}")
+    } else {
+        format!("Sent p. {page}")
+    }
 }
 
 impl App {
@@ -858,10 +874,10 @@ impl App {
     fn side_press(&mut self, card: &Card, mouse: MouseEvent) {
         let at = mouse.at();
         // A page the answer cites, which opens in the reader behind the card.
-        if let Some((page, _)) = card
+        if let Some((page, _, _)) = card
             .evidence
             .iter()
-            .find(|(_, rect)| rect.contains(mouse.x, mouse.y))
+            .find(|(_, rect, _)| rect.contains(mouse.x, mouse.y))
         {
             self.open_pdf_page(*page);
             return;
@@ -1034,7 +1050,10 @@ impl App {
     }
 
     /// Keeps the question and its answer in the document's own Notes entry, outside it, so
-    /// they're there after the card goes and after a restart.
+    /// they're there after the card goes and after a restart. Notes open in a tab are the
+    /// truth, saved or not: the answer joins those words in the tab's buffer too, so the
+    /// tab's own save writes them all. A Notes entry that can't be read is said so, and not
+    /// written over.
     fn keep_in_notes(&mut self) {
         let Some(side) = self.side.as_ref() else {
             return;
@@ -1048,25 +1067,62 @@ impl App {
         let asked = self.side_question_words(&side.asked);
         let answer = plain(&side.answer);
         let root = self.workspace.root().to_path_buf();
-        let path = root.join(&file);
-        let (mut text, _) = crate::notes::load(&root, &path).unwrap_or_default();
-        if !text.trim().is_empty() {
-            text.push('\n');
-            if !text.ends_with("\n\n") {
-                text.push('\n');
+        let document = root.join(&file);
+        let note = crate::notes::file(&root, &document);
+        // The note tab may hold words not yet saved; they're what the answer follows.
+        let open = self
+            .editors
+            .iter()
+            .position(|editor| editor.buffer.path() == Some(note.as_path()));
+        let base = match open {
+            Some(index) => self.editors[index].buffer.text(),
+            None => {
+                // A Notes entry that's there but can't be read is said so, and left as it
+                // is; only one that's gone falls back to its last good copy.
+                if note.exists() {
+                    match std::fs::read_to_string(&note) {
+                        Ok(text) => text,
+                        Err(e) => {
+                            self.say(format!(
+                                "The document's Notes can't be read, so the answer wasn't \
+                                 kept: {e}"
+                            ));
+                            return;
+                        }
+                    }
+                } else {
+                    std::fs::read_to_string(crate::notes::backup(&root, &document))
+                        .unwrap_or_default()
+                }
+            }
+        };
+        let mut added = String::new();
+        if !base.trim().is_empty() {
+            added.push('\n');
+            if !base.ends_with("\n\n") {
+                added.push('\n');
             }
         }
-        text.push_str(&format!(
+        added.push_str(&format!(
             "## Page {page}: {asked}\n\n> {quote}\n\n{}\n",
             answer.trim()
         ));
-        match crate::notes::save(&root, &path, &text) {
-            Ok(()) => {
-                self.side = None;
-                self.say(format!("Kept in {file}'s Document Notes"));
-            }
-            Err(e) => self.say(format!("Could not keep the answer in Notes: {e}")),
+        let text = format!("{base}{added}");
+        if let Err(e) = crate::notes::save(&root, &document, &text) {
+            self.say(format!("Could not keep the answer in Notes: {e}"));
+            return;
         }
+        if let Some(index) = open {
+            // The answer is in the note tab's words too, after what was typed there, so the
+            // tab's next save writes both rather than the words from before.
+            let editor = &mut self.editors[index];
+            let end = editor.buffer.rope().len_chars();
+            editor
+                .buffer
+                .replace_range(&mut editor.selections, end, end, &added);
+        }
+        self.side = None;
+        self.say(format!("Kept in {file}'s Document Notes"));
     }
 
     /// Where the card stands and what it holds, while its words are on screen.
@@ -1194,25 +1250,28 @@ impl App {
             Phase::Missing(_) => Some(SET_UP),
             _ => None,
         };
-        // Where each page an answer cites is drawn, and what a press there opens.
+        // Where the sent and cited pages are drawn, and what a press on each opens.
         let evidence = rows
             .iter()
             .enumerate()
             .find_map(|(n, row)| match row {
-                Row::Evidence(pages) => Some((n as u16, pages.clone())),
+                Row::Evidence { sent, cited } => Some((n as u16, sent.clone(), cited.clone())),
                 _ => None,
             })
-            .map(|(n, pages)| {
+            .map(|(n, sent, cited)| {
                 let y = card_area.y + 1 + n;
                 let mut x = card_area.x + INSET;
                 let mut placed = Vec::new();
-                for page in pages {
-                    let label = format!("p. {page}");
+                let mut pages: Vec<(usize, bool)> =
+                    sent.into_iter().map(|page| (page, false)).collect();
+                pages.extend(cited.into_iter().map(|page| (page, true)));
+                for (page, cited) in pages {
+                    let label = evidence_label(page, cited);
                     let wide = (self.measure.width(&label, Font::default()).ceil() as u16).max(1);
                     if x + wide > card_area.right().saturating_sub(INSET) {
                         break;
                     }
-                    placed.push((page, Rect::new(x, y, wide, 1)));
+                    placed.push((page, Rect::new(x, y, wide, 1), cited));
                     x += wide + 1;
                 }
                 placed
@@ -1348,15 +1407,28 @@ impl App {
                         rows.push(Row::Words(line));
                     }
                 }
-                // The pages a PDF's answer rests on, each a press from opening in the reader.
+                // What the question was sent, and what the answer cites among it. A page the
+                // answer names that wasn't sent is said to be just that, not shown as
+                // evidence; a supplied page is context even when nothing is cited.
                 if matches!(phase, Phase::Answered)
                     && let About::Pdf { page, .. } = &side.about
                 {
-                    let mut cited = cited_pages(&side.answer);
-                    if cited.is_empty() {
-                        cited.push(*page);
+                    let sent = vec![*page];
+                    let named = cited_pages(&side.answer);
+                    let cited: Vec<usize> = named
+                        .iter()
+                        .copied()
+                        .filter(|named| sent.contains(named))
+                        .collect();
+                    let unsupported: Vec<usize> = named
+                        .iter()
+                        .copied()
+                        .filter(|named| !sent.contains(named))
+                        .collect();
+                    rows.push(Row::Evidence { sent, cited });
+                    if !unsupported.is_empty() {
+                        rows.push(Row::Unsupported(unsupported));
                     }
-                    rows.push(Row::Evidence(cited));
                 }
                 if let Some(field) = &side.field {
                     rows.extend(self.field_rows(field, "Ask a follow-up…", width));
@@ -1575,17 +1647,35 @@ impl App {
                 Row::Doing(text) => {
                     grid.label(x, y, text, dim, right);
                 }
-                Row::Evidence(_) => {}
+                Row::Evidence { .. } => {}
+                Row::Unsupported(pages) => {
+                    let cites = pages
+                        .iter()
+                        .map(|page| format!("p. {page}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let said = format!("Cites {cites} — not in the page sent");
+                    let quiet = Style {
+                        fg: theme.warning(),
+                        ..base
+                    };
+                    grid.label(x, y, &said, quiet, right);
+                }
             }
         }
-        // The pages an answer cites, each underlined in the accent: a press opens the page.
-        for (page, rect) in &card.evidence {
+        // What was sent, quietly, and what the answer cites of it, in the accent: each a
+        // press away from its page.
+        for (page, rect, cited) in &card.evidence {
             let style = Style {
-                fg: theme.accent,
+                fg: if *cited {
+                    theme.accent
+                } else {
+                    theme.popup_dim
+                },
                 underline: true,
                 ..base
             };
-            let label = format!("p. {page}");
+            let label = evidence_label(*page, *cited);
             grid.label(rect.x, rect.y, &label, style, rect.right());
             if let Some(Paint::Text { underline, .. }) = grid.paint.last_mut() {
                 *underline = true;

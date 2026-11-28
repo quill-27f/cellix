@@ -848,6 +848,9 @@ fn paper() -> Vec<u8> {
         vec![
             (40.0, 100.0, 10.0, "Table 1 reports the counts."),
             (40.0, 130.0, 10.0, SENTENCE),
+            (40.0, 160.0, 10.0, "Table 1. Results"),
+            (40.0, 190.0, 10.0, "Baseline 0.71"),
+            (40.0, 220.0, 10.0, "Method 0.83"),
         ],
     ])
 }
@@ -908,6 +911,36 @@ fn pick_sentence(app: &mut App) {
     app.handle(event(MouseKind::Up, at(285.0, 125.0)));
 }
 
+/// Marks a region on the page in front with Alt and a drag, as a figure or a scan's place is
+/// marked.
+fn mark_region(app: &mut App) {
+    let area = app.dock_screen().unwrap();
+    let (x, y, w, h) = app
+        .dock
+        .pdf
+        .as_ref()
+        .unwrap()
+        .page_rect(0, area)
+        .expect("the page is drawn");
+    let at = |fx: f32, fy: f32| ((x + fx * w) as u16, (y + fy * h) as u16);
+    let event = |kind, (x, y): (u16, u16)| {
+        Event::Mouse(MouseEvent {
+            kind,
+            x,
+            y,
+            fine_x: f32::from(x),
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        })
+    };
+    app.handle(event(MouseKind::Left, at(0.2, 0.3)));
+    app.handle(event(MouseKind::Drag, at(0.6, 0.5)));
+    app.handle(event(MouseKind::Up, at(0.6, 0.5)));
+}
+
 /// A question about a passage: Ask is distinct from Comment, the answer cites its page, a
 /// press on that page opens it, and the answer kept in the document's Notes outlives the card.
 #[test]
@@ -922,7 +955,7 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
         "claude",
         &[
             r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
-            r#"{"type":"result","subtype":"success","is_error":false,"result":"The baseline uses the same metric as the recount (p. 3)."}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Table 1's baseline is 0.71 (p. 3)."}"#,
         ],
     );
     let mut app = App::new(dir.path().to_path_buf(), (150, 40));
@@ -939,25 +972,32 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     click(&mut app, ask.x + 1, ask.y);
     let side = app.side.as_ref().expect("Ask's card");
     assert_eq!(side.quote, SENTENCE);
-    typed(&mut app, "What baseline does this metric use?");
+    typed(&mut app, "What baseline does Table 1 report?");
     key(&mut app, Key::Enter);
     answered(&mut app);
 
-    // What the agent was given: the page's words, the page's number and the question.
+    // What the agent was given: the page's words, its baseline row, the number and the
+    // question.
     let (_, prompt) = given(dir.path(), "claude", 1);
     assert!(prompt.contains(SENTENCE), "{prompt}");
+    assert!(prompt.contains("Baseline 0.71"), "{prompt}");
     assert!(prompt.contains("page 3"), "{prompt}");
     assert!(
-        prompt.contains("What baseline does this metric use?"),
+        prompt.contains("What baseline does Table 1 report?"),
         "{prompt}"
     );
     let grid = screen(&app);
-    assert!(grid.text().contains("same metric"), "{}", grid.text());
+    assert!(grid.text().contains("baseline is 0.71"), "{}", grid.text());
     // The page the answer cites is a press away: the reader comes to it.
     let card = app.side_card().expect("the answer's card");
-    let (page, rect) = card.evidence().first().copied().expect("the page it cites");
-    assert_eq!(page, 3);
-    click(&mut app, rect.x + 1, rect.y);
+    let cited = card
+        .evidence()
+        .iter()
+        .find(|(_, _, cited)| *cited)
+        .copied()
+        .expect("the page it cites");
+    assert_eq!(cited.0, 3);
+    click(&mut app, cited.1.x + 1, cited.1.y);
     assert_eq!(app.dock.front, Front::Pdf);
     // That page stands whole in the reader, at however far the pages can go.
     let area = app.dock_screen().unwrap();
@@ -974,12 +1014,32 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     let note = crate::notes::file(dir.path(), &path);
     let kept = fs::read_to_string(&note).expect("the document's Notes");
     assert!(
-        kept.contains("Page 3: What baseline does this metric use?"),
+        kept.contains("Page 3: What baseline does Table 1 report?"),
         "{kept}"
     );
     assert!(kept.contains(&format!("> {SENTENCE}")), "{kept}");
-    assert!(kept.contains("same metric"), "{kept}");
+    assert!(
+        kept.contains("Table 1's baseline is 0.71 (p. 3)."),
+        "{kept}"
+    );
     assert_eq!(fs::read(&path).unwrap(), before, "the PDF untouched");
+
+    // A restart: the document's Notes are read back with the answer and its page reference.
+    drop(app);
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.open(&path).unwrap();
+    app.run(Command::DocumentNotes);
+    let kept = app.editor_mut().expect("the Notes tab").buffer.text();
+    assert!(
+        kept.contains("Page 3: What baseline does Table 1 report?"),
+        "{kept}"
+    );
+    assert!(
+        kept.contains("Table 1's baseline is 0.71 (p. 3)."),
+        "the saved answer keeps its page: {kept}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before, "still untouched");
 }
 
 /// A scan's page has no text layer: the answer says what's missing, no agent is run, and the
@@ -998,6 +1058,20 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
     read_pdf(&mut app);
     stand_in(dir.path(), "claude", CLAUDE);
 
+    // A region is marked on the scan and a comment written on it.
+    mark_region(&mut app);
+    let (comment, _) = app.pdf_bar().expect("the buttons by the region");
+    click(&mut app, comment.x + 1, comment.y);
+    typed(&mut app, "The figure's legend is cut off.");
+    key(&mut app, Key::Enter);
+    let thread = app.threads.last().expect("a comment").clone();
+    let anchors = crate::pdf_anchors::load(dir.path(), &path).unwrap();
+    assert_eq!(anchors.len(), 1);
+    let anchor = anchors[0].clone();
+    assert_eq!(anchor.thread, Some(thread.id));
+
+    // Asked about, the page has no words an agent could read: the card says so and no agent
+    // runs.
     app.run(Command::AskPage);
     typed(&mut app, "What does this page say about the plots?");
     key(&mut app, Key::Enter);
@@ -1006,10 +1080,202 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
     assert_eq!(runs(dir.path(), "claude"), 0, "no agent was run");
     let side = app.side.as_ref().expect("the answer's card");
     assert_eq!(side.phase, Phase::Answered);
+    // The marked region and its comment are untouched, still the place it was made on.
+    let kept_anchors = crate::pdf_anchors::load(dir.path(), &path).unwrap();
+    assert_eq!(kept_anchors, anchors, "the region is kept as it was");
+    assert_eq!(
+        app.threads.last().unwrap().text,
+        "The figure's legend is cut off."
+    );
+    let view = app.dock.pdf.as_ref().unwrap();
+    assert_eq!(
+        view.lit,
+        Some(anchor.id.clone()),
+        "the region stays in view"
+    );
 
     press(&mut app, "Keep in Notes");
     let kept = fs::read_to_string(crate::notes::file(dir.path(), &path)).expect("its Notes");
     assert!(kept.contains("no text layer"), "{kept}");
     assert!(kept.contains("the plots"), "{kept}");
+    assert_eq!(
+        crate::pdf_anchors::load(dir.path(), &path).unwrap(),
+        anchors,
+        "and it stays after the answer is kept"
+    );
     assert_eq!(fs::read(&path).unwrap(), before, "the PDF untouched");
+}
+
+/// The question is sent one page. An answer naming other pages is said to name what it was
+/// never sent, not shown as evidence; an answer citing none leaves the sent page as context.
+#[test]
+fn citations_are_evidence_only_when_the_page_was_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"The baseline is given on p. 8, and the method on p. 999."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    app.dock.pdf.as_mut().unwrap().show_page(3);
+    app.run(Command::AskPage);
+    typed(&mut app, "What baseline is used?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+
+    let card = app.side_card().expect("the answer's card");
+    let shown: Vec<(usize, bool)> = card.evidence().iter().map(|(p, _, c)| (*p, *c)).collect();
+    assert!(
+        shown.iter().all(|(page, _)| *page == 3),
+        "only the sent page is a press away: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|(_, cited)| !cited),
+        "the sent page stays context"
+    );
+    assert!(
+        !shown.iter().any(|(_, cited)| *cited),
+        "nothing cited was sent: {shown:?}"
+    );
+    let text = screen(&app).text();
+    assert!(text.contains("not in the page sent"), "{text}");
+    assert!(text.contains("p. 8") && text.contains("p. 999"), "{text}");
+
+    // A follow-up whose answer cites nothing: the sent page is still only context.
+    fs::write(
+        dir.path().join("bin").join("claude.out"),
+        format!(
+            "{}\n{}\n",
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Table 1 gives no baseline."}"#
+        ),
+    )
+    .unwrap();
+    press(&mut app, "Follow Up");
+    typed(&mut app, "Does Table 1 give one?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    let card = app.side_card().expect("the answer's card");
+    let shown: Vec<(usize, bool)> = card.evidence().iter().map(|(p, _, c)| (*p, *c)).collect();
+    assert!(
+        shown.iter().all(|(page, cited)| *page == 3 && !cited),
+        "context alone: {shown:?}"
+    );
+    let text = screen(&app).text();
+    assert!(!text.contains("not in the page sent"), "{text}");
+    assert!(text.contains("gives no baseline"), "{text}");
+}
+
+/// Notes typed but not saved, an answer kept while they're open, and the note tab's own save
+/// after it: the kept answer is written with the typed words, not over them, and both are
+/// there when the workspace is opened again.
+#[test]
+fn keeping_an_answer_joins_notes_open_with_unsaved_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Table 1's baseline is 0.71 (p. 3)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    app.dock.pdf.as_mut().unwrap().show_page(3);
+
+    // The document's Notes are open and hold a thought not yet saved.
+    app.run(Command::DocumentNotes);
+    typed(&mut app, "A thought I haven't saved.");
+    app.run(Command::AskPage);
+    typed(&mut app, "What baseline does Table 1 report?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    press(&mut app, "Keep in Notes");
+    // The tab's own save writes the thought and the answer, not the words from before.
+    app.run(Command::Save);
+
+    let note = crate::notes::file(dir.path(), &path);
+    let kept = fs::read_to_string(&note).expect("the document's Notes");
+    assert!(kept.contains("A thought I haven't saved."), "{kept}");
+    assert!(
+        kept.contains("Page 3: What baseline does Table 1 report?"),
+        "{kept}"
+    );
+    assert!(
+        kept.contains("Table 1's baseline is 0.71 (p. 3)."),
+        "{kept}"
+    );
+
+    // Reopened, both are still there.
+    drop(app);
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.open(&path).unwrap();
+    app.run(Command::DocumentNotes);
+    let kept = app.editor_mut().expect("the Notes tab").buffer.text();
+    assert!(kept.contains("A thought I haven't saved."), "{kept}");
+    assert!(
+        kept.contains("Table 1's baseline is 0.71 (p. 3)."),
+        "{kept}"
+    );
+}
+
+/// A Notes entry that can't be read is said so, and neither it nor what's beside it is
+/// written over: the answer isn't kept anywhere the person can't see.
+#[test]
+fn an_unreadable_notes_entry_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Table 1's baseline is 0.71 (p. 3)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    app.dock.pdf.as_mut().unwrap().show_page(3);
+    // The Notes entry is there, and can't be read as a note.
+    let note = crate::notes::file(dir.path(), &path);
+    fs::create_dir_all(note.join("kept")).unwrap();
+    fs::write(note.join("kept").join("words.txt"), "existing").unwrap();
+
+    app.run(Command::AskPage);
+    typed(&mut app, "What baseline does Table 1 report?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    press(&mut app, "Keep in Notes");
+
+    assert!(app.side.is_some(), "the card stays, saying why");
+    let text = screen(&app).text();
+    assert!(text.contains("can't be read"), "{text}");
+    assert_eq!(
+        fs::read_to_string(note.join("kept").join("words.txt")).unwrap(),
+        "existing",
+        "what was there is untouched"
+    );
 }

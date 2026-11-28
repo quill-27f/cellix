@@ -8078,6 +8078,27 @@
     "passes": true
   },
   {
+    "id": "pdf-ask-citations-bounded",
+    "milestone": 17,
+    "title": "A page answer's citations are evidence only when the page was sent: other pages are said not to have been sent and aren't links, and an answer citing nothing leaves the sent page as context alone",
+    "test": "citations_are_evidence_only_when_the_page_was_sent",
+    "passes": true
+  },
+  {
+    "id": "pdf-ask-notes-open-edits",
+    "milestone": 17,
+    "title": "Keep in Notes joins a note tab's unsaved words and writes the answer into the tab's buffer too, so the tab's own save afterwards keeps both, and they're there after a restart",
+    "test": "keeping_an_answer_joins_notes_open_with_unsaved_edits",
+    "passes": true
+  },
+  {
+    "id": "pdf-ask-notes-read-error",
+    "milestone": 17,
+    "title": "A Notes entry that exists but can't be read is said so when an answer is kept, and neither it nor what's beside it is written over",
+    "test": "an_unreadable_notes_entry_is_not_written_over",
+    "passes": true
+  },
+  {
     "id": "pdf-ask-page",
     "milestone": 17,
     "title": "Ask about a PDF's page, or a passage picked in the reader, sends only that page's words; the answer cites the page each point rests on and a press on the cited page opens it in the reader",
