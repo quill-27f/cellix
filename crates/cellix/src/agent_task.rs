@@ -110,6 +110,40 @@ pub struct TaskPage {
 }
 
 /// The key a turn's changes are kept under.
+/// A task's name wrapped to `room` columns, by what the words paint and by their letters:
+/// a pixel measure can give a line fewer columns than it has letters, and the cells then
+/// drop the line's tail.
+fn wrap_name(
+    name: &str,
+    room: u16,
+    font: Font,
+    measure: &dyn cellix_render::Measure,
+) -> Vec<String> {
+    let room = usize::from(room.max(1));
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in name.split_whitespace() {
+        let joined = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        let fits = joined.chars().count() <= room && measure.width(&joined, font) <= room as f32;
+        if fits {
+            line = joined;
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        line = word.to_string();
+    }
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 fn turn_key(turn: &TurnStep) -> String {
     format!(
         "{}..{}",
@@ -294,6 +328,8 @@ struct Header {
     title: Vec<String>,
     title_right: u16,
     buttons: Vec<(u16, &'static str, Hit)>,
+    /// The actions stand on a row under the title, not beside it.
+    actions_own_row: bool,
     status: Option<(String, Style)>,
     status_on_own_row: bool,
     metadata: Vec<String>,
@@ -923,32 +959,56 @@ impl TaskPage {
         let measure = context.measure;
         let left = area.x + 2;
         let right = area.right().saturating_sub(2);
-        let mut buttons = Vec::new();
-        let mut title_edge = right;
-        if area.w >= NARROW {
-            for (show, label, hit) in [
-                (
-                    self.first_commit().is_some(),
-                    "Review All Changes",
-                    Hit::ReviewAll,
-                ),
-                (!task.session.is_empty(), "Open Transcript", Hit::Transcript),
-            ] {
-                if show {
-                    let width = crate::measures::button_cells(label, measure).width() as u16;
-                    buttons.push((title_edge, label, hit));
-                    title_edge = title_edge.saturating_sub(width + BUTTON_GAP);
-                }
+        // The actions are always there: beside the title when there's room for both, and on
+        // a row of their own under it when the page is narrow, rather than vanishing.
+        let mut actions = Vec::new();
+        for (show, label, hit) in [
+            (
+                self.first_commit().is_some(),
+                "Review All Changes",
+                Hit::ReviewAll,
+            ),
+            (!task.session.is_empty(), "Open Transcript", Hit::Transcript),
+        ] {
+            if show {
+                let width = crate::measures::button_cells(label, measure).width() as u16;
+                actions.push((label, hit, width));
             }
         }
+        let actions_width: u16 = actions
+            .iter()
+            .map(|(_, _, width)| *width + BUTTON_GAP)
+            .sum::<u16>()
+            .saturating_sub(BUTTON_GAP);
         let switch_room = if self.tasks.len() > 1 { 3 } else { 0 };
+        let own_row =
+            area.w < NARROW || actions_width + 16 > right.saturating_sub(left + switch_room);
+        let mut buttons = Vec::new();
+        let mut title_edge = right;
+        if own_row {
+            // From the same right edge, on the row the title's lines leave next.
+            for (label, hit, width) in &actions {
+                buttons.push((title_edge, *label, hit.clone()));
+                title_edge = title_edge.saturating_sub(width + BUTTON_GAP);
+            }
+            title_edge = right;
+        } else {
+            for (label, hit, width) in &actions {
+                buttons.push((title_edge, *label, hit.clone()));
+                title_edge = title_edge.saturating_sub(width + BUTTON_GAP);
+            }
+        }
         let title_right = title_edge.saturating_sub(switch_room);
         let title_font = Font {
             bold: true,
             ..Font::default()
         };
-        let room = title_right.saturating_sub(left) as f32;
-        let mut title = crate::threads::wrap_in(&task.name, room, title_font, measure);
+        let mut title = wrap_name(
+            &task.name,
+            title_right.saturating_sub(left),
+            title_font,
+            measure,
+        );
         if title.is_empty() {
             title.push(String::new());
         } else if title.len() > TITLE_ROWS {
@@ -956,6 +1016,7 @@ impl TaskPage {
             title.push(rest);
         }
         let status = self.status(task, context, theme);
+        let status_edge = if own_row { title_right } else { title_edge };
         let status_on_own_row = status.as_ref().is_some_and(|(text, _)| {
             let name = title.first().map_or("", String::as_str);
             let title_width = measure
@@ -971,7 +1032,7 @@ impl TaskPage {
             );
             title.len() > 1
                 || title_width + switch_room as f32 + 2.0 + status_width
-                    > title_edge.saturating_sub(left) as f32
+                    > status_edge.saturating_sub(left) as f32
         });
 
         let turns = task.turns().count();
@@ -1004,7 +1065,11 @@ impl TaskPage {
         for item in meta {
             if let Some(line) = metadata.last_mut() {
                 let joined = format!("{line}  ·  {item}");
-                if measure.width(&joined, Font::default()) <= room {
+                // Both the paint and its cells must hold the line: a pixel measure can leave
+                // letters that the cell text then drops at the sheet's edge.
+                if measure.width(&joined, Font::default()) <= room
+                    && joined.chars().count() <= usize::from(right.saturating_sub(left))
+                {
                     *line = joined;
                     continue;
                 }
@@ -1015,6 +1080,7 @@ impl TaskPage {
             title,
             title_right,
             buttons,
+            actions_own_row: own_row,
             status,
             status_on_own_row,
             metadata,
@@ -1035,8 +1101,10 @@ impl TaskPage {
         let right = area.right().saturating_sub(2);
         let mut y = area.y;
         let mut end = left;
-        for (right, label, hit) in &header.buttons {
-            pen.button(*right, y, label, false, theme, hit.clone());
+        if !header.actions_own_row {
+            for (right, label, hit) in &header.buttons {
+                pen.button(*right, y, label, false, theme, hit.clone());
+            }
         }
         for line in &header.title {
             if y >= area.bottom() {
@@ -1061,6 +1129,15 @@ impl TaskPage {
             );
             pen.label(end + 1, row, "▾", dim, end + 3);
             end += 2;
+        }
+        if header.actions_own_row && !header.buttons.is_empty() {
+            if y >= area.bottom() {
+                return;
+            }
+            for (right, label, hit) in &header.buttons {
+                pen.button(*right, y, label, false, theme, hit.clone());
+            }
+            y += 1;
         }
         if let Some((text, style)) = &header.status {
             if header.status_on_own_row {
@@ -1376,7 +1453,9 @@ impl TaskPage {
                 // Its cells' end is past its painted end: the words move along by half what's
                 // over, so they're as far from either button.
                 let drawn = pen.measure.width(&place, Font::default());
-                let cells = drawn.ceil();
+                // The cells hold one letter each: the arrow must clear the longer of the
+                // paint and the letters, or it writes over the label's tail.
+                let cells = drawn.ceil().max(place.chars().count() as f32);
                 let from = pen.grid.as_deref().map(Grid::painted_so_far);
                 pen.label(words, y, &place, dim, right);
                 if let (Some(grid), Some(from)) = (pen.grid.as_deref_mut(), from) {

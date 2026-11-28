@@ -149,7 +149,7 @@ EXPECT = {
     "163-todos-light": "IN PROGRESS",
     "164-todo-dialog": "Description",
     "165-todo-title-tip": "TO-DOS",
-    "166-program-monograms": "watch",
+    "166-program-monograms": "C  I  J  W",
     "35-hover-review": "Accept",
     "36-hover-accept": "Accept",
     "37-hover-settings": "files save",
@@ -2990,13 +2990,17 @@ with tempfile.TemporaryDirectory() as made:
            ["wait", 0.8]],
           CODE_FILE, size="100x30", cellix=True)
 
-    # Programs with no built-in mark show these four initials in their tabs and Agents rows.
+    # Programs with no built-in mark show these four initials in their tabs; the Agents view
+    # lists work elsewhere, so the tabs are where they're seen.
+    # The prompt is the scene's own: the screen's text drops the blank after "$ ", and the
+    # editor's toolbar ends in a "$" of its own, so "$ " waited for a space no row keeps.
     names = ("check", "index", "join", "watch")
     programs = " && ".join(f"'{binary}' agent run --name {name} /bin/sleep 60" for name in names)
-    started = [["keys", CTRL("j")], ["until", "$ "],
+    started = [["keys", CTRL("j")], ["until", "sh$"],
                ["keys", programs + " && printf 'Badges %s\\n' ready\r"], ["until", "Badges ready"]]
-    shoot("166-program-monograms", [*started, *LIST_AGENTS, *[["until", name] for name in names]],
-          CODE_FILE, size="180x44")
+    shoot("166-program-monograms",
+          [*started, *LIST_AGENTS, ["until", "C  I  J  W"]],
+          CODE_FILE, size="180x44", env={"PS1": "sh$ "})
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)

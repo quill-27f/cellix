@@ -8001,6 +8001,20 @@
     "passes": true
   },
   {
+    "id": "task-header-actions-narrow",
+    "milestone": 16,
+    "title": "At a 72-column page the Agent Task header keeps Review All Changes and Open Transcript, on a row under the title when they don't fit beside it, wraps the name by its letters so no line loses its tail, keeps the approval phrase whole, and the pager's step clears its arrows",
+    "test": "a_pixel_narrow_task_header_keeps_its_actions_and_approval_whole",
+    "passes": true
+  },
+  {
+    "id": "todo-done-quiet-light",
+    "milestone": 16,
+    "title": "A done to-do's words read well clear of the text's colour in both themes: the light theme uses its quiet-words token rather than the tabs' colour 7 RGB points from the text's",
+    "test": "a_done_todos_words_read_quiet_in_both_themes",
+    "passes": true
+  },
+  {
     "id": "task-header-wraps",
     "milestone": 16,
     "title": "A narrow Agent Task header wraps so the task's name, its approval and its step stay readable",

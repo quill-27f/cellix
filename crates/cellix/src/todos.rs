@@ -687,7 +687,7 @@ impl Todos {
         let space = words_room(measure, max_x, area.x + words_cell, area.x as f32 + words_x);
         let style = Style {
             fg: if muted {
-                theme.tab.fg
+                theme.done_words()
             } else {
                 theme.sidebar.fg
             },

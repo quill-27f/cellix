@@ -423,6 +423,17 @@ impl Theme {
         }
     }
 
+    /// A to-do's words once it's done: dark, the tabs' quiet words; light, the quiet words'
+    /// token, where the tabs' colour is all but the text's own (7 RGB points from it) and a
+    /// done row read as one still to do.
+    pub fn done_words(&self) -> Rgb {
+        if self.is_light() {
+            self.secondary_words()
+        } else {
+            self.tab.fg
+        }
+    }
+
     /// The words of a tab behind the one in front, a file's or the side pane's. Dark, the
     /// tabs' quiet words. Light, a step quieter than the one in front's, as VS Code's light
     /// theme has them (#868686 against #3b3b3b), and 4.6 to 1 or more on Latte's base and on
@@ -978,6 +989,34 @@ mod tests {
             let ground = theme.on_frame().sidebar.bg;
             let ratio = contrast(theme.ignored, ground);
             assert!(ratio >= 4.5, "{name}: ignored is {ratio:.2} to 1");
+        }
+    }
+
+    /// A done to-do's words stand well clear of the text's colour in both themes: the light
+    /// theme's tabs' colour was only 7 RGB points from it, so a done row read as undone.
+    #[test]
+    fn a_done_todos_words_read_quiet_in_both_themes() {
+        for theme in [Theme::light(), Theme::default()] {
+            let done = theme.done_words();
+            let normal = theme.sidebar.fg;
+            let apart = [
+                done.0.abs_diff(normal.0),
+                done.1.abs_diff(normal.1),
+                done.2.abs_diff(normal.2),
+            ];
+            assert!(
+                apart.iter().max().copied().unwrap_or(0) >= 20,
+                "{done:?} against {normal:?}: {apart:?}"
+            );
+            if theme.is_light() {
+                assert_eq!(
+                    done,
+                    theme.secondary_words(),
+                    "the light theme's quiet token"
+                );
+            } else {
+                assert_eq!(done, theme.tab.fg, "dark's tabs' words, as before");
+            }
         }
     }
 

@@ -805,6 +805,52 @@ mod tests {
         }
     }
 
+    /// At a 72-column page with the pixel measure the header keeps both actions and the
+    /// whole approval phrase on screen, rather than clipping it at the sheet's edge.
+    #[test]
+    fn a_pixel_narrow_task_header_keeps_its_actions_and_approval_whole() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        let task = tasks::tasks(&tasks::load(&root), tasks::plan_title)
+            .pop()
+            .unwrap();
+        let name = "Add a refund route for paid orders and cover rejected requests in the integration tests";
+        tasks::record(
+            &root,
+            &Event::Rename {
+                at: tasks::now(),
+                task: task.id,
+                name: name.into(),
+            },
+        )
+        .unwrap();
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 50)));
+        app.run(Command::ShowAgentTask);
+        for width in [72, 80] {
+            app.handle(Input::Resize(width, 44));
+            let text = wait_for(&mut app, "Step 4 of 4");
+            assert!(text.contains("Review All Changes"), "{text}");
+            assert!(text.contains("Open Transcript"), "{text}");
+            let header: Vec<_> = text
+                .lines()
+                .skip(app.task_area().y as usize)
+                .take_while(|line| !line.contains("Step 4 of 4"))
+                .map(|line| {
+                    line.chars()
+                        .skip(app.task_area().x as usize + 2)
+                        .collect::<String>()
+                })
+                .collect();
+            let words = header
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(words.starts_with(name), "{text}");
+            assert!(words.contains("plan v2 approved"), "{text}");
+        }
+    }
+
     /// Review's Compare-with rows start where its headings and files do, and one too long for
     /// the list is cut with a "…" that stands 16 px clear of the band behind a picked row,
     /// where they started a column further left and ran 7 px past the band, cut through a
