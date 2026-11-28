@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
@@ -14,7 +15,8 @@ use tempfile::TempDir;
 use cellix_agent::{AgentEvent, AgentState, Request};
 
 use super::App;
-use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, SET_UP, WITH_AGENT};
+use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT};
+use crate::dock::Front;
 use crate::field::TextBox;
 
 /// How long a test waits for a stand-in, on a loaded machine.
@@ -831,4 +833,183 @@ fn a_long_question_wraps_in_asks_field_and_stays_in_view() {
     let field = app.side.as_ref().unwrap().field.as_ref().unwrap();
     let at = field.text().find(first_word.as_str()).unwrap();
     assert_eq!(field.caret(), at, "the caret before {first_word}");
+}
+
+// ---- Ask on a PDF's page: the page's words the only material, its pages a press away ----
+
+/// The sentence the paper's third page carries, the question's subject.
+const SENTENCE: &str = "The study sampled 24 plots after the recount.";
+
+/// A small paper whose third page carries the sentence over a named table.
+fn paper() -> Vec<u8> {
+    cellix_doc::pdf::text_pages(&[
+        vec![(40.0, 100.0, 10.0, "A synthetic paper.")],
+        vec![(40.0, 100.0, 10.0, "The discussion follows.")],
+        vec![
+            (40.0, 100.0, 10.0, "Table 1 reports the counts."),
+            (40.0, 130.0, 10.0, SENTENCE),
+        ],
+    ])
+}
+
+/// Opens a PDF and waits until every page of it has been drawn.
+fn read_pdf(app: &mut App) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        app.poll();
+        let state = app
+            .dock
+            .pdf
+            .as_ref()
+            .map(|view| (view.pages_ready(), view.pages_known_for_test()));
+        if let Some((ready, known)) = state
+            && known > 0
+            && ready == known
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the PDF never read:\n{}",
+            screen(app).text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Drags across the sentence on the paper's third page, picking its words.
+fn pick_sentence(app: &mut App) {
+    let area = app.dock_screen().unwrap();
+    let (x, y, w, h) = app
+        .dock
+        .pdf
+        .as_ref()
+        .unwrap()
+        .page_rect(2, area)
+        .expect("the third page is drawn");
+    let at = |px: f32, py: f32| {
+        (
+            (x + px / 612.0 * w - 0.5).round() as u16,
+            (y + py / 792.0 * h - 0.5).round() as u16,
+        )
+    };
+    let event = |kind, (x, y): (u16, u16)| {
+        Event::Mouse(MouseEvent {
+            kind,
+            x,
+            y,
+            fine_x: f32::from(x),
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        })
+    };
+    app.handle(event(MouseKind::Left, at(40.0, 125.0)));
+    app.handle(event(MouseKind::Drag, at(285.0, 125.0)));
+    app.handle(event(MouseKind::Up, at(285.0, 125.0)));
+}
+
+/// A question about a passage: Ask is distinct from Comment, the answer cites its page, a
+/// press on that page opens it, and the answer kept in the document's Notes outlives the card.
+#[test]
+fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    let before = fs::read(&path).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"The baseline uses the same metric as the recount (p. 3)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    app.dock.pdf.as_mut().unwrap().show_page(3);
+
+    pick_sentence(&mut app);
+    // The words stand with Comment and Ask by them; no comment is being written.
+    assert!(app.dock.draft.is_none(), "picking words opens no comment");
+    let (_, ask) = app.pdf_bar().expect("the buttons by the picked words");
+    click(&mut app, ask.x + 1, ask.y);
+    let side = app.side.as_ref().expect("Ask's card");
+    assert_eq!(side.quote, SENTENCE);
+    typed(&mut app, "What baseline does this metric use?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+
+    // What the agent was given: the page's words, the page's number and the question.
+    let (_, prompt) = given(dir.path(), "claude", 1);
+    assert!(prompt.contains(SENTENCE), "{prompt}");
+    assert!(prompt.contains("page 3"), "{prompt}");
+    assert!(
+        prompt.contains("What baseline does this metric use?"),
+        "{prompt}"
+    );
+    let grid = screen(&app);
+    assert!(grid.text().contains("same metric"), "{}", grid.text());
+    // The page the answer cites is a press away: the reader comes to it.
+    let card = app.side_card().expect("the answer's card");
+    let (page, rect) = card.evidence().first().copied().expect("the page it cites");
+    assert_eq!(page, 3);
+    click(&mut app, rect.x + 1, rect.y);
+    assert_eq!(app.dock.front, Front::Pdf);
+    // That page stands whole in the reader, at however far the pages can go.
+    let area = app.dock_screen().unwrap();
+    let view = app.dock.pdf.as_ref().unwrap();
+    let (_, top, _, tall) = view.page_rect(2, area).expect("page three drawn");
+    assert!(
+        top + tall > f32::from(area.y + 1) && top < f32::from(area.bottom()),
+        "page three is in view: {top} + {tall}"
+    );
+
+    // Keep in Notes puts the question and its answer in the document's own entry.
+    press(&mut app, "Keep in Notes");
+    assert!(app.side.is_none(), "the card goes once it's kept");
+    let note = crate::notes::file(dir.path(), &path);
+    let kept = fs::read_to_string(&note).expect("the document's Notes");
+    assert!(
+        kept.contains("Page 3: What baseline does this metric use?"),
+        "{kept}"
+    );
+    assert!(kept.contains(&format!("> {SENTENCE}")), "{kept}");
+    assert!(kept.contains("same metric"), "{kept}");
+    assert_eq!(fs::read(&path).unwrap(), before, "the PDF untouched");
+}
+
+/// A scan's page has no text layer: the answer says what's missing, no agent is run, and the
+/// honest answer can be kept in the document's Notes as anything else is.
+#[test]
+fn a_scans_page_is_answered_honestly_without_an_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scanned.pdf");
+    fs::write(&path, cellix_doc::pdf::scan_pages(1)).unwrap();
+    let before = fs::read(&path).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    stand_in(dir.path(), "claude", CLAUDE);
+
+    app.run(Command::AskPage);
+    typed(&mut app, "What does this page say about the plots?");
+    key(&mut app, Key::Enter);
+    let grid = screen(&app);
+    assert!(grid.text().contains("no text layer"), "{}", grid.text());
+    assert_eq!(runs(dir.path(), "claude"), 0, "no agent was run");
+    let side = app.side.as_ref().expect("the answer's card");
+    assert_eq!(side.phase, Phase::Answered);
+
+    press(&mut app, "Keep in Notes");
+    let kept = fs::read_to_string(crate::notes::file(dir.path(), &path)).expect("its Notes");
+    assert!(kept.contains("no text layer"), "{kept}");
+    assert!(kept.contains("the plots"), "{kept}");
+    assert_eq!(fs::read(&path).unwrap(), before, "the PDF untouched");
 }

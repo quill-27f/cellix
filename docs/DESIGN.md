@@ -1288,6 +1288,14 @@ rather than dropped. The text layer comes from `pdf-extract`, off the input thre
 and nothing ever writes the PDF. `Comment: The Page in View` is the keyboard's way to the same
 thing, the page whole as its region.
 
+Ask is the reader's other button, distinct from Comment: with a passage or region picked, Ask
+stands by Comment, and the page in front can be asked about from the palette. What the agent is
+given is that page's words from the text layer — nothing is uploaded, and the PDF is never sent —
+and its answer is asked to cite the page each point rests on as "p. N"; the card draws each cited
+page as a press that opens the reader there. A question and its answer can be kept in the
+document's Notes entry, outside the document. On a scan, whose page has no words, the card answers
+honestly without running an agent at all.
+
 A comment on a document is a thread kept in `.cellix/threads.json`. Comments on plans and `--wait`
 files also go back as the answer the agent is waiting for. A plan's threads move onto its next
 version: words still there, or only rewrapped, take them along. A thread on words that went stays

@@ -31,6 +31,8 @@ pub(super) const DISMISS: &str = "Dismiss";
 pub(super) const TRY_AGAIN: &str = "Try Again";
 pub(super) const SET_UP: &str = "Open Integrations";
 pub(super) const CANCEL: &str = "Cancel";
+/// Keeps the question and its answer in the document's own Notes entry.
+pub(super) const KEEP: &str = "Keep in Notes";
 /// The choice that asks in a copy of the working agent's conversation.
 pub(super) const WITH_AGENT: &str = "With the agent's conversation";
 
@@ -53,6 +55,14 @@ pub(super) enum About {
         text: String,
         rows: (u16, u16),
         column: u16,
+    },
+    /// A PDF's page in front: its path in the project, the page counting from one, and the
+    /// page's words from its text layer. A scan's page has no words, and no agent can read
+    /// them; the answer says so instead of asking one.
+    Pdf {
+        file: String,
+        page: usize,
+        text: String,
     },
 }
 
@@ -119,6 +129,8 @@ enum Row {
     Words(String),
     /// What it's doing, quietly, while nothing's come.
     Doing(String),
+    /// The pages a PDF's answer cites, each a press away from opening in the reader.
+    Evidence(Vec<usize>),
 }
 
 /// The card as it stands.
@@ -127,11 +139,19 @@ pub(super) struct Card {
     rows: Vec<Row>,
     /// The buttons, each as (label, cells, column), on their rows.
     buttons: Vec<Vec<(&'static str, String, u16)>>,
+    /// The pages an answer cites, where each is drawn and what it opens.
+    evidence: Vec<(usize, Rect)>,
     /// Which button on the last row is the one to press, filled.
     filled: Option<&'static str>,
 }
 
 impl Card {
+    /// The pages an answer cites, as drawn, with where a press opens each.
+    #[cfg(test)]
+    pub(super) fn evidence(&self) -> &[(usize, Rect)] {
+        &self.evidence
+    }
+
     /// The row of the card's first button row.
     fn button_row(&self) -> u16 {
         self.area
@@ -170,6 +190,38 @@ pub(super) fn plain(text: &str) -> String {
         out.push(format!("{indent}{body}"));
     }
     out.join("\n")
+}
+
+/// The pages an answer cites as "p. 3" or "page 3", in the order it names them, once each.
+fn cited_pages(answer: &str) -> Vec<usize> {
+    let mut pages: Vec<usize> = Vec::new();
+    let words: Vec<&str> = answer.split_whitespace().collect();
+    let mut take = |token: &str| {
+        let digits = token.trim_matches(|c: char| !c.is_ascii_digit());
+        if let Ok(page) = digits.parse::<usize>()
+            && page > 0
+            && !pages.contains(&page)
+        {
+            pages.push(page);
+        }
+    };
+    for pair in words.windows(2) {
+        let word = pair[0].to_ascii_lowercase();
+        if matches!(word.as_str(), "p." | "p" | "page" | "(p.") {
+            take(pair[1]);
+        }
+    }
+    for word in &words {
+        let lower = word.to_ascii_lowercase();
+        if let Some(rest) = lower
+            .strip_prefix("p.")
+            .or_else(|| lower.strip_prefix("(p."))
+            && !rest.is_empty()
+        {
+            take(rest);
+        }
+    }
+    pages
 }
 
 impl App {
@@ -308,6 +360,47 @@ impl App {
         self.open_side(about, quote);
     }
 
+    /// Opens Ask on a PDF's page in front — or on a passage picked there, with its words and
+    /// its page. The page's words are what the agent is given. A page with none, as a scan
+    /// is, is answered here without one, saying what's missing.
+    pub(super) fn ask_about_pdf(&mut self, page: Option<usize>, about_words: Option<String>) {
+        let Some(view) = &self.dock.pdf else {
+            self.say("There's no page in front");
+            return;
+        };
+        if view.is_image() {
+            self.say("An image has no page to ask about");
+            return;
+        }
+        let page = page.unwrap_or_else(|| view.page_in_view()).max(1);
+        let words = view.text(page.saturating_sub(1));
+        let path = view.path.clone();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let short: String = words
+            .split_whitespace()
+            .take(6)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let quote = about_words
+            .filter(|quote| !quote.trim().is_empty())
+            .unwrap_or_else(|| {
+                if short.is_empty() {
+                    format!("Page {page} of {name}")
+                } else {
+                    format!("{short}…")
+                }
+            });
+        let about = About::Pdf {
+            file: self.relative(&path),
+            page,
+            text: words,
+        };
+        self.open_side(about, quote);
+    }
+
     fn open_side(&mut self, about: About, quote: String) {
         let (phase, cli) = match self.side_cli() {
             Ok(cli) => (Phase::Asking, Some(cli)),
@@ -353,6 +446,24 @@ impl App {
             None => (typed.trim().to_string(), typed.trim().to_string()),
         };
         let question_words = question.clone();
+        // A page with no text layer has nothing an agent could read. The answer says what's
+        // missing, and nothing on the page is moved or dropped.
+        let scanned = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+        if scanned {
+            if let Some(side) = self.side.as_mut() {
+                side.asked = label;
+                side.answer = "This page is a picture with no text layer, so there are no words \
+                               to ask about. What's noted on the page is kept where it was \
+                               marked."
+                    .to_string();
+                side.doing.clear();
+                side.phase = Phase::Answered;
+                side.field = None;
+                side.running = None;
+                side.top = 0;
+            }
+            return;
+        }
         let Some(cli) = side.cli else {
             return;
         };
@@ -452,6 +563,9 @@ impl App {
                 text,
                 ..
             } => (ask::output_prompt(tab, command, places, text, question), 0),
+            About::Pdf { file, page, text } => {
+                (ask::pdf_prompt(file, *page, &side.quote, text, question), 0)
+            }
         }
     }
 
@@ -743,6 +857,15 @@ impl App {
 
     fn side_press(&mut self, card: &Card, mouse: MouseEvent) {
         let at = mouse.at();
+        // A page the answer cites, which opens in the reader behind the card.
+        if let Some((page, _)) = card
+            .evidence
+            .iter()
+            .find(|(_, rect)| rect.contains(mouse.x, mouse.y))
+        {
+            self.open_pdf_page(*page);
+            return;
+        }
         let pressed = card.buttons.iter().enumerate().find_map(|(n, row)| {
             let y = card.button_row() + n as u16;
             row.iter().find_map(|(label, cells, x)| {
@@ -761,6 +884,16 @@ impl App {
             && let Some(side) = self.side.as_mut()
         {
             side.copy = !side.copy;
+        }
+    }
+
+    /// Opens a page of the PDF in the Preview, as a press on an answer's page evidence does.
+    fn open_pdf_page(&mut self, page: usize) {
+        if let Some(view) = self.dock.pdf.as_mut() {
+            view.show_page(page);
+            self.dock.open = true;
+            self.dock.front = Front::Pdf;
+            self.dock.focused = false;
         }
     }
 
@@ -787,6 +920,7 @@ impl App {
                 }
             }
             MAKE_COMMENT => self.side_make_comment(),
+            KEEP => self.keep_in_notes(),
             TRY_AGAIN => {
                 let asked = self.side.as_ref().map(|s| s.asked.clone());
                 if let Some(side) = self.side.as_mut() {
@@ -868,6 +1002,9 @@ impl App {
                 };
                 (String::new(), 0, quote, selection, Some(about))
             }
+            About::Pdf { file, page, .. } => {
+                (file.clone(), *page, side.quote.clone(), String::new(), None)
+            }
         };
         self.threads.push(Thread {
             id,
@@ -896,6 +1033,42 @@ impl App {
         self.say("Made a comment of the question and its answer. Reply to send it on");
     }
 
+    /// Keeps the question and its answer in the document's own Notes entry, outside it, so
+    /// they're there after the card goes and after a restart.
+    fn keep_in_notes(&mut self) {
+        let Some(side) = self.side.as_ref() else {
+            return;
+        };
+        let About::Pdf { file, page, .. } = &side.about else {
+            self.say("Only a question about a document is kept in its Notes");
+            return;
+        };
+        let (file, page) = (file.clone(), *page);
+        let quote = side.quote.clone();
+        let asked = self.side_question_words(&side.asked);
+        let answer = plain(&side.answer);
+        let root = self.workspace.root().to_path_buf();
+        let path = root.join(&file);
+        let (mut text, _) = crate::notes::load(&root, &path).unwrap_or_default();
+        if !text.trim().is_empty() {
+            text.push('\n');
+            if !text.ends_with("\n\n") {
+                text.push('\n');
+            }
+        }
+        text.push_str(&format!(
+            "## Page {page}: {asked}\n\n> {quote}\n\n{}\n",
+            answer.trim()
+        ));
+        match crate::notes::save(&root, &path, &text) {
+            Ok(()) => {
+                self.side = None;
+                self.say(format!("Kept in {file}'s Document Notes"));
+            }
+            Err(e) => self.say(format!("Could not keep the answer in Notes: {e}")),
+        }
+    }
+
     /// Where the card stands and what it holds, while its words are on screen.
     pub(super) fn side_card(&self) -> Option<Card> {
         let side = self.side.as_ref()?;
@@ -921,6 +1094,12 @@ impl App {
             About::Output { rows, column, .. } => {
                 let area = self.dock_screen()?;
                 (area, rows.0, rows.1, f32::from(*column))
+            }
+            // Over the reader, under its bar: the page in front is what's being asked about.
+            About::Pdf { .. } => {
+                let area = self.dock_screen()?;
+                let column = f32::from(area.x + INSET);
+                (area, area.y + 1, area.y + 1, column)
             }
         };
         let room = area.w.saturating_sub(2 + INSET * 2);
@@ -1015,10 +1194,35 @@ impl App {
             Phase::Missing(_) => Some(SET_UP),
             _ => None,
         };
+        // Where each page an answer cites is drawn, and what a press there opens.
+        let evidence = rows
+            .iter()
+            .enumerate()
+            .find_map(|(n, row)| match row {
+                Row::Evidence(pages) => Some((n as u16, pages.clone())),
+                _ => None,
+            })
+            .map(|(n, pages)| {
+                let y = card_area.y + 1 + n;
+                let mut x = card_area.x + INSET;
+                let mut placed = Vec::new();
+                for page in pages {
+                    let label = format!("p. {page}");
+                    let wide = (self.measure.width(&label, Font::default()).ceil() as u16).max(1);
+                    if x + wide > card_area.right().saturating_sub(INSET) {
+                        break;
+                    }
+                    placed.push((page, Rect::new(x, y, wide, 1)));
+                    x += wide + 1;
+                }
+                placed
+            })
+            .unwrap_or_default();
         Some(Card {
             area: card_area,
             rows,
             buttons: placed,
+            evidence,
             filled,
         })
     }
@@ -1030,7 +1234,15 @@ impl App {
             Phase::Asking => quick.chain([ASK]).collect(),
             _ if side.field.is_some() => vec![CANCEL, ASK],
             Phase::Waiting => vec![DISMISS],
-            Phase::Answered => vec![COPY, FOLLOW_UP, MAKE_COMMENT, DISMISS],
+            Phase::Answered => {
+                let mut labels = vec![COPY, FOLLOW_UP, MAKE_COMMENT];
+                // A question about a document can be kept in its own Notes, outside it.
+                if matches!(&side.about, About::Pdf { .. }) {
+                    labels.push(KEEP);
+                }
+                labels.push(DISMISS);
+                labels
+            }
             Phase::Failed(_) => vec![DISMISS, TRY_AGAIN],
             Phase::Missing(_) => vec![DISMISS, SET_UP],
         }
@@ -1135,6 +1347,16 @@ impl App {
                     for line in lines.into_iter().skip(skip).take(most) {
                         rows.push(Row::Words(line));
                     }
+                }
+                // The pages a PDF's answer rests on, each a press from opening in the reader.
+                if matches!(phase, Phase::Answered)
+                    && let About::Pdf { page, .. } = &side.about
+                {
+                    let mut cited = cited_pages(&side.answer);
+                    if cited.is_empty() {
+                        cited.push(*page);
+                    }
+                    rows.push(Row::Evidence(cited));
                 }
                 if let Some(field) = &side.field {
                     rows.extend(self.field_rows(field, "Ask a follow-up…", width));
@@ -1353,6 +1575,20 @@ impl App {
                 Row::Doing(text) => {
                     grid.label(x, y, text, dim, right);
                 }
+                Row::Evidence(_) => {}
+            }
+        }
+        // The pages an answer cites, each underlined in the accent: a press opens the page.
+        for (page, rect) in &card.evidence {
+            let style = Style {
+                fg: theme.accent,
+                underline: true,
+                ..base
+            };
+            let label = format!("p. {page}");
+            grid.label(rect.x, rect.y, &label, style, rect.right());
+            if let Some(Paint::Text { underline, .. }) = grid.paint.last_mut() {
+                *underline = true;
             }
         }
         let lift = self.card_lift(last, 0.0);

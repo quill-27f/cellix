@@ -407,7 +407,9 @@ pub fn button_cells(label: &str, measure: &dyn Measure) -> String {
     if measure.in_cells() {
         return format!("[{label}]");
     }
-    let width = button_width(label, measure) as usize;
+    // A narrow set of pixels can measure fewer columns than the label has letters; the cell
+    // keeps the label whole, so the screen's text still says what the button is.
+    let width = (button_width(label, measure) as usize).max(label.chars().count());
     let held: String = label.chars().take(width).collect();
     format!("{held:^width$}")
 }
@@ -434,7 +436,10 @@ mod tests {
             size: BUTTON_TEXT,
             ..Font::default()
         };
-        for label in ["OK", "Reply", "Review All Changes"] {
+        // A label the pixels fit into its measured cells keeps exactly `BUTTON_ROOM` either
+        // side. One with more letters than columns takes its letters' own room instead, so
+        // that none is dropped from the screen's text (see the test below).
+        for label in ["OK", "Reply"] {
             let cells = button_cells(label, &measure);
             let air = (cells.chars().count() as f32 - measure.width(label, font)) / 2.0;
             assert!(
@@ -442,7 +447,22 @@ mod tests {
                 "{label}: {air}"
             );
         }
+        let long = button_cells("Review All Changes", &measure);
+        assert!(long.contains("Review All Changes"), "{long:?}");
         assert_eq!(button_cells("Reply", &CellMeasure), "[Reply]");
+    }
+
+    /// A measure whose pixels are narrower than its columns keeps a long label whole: the
+    /// screen's text is how a test, and a person's eyes, read what the button is.
+    #[test]
+    fn a_narrow_measure_keeps_a_long_labels_last_letter() {
+        for (wide, row) in [(10, 20), (17, 37)] {
+            let measure = FontMeasure::new(wide, row);
+            for label in ["Keep in Notes", "Make a Comment", "Review All Changes"] {
+                let cells = button_cells(label, &measure);
+                assert!(cells.contains(label), "{label}: {cells:?}");
+            }
+        }
     }
 
     /// A panel whose edge would stand on a line, or within 8 px of one, moves a column along;

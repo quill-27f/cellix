@@ -97,8 +97,9 @@ pub struct PdfView {
     /// A rectangle being dragged on a page, in points from its top left: page, then left,
     /// top, right and bottom.
     pub marking: Option<(usize, f32, f32, f32, f32)>,
-    /// A page and a place on it to move to as soon as the page has rendered.
-    pending: Option<(usize, f32)>,
+    /// A page and a place on it to move to as soon as the page has rendered, and whether the
+    /// page's own top is what's wanted rather than a place on it.
+    pending: Option<(usize, f32, bool)>,
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -290,10 +291,8 @@ impl PdfView {
         self.pages.len()
     }
 
-    /// A page's rectangle in the view, in cells: left, top, width and height. The drag in a
-    /// test reaches the words it means by the same geometry the reader lays them out with.
-    #[cfg(test)]
-    pub fn page_rect_for_test(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
+    /// A page's rectangle in the view, in cells: left, top, width and height.
+    pub fn page_rect(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
         let mut top = area.y as f32 + 1.0 + GAP - self.top;
         for (index, item) in self.pages.iter().enumerate() {
             let Some((_, width, height)) = item else {
@@ -305,6 +304,12 @@ impl PdfView {
             top += height + GAP;
         }
         None
+    }
+
+    /// The same, for tests outside this module.
+    #[cfg(test)]
+    pub fn page_rect_for_test(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
+        self.page_rect(page, area)
     }
 
     /// A place in the view as a point on the page it started on, counting from zero, with
@@ -483,6 +488,7 @@ impl PdfView {
         self.pending = Some((
             anchor.page.saturating_sub(1),
             anchor.bounds[1].clamp(0.0, 1.0),
+            false,
         ));
         self.reveal();
     }
@@ -490,13 +496,13 @@ impl PdfView {
     /// Moves the pages to the top of a page, counting from one, as an older comment's page
     /// number asks.
     pub fn show_page(&mut self, page: usize) {
-        self.pending = Some((page.saturating_sub(1), 0.0));
+        self.pending = Some((page.saturating_sub(1), 0.0, true));
         self.reveal();
     }
 
     /// Takes a page to the place asked for as soon as it can be measured.
     fn reveal(&mut self) {
-        let Some((page, down)) = self.pending else {
+        let Some((page, down, from_top)) = self.pending else {
             return;
         };
         let Some((_, _, height)) = self.pages.get(page).and_then(Option::as_ref) else {
@@ -513,7 +519,8 @@ impl PdfView {
         } else {
             20.0
         };
-        self.top = (above + GAP + down * height - rows / 3.0).max(0.0);
+        let lead = if from_top { 0.0 } else { rows / 3.0 };
+        self.top = (above + GAP + down * height - lead).max(0.0);
         self.pan(0.0, 0.0);
         self.pending = None;
     }

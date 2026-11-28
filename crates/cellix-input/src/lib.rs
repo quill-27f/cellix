@@ -282,6 +282,8 @@ pub enum Command {
     /// Comments on the page in view of a PDF, for the keyboard: the passage's place is kept
     /// with the comment, as a drag's is.
     CommentPage,
+    /// Asks the chosen agent about the PDF page in front, its words the only material.
+    AskPage,
     /// Starts a new document.
     NewDocument,
     /// Keeps typing in this document as suggested changes.

@@ -1692,6 +1692,8 @@ pub struct App {
     tab_drag: Option<TabDrag>,
     /// A press in the Preview, until it's let go.
     preview_press: Option<PreviewPress>,
+    /// A passage or region just picked in the Preview, with Comment and Ask by it.
+    pdf_selected: Option<PickedAt>,
     /// The passage or region picked in the Preview, while its comment is being written.
     pdf_pick: Option<PickedAt>,
     /// The last press in text, with where it was and how many it made in a row.
@@ -2174,6 +2176,7 @@ impl App {
             box_drag: false,
             last_toggle: None,
             preview_press: None,
+            pdf_selected: None,
             pdf_pick: None,
             maximized: None,
             tab_drag: None,
@@ -7509,6 +7512,61 @@ impl App {
         })
     }
 
+    /// Where Comment and Ask stand by a passage or region just picked in the Preview: on the
+    /// row over its top, or under its foot where there's no room over it. Comment keeps the
+    /// place with a comment; Ask puts the page's words to the chosen agent.
+    fn pdf_bar(&self) -> Option<(Rect, Rect)> {
+        if !matches!(self.overlay, Overlay::None)
+            || self.dock.draft.is_some()
+            || self.side_field_open()
+            || self.dock.front != Front::Pdf
+        {
+            return None;
+        }
+        let held = self.pdf_selected.as_ref()?;
+        let screen_area = self.dock_screen()?;
+        let view = self
+            .dock
+            .pdf
+            .as_ref()
+            .filter(|view| view.path == held.path)?;
+        let picked = &held.picked;
+        let (x, y, width, height) = view.page_rect(picked.page.saturating_sub(1), screen_area)?;
+        let top = y + picked.bounds[1].clamp(0.0, 1.0) * height;
+        let foot = y + picked.bounds[3].clamp(0.0, 1.0) * height;
+        let furthest = screen_area
+            .right()
+            .saturating_sub(COMMENT_WIDTH + ASK_WIDTH + 1)
+            .max(screen_area.x + 1);
+        let left = (x + picked.bounds[0].clamp(0.0, 1.0) * width).floor() as u16;
+        let left = left.clamp(screen_area.x + 1, furthest);
+        let over = top.floor() as i32 - 1;
+        let row = if over > i32::from(screen_area.y) {
+            over as u16
+        } else {
+            (foot.floor() as u16 + 1).min(screen_area.bottom().saturating_sub(1))
+        };
+        Some((
+            Rect::new(left, row, COMMENT_WIDTH, 1),
+            Rect::new(left + COMMENT_WIDTH, row, ASK_WIDTH, 1),
+        ))
+    }
+
+    /// Writes a comment on the passage or region just picked.
+    fn pdf_comment_held(&mut self) {
+        if let Some(held) = self.pdf_selected.take() {
+            self.comment_on_picked(held.picked);
+        }
+    }
+
+    /// Asks the chosen agent about the passage or region just picked, its page's words the
+    /// only material.
+    fn pdf_ask_held(&mut self) {
+        if let Some(held) = self.pdf_selected.take() {
+            self.ask_about_pdf(Some(held.picked.page), Some(held.picked.quote.clone()));
+        }
+    }
+
     /// Starts a comment on the place last pointed at. A paper's page leads back to its
     /// source, where a comment can stay put through every rebuild.
     fn comment_on_view(&mut self) {
@@ -7629,6 +7687,10 @@ impl App {
         if let Some(chip) = self.view_comment() {
             self.draw_chip(grid, chip, "Comment");
         }
+        if let Some((comment, ask)) = self.pdf_bar() {
+            self.draw_chip(grid, comment, "Comment");
+            self.draw_chip(grid, ask, side::ASK);
+        }
         if let Some((chip, _)) = self.run_button() {
             self.draw_chip(grid, chip, "Run");
         }
@@ -7677,6 +7739,16 @@ impl App {
 
     /// Takes a click on those buttons.
     fn click_companion(&mut self, x: u16, y: u16, fine_y: f32) -> bool {
+        if let Some((comment, ask)) = self.pdf_bar() {
+            if comment.contains(x, y) {
+                self.pdf_comment_held();
+                return true;
+            }
+            if ask.contains(x, y) {
+                self.pdf_ask_held();
+                return true;
+            }
+        }
         if self.view_comment().is_some_and(|chip| chip.contains(x, y)) {
             self.comment_on_view();
             return true;
@@ -7765,6 +7837,7 @@ impl App {
 
     /// Opens the comments, with one being written.
     fn write_comment(&mut self, draft: Draft) {
+        self.pdf_selected = None;
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
@@ -10430,6 +10503,7 @@ impl App {
             Command::TryReview => self.try_review(),
             Command::DocumentNotes => self.open_document_notes(None),
             Command::CommentPage => self.comment_on_page(),
+            Command::AskPage => self.ask_about_pdf(None, None),
             Command::NewDocument => {
                 let root = self.workspace.root().to_path_buf();
                 self.ask(
@@ -12960,6 +13034,8 @@ impl App {
                 self.dock.pan_hint_done |= wide;
             }
             (MouseKind::Left, _) => {
+                // A press anywhere else on the page moves on from what was picked.
+                self.pdf_selected = None;
                 // The keyboard comes here too, so a Space held for a drag types nothing.
                 self.dock.focused = true;
                 match view.hit(screen, x, y) {
@@ -13071,8 +13147,12 @@ impl App {
                             }
                         }),
                     };
-                    if let Some(picked) = picked {
-                        self.comment_on_picked(picked);
+                    if let Some(picked) = picked
+                        && let Some(path) = self.dock.pdf.as_ref().map(|view| view.path.clone())
+                    {
+                        // The words are picked; Comment and Ask stand by them until one is
+                        // pressed or the pointer moves on.
+                        self.pdf_selected = Some(PickedAt { path, picked });
                     }
                 }
             }
@@ -13103,6 +13183,7 @@ impl App {
         }
         if key.key == Key::Esc {
             self.dock.focused = false;
+            self.pdf_selected = None;
             return true;
         }
         // A chord means something wherever it's pressed, and it's about the file again.
@@ -26482,7 +26563,10 @@ mod tests {
         let quiet = theme.quiet_button(theme.sidebar.bg);
         let commit = panel(theme.button, row).expect("Commit");
         let button = panel(quiet, row + 1).expect("Review with…");
-        let width = |label: &str| measures::button_width(label, &*app.measure);
+        // A button is as wide as the cells its label takes, which is its measured room
+        // unless the label's own letters need more (see `button_cells`).
+        let width =
+            |label: &str| measures::button_cells(label, &*app.measure).chars().count() as u16;
         assert_eq!(
             commit.w,
             i32::from(width("Commit · 1 staged")) * 64,
@@ -36041,7 +36125,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (x, y, w, h) = view.page_rect_for_test(0, area).unwrap();
         let at = |fx: f32, fy: f32| ((x + fx * w) as u16, (y + fy * h) as u16);
         drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
-        assert!(app.dock.draft.is_some(), "a region starts a comment");
+        // The picked region stands with Comment and Ask by it; Comment opens the draft.
+        let (comment, ask) = app.pdf_bar().expect("the buttons by the region");
+        assert_eq!(ask.x, comment.x + COMMENT_WIDTH, "Ask stands by Comment");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
+        assert!(app.dock.draft.is_some(), "Comment opens the draft");
         typed(&mut app, "This figure is too faint to read.");
         enter(&mut app);
 
@@ -36179,7 +36268,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         };
         // Across the sentence's line, from its first word to past its last.
         drag(&mut app, at(40.0, 125.0), at(285.0, 125.0), false);
-        assert!(app.dock.draft.is_some(), "a passage starts a comment");
+        let (comment, _) = app.pdf_bar().expect("the buttons by the passage");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
+        assert!(app.dock.draft.is_some(), "Comment opens the draft");
         typed(&mut app, "What baseline does this metric use?");
         enter(&mut app);
 
@@ -36261,6 +36353,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             )
         };
         drag(&mut app, at(40.0, 125.0), at(285.0, 125.0), false);
+        let (comment, _) = app.pdf_bar().expect("the buttons by the passage");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
         typed(&mut app, "Check the count.");
         enter(&mut app);
         let thread = app.threads.last().expect("a comment").clone();

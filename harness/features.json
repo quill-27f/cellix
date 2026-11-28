@@ -8071,6 +8071,34 @@
     "passes": true
   },
   {
+    "id": "pdf-ask-page",
+    "milestone": 17,
+    "title": "Ask about a PDF's page, or a passage picked in the reader, sends only that page's words; the answer cites the page each point rests on and a press on the cited page opens it in the reader",
+    "test": "ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes",
+    "passes": true
+  },
+  {
+    "id": "pdf-ask-keep-in-notes",
+    "milestone": 17,
+    "title": "Keep in Notes writes a PDF question and its answer into the document's own Notes entry, outside the PDF, whose bytes stay untouched",
+    "test": "ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes",
+    "passes": true
+  },
+  {
+    "id": "pdf-ask-scan-honest",
+    "milestone": 17,
+    "title": "A scanned page with no text layer is answered honestly without running an agent, saying the words are missing, and the answer can be kept in Notes",
+    "test": "a_scans_page_is_answered_honestly_without_an_agent",
+    "passes": true
+  },
+  {
+    "id": "button-cells-keep-long-labels",
+    "milestone": 17,
+    "title": "A button label wider than its measured cells keeps every letter in the screen's text instead of dropping the last",
+    "test": "a_narrow_measure_keeps_a_long_labels_last_letter",
+    "passes": true
+  },
+  {
     "id": "pdf-page-comment-keyboard",
     "milestone": 17,
     "title": "Comment: The Page in View opens a comment on the PDF page in front from the keyboard, keeping the whole page as its anchor",
