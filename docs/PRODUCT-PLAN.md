@@ -4,7 +4,7 @@ Approved sequencing · 27 November 2026
 
 **Proposed goal.** Authors can revise drafts with agents. Reviewers can evaluate someone else’s document, request evidence and return anchored feedback. Both can resume at the exact passage needing a decision. Both roles carry equal weight.
 
-**Delivery order.** One implementation session owns the whole plan: the Claude Code (DeepSeek) session that built the To-do work, now the sole implementer for sections 1–5 after the parallel implementers stopped. The performance instrumentation, program badges, Agent Task header, project-command naming and their tests and scenes they left are integrated on `implementation/document-release`, reviewed and gated here. Sections 1–3 are finished and verified first — with their screenshots read, in both themes where the surfaces reach, and the measured evidence for section 2 taken on this machine — then section 4, then section 5, each in subtasks with a verified commit apiece. A partial release is not published: the entire scope ships together. The measurements, screenshots and competitor comparisons are in the [product review](PRODUCT-REVIEW.md).
+**Delivery order.** One implementation session owns the whole plan: the Claude Code (DeepSeek) session that built the To-do work, now the sole implementer for sections 1–5 after the parallel implementers stopped. The performance instrumentation, program badges, Agent Task header, project-command naming and their tests and scenes they left are integrated on `implementation/document-release`, reviewed and gated here. Sections 1–3 are finished and verified first — with their screenshots read, in both themes where the surfaces reach, and the measured evidence for section 2 taken on this machine — then section 4, then section 5, each in subtasks with a verified commit apiece. The local PDF reading and durable document notes of section 6, approved on 28 November 2026, come next as one vertical slice before section 5's outstanding items. A partial release is not published: the entire scope ships together. The measurements, screenshots and competitor comparisons are in the [product review](PRODUCT-REVIEW.md).
 
 ## 1. Make shared Tasks and To-dos dependable
 
@@ -45,6 +45,40 @@ Use one Markdown report and one multi-file LaTeX paper to exercise reading, edit
 Deliver all three handoffs together: a paper with citations, a shared document with anchored comments and an editable Word file with tracked changes. Open each result in its recipient application and verify the citation, anchor or tracked change. Exercise the shared-document path with one real provider. Select the second of two identical sentences, post a comment, then move the passage in the remote document. Verify where the comment landed and recover cleanly if the passage is ambiguous.
 
 **Acceptance.** Unrelated source survives save and reopen. Equations, footnotes and references survive the supported exports. Full-history Find locates an early match and can be cancelled. Retrying a remote post after a lost response leaves exactly one comment on the intended passage or an explicit conflict for the reviewer.
+
+## 6. Read and review PDFs locally, with notes that outlast the session
+
+Approved 28 November 2026. A PDF opened on its own, with no TeX sources, is read and reviewed
+locally: the document is never modified, uploaded or sent anywhere, and reading, notes and
+comments work offline with no document provider. The person's chosen agent is used only when
+they press Ask, and what it receives is shown to them. Everything works on the cell tier and by
+keyboard, not only by mouse.
+
+- **Whole-document notes.** One editable Notes entry per document, for PDF, Markdown and TeX
+  alike, opened from the reading surface by a mouse press or a key. It is kept outside the
+  original document, saved locally so it survives a restart, saved reliably with recovery of the
+  last good copy, and a save that fails says so clearly.
+- **Anchors in a PDF.** A passage is selected from a text-layer PDF's words; a figure, table,
+  region or a place on a scanned page is marked as a rectangle. An annotation persists its page,
+  zoom-independent bounds, the quoted words where there are any, and which document it belongs
+  to (two PDFs with the same basename are told apart). A list opens each annotation at its exact
+  place. Notes made on a PDF survive the document changing, with anchors it can no longer place
+  flagged as uncertain rather than dropped.
+- **Ask, distinct from Comment.** Ask asks about the selected passage or figure, or the page in
+  front; the answer cites clickable page evidence and uses only material available locally. A
+  question and its answer can be kept as a local note. On a scanned page whose text the agent
+  cannot read, the answer says what input is missing, and a region note is preserved either way.
+- **Loading.** Reading, rasterising and text extraction stay off the input thread, and a long
+  paper processes only the pages needed.
+
+**Acceptance.** A small synthetic two-column paper carries the same sentence on two pages and a
+labelled results table. Select the occurrence on page 3, ask what baseline its metric uses, keep
+the answer, comment on a table cell and on a region; switch zoom and window size; quit and
+reopen; return to each anchor and to the whole-document note. A scan-only fixture shows the
+honest "no text layer" answer with the region note intact. Two same-basename PDFs keep separate
+notes; a changed PDF keeps its notes and flags what it can't place; the PDF's bytes are unchanged
+by any of it. Notes round-trip for Markdown and TeX too. Ask is tested with deterministic
+stand-ins, with live-agent use recorded separately as unverified until exercised.
 
 ## Approved release decisions
 
