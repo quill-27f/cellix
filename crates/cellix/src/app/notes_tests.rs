@@ -127,3 +127,40 @@ fn the_tabs_menu_opens_the_documents_notes() {
         Some(note_of(root, &document).as_path())
     );
 }
+
+/// The note tab's own saves keep the words they replace as the last good copy, and a note
+/// file lost later comes back to that copy, with the app saying so.
+#[test]
+fn a_note_tabs_saves_keep_its_last_good_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let document = root.join("methods.md");
+    fs::write(&document, "# Methods\n").unwrap();
+    let mut app = App::new(root.to_path_buf(), (150, 40));
+    app.open(&document).unwrap();
+    app.run(Command::DocumentNotes);
+    let note = note_of(root, &document);
+    typed(&mut app, "First words.");
+    app.run(Command::Save);
+    typed(&mut app, " Second words.");
+    app.run(Command::Save);
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        "First words. Second words."
+    );
+    let backup = note.with_extension("md.bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "First words.");
+
+    // The note's own file is lost; opening its entry brings the last save back.
+    std::fs::remove_file(&note).unwrap();
+    drop(app);
+    let mut app = App::new(root.to_path_buf(), (150, 40));
+    app.open(&document).unwrap();
+    app.run(Command::DocumentNotes);
+    assert_eq!(fs::read_to_string(&note).unwrap(), "First words.");
+    assert!(
+        screen(&app).text().contains("First words."),
+        "the last save is back:\n{}",
+        screen(&app).text()
+    );
+}

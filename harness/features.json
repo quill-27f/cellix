@@ -8034,5 +8034,12 @@
     "title": "One editable Notes entry per document for PDF, Markdown and TeX, kept outside the document as .cellix/notes/<name>-<path-hash>.md so same-basename documents keep their own and the words survive a restart; the palette's Notes: Document Notes and the tab's right-click Document Notes open it in a tab, a note whose file is gone comes back from its last good copy, and the document's own bytes are never touched",
     "test": "a_documents_notes_open_edit_and_come_back_after_a_restart",
     "passes": true
+  },
+  {
+    "id": "notes-save-recovery",
+    "milestone": 17,
+    "title": "A note tab's ordinary saves keep the words they replace as the note's last good copy, and a note file lost later comes back to that copy when its entry is opened",
+    "test": "a_note_tabs_saves_keep_its_last_good_copy",
+    "passes": true
   }
 ]

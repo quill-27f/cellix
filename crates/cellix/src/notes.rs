@@ -60,6 +60,20 @@ pub fn backup(root: &Path, document: &Path) -> PathBuf {
     file(root, document).with_extension("md.bak")
 }
 
+/// Whether a file is one of this workspace's notes' entries.
+pub fn is_note(root: &Path, path: &Path) -> bool {
+    path.starts_with(root.join(FOLDER))
+}
+
+/// Keeps the note as it stands, before the editor writes over it: the last good copy its own
+/// tab's saves leave, as the store's saves do.
+pub fn keep_copy(path: &Path) -> io::Result<()> {
+    if path.exists() {
+        fs::copy(path, path.with_extension("md.bak"))?;
+    }
+    Ok(())
+}
+
 /// The note as last saved, or empty when there is none. A note file that can't be read falls
 /// back to its last good copy, so a torn or lost write costs the last edit rather than all the
 /// words. `Ok((text, recovered))` says whether the copy was used.

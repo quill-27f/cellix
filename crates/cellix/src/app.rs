@@ -17105,6 +17105,19 @@ impl App {
         if self.format_before_saving() {
             return;
         }
+        // A note's own tab saves through the same writer as any file; the words it's about to
+        // replace are kept as the last good copy first, as the notes' store does, so a note
+        // lost or torn later comes back to its last save.
+        if self
+            .editors
+            .get(self.active())
+            .and_then(|editor| editor.buffer.path())
+            .is_some_and(|path| crate::notes::is_note(self.workspace.root(), path))
+            && let Some(editor) = self.editors.get(self.active())
+            && let Some(path) = editor.buffer.path()
+        {
+            let _ = crate::notes::keep_copy(path);
+        }
         self.write_file();
     }
 
