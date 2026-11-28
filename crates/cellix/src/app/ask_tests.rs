@@ -1082,6 +1082,11 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
     key(&mut app, Key::Enter);
     let grid = screen(&app);
     assert!(grid.text().contains("no text layer"), "{}", grid.text());
+    assert!(
+        !grid.text().contains("Claude Code"),
+        "no agent answered, so none is named: {}",
+        grid.text()
+    );
     assert_eq!(runs(dir.path(), "claude"), 0, "no agent was run");
     let side = app.side.as_ref().expect("the answer's card");
     assert_eq!(side.phase, Phase::Answered);

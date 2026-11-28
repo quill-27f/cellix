@@ -557,6 +557,60 @@ def chart(path, width=1600, height=900):
         f.write(chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
+def pdf(path, streams, width=612, height=792):
+    """A PDF of letter pages whose content streams are given, one to a page, with Helvetica
+    as /F1 for those that set text: a paper the reader can read with no TeX beside it."""
+    kids = " ".join(f"{4 + 2 * index} 0 R" for index in range(len(streams)))
+    bodies = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ]
+    for index, stream in enumerate(streams):
+        bodies.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * index} 0 R >>".encode()
+        )
+        bodies.append(
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    table = len(out)
+    out += f"xref\n0 {len(bodies) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(bodies) + 1} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n".encode()
+    )
+    with open(path, "wb") as f:
+        f.write(out)
+
+
+def text_pdf(path, pages, width=612, height=792):
+    """A paper whose pages say what's given: (x, y, points, words) from the page's top left,
+    a line to a Tj, as the reader's test fixtures build them."""
+    def escaped(words):
+        return words.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    streams = [
+        "".join(
+            f"BT /F1 {size} Tf {x} {height - y} Td ({escaped(words)}) Tj ET\n"
+            for (x, y, size, words) in page
+        ).encode()
+        for page in pages
+    ]
+    pdf(path, streams, width, height)
+
+
+def scan_pdf(path, pages=1):
+    """Pages that are only a picture, as a scan is: a grey sheet, and no text layer at all."""
+    sheet = b"0.82 0.82 0.80 rg 24 24 564 744 re f\n0.55 0.55 0.53 rg 48 700 516 3 re f\n"
+    pdf(path, [sheet] * pages)
+
+
 def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None, timeout=70,
           expect=None, setup_for=(), cellix=False):
     """Runs one scene and writes `<name>.png` and `<name>.txt`, with `steps` run first. With
@@ -2566,6 +2620,37 @@ with tempfile.TemporaryDirectory() as made:
           RESULTS, LOSS, size="150x44")
     shoot("92-preview-panned", [*zoomed, ["drag", 125, 20, 105, 14], ["wait", 0.6]], RESULTS, LOSS,
           size="150x44")
+
+    # A PDF read on its own, with no TeX beside it: its words, a passage picked for a
+    # comment, and a scan answered honestly with no text layer to read.
+    os.makedirs(f"{ROOT}/papers", exist_ok=True)
+    REVIEW_PDF, SCAN_PDF = "papers/review.pdf", "papers/scanned-figure.pdf"
+    text_pdf(f"{ROOT}/{REVIEW_PDF}", [
+        [(40, 60, 18, "A paper read on its own"),
+         (40, 110, 12, "The study sampled 24 plots after the recount."),
+         (40, 140, 12, "Table 1 reports the totals.")],
+        [(40, 60, 18, "Results"),
+         (40, 110, 12, "Table 1. Results"),
+         (40, 140, 12, "Baseline 0.71"),
+         (40, 170, 12, "Method 0.83")],
+    ])
+    scan_pdf(f"{ROOT}/{SCAN_PDF}", 1)
+    shoot("170-pdf-page", [], REVIEW_PDF, size="150x44", background="eff1f5",
+          expect="Page 1 of 2")
+    # A drag across the sentence picks it out, and Comment and Ask stand by the words.
+    picked = [["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 99, 5, 118, 5], ["wait", 0.8]]
+    shoot("171-pdf-picked", picked, REVIEW_PDF, size="150x44", background="eff1f5",
+          expect="Comment")
+    # Comment opens the draft by the words; sent, the reader comes back to the place ringed.
+    comment = [*picked, ["until", "Comment"], ["click", *ON("Comment", 0)], ["wait", 0.6],
+               ["keys", "This count needs its source."], ["keys", "\r"], ["wait", 1.0]]
+    shoot("172-pdf-comment", comment, REVIEW_PDF, size="150x44", background="eff1f5",
+          expect="Page 1 of 2")
+    # A scan has no text layer: asked about, the card says so with no agent run at all.
+    ask_scan = [*command("ask about the page"), ["until", "Ask about"], ["keys", "What does this page say?"],
+                ["keys", "\r"], ["wait", 1.2]]
+    shoot("173-pdf-scan-ask", ask_scan, SCAN_PDF, size="150x44", background="eff1f5",
+          expect="no text layer")
 
     # The samples, which use everything a page can do.
     samples = os.path.join(ROOT, "samples")

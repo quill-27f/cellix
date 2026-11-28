@@ -477,6 +477,8 @@ impl App {
                 side.field = None;
                 side.running = None;
                 side.top = 0;
+                // Cellix answered here; no agent saw the question, so none is named.
+                side.cli = None;
             }
             return;
         }
