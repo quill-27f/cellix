@@ -117,13 +117,16 @@ pub struct PdfView {
     /// Which pages' text has been read: an empty page is a scan, and a page not read yet is
     /// not one.
     text_read: Vec<bool>,
-    /// The passage or region picked in the view, tinted as a selection while its buttons
+    /// The passage or region picked in the view, ringed as a selection while its buttons
     /// stand by it.
     pub highlight: Option<Picked>,
     /// The page in front where pages themselves are drawn as words, as on the cell tier.
     pub page: usize,
     /// How many of the page's rows the cell tier has scrolled past.
     pub text_top: usize,
+    /// Whether the cell tier has read this file's pages and words already, so opening it or
+    /// a resize doesn't read them again.
+    text_loaded: bool,
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -181,6 +184,24 @@ impl PdfView {
             highlight: None,
             page: 0,
             text_top: 0,
+            text_loaded: false,
+        }
+    }
+
+    /// Makes the pages fit `width` cells, loading them when the fit changes. On cells, reads
+    /// the pages' words once, as that tier draws them.
+    pub fn fit_to(&mut self, width: u16, cell: Option<(u32, u32)>) {
+        match cell {
+            Some(cell) => {
+                if self.fit != (width, cell) {
+                    self.load(width, cell);
+                }
+            }
+            None => {
+                if !self.text_loaded {
+                    self.load_text();
+                }
+            }
         }
     }
 
@@ -271,6 +292,7 @@ impl PdfView {
     /// does: the page sizes and each page's words, off the input thread, and no page is
     /// rasterised at all.
     pub fn load_text(&mut self) {
+        self.text_loaded = true;
         let (sender, updates) = crate::wake::channel();
         let (requests, wanted) = std::sync::mpsc::channel::<Demand>();
         let path = self.path.clone();
@@ -524,31 +546,34 @@ impl PdfView {
     /// A page's width in the view, in columns: its own once drawn, and the width every page
     /// is asked for until then.
     fn page_width(&self, index: usize) -> Option<f32> {
-        if let Some((_, width, _)) = self.pages.get(index).and_then(Option::as_ref) {
-            return Some(*width);
-        }
+        // The width the fit asks for, not the width of a page drawn for an older fit: a pane
+        // that narrows, as the Comments pane opens, re-lays the page out at once.
         let (cells, cell) = self.fit;
-        if cells == 0 {
-            return None;
+        if cells > 0 {
+            let pixels = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
+            let pixels = pixels as u32 * cell.0;
+            return Some(pixels as f32 / cell.0.max(1) as f32);
         }
-        let pixels = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
-        let pixels = pixels as u32 * cell.0;
-        Some(pixels as f32 / cell.0.max(1) as f32)
+        self.pages
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|(_, width, _)| *width)
     }
 
     /// A page's height in the view, in rows: its own once drawn, and what it will be until
     /// then, from its own points.
     fn page_height(&self, index: usize) -> Option<f32> {
-        if let Some((_, _, height)) = self.pages.get(index).and_then(Option::as_ref) {
-            return Some(*height);
+        if let Some((wide, high)) = self.sizes.get(index).copied() {
+            let (cells, cell) = self.fit;
+            if cells > 0 && wide > 0.0 {
+                let width_cells = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
+                return Some((high / wide) * width_cells * cell.0 as f32 / cell.1.max(1) as f32);
+            }
         }
-        let (wide, high) = self.sizes.get(index).copied()?;
-        let (cells, cell) = self.fit;
-        if cells == 0 || wide <= 0.0 {
-            return None;
-        }
-        let width_cells = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
-        Some((high / wide) * width_cells * cell.0 as f32 / cell.1.max(1) as f32)
+        self.pages
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|(_, _, height)| *height)
     }
 
     /// A page's rectangle in the view, in cells: left, top, width and height.
@@ -1202,38 +1227,32 @@ impl PdfView {
                 });
                 draw_edge(grid, (x, y, width, height), edges, theme);
             }
-            // The picked words tinted as a selection, on any page, drawn or not.
+            // The picked words ringed as a selection, on any page, drawn or not. A ring of
+            // the line's box rather than a wash over it: a page's words are pixels, and a
+            // tint over them left the selected line the faintest on the page.
             if let Some(high) = self
                 .highlight
                 .as_ref()
                 .filter(|high| high.page == index + 1)
             {
-                // The line's box, a little beyond the words, so the tint reads as a
-                // selection of the line and not a band through its letters.
-                let bounds = Bounds::cells(
+                let ring = [
                     x + high.bounds[0] * width - 0.15,
                     y + high.bounds[1] * height - 0.1,
-                    (high.bounds[2] - high.bounds[0]) * width + 0.3,
-                    (high.bounds[3] - high.bounds[1]) * height + 0.28,
+                    x + high.bounds[2] * width + 0.15,
+                    y + high.bounds[3] * height + 0.18,
+                ];
+                let unit = cellix_render::UNIT as f32;
+                ring_rect(
+                    grid,
+                    ring,
+                    (
+                        clip.x as f32 / unit,
+                        clip.y as f32 / unit,
+                        (clip.x + clip.w) as f32 / unit,
+                        (clip.y + clip.h) as f32 / unit,
+                    ),
+                    theme.accent,
                 );
-                let (x0, y0) = (bounds.x.max(clip.x), bounds.y.max(clip.y));
-                let (x1, y1) = (
-                    (bounds.x + bounds.w).min(clip.x + clip.w),
-                    (bounds.y + bounds.h).min(clip.y + clip.h),
-                );
-                if x1 > x0 && y1 > y0 {
-                    grid.wash(
-                        Bounds {
-                            x: x0,
-                            y: y0,
-                            w: x1 - x0,
-                            h: y1 - y0,
-                        },
-                        4,
-                        (theme.selection, 190),
-                        None,
-                    );
-                }
             }
             self.draw_marks(grid, index, (x, y, width, height), edges, theme);
             y += height + GAP;

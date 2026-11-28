@@ -68,6 +68,21 @@ keyboard, not only by mouse.
   front; the answer cites clickable page evidence and uses only material available locally. A
   question and its answer can be kept as a local note. On a scanned page whose text the agent
   cannot read, the answer says what input is missing, and a region note is preserved either way.
+- **Document tabs (the user's decision, 28 November 2026; built the same day).** A PDF opened as
+  a file opens and focuses a normal main-editor document tab, read-only, as Markdown and TeX do;
+  reopening it focuses that tab. Each tab has its own reader, page, zoom, scroll and annotations;
+  two papers keep independent places and come back after switching, and a workspace restore brings
+  their tabs back with the one in front in front. The side pane's PDF is only a build's or an
+  explicit Preview's, with SyncTeX. Ask, Document Notes and Comments/Inbox jumps name the PDF of
+  the tab in front, or the last PDF looked at when the document's Notes or another tab is in front,
+  never another preview. Comments stay beside the main PDF. The cell tier reads a PDF tab as words,
+  its arrows turning pages. Evidence: `a_pdf_opens_as_a_document_tab_and_comments_stand_beside_it`,
+  `two_pdf_tabs_keep_their_places_and_redraw_for_a_look`, `pdf_tabs_come_back_in_the_next_run`,
+  `two_pdfs_with_one_basename_keep_their_own_places`,
+  `the_cell_tier_reads_a_pdf_and_steps_through_its_commented_places`, and the tour's 170–174
+  scenes (main PDF beside Comments, two PDFs switched and returned, TeX source beside its build
+  preview). A live kitty/SSH or human check is not involved here; the human five-person exercise
+  remains a separate gate.
 - **Loading.** Reading, rasterising and text extraction stay off the input thread, and a long
   paper processes only the pages needed.
 
@@ -115,3 +130,24 @@ The person copies files where they are and pastes them where the work is, withou
 - **Only kitty is assumed, and only when `TERM` says `xterm-kitty`.** Ghostty 1.4 has the clipboard protocol but no evidence of OSC 5113; tmux and Zellij passthrough is unverified; the commands say the terminal can't take or send files rather than fail silently. The terminal's own prompt is the consent; Cellix never writes a local path itself.
 - **Native file-manager copy/paste is not supported, and is not claimed.** The clipboard protocol (OSC 5522) has no file semantics on the terminals checked, a pasted `file://` URI names the machine that wrote it, and Cellix doesn't request or read a `text/uri-list`. The two explicit transfers are the interactions that move files; ordinary text and picture paste are unchanged (the terminal's own tests still pass).
 - **Proven on a simulated terminal, not yet live.** The real binary on a PTY, with a simulated kitty on the other end, reconstructs the saved file from the packets alone into a separate folder and checks its exact name and digest for a 12,000-plus-byte binary with NULs; a denial and an Esc cancel write nothing. The other way, the simulated terminal reads its own local file, lists it, streams it in chunks, and the remote folder's received file is checked by exact name and digest; a collision with Keep Both leaves the old file and writes the numbered copy, and an EIO leaves no file and no temporary. A live kitty, an authorized SSH host, Ghostty, tmux and Zellij are still gates: no host was used or assumed, and no live-terminal claim is made.
+
+## Integration and release (authorized 2026-11-28, supersedes "no publication" only when the whole plan is done)
+
+The user's release authorization: **when all of the approved plan is complete**, integrate it into
+`main`, push to `origin/main`, and release the new version through the repository's normal release
+workflow. This supersedes the earlier no-publication instruction only under that condition; until
+then nothing is published. Before publishing:
+
+1. Reconcile all seven sections, the standalone-PDF document-tab decision, and the required
+   acceptance evidence; separate what was proven live or by people from what was simulated or
+   stands as a measured qualification. Surface any missing external input (a reference machine, the
+   five first-time users, a live provider document, Microsoft Word, TeX Live/CI, a live kitty and an
+   authorized SSH host, the right GitHub account) to the user through the main-workspace handoff as
+   soon as it is known.
+2. Preserve unrelated edits in the main worktree. Fetch and reconcile the current `origin/main`
+   without force-pushing. Choose the next version appropriate to the changes, update `CHANGELOG.md`
+   and the README with the release's features, and run `harness/x bump` and `harness/x verify` on the
+   exact final release tree.
+3. Push `main`, monitor CI and the release workflow through completion, confirm the published
+   version, tag and expected artifacts, and send the user the release URL, commit and verification
+   result. No second confirmation is needed once all conditions are met.

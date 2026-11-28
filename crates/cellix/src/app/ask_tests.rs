@@ -16,7 +16,6 @@ use cellix_agent::{AgentEvent, AgentState, Request};
 
 use super::App;
 use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT, Why};
-use crate::dock::Front;
 use crate::field::TextBox;
 
 /// How long a test waits for a stand-in, on a loaded machine.
@@ -866,7 +865,7 @@ fn draw_page(app: &mut App, page: usize) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         app.poll();
-        let read = app.dock.pdf.as_ref().map(|view| {
+        let read = app.pdf_in_front().map(|view| {
             (
                 view.ready_page_for_test(page) && view.text_ready(page),
                 view.error.clone(),
@@ -888,11 +887,9 @@ fn draw_page(app: &mut App, page: usize) {
 
 /// Drags across the sentence on the paper's third page, picking its words.
 fn pick_sentence(app: &mut App) {
-    let area = app.dock_screen().unwrap();
+    let area = app.pdf_front_area().unwrap();
     let (x, y, w, h) = app
-        .dock
-        .pdf
-        .as_ref()
+        .pdf_in_front()
         .unwrap()
         .page_rect(2, area)
         .expect("the third page is drawn");
@@ -920,11 +917,9 @@ fn pick_sentence(app: &mut App) {
 /// Marks a region on the page in front with Alt and a drag, as a figure or a scan's place is
 /// marked.
 fn mark_region(app: &mut App) {
-    let area = app.dock_screen().unwrap();
+    let area = app.pdf_front_area().unwrap();
     let (x, y, w, h) = app
-        .dock
-        .pdf
-        .as_ref()
+        .pdf_in_front()
         .unwrap()
         .page_rect(0, area)
         .expect("the page is drawn");
@@ -969,7 +964,7 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     app.side_path = Some(dir.path().join("bin").into_os_string());
     app.open(&path).unwrap();
     read_pdf(&mut app);
-    app.dock.pdf.as_mut().unwrap().show_page(3);
+    app.pdf_in_front_mut().unwrap().show_page(3);
     draw_page(&mut app, 2);
 
     pick_sentence(&mut app);
@@ -1005,10 +1000,10 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
         .expect("the page it cites");
     assert_eq!(cited.0, 3);
     click(&mut app, cited.1.x + 1, cited.1.y);
-    assert_eq!(app.dock.front, Front::Pdf);
+    assert!(app.editors[app.active()].pdf.is_some());
     // That page stands whole in the reader, at however far the pages can go.
-    let area = app.dock_screen().unwrap();
-    let view = app.dock.pdf.as_ref().unwrap();
+    let area = app.pdf_front_area().unwrap();
+    let view = app.pdf_in_front().unwrap();
     let (_, top, _, tall) = view.page_rect(2, area).expect("page three drawn");
     assert!(
         top + tall > f32::from(area.y + 1) && top < f32::from(area.bottom()),
@@ -1114,7 +1109,7 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
         app.threads.last().unwrap().text,
         "The figure's legend is cut off."
     );
-    let view = app.dock.pdf.as_ref().unwrap();
+    let view = app.pdf_in_front().unwrap();
     assert_eq!(
         view.lit,
         Some(anchor.id.clone()),
@@ -1154,7 +1149,7 @@ fn citations_are_evidence_only_when_the_page_was_sent() {
     app.side_path = Some(dir.path().join("bin").into_os_string());
     app.open(&path).unwrap();
     read_pdf(&mut app);
-    app.dock.pdf.as_mut().unwrap().show_page(3);
+    app.pdf_in_front_mut().unwrap().show_page(3);
     draw_page(&mut app, 2);
     app.run(Command::AskPage);
     typed(&mut app, "What baseline is used?");
@@ -1236,7 +1231,7 @@ fn keeping_an_answer_joins_notes_open_with_unsaved_edits() {
     app.side_path = Some(dir.path().join("bin").into_os_string());
     app.open(&path).unwrap();
     read_pdf(&mut app);
-    app.dock.pdf.as_mut().unwrap().show_page(3);
+    app.pdf_in_front_mut().unwrap().show_page(3);
     draw_page(&mut app, 2);
 
     // The document's Notes are open and hold a thought not yet saved.
@@ -1297,7 +1292,7 @@ fn an_unreadable_notes_entry_is_not_written_over() {
     app.side_path = Some(dir.path().join("bin").into_os_string());
     app.open(&path).unwrap();
     read_pdf(&mut app);
-    app.dock.pdf.as_mut().unwrap().show_page(3);
+    app.pdf_in_front_mut().unwrap().show_page(3);
     draw_page(&mut app, 2);
     // The Notes entry is there, and can't be read as a note.
     let note = crate::notes::file(dir.path(), &path);

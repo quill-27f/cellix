@@ -8293,5 +8293,61 @@
     "title": "A PDF's passage and region anchors are kept outside it in .cellix/anchors/<name>-<path-hash>.json with page, bounds as fractions of the page, quoted words and document identity, so same-basename PDFs stay apart and nothing writes the PDF; when the PDF changes, a passage whose words left its page is kept and marked uncertain, while one still there and every region stay placed",
     "test": "a_changed_pdf_keeps_its_anchors_and_flags_what_it_cannot_place",
     "passes": true
+  },
+  {
+    "id": "pdf-document-tab",
+    "milestone": 17,
+    "title": "A PDF opened as a file opens and focuses a normal main-editor document tab, read-only, with a reader of its own; the Comments pane opens beside it and the paper stays in view; opening the same file again focuses its tab",
+    "test": "a_pdf_opens_as_a_document_tab_and_comments_stand_beside_it",
+    "passes": true
+  },
+  {
+    "id": "pdf-tabs-independent",
+    "milestone": 17,
+    "title": "Two PDFs are two document tabs with independent places: switching away and back keeps the page and scroll, and both stay drawn",
+    "test": "two_pdf_tabs_keep_their_places_and_redraw_for_a_look",
+    "passes": true
+  },
+  {
+    "id": "pdf-tabs-restore",
+    "milestone": 17,
+    "title": "PDF document tabs come back as readers in the next run, the one in front in front, like any other file tab",
+    "test": "pdf_tabs_come_back_in_the_next_run",
+    "passes": true
+  },
+  {
+    "id": "pdf-tab-review-target",
+    "milestone": 17,
+    "title": "Comments, Ask and anchor steps act on the PDF the user is looking at in its tab, or the last PDF looked at when its Notes or another tab is in front, never on another PDF's preview",
+    "test": "two_pdfs_with_one_basename_keep_their_own_places",
+    "passes": true
+  },
+  {
+    "id": "pdf-tab-cell-tier",
+    "milestone": 17,
+    "title": "A PDF document tab reads as words on the cell tier, its arrows turning pages and scrolling, and anchor steps open the page their comment is on",
+    "test": "the_cell_tier_reads_a_pdf_and_steps_through_its_commented_places",
+    "passes": true
+  },
+  {
+    "id": "pdf-tab-save-guard",
+    "milestone": 17,
+    "title": "Saving while a PDF document tab is in front never writes the PDF: it says the PDF is read-only and its bytes stay as they were",
+    "test": "saving_a_pdf_tab_leaves_the_file_untouched",
+    "passes": true
+  },
+  {
+    "id": "pdf-tab-refit",
+    "milestone": 17,
+    "title": "A PDF tab refits its page whenever its pane's width changes, as when the Comments pane opens beside it, so at Fit the page stays whole and never gains a horizontal scrollbar",
+    "test": "a_pdf_refits_when_the_comments_pane_opens_beside_it",
+    "passes": true
+  },
+  {
+    "id": "pdf-pick-ring",
+    "milestone": 17,
+    "title": "A picked passage or region on a PDF is ringed in the accent, not washed over the page's pixels, so the selected words keep the page's own contrast",
+    "test": "a_picked_passage_is_ringed_not_washed_out",
+    "passes": true
   }
 ]

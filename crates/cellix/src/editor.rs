@@ -193,6 +193,9 @@ type MinimapRows = ((u64, u16, u16), Vec<Vec<Strip>>);
 
 pub struct Editor {
     pub buffer: Buffer,
+    /// A PDF opened as a document: its pages stand where its text would. Its buffer is an
+    /// empty read-only stand-in, so the tab, closing and restoring work as a file's do.
+    pub pdf: Option<Box<crate::pdfview::PdfView>>,
     pub selections: Selections,
     /// Char ranges to mark, while find is open.
     pub found: Vec<(usize, usize)>,
@@ -370,6 +373,7 @@ impl Editor {
         let indentation = rules.indentation(Indentation::default());
         Self {
             buffer,
+            pdf: None,
             selections: Selections::default(),
             found: Vec::new(),
             committed: None,

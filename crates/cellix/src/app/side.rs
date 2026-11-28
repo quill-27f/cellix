@@ -391,9 +391,21 @@ impl App {
     /// Opens Ask on a PDF's page in front — or on a passage picked there, with its words and
     /// its page. The page's words are what the agent is given. A page with none, as a scan
     /// is, is answered here without one, saying what's missing.
-    pub(super) fn ask_about_pdf(&mut self, page: Option<usize>, about_words: Option<String>) {
-        let Some(view) = &self.dock.pdf else {
+    pub(super) fn ask_about_pdf(
+        &mut self,
+        of: Option<&Path>,
+        page: Option<usize>,
+        about_words: Option<String>,
+    ) {
+        let at = match of {
+            Some(path) => self.pdf_where_for(path).map(|(at, _)| at),
+            None => self.pdf_where(),
+        };
+        let Some(at) = at else {
             self.say("There's no page in front");
+            return;
+        };
+        let Some(view) = self.pdf_view_at(at) else {
             return;
         };
         if view.is_image() {
@@ -401,17 +413,17 @@ impl App {
             return;
         }
         let page = page.unwrap_or_else(|| view.page_in_view()).max(1);
+        let path = view.path.clone();
         if !view.text_ready(page.saturating_sub(1)) {
             // The page's words are being read: the card opens as soon as they're in, so a
             // page not read yet is never answered as though it had no text layer.
-            if let Some(view) = &mut self.dock.pdf {
+            if let Some(view) = self.pdf_view_at_mut(at) {
                 view.want_text(page.saturating_sub(1));
             }
-            self.pending_page_ask = Some((page, about_words));
+            self.pending_page_ask = Some((path, page, about_words));
             return;
         }
         let words = view.text(page.saturating_sub(1));
-        let path = view.path.clone();
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1174,9 +1186,10 @@ impl App {
                 let area = self.dock_screen()?;
                 (area, rows.0, rows.1, f32::from(*column))
             }
-            // Over the reader, under its bar: the page in front is what's being asked about.
+            // Over the reader, under its bar: the page in front is what's being asked about,
+            // in its document tab or the side pane's preview.
             About::Pdf { .. } => {
-                let area = self.dock_screen()?;
+                let area = self.pdf_where().and_then(|at| self.pdf_area_of(at))?;
                 let column = f32::from(area.x + INSET);
                 (area, area.y + 1, area.y + 1, column)
             }

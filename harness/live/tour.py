@@ -466,6 +466,9 @@ Each output is $y_i = \sum_j \alpha_{ij} x_j$, as in~\cite{knuth84}. The weights
   \caption{Accuracy on the test set.}
 \end{table}
 
+\bibliographystyle{plain}
+\bibliography{refs}
+
 \end{document}
 """
 
@@ -1922,11 +1925,13 @@ with tempfile.TemporaryDirectory() as made:
             f.write(text)
     with open(f"{ROOT}/docs/refs.bib", "w") as f:
         f.write("@book{knuth84,\n  title={The TeXbook},\n}\n")
-    # Building needs TeX's packages, which only the real home folder has fetched.
-    real = os.path.expanduser("~/Library/Caches/Tectonic")
-    if os.path.isdir(real):
-        os.makedirs(f"{HOME}/Library/Caches", exist_ok=True)
-        os.symlink(real, f"{HOME}/Library/Caches/Tectonic")
+    # Building needs TeX's packages, which only the real home folder has fetched. Tectonic
+    # 0.17 keeps them under a bundle-named folder; older ones under "Tectonic".
+    for name in ("Tectonic", "TectonicProject.Tectonic"):
+        real = os.path.expanduser(f"~/Library/Caches/{name}")
+        if os.path.isdir(real):
+            os.makedirs(f"{HOME}/Library/Caches", exist_ok=True)
+            os.symlink(real, f"{HOME}/Library/Caches/{name}")
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
     OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (98, 7), (126, 10), (144, 6)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
@@ -2641,7 +2646,7 @@ with tempfile.TemporaryDirectory() as made:
     shoot("170-pdf-page", [], REVIEW_PDF, size="150x44", background="eff1f5",
           expect="Page 1 of 2")
     # A drag across the sentence picks it out, and Comment and Ask stand by the words.
-    picked = [["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 99, 5, 118, 5], ["wait", 0.8]]
+    picked = [["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 38, 10, 83, 10], ["wait", 0.8]]
     shoot("171-pdf-picked", picked, REVIEW_PDF, size="150x44", background="eff1f5",
           expect="Comment")
     # Comment opens the draft by the words; sent, the reader comes back to the place ringed.
@@ -2654,6 +2659,14 @@ with tempfile.TemporaryDirectory() as made:
                 ["keys", "\r"], ["wait", 1.2]]
     shoot("173-pdf-scan-ask", ask_scan, SCAN_PDF, size="150x44", background="eff1f5",
           expect="no text layer")
+    # Two PDFs are two document tabs: one switched away from comes back on its own page.
+    two_pdfs = [["until", "Page 1 of 1"], ["wait", 0.5],
+                ["click", *ON("review.pd", 1)], ["until", "Page 1 of 2"], ["wait", 0.6],
+                ["wheel", 90, 20, 18], ["until", "Page 2 of 2"], ["wait", 2.0],
+                ["click", *ON("scanned", 1)], ["until", "Page 1 of 1"], ["wait", 0.6],
+                ["click", *ON("review.pd", 1)], ["until", "Page 2 of 2"], ["wait", 2.5]]
+    shoot("174-pdf-second", two_pdfs, REVIEW_PDF, SCAN_PDF, size="150x44", background="eff1f5",
+          expect="Page 2 of 2")
 
     # The samples, which use everything a page can do.
     samples = os.path.join(ROOT, "samples")
