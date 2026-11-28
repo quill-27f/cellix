@@ -8071,6 +8071,13 @@
     "passes": true
   },
   {
+    "id": "pdf-same-basename-reader",
+    "milestone": 17,
+    "title": "Two PDFs with one basename are two documents in the reader: a comment made on one leaves the other with no ring, and opens the paper it was made on",
+    "test": "two_pdfs_with_one_basename_keep_their_own_places",
+    "passes": true
+  },
+  {
     "id": "pdf-ask-page",
     "milestone": 17,
     "title": "Ask about a PDF's page, or a passage picked in the reader, sends only that page's words; the answer cites the page each point rests on and a press on the cited page opens it in the reader",

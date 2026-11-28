@@ -36406,6 +36406,64 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(anchors[0].thread, Some(thread.id));
     }
 
+    /// Two PDFs with one basename are two documents in the reader too: the comment made on
+    /// one leaves the other with no ring, and it opens the one it was made on.
+    #[test]
+    fn two_pdfs_with_one_basename_keep_their_own_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("drafts")).unwrap();
+        let paper = root.join("paper.pdf");
+        let draft = root.join("drafts").join("paper.pdf");
+        fs::write(&paper, synthetic_paper()).unwrap();
+        fs::write(&draft, cellix_doc::pdf::scan_pages(1)).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&paper).unwrap();
+        preview_whole(&mut app);
+        let area = app.dock_screen().unwrap();
+        let view = app.dock.pdf.as_ref().unwrap();
+        let (x, y, w, h) = view.page_rect(0, area).unwrap();
+        let at = |fx: f32, fy: f32| ((x + fx * w) as u16, (y + fy * h) as u16);
+        drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
+        let (comment, _) = app.pdf_bar().expect("the buttons by the region");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
+        typed(&mut app, "Only the published one.");
+        enter(&mut app);
+        let thread = app.threads.last().expect("a comment").clone();
+        assert_eq!(crate::pdf_anchors::load(root, &paper).unwrap().len(), 1);
+        assert!(
+            crate::pdf_anchors::load(root, &draft).unwrap().is_empty(),
+            "the draft has no anchor of its own"
+        );
+
+        // The draft's reader has none of the paper's rings, nor its comment's place.
+        app.open(&draft).unwrap();
+        preview_whole(&mut app);
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert!(view.anchors().is_empty());
+        assert!(
+            !ring_painted(&app, app.theme.accent),
+            "no rings on the draft"
+        );
+        assert!(!ring_painted(&app, app.theme.attention), "none lit");
+
+        // The comment opens the paper it was made on, at its ring.
+        let anchor = crate::pdf_anchors::load(root, &paper).unwrap()[0].clone();
+        assert_eq!(anchor.thread, Some(thread.id));
+        app.run(Command::ShowComments);
+        let (x, y) = find(&screen(&app), "Only the published one");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+        // The paper is read again, as a view that was away is.
+        preview_whole(&mut app);
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert_eq!(view.path, paper);
+        assert_eq!(view.lit, Some(anchor.id.clone()));
+        assert!(ring_painted(&app, app.theme.attention), "the ring is back");
+    }
+
     #[test]
     fn the_preview_is_called_preview_and_says_image_for_an_image() {
         let dir = tempfile::tempdir().unwrap();
