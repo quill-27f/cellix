@@ -1277,6 +1277,17 @@ pixels are drawn on the host and a server has no TeX. A picture holds one place 
 its source, so reaching it from either side opens it. PDFs draw with `hayro`, also pure Rust.
 Building a PDF uses a real engine, since only TeX typesets TeX, and Cellix offers to install one.
 
+A standalone PDF is to open as a document tab of the main editor, as Markdown and TeX do (the user's
+decision, 28 November 2026; until it lands the reader still stands in the side pane). The tab is to
+show the reader with its own page, zoom and scroll; reopening the file is to bring that tab forward;
+two papers are to have a tab each, their pages and annotations independent; closing, reopening and
+restoring a workspace are to follow any file. The reader stays read-only, its notes and comments
+outside the PDF. The side pane is then to show a PDF only when a build or an explicit Preview asks
+for one, with SyncTeX to its source, not as a second way a PDF file opens. Ask, Document Notes and
+a jump from Comments or the Inbox are to name the document of the tab in front — the PDF there, the
+TeX or Markdown beside a preview — so a preview or another tab cannot take them to the wrong file.
+The side pane may hold Comments or an agent while the PDF stays in the main editor.
+
 A PDF read on its own can be commented on where it matters. A drag across a text-layer page's words
 picks out the passage; Alt+drag marks a rectangle on any page, a scan's as well; and a click without
 a drag still goes to the source. A comment keeps an anchor outside the PDF, in `.cellix/anchors/`,
