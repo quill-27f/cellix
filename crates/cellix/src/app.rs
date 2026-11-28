@@ -7682,6 +7682,79 @@ impl App {
         self.comment_on_picked(picked);
     }
 
+    /// Steps to the next or previous comment's place on the PDF in front, wrapping at the
+    /// ends, and says what's there: where pages are pixels and where they are words alike.
+    fn step_anchor(&mut self, forward: bool) {
+        let Some(view) = &self.dock.pdf else {
+            self.say("There's no PDF in front");
+            return;
+        };
+        if view.is_image() {
+            self.say("An image has no places to step through");
+            return;
+        }
+        let path = view.path.clone();
+        let root = self.workspace.root().to_path_buf();
+        let anchors = crate::pdf_anchors::load(&root, &path).unwrap_or_default();
+        if anchors.is_empty() {
+            self.say("No comments on this PDF yet");
+            return;
+        }
+        let view = self.dock.pdf.as_mut().expect("shown above");
+        view.set_anchors(anchors);
+        let mut places: Vec<crate::pdf_anchors::Anchor> = view.anchors().to_vec();
+        places.sort_by(|a, b| {
+            a.page
+                .cmp(&b.page)
+                .then(a.bounds[1].total_cmp(&b.bounds[1]))
+        });
+        let lit = view
+            .lit
+            .clone()
+            .and_then(|id| places.iter().position(|place| place.id == id));
+        let index = match lit {
+            Some(at) if forward => (at + 1) % places.len(),
+            Some(at) => (at + places.len() - 1) % places.len(),
+            None => {
+                let page = if self.measure.in_cells() {
+                    view.page + 1
+                } else {
+                    view.page_in_view()
+                };
+                if forward {
+                    places
+                        .iter()
+                        .position(|place| place.page >= page)
+                        .unwrap_or(0)
+                } else {
+                    places
+                        .iter()
+                        .rposition(|place| place.page <= page)
+                        .unwrap_or(places.len() - 1)
+                }
+            }
+        };
+        let anchor = places[index].clone();
+        let count = view.page_count();
+        view.show_anchor(&anchor);
+        self.dock.open = true;
+        self.dock.front = Front::Pdf;
+        self.dock.focused = true;
+        let said = anchor
+            .comment
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let said = if said.is_empty() {
+            anchor.quote.clone()
+        } else {
+            said
+        };
+        self.say(format!("Page {} of {count}: {said}", anchor.page));
+    }
+
     /// The buttons that stand by what's selected, and on the picture under the pointer.
     fn draw_companion(&self, grid: &mut Grid) {
         if let Some(chip) = self.view_comment() {
@@ -10504,6 +10577,8 @@ impl App {
             Command::DocumentNotes => self.open_document_notes(None),
             Command::CommentPage => self.comment_on_page(),
             Command::AskPage => self.ask_about_pdf(None, None),
+            Command::AnchorNext => self.step_anchor(true),
+            Command::AnchorPrevious => self.step_anchor(false),
             Command::NewDocument => {
                 let root = self.workspace.root().to_path_buf();
                 self.ask(
@@ -13168,6 +13243,32 @@ impl App {
     /// keyboard back to the file, and Space and other plain keys do nothing, so they never
     /// land in the file or a session out of sight. Returns false for keys that work anywhere.
     fn preview_key(&mut self, key: KeyEvent) -> bool {
+        // Where pages are words, as on the cell tier, the arrows read them: left and right
+        // turn the page, up and down scroll it.
+        if self.measure.in_cells() && !key.mods.ctrl && !key.mods.alt {
+            let step = match key.key {
+                Key::Left => Some(-1),
+                Key::Right => Some(1),
+                _ => None,
+            };
+            if let Some(by) = step {
+                if let Some(view) = &mut self.dock.pdf {
+                    view.turn(by);
+                }
+                return true;
+            }
+            let rows = match key.key {
+                Key::Up => Some(-3),
+                Key::Down => Some(3),
+                _ => None,
+            };
+            if let Some(rows) = rows {
+                if let Some(view) = &mut self.dock.pdf {
+                    view.scroll_text(rows);
+                }
+                return true;
+            }
+        }
         let step = match key.key {
             Key::Left => Some((-crate::pdfview::SIDEWAYS, 0.0)),
             Key::Right => Some((crate::pdfview::SIDEWAYS, 0.0)),
@@ -22879,8 +22980,11 @@ impl App {
             self.dock.pdf = Some(PdfView::new(path));
         }
         let width = self.dock_screen().map_or(40, |a| a.w);
-        if let (Some(view), Some(cell)) = (&mut self.dock.pdf, self.measure.cell_pixels()) {
-            view.load(width, cell);
+        match (self.dock.pdf.as_mut(), self.measure.cell_pixels()) {
+            (Some(view), Some(cell)) => view.load(width, cell),
+            // The cell tier draws no pixels: the pages come as their words, read the same.
+            (Some(view), None) => view.load_text(),
+            _ => {}
         }
         // A document's anchors are kept outside it, and come back with it, never in it.
         let root = self.workspace.root().to_path_buf();
@@ -35999,6 +36103,28 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
+    /// Waits until the cell tier's reader has read the PDF's words.
+    fn cell_read(app: &mut App) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            let read = app
+                .dock
+                .pdf
+                .as_ref()
+                .map(|view| !view.text(0).is_empty() || view.error.is_some());
+            if read == Some(true) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the PDF never read:\n{}",
+                screen(app).text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// A drag of the pointer, as a press that moves and is let go: `alt` marks a region
     /// rather than picking a passage.
     fn drag(app: &mut App, from: (u16, u16), to: (u16, u16), alt: bool) {
@@ -36462,6 +36588,58 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(view.path, paper);
         assert_eq!(view.lit, Some(anchor.id.clone()));
         assert!(ring_painted(&app, app.theme.attention), "the ring is back");
+    }
+
+    /// On the cell tier a text-layer PDF is read as its words: a page at a time on screen,
+    /// the arrows turning pages and scrolling, and stepping to a place opens the page its
+    /// comment is on and says what's there.
+    #[test]
+    fn the_cell_tier_reads_a_pdf_and_steps_through_its_commented_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        // No measure set: the app draws cells.
+        let mut app = App::new(root.to_path_buf(), (130, 44));
+        app.open(&document).unwrap();
+        cell_read(&mut app);
+        let text = screen(&app).text();
+        assert!(text.contains("A synthetic paper"), "{text}");
+        assert!(text.contains("Page 1 of 3"), "{text}");
+
+        // The arrows read it: right turns the page, as the keyboard's way through.
+        app.dock.focused = true;
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        let text = screen(&app).text();
+        assert!(text.contains("The discussion follows"), "{text}");
+        assert!(text.contains("Page 2 of 3"), "{text}");
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        let text = screen(&app).text();
+        assert!(text.contains("Table 1 reports 36 plots"), "{text}");
+        assert!(text.contains("Page 3 of 3"), "{text}");
+
+        // A comment on page one is a place to step to; the reader opens its page and says
+        // what's there.
+        let mut anchor = crate::pdf_anchors::Anchor {
+            id: String::new(),
+            page: 1,
+            bounds: [0.1, 0.1, 0.4, 0.2],
+            quote: String::new(),
+            comment: "The title is cut off.".to_string(),
+            at: 0,
+            thread: None,
+            uncertain: false,
+        };
+        crate::pdf_anchors::add(root, &document, &mut anchor).unwrap();
+        app.run(Command::AnchorNext);
+        let text = screen(&app).text();
+        assert!(text.contains("Page 1 of 3"), "{text}");
+        assert!(text.contains("The title is cut off"), "{text}");
+        assert!(text.contains("A synthetic paper"), "{text}");
+        // Stepping on wraps round to the same place, said again.
+        app.run(Command::AnchorNext);
+        let text = screen(&app).text();
+        assert!(text.contains("The title is cut off"), "{text}");
     }
 
     #[test]

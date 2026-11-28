@@ -284,6 +284,9 @@ pub enum Command {
     CommentPage,
     /// Asks the chosen agent about the PDF page in front, its words the only material.
     AskPage,
+    /// Steps to the next or previous comment's place on the PDF in front, wrapping.
+    AnchorNext,
+    AnchorPrevious,
     /// Starts a new document.
     NewDocument,
     /// Keeps typing in this document as suggested changes.

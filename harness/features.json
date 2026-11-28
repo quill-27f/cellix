@@ -8078,6 +8078,13 @@
     "passes": true
   },
   {
+    "id": "pdf-cell-tier-reader",
+    "milestone": 17,
+    "title": "On the cell tier a text-layer PDF is read as its words, a page at a time under a Page N of M bar with the arrows turning pages and scrolling, and Comments: Go to Next/Previous Place opens the page a comment is on and says what's there, wrapping at the ends",
+    "test": "the_cell_tier_reads_a_pdf_and_steps_through_its_commented_places",
+    "passes": true
+  },
+  {
     "id": "pdf-ask-citations-bounded",
     "milestone": 17,
     "title": "A page answer's citations are evidence only when the page was sent: other pages are said not to have been sent and aren't links, and an answer citing nothing leaves the sent page as context alone",

@@ -100,6 +100,10 @@ pub struct PdfView {
     /// A page and a place on it to move to as soon as the page has rendered, and whether the
     /// page's own top is what's wanted rather than a place on it.
     pending: Option<(usize, f32, bool)>,
+    /// The page in front where pages themselves are drawn as words, as on the cell tier.
+    pub page: usize,
+    /// How many of the page's rows the cell tier has scrolled past.
+    pub text_top: usize,
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -150,6 +154,8 @@ impl PdfView {
             lit: None,
             marking: None,
             pending: None,
+            page: 0,
+            text_top: 0,
         }
     }
 
@@ -211,6 +217,91 @@ impl PdfView {
                 }
             }
         });
+    }
+
+    /// Reads the file's pages and words for a tier that draws no pixels, as the cell tier
+    /// does: the page sizes and each page's words, off the input thread, and no page is
+    /// rasterised at all.
+    pub fn load_text(&mut self) {
+        let (sender, updates) = crate::wake::channel();
+        let path = self.path.clone();
+        self.updates = Some(updates);
+        self.error = None;
+        self.seen = modified(&self.path);
+        self.sync = Map::beside(&self.path);
+        std::thread::spawn(move || {
+            let opened = std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(Document::open);
+            let document = match opened {
+                Ok(document) => document,
+                Err(e) => {
+                    let _ = sender.send(Update::Failed(e));
+                    return;
+                }
+            };
+            let sizes = (0..document.pages()).filter_map(|p| document.size(p));
+            let _ = sender.send(Update::Sizes(sizes.collect()));
+            let _ = sender.send(Update::Words(document.text_layer()));
+        });
+    }
+
+    /// How many pages the document has.
+    pub fn page_count(&self) -> usize {
+        self.sizes.len().max(self.pages.len()).max(1)
+    }
+
+    /// Turns to the page `by` from this one, as the arrows do where pages are words.
+    pub fn turn(&mut self, by: isize) {
+        let count = self.page_count() as isize;
+        let page = (self.page as isize + by).clamp(0, count - 1) as usize;
+        if page != self.page {
+            self.page = page;
+            self.text_top = 0;
+            self.lit = None;
+        }
+    }
+
+    /// Scrolls the cell tier's words by rows.
+    pub fn scroll_text(&mut self, rows: isize) {
+        self.text_top = self.text_top.saturating_add_signed(rows);
+    }
+
+    /// A page's words as rows of `width` columns, a line of the page to a row: where a page
+    /// is read as words, as on the cell tier.
+    fn page_rows(&self, page: usize, width: usize) -> Vec<String> {
+        let Some(words) = self.words.get(page) else {
+            return Vec::new();
+        };
+        let width = width.max(8);
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut baseline: Option<f32> = None;
+        for word in words {
+            let same_line = baseline.is_some_and(|base| (word.bounds[3] - base).abs() <= 2.0);
+            if !same_line && !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            let wide = line.chars().count() + 1 + word.text.chars().count();
+            if !line.is_empty() && wide > width {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(&word.text);
+            baseline = Some(word.bounds[3]);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// The anchor last opened, if it's still here.
+    fn lit_anchor(&self) -> Option<&Anchor> {
+        let id = self.lit.as_deref()?;
+        self.anchors.iter().find(|anchor| anchor.id == id)
     }
 
     /// Reloads if the file has changed, as a plot does while a run writes it.
@@ -485,6 +576,8 @@ impl PdfView {
     /// rings it.
     pub fn show_anchor(&mut self, anchor: &Anchor) {
         self.lit = Some(anchor.id.clone());
+        self.page = anchor.page.saturating_sub(1);
+        self.text_top = 0;
         self.pending = Some((
             anchor.page.saturating_sub(1),
             anchor.bounds[1].clamp(0.0, 1.0),
@@ -496,6 +589,8 @@ impl PdfView {
     /// Moves the pages to the top of a page, counting from one, as an older comment's page
     /// number asks.
     pub fn show_page(&mut self, page: usize) {
+        self.page = page.saturating_sub(1);
+        self.text_top = 0;
         self.pending = Some((page.saturating_sub(1), 0.0, true));
         self.reveal();
     }
@@ -709,13 +804,69 @@ impl PdfView {
         }
         if cell_tier {
             let name = self.path.display().to_string();
-            let said = if self.is_image() {
-                "Image ready:"
-            } else {
-                "PDF ready:"
+            if self.is_image() {
+                grid.label(
+                    left,
+                    area.y + 1,
+                    "Image ready:",
+                    theme.sidebar,
+                    area.right(),
+                );
+                grid.label(left, area.y + 2, &name, quiet, area.right());
+                return;
+            }
+            if self.words.is_empty() && self.sizes.is_empty() {
+                grid.label(left, area.y + 1, "Reading the PDF…", quiet, area.right());
+                return;
+            }
+            // Pages as words: a bar with the page, the comment a place was opened on when
+            // there is one, and the page's words wrapped to the pane.
+            let bar = Rect::new(area.x, area.y, area.w, 1);
+            grid.fill(bar, theme.tab);
+            let quiet_bar = Style {
+                fg: theme.status.fg,
+                ..theme.tab
             };
-            grid.label(left, area.y + 1, said, theme.sidebar, area.right());
-            grid.label(left, area.y + 2, &name, quiet, area.right());
+            let page = self.page.min(self.page_count().saturating_sub(1));
+            let count = format!("Page {} of {}", page + 1, self.page_count());
+            grid.label_at(
+                area.x as f32 + 1.5,
+                left,
+                area.y,
+                &count,
+                quiet_bar,
+                area.right(),
+                100,
+            );
+            let mut y = area.y + 1;
+            if let Some(anchor) = self.lit_anchor().filter(|anchor| anchor.page == page + 1) {
+                let said = anchor
+                    .comment
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let said = if said.is_empty() {
+                    format!("▸ the place on p. {}", anchor.page)
+                } else {
+                    format!("▸ {said}")
+                };
+                grid.label(left, y, &said, theme.text, area.right());
+                y += 1;
+            }
+            let width = area.w.saturating_sub(4) as usize;
+            let rows = self.page_rows(page, width);
+            if rows.is_empty() {
+                grid.label(left, y, "This page has no text layer.", quiet, area.right());
+                return;
+            }
+            let top = self.text_top.min(rows.len().saturating_sub(1));
+            let tall = area.bottom().saturating_sub(y) as usize;
+            for line in rows.iter().skip(top).take(tall) {
+                grid.label(left, y, line, theme.text, area.right());
+                y += 1;
+            }
             return;
         }
         if self.pages.is_empty() {
