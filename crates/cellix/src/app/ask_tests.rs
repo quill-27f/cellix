@@ -855,25 +855,30 @@ fn paper() -> Vec<u8> {
     ])
 }
 
-/// Opens a PDF and waits until every page of it has been drawn.
+/// Opens a PDF and waits until its first page is drawn; later pages are drawn as they come
+/// into view.
 fn read_pdf(app: &mut App) {
+    draw_page(app, 0);
+}
+
+/// Waits until a page of the PDF in front is drawn.
+fn draw_page(app: &mut App, page: usize) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         app.poll();
-        let state = app
+        let read = app
             .dock
             .pdf
             .as_ref()
-            .map(|view| (view.pages_ready(), view.pages_known_for_test()));
-        if let Some((ready, known)) = state
-            && known > 0
-            && ready == known
+            .map(|view| (view.ready_page_for_test(page), view.error.clone()));
+        if let Some((ready, error)) = read
+            && (ready || error.is_some())
         {
             return;
         }
         assert!(
             Instant::now() < deadline,
-            "the PDF never read:\n{}",
+            "the PDF never drew page {page}:\n{}",
             screen(app).text()
         );
         std::thread::sleep(Duration::from_millis(20));

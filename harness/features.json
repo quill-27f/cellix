@@ -8078,6 +8078,13 @@
     "passes": true
   },
   {
+    "id": "pdf-pages-on-demand",
+    "milestone": 17,
+    "title": "A PDF's pages are rasterised only as they come into view: opening a forty-page paper draws the first pages, a jump far down draws that page and its neighbours, and the pages between are never drawn",
+    "test": "a_long_paper_draws_only_the_pages_that_are_read",
+    "passes": true
+  },
+  {
     "id": "pdf-cell-tier-reader",
     "milestone": 17,
     "title": "On the cell tier a text-layer PDF is read as its words, a page at a time under a Page N of M bar with the arrows turning pages and scrolling, and Comments: Go to Next/Previous Place opens the page a comment is on and says what's there, wrapping at the ends",

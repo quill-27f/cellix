@@ -36078,26 +36078,26 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
-    /// Waits until every page the document holds has been drawn.
-    fn preview_whole(app: &mut App) {
+    /// Waits for one page of the Preview to be drawn as a frame would: pages are drawn as
+    /// they come into view, not all at once.
+    fn preview_page(app: &mut App, page: usize) {
         let deadline = std::time::Instant::now() + BACKGROUND;
         loop {
             app.poll();
-            let read = app.dock.pdf.as_ref().map(|view| {
-                (
-                    view.pages_ready(),
-                    view.pages_known_for_test(),
-                    view.error.clone(),
-                )
-            });
-            if let Some((ready, known, error)) = read
-                && (error.is_some() || (known > 0 && ready == known))
+            let read = app
+                .dock
+                .pdf
+                .as_ref()
+                .map(|view| (view.ready_page_for_test(page), view.error.clone()));
+            if let Some((ready, error)) = read
+                && (ready || error.is_some())
             {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the Preview never read every page"
+                "the Preview never read page {page}:\n{}",
+                screen(app).text()
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -36241,7 +36241,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         let area = app.dock_screen().unwrap();
         let view = app.dock.pdf.as_ref().unwrap();
         assert!(
@@ -36301,7 +36301,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.handle(mouse(MouseKind::Left, plus, area.y));
             app.handle(mouse(MouseKind::Up, plus, area.y));
         }
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.dock.pdf.as_mut().unwrap().place(0.0, 10_000.0);
         assert!(!ring_painted(&app, app.theme.attention), "out of view");
 
@@ -36311,7 +36311,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.run(Command::ShowComments);
         let (x, y) = find(&screen(&app), "too faint");
         app.handle(mouse(MouseKind::Left, x + 1, y));
@@ -36340,7 +36340,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.run(Command::CommentPage);
         assert!(app.dock.draft.is_some(), "the page starts a comment");
         typed(&mut app, "Read this page again.");
@@ -36370,12 +36370,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         // The sentence the drag is made on stands on page three as it does on page one.
         let view = app.dock.pdf.as_ref().unwrap();
         assert!(view.text(0).contains(SENTENCE), "{}", view.text(0));
         assert!(view.text(2).contains(SENTENCE), "{}", view.text(2));
         app.dock.pdf.as_mut().unwrap().show_page(3);
+        preview_page(&mut app, 2);
         let area = app.dock_screen().unwrap();
         let (x, y, w, h) = app
             .dock
@@ -36427,20 +36428,27 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.handle(mouse(MouseKind::Left, plus, area.y));
             app.handle(mouse(MouseKind::Up, plus, area.y));
         }
-        preview_whole(&mut app);
+        preview_page(&mut app, 2);
         drop(app);
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.run(Command::ShowComments);
         let (x, y) = find(&screen(&app), "baseline does this");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
+        preview_page(&mut app, 2);
         assert_eq!(app.dock.front, Front::Pdf);
         let view = app.dock.pdf.as_ref().unwrap();
         assert_eq!(view.lit, Some(anchor.id.clone()));
-        assert_eq!(view.page_in_view(), 3, "the copy on page three");
+        // Page three, the copy the comment was made on, stands in view with its ring.
+        let area = app.dock_screen().unwrap();
+        let (_, top, _, tall) = view.page_rect(2, area).expect("page three drawn");
+        assert!(
+            top + tall > f32::from(area.y + 1) && top < f32::from(area.bottom()),
+            "page three is in view: {top} + {tall}"
+        );
         let corner = anchor_corner(&app, &anchor);
         assert!(
             ring_at(&app, app.theme.attention, corner),
@@ -36460,8 +36468,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.dock.pdf.as_mut().unwrap().show_page(3);
+        preview_page(&mut app, 2);
         let area = app.dock_screen().unwrap();
         let (x, y, w, h) = app
             .dock
@@ -36503,11 +36512,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         app.run(Command::ShowComments);
         let (x, y) = find(&screen(&app), "Check the count");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
+        preview_page(&mut app, 2);
 
         assert_eq!(app.dock.front, Front::Pdf, "its page still opens");
         let view = app.dock.pdf.as_ref().unwrap();
@@ -36546,7 +36556,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let mut app = App::new(root.to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&paper).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         let area = app.dock_screen().unwrap();
         let view = app.dock.pdf.as_ref().unwrap();
         let (x, y, w, h) = view.page_rect(0, area).unwrap();
@@ -36566,7 +36576,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
         // The draft's reader has none of the paper's rings, nor its comment's place.
         app.open(&draft).unwrap();
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         let view = app.dock.pdf.as_ref().unwrap();
         assert!(view.anchors().is_empty());
         assert!(
@@ -36583,7 +36593,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
         // The paper is read again, as a view that was away is.
-        preview_whole(&mut app);
+        preview_page(&mut app, 0);
         let view = app.dock.pdf.as_ref().unwrap();
         assert_eq!(view.path, paper);
         assert_eq!(view.lit, Some(anchor.id.clone()));
@@ -36640,6 +36650,57 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::AnchorNext);
         let text = screen(&app).text();
         assert!(text.contains("The title is cut off"), "{text}");
+    }
+
+    /// A long paper draws only the pages being read: opening it draws the first pages, and a
+    /// jump far down draws that page and its neighbours, not the pages between.
+    #[test]
+    fn a_long_paper_draws_only_the_pages_that_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("long.pdf");
+        let lines: Vec<String> = (1..=40)
+            .map(|n| format!("Page {n} of the long paper."))
+            .collect();
+        let pages: Vec<Vec<(f32, f32, f32, &str)>> = lines
+            .iter()
+            .map(|line| vec![(40.0, 100.0, 12.0, line.as_str())])
+            .collect();
+        fs::write(&document, cellix_doc::pdf::text_pages(&pages)).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        // What's near the first page is drawn; the rest of the paper waits.
+        for _ in 0..6 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let ready = app.dock.pdf.as_ref().unwrap().pages_ready();
+        assert!(ready >= 1, "the first page was never drawn");
+        assert!(ready <= 4, "{ready} pages drawn of forty");
+
+        // Far down the paper, its page and neighbours are drawn, and none between.
+        app.dock.pdf.as_mut().unwrap().show_page(30);
+        preview_page(&mut app, 29);
+        for _ in 0..6 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert!(view.ready_page_for_test(29), "page thirty was drawn");
+        let ready = view.pages_ready();
+        assert!(ready < 12, "{ready} pages drawn of forty");
+        assert!(
+            !view.ready_page_for_test(15),
+            "the pages between were never drawn"
+        );
+        // The words come from the one read of the text layer, page thirty among them.
+        assert!(
+            view.text(29).contains("Page 30 of the long paper."),
+            "{}",
+            view.text(29)
+        );
     }
 
     #[test]

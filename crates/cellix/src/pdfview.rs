@@ -100,6 +100,10 @@ pub struct PdfView {
     /// A page and a place on it to move to as soon as the page has rendered, and whether the
     /// page's own top is what's wanted rather than a place on it.
     pending: Option<(usize, f32, bool)>,
+    /// Where the page to draw next is asked for: a long paper draws only what's read.
+    requests: Option<std::sync::mpsc::Sender<usize>>,
+    /// Which pages of this read have been asked for.
+    asked: Vec<bool>,
     /// The page in front where pages themselves are drawn as words, as on the cell tier.
     pub page: usize,
     /// How many of the page's rows the cell tier has scrolled past.
@@ -154,6 +158,8 @@ impl PdfView {
             lit: None,
             marking: None,
             pending: None,
+            requests: None,
+            asked: Vec::new(),
             page: 0,
             text_top: 0,
         }
@@ -182,6 +188,15 @@ impl PdfView {
         let pixels = pixels as u32 * cell.0;
         self.seen = modified(&self.path);
         self.sync = Map::beside(&self.path);
+        // A PDF's pages are drawn only when they're asked for, as they come into view; an
+        // image is one picture and is drawn at once.
+        let (requests, wanted) = std::sync::mpsc::channel::<usize>();
+        if path.extension().is_some_and(|e| e == "pdf") {
+            self.requests = Some(requests);
+        } else {
+            self.requests = None;
+        }
+        self.asked = Vec::new();
         std::thread::spawn(move || {
             if !path.extension().is_some_and(|e| e == "pdf") {
                 let _ = match image_page(&path, pixels) {
@@ -208,7 +223,9 @@ impl PdfView {
             // out of them, and a comment's quote is checked against them when the PDF
             // changes.
             let _ = sender.send(Update::Words(document.text_layer()));
-            for index in 0..document.pages() {
+            // Only the pages the view asks for are drawn: a long paper's later pages wait
+            // until they're read.
+            while let Ok(index) = wanted.recv() {
                 let Some(page) = document.render(index, pixels) else {
                     continue;
                 };
@@ -332,6 +349,8 @@ impl PdfView {
             received.push(update);
         }
         if received.is_empty() {
+            // Scrolls and turns make no news but bring pages into view: ask for them anyway.
+            self.ask_visible();
             return false;
         }
         let cell = self.fit.1;
@@ -341,6 +360,7 @@ impl PdfView {
             match update {
                 Update::Sizes(sizes) => {
                     self.pages.resize(sizes.len(), None);
+                    self.asked.resize(sizes.len(), false);
                     self.sizes = sizes;
                 }
                 Update::Failed(e) => self.error = Some(e),
@@ -368,7 +388,42 @@ impl PdfView {
             self.pan(0.0, 0.0);
         }
         self.reveal();
+        self.ask_visible();
         changed
+    }
+
+    /// Asks the thread that draws pages for those in view and one either side of it.
+    fn ask_visible(&mut self) {
+        let Some(requests) = self.requests.clone() else {
+            return;
+        };
+        let rows = if self.rows > 0 {
+            f32::from(self.rows)
+        } else {
+            20.0
+        };
+        let (top, bottom) = (self.top, self.top + rows);
+        let mut y = 0.0;
+        let mut ask = Vec::new();
+        for index in 0..self.page_count() {
+            let Some(height) = self.page_height(index) else {
+                break;
+            };
+            let near = y + height >= top - height && y <= bottom + height;
+            if near
+                && !self.pages.get(index).is_some_and(Option::is_some)
+                && self.asked.get(index) == Some(&false)
+            {
+                ask.push(index);
+            }
+            y += height + GAP;
+        }
+        for index in ask {
+            if let Some(slot) = self.asked.get_mut(index) {
+                *slot = true;
+            }
+            let _ = requests.send(index);
+        }
     }
 
     #[cfg(test)]
@@ -376,21 +431,50 @@ impl PdfView {
         self.pages.iter().flatten().count()
     }
 
-    /// How many pages the document has, as its sizes were read.
+    /// Whether a page has been drawn yet.
     #[cfg(test)]
-    pub fn pages_known_for_test(&self) -> usize {
-        self.pages.len()
+    pub fn ready_page_for_test(&self, page: usize) -> bool {
+        self.pages.get(page).is_some_and(Option::is_some)
+    }
+
+    /// A page's width in the view, in columns: its own once drawn, and the width every page
+    /// is asked for until then.
+    fn page_width(&self, index: usize) -> Option<f32> {
+        if let Some((_, width, _)) = self.pages.get(index).and_then(Option::as_ref) {
+            return Some(*width);
+        }
+        let (cells, cell) = self.fit;
+        if cells == 0 {
+            return None;
+        }
+        let pixels = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
+        let pixels = pixels as u32 * cell.0;
+        Some(pixels as f32 / cell.0.max(1) as f32)
+    }
+
+    /// A page's height in the view, in rows: its own once drawn, and what it will be until
+    /// then, from its own points.
+    fn page_height(&self, index: usize) -> Option<f32> {
+        if let Some((_, _, height)) = self.pages.get(index).and_then(Option::as_ref) {
+            return Some(*height);
+        }
+        let (wide, high) = self.sizes.get(index).copied()?;
+        let (cells, cell) = self.fit;
+        if cells == 0 || wide <= 0.0 {
+            return None;
+        }
+        let width_cells = (f32::from(cells) - SIDE * 2.0).max(1.0) * self.zoom;
+        Some((high / wide) * width_cells * cell.0 as f32 / cell.1.max(1) as f32)
     }
 
     /// A page's rectangle in the view, in cells: left, top, width and height.
     pub fn page_rect(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
         let mut top = area.y as f32 + 1.0 + GAP - self.top;
-        for (index, item) in self.pages.iter().enumerate() {
-            let Some((_, width, height)) = item else {
-                continue;
-            };
+        for index in 0..self.page_count() {
+            let height = self.page_height(index)?;
+            let width = self.page_width(index)?;
             if index == page {
-                return Some((self.page_x(area, *width), top, *width, *height));
+                return Some((self.page_x(area, width), top, width, height));
             }
             top += height + GAP;
         }
@@ -407,12 +491,11 @@ impl PdfView {
     /// the point kept on it: a region dragged past the page's edge stops at the edge.
     pub fn point_on(&self, page: usize, area: Rect, fine_x: f32, y: u16) -> Option<(f32, f32)> {
         let mut top = area.y as f32 + 1.0 + GAP - self.top;
-        for (index, item) in self.pages.iter().enumerate() {
-            let Some((_, width, height)) = item else {
-                continue;
-            };
+        for index in 0..self.page_count() {
+            let height = self.page_height(index)?;
+            let width = self.page_width(index)?;
             if index == page {
-                let left = self.page_x(area, *width);
+                let left = self.page_x(area, width);
                 let (points_x, points_y) = self.sizes.get(index).copied()?;
                 let across = ((fine_x - left) / width * points_x).clamp(0.0, points_x);
                 let down = ((y as f32 + 0.5 - top) / height * points_y).clamp(0.0, points_y);
@@ -600,14 +683,12 @@ impl PdfView {
         let Some((page, down, from_top)) = self.pending else {
             return;
         };
-        let Some((_, _, height)) = self.pages.get(page).and_then(Option::as_ref) else {
+        let Some(height) = self.page_height(page) else {
             return;
         };
-        let height = *height;
-        let above: f32 = self.pages[..page.min(self.pages.len())]
-            .iter()
-            .flatten()
-            .map(|(_, _, height)| height + GAP)
+        let above: f32 = (0..page.min(self.page_count()))
+            .filter_map(|index| self.page_height(index))
+            .map(|height| height + GAP)
             .sum();
         let rows = if self.rows > 0 {
             f32::from(self.rows)
@@ -653,13 +734,12 @@ impl PdfView {
         let Some((page, y)) = self.sync.as_ref().and_then(|map| map.to_pdf(file, line)) else {
             return false;
         };
-        let above: f32 = self.pages[..page.min(self.pages.len())]
-            .iter()
-            .flatten()
-            .map(|(_, _, height)| height + GAP)
+        let above: f32 = (0..page.min(self.page_count()))
+            .filter_map(|index| self.page_height(index))
+            .map(|height| height + GAP)
             .sum();
-        let within = match (self.pages.get(page), self.sizes.get(page)) {
-            (Some(Some((_, _, height))), Some((_, points))) => y / points * height,
+        let within = match (self.page_height(page), self.sizes.get(page)) {
+            (Some(height), Some((_, points))) => y / points * height,
             _ => 0.0,
         };
         self.top = (above + within - 6.0).max(0.0);
@@ -669,25 +749,30 @@ impl PdfView {
     /// The page at the top of the view, counting from one.
     pub fn page_in_view(&self) -> usize {
         let mut y = 0.0;
-        for (index, page) in self.pages.iter().flatten().enumerate() {
-            y += page.2 + GAP;
+        for index in 0..self.page_count() {
+            let Some(height) = self.page_height(index) else {
+                break;
+            };
+            y += height + GAP;
             if y > self.top + 1.0 {
                 return index + 1;
             }
         }
-        self.pages.len().max(1)
+        self.page_count()
     }
 
     /// How wide the pages stand, with room either side, in columns.
     fn content_width(&self) -> f32 {
-        let widest = self.pages.iter().flatten().map(|p| p.1).fold(0.0, f32::max);
-        widest + SIDE * 2.0
+        self.page_width(0).unwrap_or(0.0) + SIDE * 2.0
     }
 
     /// How tall the pages stand, with the gaps between them, in rows.
     fn content_height(&self) -> f32 {
-        let pages = self.pages.iter().flatten();
-        pages.map(|(_, _, height)| height + GAP).sum::<f32>() + GAP
+        (0..self.page_count())
+            .filter_map(|index| self.page_height(index))
+            .map(|height| height + GAP)
+            .sum::<f32>()
+            + GAP
     }
 
     /// Whether the pages are wider than a view `width` columns wide, so they move sideways.
@@ -760,12 +845,15 @@ impl PdfView {
             return Some(Hit::Upright);
         }
         let mut top = area.y as f32 + 1.0 + GAP - self.top;
-        for (index, page) in self.pages.iter().enumerate() {
-            let Some((_, width, height)) = page else {
-                continue;
+        for index in 0..self.page_count() {
+            let Some(height) = self.page_height(index) else {
+                break;
+            };
+            let Some(width) = self.page_width(index) else {
+                break;
             };
             if (y as f32) >= top && (y as f32) < top + height {
-                let left = self.page_x(area, *width);
+                let left = self.page_x(area, width);
                 let (points_x, points_y) = self.sizes.get(index).copied()?;
                 // From the middle of the cell clicked, not its top left: the top of a row is
                 // already most of a line of text above where the pointer was.
@@ -886,7 +974,7 @@ impl PdfView {
             let name = self.path.file_name().unwrap_or_default();
             name.to_string_lossy().into_owned()
         } else {
-            format!("Page {} of {}", self.page_in_view(), self.pages.len())
+            format!("Page {} of {}", self.page_in_view(), self.page_count())
         };
         // Under the tab's own name, which starts half a cell in.
         let under_tab = area.x as f32 + 1.5;
@@ -913,22 +1001,27 @@ impl PdfView {
         let clip = Bounds::cells(from, area.y as f32 + GAP, to - from, area.h as f32 - GAP);
         let view = (from, f32::from(area.y), to, f32::from(area.bottom()));
         let mut y = area.y as f32 + GAP - self.top;
-        for (index, page) in self.pages.iter().enumerate() {
-            let Some((bitmap, width, height)) = page else {
-                continue;
+        for index in 0..self.page_count() {
+            let Some(height) = self.page_height(index) else {
+                break;
             };
-            let x = self.page_x(area, *width);
-            if y + height > area.y as f32 && y < area.bottom() as f32 {
-                let bounds = Bounds::cells(x, y, *width, *height);
-                grid.paint.push(Paint::Image {
-                    bounds,
-                    clip,
-                    bitmap: bitmap.clone(),
-                    color: theme.text.fg,
-                });
-                draw_edge(grid, (x, y, *width, *height), view, theme);
+            let Some(width) = self.page_width(index) else {
+                break;
+            };
+            let x = self.page_x(area, width);
+            if let Some((bitmap, _, _)) = self.pages.get(index).and_then(Option::as_ref) {
+                if y + height > area.y as f32 && y < area.bottom() as f32 {
+                    let bounds = Bounds::cells(x, y, width, height);
+                    grid.paint.push(Paint::Image {
+                        bounds,
+                        clip,
+                        bitmap: bitmap.clone(),
+                        color: theme.text.fg,
+                    });
+                    draw_edge(grid, (x, y, width, height), view, theme);
+                }
+                self.draw_marks(grid, index, (x, y, width, height), view, theme);
             }
-            self.draw_marks(grid, index, (x, y, *width, *height), view, theme);
             y += height + GAP;
         }
         self.draw_thumbs(grid, area, theme);

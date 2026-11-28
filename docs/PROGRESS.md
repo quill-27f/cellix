@@ -4979,3 +4979,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Test: `the_cell_tier_reads_a_pdf_and_steps_through_its_commented_places` (page one's words and bar, right turns to pages two and three, an anchor made on page one is stepped to from page three and said, wrapping).
 - **Unverified.** The cell tier's page drawing has not been seen in a real terminal or a tour scene, and neither it nor the pixel rings have had a ui-expert review. A region is still marked by pointer only: on the cell tier a place is made by `Comment: The Page in View` or reached from a comment made elsewhere, never drawn by dragging.
 - Next: on-demand page loading for long papers; then the targeted visual tour and review.
+
+## Section 6: a long paper draws only the pages it shows (2026-11-28)
+
+- **On demand.** A PDF's pages are no longer all rasterised when it opens: the reader lays pages out from their sizes, asks the drawing thread for the pages in view and one either side, and the thread draws only those. Opening a forty-page paper draws the first page and its neighbours; jumping to page thirty draws page thirty and its neighbours, and none of the pages between. A quiet frame — a scroll or a turn that brings no news — asks too, so scrolling brings pages as it goes. The text layer is still read once, off the input thread, for words, quotes and anchors.
+- Test: `a_long_paper_draws_only_the_pages_that_are_read` (forty pages; at most four drawn on opening; page thirty drawn after the jump; page fifteen never drawn; page thirty's words in the text layer).
+- **Unverified.** A page's height before it is drawn is estimated from its points and differs a little from its drawn height (pixel rounding), so the layout settles as pages arrive; no picture has judged that. No tour scene or ui-expert review yet of the on-demand drawing under fast scrolling.
+- Next: the targeted visual tour and review of the PDF surfaces, then the original plan.
