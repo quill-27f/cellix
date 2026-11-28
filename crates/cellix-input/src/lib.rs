@@ -177,6 +177,9 @@ pub enum Command {
     BuildPdf,
     /// Writes the document as a PDF beside it.
     ExportPdf,
+    /// Writes a Markdown document as an editable Word file beside it, its tracked changes kept
+    /// as Word's own revisions.
+    ExportWord,
     /// The plan in review against the version before it, as suggestions.
     ComparePlanVersions,
     /// Scrolls the PDF to the line the caret is on.

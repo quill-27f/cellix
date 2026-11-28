@@ -67,6 +67,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 cellix-doc = { path = "../cellix-doc", features = ["fixtures"] }
 tempfile = "3"
 vt100 = "0.16"
+zip = "7.4.0"
 
 [lints]
 workspace = true

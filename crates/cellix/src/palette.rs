@@ -320,7 +320,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 138] = [
+pub const COMMANDS: [(&str, Command); 139] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -342,6 +342,7 @@ pub const COMMANDS: [(&str, Command); 138] = [
     ("View: Focus Agent Pane", Command::FocusAgent),
     ("Document: Build PDF", Command::BuildPdf),
     ("Document: Export to PDF", Command::ExportPdf),
+    ("Document: Export to Word", Command::ExportWord),
     ("Agent: Compare Plan Versions", Command::ComparePlanVersions),
     ("Document: Show Line in PDF", Command::ShowInPdf),
     ("View: Toggle Maximized Side Pane", Command::MaximizePane),

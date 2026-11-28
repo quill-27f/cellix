@@ -15,6 +15,7 @@ resvg = "0.47"
 serde = "1"
 similar = "3.2.1"
 serde_json = { version = "1", features = ["preserve_order"] }
+zip = "7.4.0"
 harper-core = "3"
 hayro = "0.8"
 latex-rust = { version = "3.0.1", features = ["png"] }

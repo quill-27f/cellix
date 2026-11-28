@@ -8043,6 +8043,20 @@
     "passes": true
   },
   {
+    "id": "word-export-package",
+    "milestone": 16,
+    "title": "A Markdown report writes as an editable .docx package: its CriticMarkup changes become Word's native w:ins and w:del revisions with an author and a UTC date, headings, paragraphs, bullet and numbered lists, bold, italic, inline code and quotes keep their shape, and accepting or rejecting every revision yields the corrected or the original text",
+    "test": "a_word_package_holds_the_report_and_its_changes_as_revisions",
+    "passes": true
+  },
+  {
+    "id": "word-export-ui",
+    "milestone": 16,
+    "title": "Document: Export to Word and the document menu write the Markdown file in view beside itself as a .docx, its changes as Word revisions, and ask before writing over a Word file already there",
+    "test": "exporting_a_report_writes_an_editable_word_file",
+    "passes": true
+  },
+  {
     "id": "task-turn-decision",
     "milestone": 16,
     "title": "The reviewer's decision on an agent's proposed rewrite is kept in the task's turn history under the comment that proposed it, \"You  Accepted the rewrite\" or \"Applied the rewrite as a suggestion\" with when, logged by the comment's id; the Try a Document Review exercise seeds the turn it happens in",

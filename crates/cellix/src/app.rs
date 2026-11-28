@@ -787,6 +787,8 @@ enum Choice {
     DiscardFile(PathBuf, bool),
     /// Export to PDF, with suggestions accepted or as they stand.
     ExportPdf(bool),
+    /// Write the Word file over the one there, from the document at this path.
+    ExportWord(PathBuf),
     CloseSession(usize),
     Undo(String),
     /// Remove a comment and its replies.
@@ -8593,6 +8595,7 @@ impl App {
                 self.run(Command::Quit);
             }
             Choice::ExportPdf(accepted) => self.export_pdf_with(accepted),
+            Choice::ExportWord(path) => self.export_word_of(&path),
             Choice::Git(choice) => self.choose_git(choice),
             Choice::Worktree(choice) => self.choose_worktree(choice),
             Choice::DiscardFile(path, untracked) => {
@@ -10772,6 +10775,7 @@ impl App {
             }
             Command::BuildPdf => self.build_pdf(),
             Command::ExportPdf => self.export_pdf(),
+            Command::ExportWord => self.export_word(),
             Command::ComparePlanVersions => self.compare_plan_versions(),
             Command::ShowInPdf => {
                 let place = self.cursor_line();
@@ -22743,6 +22747,83 @@ impl App {
         }
     }
 
+    /// Writes the Markdown document in view beside itself as an editable Word file, its
+    /// tracked changes kept as Word's own revisions. One already there is asked about first:
+    /// it may have been edited in Word since, which this would lose.
+    fn export_word(&mut self) {
+        let Some(editor) = self.editors.get(self.active()) else {
+            return;
+        };
+        if editor.dialect() == Dialect::Latex {
+            self.say("Word export is for Markdown documents");
+            return;
+        }
+        let Some(path) = editor.buffer.path().map(Path::to_path_buf) else {
+            self.say("Save the file first");
+            return;
+        };
+        let out = path.with_extension("docx");
+        if out.exists() {
+            self.overlay = Overlay::Confirm(Confirm {
+                title: "Replace the Word document?".to_string(),
+                detail: format!(
+                    "{} is already there. Exporting again writes over what is in it.",
+                    self.relative(&out)
+                ),
+                buttons: vec![
+                    ("Replace", Choice::ExportWord(path)),
+                    ("Cancel", Choice::Cancel),
+                ],
+                selected: 1,
+            });
+            return;
+        }
+        self.export_word_of(&path);
+    }
+
+    /// Writes `path`'s words, as the editor in view holds them, as Word's `.docx` beside it.
+    fn export_word_of(&mut self, path: &Path) {
+        let text = self
+            .editors
+            .iter()
+            .find(|editor| editor.buffer.path() == Some(path))
+            .map(|editor| editor.buffer.text())
+            .or_else(|| std::fs::read_to_string(path).ok());
+        let Some(text) = text else {
+            self.say("Could not read the document to export");
+            return;
+        };
+        let out = path.with_extension("docx");
+        let title = text
+            .lines()
+            .find_map(|line| line.strip_prefix("# "))
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("Document")
+                    .to_string()
+            });
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let changes =
+            !cellix_doc::changes::find(&text, cellix_doc::changes::Syntax::Critic).is_empty();
+        match cellix_doc::docx::write(&text, &title, at, &out) {
+            Ok(()) => self.say(format!(
+                "Exported {}{}",
+                self.relative(&out),
+                if changes {
+                    ", its changes as Word revisions"
+                } else {
+                    ""
+                }
+            )),
+            Err(e) => self.say(format!("Could not write the Word file: {e}")),
+        }
+    }
+
     /// Takes in a finished build: the PDF beside the source, or its errors on their lines.
     fn poll_build(&mut self) -> bool {
         let finished = self
@@ -23198,6 +23279,7 @@ impl App {
                 let below = (x, 3);
                 let items = vec![
                     MenuItem::run("Export to PDF", Command::ExportPdf),
+                    MenuItem::run("Export to Word", Command::ExportWord),
                     MenuItem::run("Open in Browser", Command::OpenInBrowser),
                 ];
                 self.show_menu(below, items);
@@ -40558,6 +40640,46 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let text = screen(&app).text();
         assert!(text.contains("This document has suggestions"), "{text}");
         assert!(text.contains("Accept All in the PDF"), "{text}");
+    }
+
+    /// The document in view exports beside itself as an editable Word file, its tracked
+    /// changes Word's own revisions; exporting again asks before writing over the file Word
+    /// may have been editing.
+    #[test]
+    fn exporting_a_report_writes_an_editable_word_file() {
+        use std::io::Read;
+        let (dir, mut app) = page_app("# Methods\n\nThe study sampled {~~24~>36~~} plots.\n");
+        app.run(Command::ExportWord);
+        let path = dir.path().join("note.docx");
+        assert!(path.is_file(), "the Word file: {}", screen(&app).text());
+        let file = std::fs::File::open(&path).unwrap();
+        let mut package = zip::ZipArchive::new(file).unwrap();
+        let mut document = String::new();
+        package
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut document)
+            .unwrap();
+        assert!(
+            document.contains("<w:ins ") && document.contains("<w:del "),
+            "{document}"
+        );
+        assert!(
+            document.contains("36") && document.contains("<w:delText"),
+            "the change is Word's own: {document}"
+        );
+        let text = screen(&app).text();
+        assert!(
+            text.contains("note.docx") && text.contains("Word revisions"),
+            "{text}"
+        );
+        // A second export asks first.
+        app.run(Command::ExportWord);
+        assert!(
+            matches!(app.overlay, Overlay::Confirm(_)),
+            "asking before replacing: {}",
+            screen(&app).text()
+        );
     }
 
     #[test]
