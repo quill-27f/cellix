@@ -947,7 +947,7 @@ impl Review {
             return format!("End of this file. Next: {}", next.path.display());
         }
         match &self.fixed {
-            None => "That's every change. Commit when it's ready.",
+            None => "That's every change. Accept what you want, then Commit in the panel.",
             Some(Fixed::Commit(_)) => "That's every change in this commit.",
             Some(Fixed::Stash(..)) => "That's every change in this stash.",
             Some(Fixed::File { .. }) => "That's every difference.",
@@ -1542,7 +1542,7 @@ impl Review {
                     };
                     // Readable on the line's own tint: on the added green the gutter's grey
                     // was 3.6 to 1 (the ui-expert, 28 November).
-                    let number_fg = crate::theme::readable(theme.gutter.fg, bg, 4.5);
+                    let number_fg = crate::theme::readable(theme.gutter.fg, bg, 5.0);
                     let lines = if *kind == RowKind::Removed {
                         &self.tokens.0
                     } else {

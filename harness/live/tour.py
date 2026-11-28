@@ -2124,12 +2124,14 @@ with tempfile.TemporaryDirectory() as made:
                 "; echo \"src/main.c:1:14: warning: unused parameter 'argc'\"; exit 2\n")
     shoot("131-task-failed", [*palette("run task"), ["wait", 1.0], ["keys", "\r"], ["wait", 4.0]], "src/main.c",
           cwd=tasks)
+    # The count's own "⊗ 2": the failed run's message carries a mark too, and the first of
+    # them is not the count.
     shoot("132-task-problems", [*palette("run task"), ["keys", "\r"], ["wait", 2.5],
-                                ["click", *FOOT("⊗", 0)], ["wait", 0.6]], "src/main.c", cwd=tasks)
+                                ["click", *FOOT("⊗ 2", 0)], ["wait", 0.6]], "src/main.c", cwd=tasks)
     # The pointer on a problem: its row washed, with the button at its end inside the wash
     # and the message cut short of it.
     shoot("132-task-problem-hover", [*palette("run task"), ["keys", "\r"], ["wait", 2.5],
-                                     ["click", *FOOT("⊗", 0)], ["wait", 0.6],
+                                     ["click", *FOOT("⊗ 2", 0)], ["wait", 0.6],
                                      ["move", ["undeclared identifier"]], ["wait", 0.4]],
           "src/main.c", cwd=tasks)
     shoot("133-open-recent", palette("open recent"), CODE_FILE)

@@ -200,8 +200,9 @@ impl App {
         let note = match code {
             Some(0) if count == 0 => format!("{label} finished"),
             Some(0) => format!("{label} finished, with {problems} in Problems"),
-            _ if count > 0 => format!("{label} failed, with {problems} in Problems"),
-            Some(code) => format!("{label} failed with code {code}"),
+            // A failure carries the error's own mark, not the bar's plain words.
+            _ if count > 0 => format!("⊗ {label} failed, with {problems} in Problems"),
+            Some(code) => format!("⊗ {label} failed with code {code}"),
             None => format!("{label} ended"),
         };
         if count > 0 {
@@ -317,7 +318,7 @@ mod tests {
         assert_eq!(rows[&file][0].line, 0);
         assert_eq!(rows[&file][0].message, "'x' undeclared");
         let text = screen(&app).text();
-        assert!(text.contains("make build failed, with 1 problem in Problems"));
+        assert!(text.contains("⊗ make build failed, with 1 problem in Problems"));
         assert!(!app.problems_in_front(), "the task's tab stays in front");
         // Running it again replaces its tab rather than adding one, and Ctrl+Shift+B finds it
         // as the only build task.

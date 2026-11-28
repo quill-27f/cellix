@@ -7,7 +7,7 @@ use super::*;
 /// Columns the dialog takes, up to the window's.
 const FORM_WIDTH: u16 = 76;
 /// Rows the description's box shows; it scrolls under the caret for the rest.
-const DESCRIPTION_ROWS: u16 = 6;
+const DESCRIPTION_ROWS: u16 = 5;
 /// The marks under the description, each a chip: bold, italic, struck, code, quote, bullet,
 /// numbered and a task.
 const MARKS: [(Format, &str); 8] = [

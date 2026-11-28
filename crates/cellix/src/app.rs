@@ -23841,7 +23841,18 @@ impl App {
             let end = ask
                 .filter(|chip| chip.y == y)
                 .map_or(screen.right(), |chip| chip.x.saturating_sub(2));
-            if self.hover.is_some_and(|h| line.contains(h.0, h.1)) {
+            let pointed = self.hover.is_some_and(|h| line.contains(h.0, h.1));
+            let quiet = if pointed {
+                // The gutter's grey on the pointed row's wash read 4.63 to 1; the floor is
+                // five, as quiet words elsewhere have.
+                Style {
+                    fg: crate::theme::readable(theme.gutter.fg, theme.row_hover, 5.0),
+                    ..theme.sidebar
+                }
+            } else {
+                quiet
+            };
+            if pointed {
                 // From the pane's first column, where its sheet starts, to its last, and the
                 // row's whole height, as a row of a list that holds a button is washed (a
                 // server's row in Settings too): its button keeps 8 px and more from the
