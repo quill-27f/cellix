@@ -1153,6 +1153,56 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
     );
 }
 
+/// The dialog's marks read as controls, in the quiet control's colour rather than the
+/// gutter's grey that read as disabled on the raised popup, and the buttons keep a row of air
+/// under the marks' own row: their raise doesn't crowd the toolbar.
+#[test]
+fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+    app.run(Command::ShowTodos);
+    let add = row_of(&screen(&app), "+ Add a To-do");
+    let area = app.sidebar_area().unwrap();
+    click(&mut app, area.x + 5, add);
+    typed(&mut app, "Plan the release");
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog");
+    };
+    let dialog = app.todo_form_area(form);
+    let marks = app.todo_form_marks(form);
+    let marks_row = marks.first().expect("the marks").0.y - dialog.y;
+    let buttons_row = app.todo_form_button_row(form);
+    assert!(
+        buttons_row > marks_row + 1,
+        "a row of air under the toolbar: rows {marks_row} and {buttons_row}"
+    );
+    assert!(
+        dialog.h > buttons_row,
+        "and the dialog holds the buttons' row"
+    );
+    // The marks are painted in the quiet control's colour, not the gutter's.
+    let grid = screen(&app);
+    let bold: Vec<_> = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Text {
+                text, color, font, ..
+            } if text == "B" && font.size == 90 => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bold.first().copied(),
+        Some(app.theme.tab.fg),
+        "the marks are quiet controls, not disabled: {}",
+        grid.text()
+    );
+}
+
 /// The keyboard's way to a to-do: To-dos: Open a To-do… lists them by id and title, typing
 /// filters them, and Enter opens the one in front's dialog.
 #[test]

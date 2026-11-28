@@ -177,11 +177,14 @@ impl App {
         5 + DESCRIPTION_ROWS + 1
     }
 
-    /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks and
-    /// then the buttons, a row lower where what went wrong is said.
+    /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks' own
+    /// row, a row of air under it, and then the buttons, a row lower where what went wrong is
+    /// said. The air is there where a row has room too, as the buttons are raised into it:
+    /// without it the raised buttons stood right under the marks, which read as one block with
+    /// the toolbar (the ui-expert, 28 November). On cells it is the row `card_gap` gave.
     pub(super) fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
-        self.todo_form_marks_row() + 1 + error + self.card_gap()
+        self.todo_form_marks_row() + 2 + error
     }
 
     /// The title's box: its line, and the box itself.
@@ -531,7 +534,9 @@ impl App {
         crate::palette::input(grid, title_box, &field, &*self.measure, theme);
         grid.label(left, area.y + 4, "Description", dim, right);
         self.draw_description(grid, form, (theme, &*self.measure));
-        // The marks' chips, each its own letter, quiet until pointed at.
+        // The marks' chips, each its own letter, quiet until pointed at, in the tab's colour
+        // rather than the gutter's: on the raised popup the gutter's grey was 4.56 to 1 and
+        // read as disabled (the ui-expert, 28 November).
         let (px, py) = self.pointer;
         let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
         for (rect, format) in self.todo_form_marks(form) {
@@ -540,7 +545,7 @@ impl App {
             let fill = if over { theme.row_hover } else { theme.popup };
             grid.panel(ground, 10, Some(fill), None);
             let style = Style {
-                fg: if over { theme.text.fg } else { theme.gutter.fg },
+                fg: if over { theme.text.fg } else { theme.tab.fg },
                 bg: fill,
                 ..base
             };
