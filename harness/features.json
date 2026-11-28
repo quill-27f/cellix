@@ -8043,6 +8043,13 @@
     "passes": true
   },
   {
+    "id": "todos-fold-mark",
+    "milestone": 16,
+    "title": "A parent's fold mark stands with its progress at the row's end, not a column before its box in the sidebar's left padding, so top-level rows start on one column; a press where the mark is drawn folds the children away and turns it, on cells and where there are pictures",
+    "test": "a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes",
+    "passes": true
+  },
+  {
     "id": "task-header-wraps",
     "milestone": 16,
     "title": "A narrow Agent Task header wraps so the task's name, its approval and its step stay readable",

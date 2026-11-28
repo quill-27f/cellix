@@ -5,7 +5,8 @@
 //! Marks are one column of a 16 px box where there are pictures, and a glyph on cells: an
 //! empty box, a half box for a parent some of whose children are done, a tick, and the
 //! shared spinner for what's under way. A parent's box groups its children; a child stands
-//! two columns in under an elbow, as the Agents list draws one.
+//! two columns in under an elbow, as the Agents list draws one. A parent's fold mark stands
+//! at the row's end before its progress, so every row starts on the title's column.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -42,8 +43,11 @@ const CHILD_WORDS_LEFT: f32 = 93.0 / CELL;
 const INDENT: u16 = 2;
 const MARK_CELL: u16 = 2;
 const WORDS_CELL: u16 = 3;
-/// The column a parent's chevron stands in, one before its box.
-const CHEVRON: u16 = 1;
+
+/// The cell between a parent's fold mark and the progress's first letter. The mark stood
+/// one column before the box until 28 November, reaching into the sidebar's left padding:
+/// the only ragged edge in a list whose rows all start on the title's column.
+const FOLD_LEAD: u16 = 1;
 
 /// One column clear at the sidebar's far edge, and three for the owner at a row's end.
 const RIGHT: u16 = 1;
@@ -210,7 +214,9 @@ impl Todos {
         let line = lines.get(top + row)?;
         match line {
             Line::Item(item) => {
-                if item.progress.is_some() && x == area.x + CHEVRON {
+                if let Some(progress) = item.progress
+                    && x == fold_mark(area, measure, progress).0
+                {
                     return Some(Hit::Children { at: item.at });
                 }
                 let (_, mark_cell) = mark_left(area, item.depth);
@@ -667,12 +673,12 @@ impl Todos {
                 None,
             );
         }
-        if progress.is_some() {
+        if let Some(progress) = progress {
             self.draw_chevron(
                 grid,
-                area,
                 y,
                 self.folded.contains(&item.id),
+                fold_mark(area, measure, progress).0,
                 (theme, measure),
             );
         }
@@ -777,17 +783,17 @@ impl Todos {
         grid.hairline(Bounds::cells(x + 0.27, middle - 0.18, 0.0, 0.36), colour);
     }
 
-    /// A parent's chevron: down while its children show, turned right while they don't.
+    /// A parent's chevron: down while its children show, turned right while they don't. It
+    /// stands at `cell`, before the progress at the row's end.
     fn draw_chevron(
         &self,
         grid: &mut Grid,
-        area: Rect,
         y: u16,
         folded: bool,
+        cell: u16,
         (theme, measure): (&Theme, &dyn Measure),
     ) {
         let colour = theme.gutter.fg;
-        let cell = area.x + CHEVRON;
         let fallback = if folded { "▸" } else { "▾" };
         let shown = Style {
             fg: colour,
@@ -796,7 +802,8 @@ impl Todos {
         };
         grid.put_str(cell, y, fallback, shown, cell + 1);
         if !measure.in_cells() {
-            let x = f32::from(cell);
+            // Centred in its cell: a whole column of air either side of the ink.
+            let x = f32::from(cell) + (1.0 - FOLD_MARK) / 2.0;
             grid.paint.push(Paint::Icon {
                 bounds: Bounds::cells(x, y as f32 + (1.0 - FOLD_MARK) / 2.0, FOLD_MARK, FOLD_MARK),
                 icon: if folded {
@@ -1141,18 +1148,33 @@ fn words_left(depth: u8) -> (f32, u16) {
     }
 }
 
-/// The furthest column an item's words may reach: before the owner, or before the owner and
-/// the progress on a parent's row where there are pictures, with a column's air.
+/// The furthest column an item's words may reach: before the owner, or before a parent's
+/// fold mark and progress, with a column's air.
 fn words_right(area: Rect, measure: &dyn Measure, progress: Option<(usize, usize)>) -> u16 {
+    if let Some(progress) = progress {
+        return fold_mark(area, measure, progress).1;
+    }
     let right = area.right().saturating_sub(RIGHT + OWNER);
     if measure.in_cells() {
-        return right.saturating_sub(1);
-    }
-    if progress.is_some() {
-        right.saturating_sub(3)
+        right.saturating_sub(1)
     } else {
         right
     }
+}
+
+/// Where a parent's fold mark stands: the cell just before the progress's letters at the
+/// row's end, and the furthest column its words may reach, a column of air before it.
+fn fold_mark(area: Rect, measure: &dyn Measure, (done, total): (usize, usize)) -> (u16, u16) {
+    let text = format!("{done}/{total}");
+    let at = if measure.in_cells() {
+        area.right().saturating_sub(RIGHT)
+    } else {
+        area.right().saturating_sub(RIGHT + OWNER)
+    };
+    let cell = at
+        .saturating_sub(text.chars().count() as u16 + FOLD_LEAD)
+        .max(area.x);
+    (cell, cell.saturating_sub(1))
 }
 
 /// How many columns there are for words from `x_px` (or cell `x`) to `max_x`.

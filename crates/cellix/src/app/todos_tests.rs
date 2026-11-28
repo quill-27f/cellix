@@ -64,6 +64,12 @@ fn row_of(grid: &Grid, words: &str) -> u16 {
         .unwrap_or_else(|| panic!("{words:?} isn't drawn:\n{}", grid.text()))
 }
 
+/// The column where `glyph` stands on `row`, within the sidebar's `area`. Read off the
+/// cells, not the row's text, whose leading marks take more than one byte each.
+fn column_of(grid: &Grid, area: cellix_render::Rect, row: u16, glyph: &str) -> Option<u16> {
+    (area.x..area.right()).find(|x| grid.cell(*x, row).symbol == glyph)
+}
+
 fn mouse(kind: cellix_input::MouseKind, x: u16, y: u16) -> Event {
     Event::Mouse(MouseEvent {
         kind,
@@ -575,9 +581,11 @@ fn a_parent_is_done_only_when_all_its_children_are() {
         grid.row_text(row_of(&grid, "Run the checks"))
     );
 
-    // The chevron folds the children away and brings them back where it stands.
+    // The chevron stands beside the progress at the row's end, and folds the children away
+    // and brings them back where it stands.
     let area = app.sidebar_area().unwrap();
-    click(&mut app, area.x + 1, parent);
+    let chevron = column_of(&grid, area, parent, "▾").expect("the fold mark");
+    click(&mut app, chevron, parent);
     let grid = screen(&app);
     assert!(
         !grid.text().contains("Write the notes"),
@@ -585,7 +593,9 @@ fn a_parent_is_done_only_when_all_its_children_are() {
         grid.text()
     );
     assert!(grid.text().contains("Ship the release"), "{}", grid.text());
-    click(&mut app, area.x + 1, row_of(&grid, "Ship the release"));
+    let back = row_of(&grid, "Ship the release");
+    let turned = column_of(&grid, area, back, "▸").expect("turned right");
+    click(&mut app, turned, back);
     let grid = screen(&app);
     assert!(grid.text().contains("Write the notes"), "{}", grid.text());
 
@@ -665,6 +675,65 @@ fn a_parent_is_done_only_when_all_its_children_are() {
     let mut later = App::new(dir.path().to_path_buf(), (160, 30));
     later.run(Command::ShowTodos);
     assert!(screen(&later).text().contains("No to-dos yet."));
+}
+
+/// A parent's fold mark stands with its progress at the row's end, not one column before
+/// its box in the sidebar's left padding: top-level rows start on one column, and a press
+/// where the mark is drawn folds the group.
+#[test]
+fn a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes() {
+    for pixels in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let parent = todos::add(root, "Ship the release", "you", "you", None, "").unwrap();
+        let notes = todos::add(root, "Write the notes", "you", "you", Some(&parent), "").unwrap();
+        todos::set(root, &notes, State::Done).unwrap();
+        todos::add(root, "Run the checks", "you", "you", Some(&parent), "").unwrap();
+        todos::add(root, "Add export", "you", "you", None, "").unwrap();
+        let mut app = App::new(root.to_path_buf(), (160, 30));
+        app.run(Command::ShowTodos);
+        if pixels {
+            app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+        }
+        let area = app.sidebar_area().unwrap();
+        let grid = screen(&app);
+        let parent = row_of(&grid, "Ship the release");
+        let leaf = row_of(&grid, "Add export");
+        // Top-level rows start on one column: the parent's box and a leaf's.
+        let box_x = column_of(&grid, area, parent, "◐").expect("the group's box");
+        assert_eq!(
+            box_x,
+            column_of(&grid, area, leaf, "☐").expect("a leaf's box"),
+            "the list's one edge ({pixels:?})"
+        );
+        assert_eq!(box_x, area.x + 2, "on the title's column ({pixels:?})");
+        // The mark is right of it, beside the progress it folds.
+        let chevron = column_of(&grid, area, parent, "▾").expect("the fold mark");
+        assert!(
+            chevron > box_x + 1,
+            "clear of the left padding ({pixels:?}): {}",
+            grid.row_text(parent)
+        );
+        assert!(
+            grid.row_text(parent).contains("▾1/2"),
+            "with its progress ({pixels:?}): {}",
+            grid.row_text(parent)
+        );
+        // A press where it's drawn folds the children away, and the mark turns.
+        click(&mut app, chevron, parent);
+        let folded = screen(&app);
+        assert!(
+            !folded.text().contains("Write the notes"),
+            "folded ({pixels:?}):\n{}",
+            folded.text()
+        );
+        assert!(
+            folded
+                .row_text(row_of(&folded, "Ship the release"))
+                .contains('▸'),
+            "the mark turns right ({pixels:?})"
+        );
+    }
 }
 
 /// Claude Code's `TodoWrite`, as its PostToolUse hook sees it, for the project at `root`.
