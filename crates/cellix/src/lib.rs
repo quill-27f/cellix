@@ -31,6 +31,7 @@ mod linger;
 mod measures;
 mod menu;
 mod neovim;
+mod notes;
 mod outbox;
 mod outline;
 mod pace;

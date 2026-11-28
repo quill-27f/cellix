@@ -277,6 +277,8 @@ pub enum Command {
     ShowGuide,
     /// Makes the document-review exercise fresh and opens it as a workspace.
     TryReview,
+    /// Opens the document in front's Notes entry, one per document, kept outside it.
+    DocumentNotes,
     /// Starts a new document.
     NewDocument,
     /// Keeps typing in this document as suggested changes.

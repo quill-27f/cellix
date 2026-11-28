@@ -320,7 +320,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 133] = [
+pub const COMMANDS: [(&str, Command); 134] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -401,6 +401,7 @@ pub const COMMANDS: [(&str, Command); 133] = [
     ("Notebook: Restart Kernel", Command::RestartKernel),
     ("Help: Getting Started", Command::ShowGuide),
     ("Help: Try a Document Review", Command::TryReview),
+    ("Notes: Document Notes", Command::DocumentNotes),
     ("File: New Document", Command::NewDocument),
     (
         "Track Changes: Toggle Track Changes",

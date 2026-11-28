@@ -2216,6 +2216,59 @@ impl App {
         }
     }
 
+    /// Opens the document's Notes entry in a tab: one per document, kept under the
+    /// workspace's notes, never in the document. A note that isn't there is made; one whose
+    /// file is gone but whose last good copy is there comes back from it, and says so. With
+    /// no document named, the reading surface in front names it: the pane's PDF when that's
+    /// showing, else the file in the editor.
+    fn open_document_notes(&mut self, document: Option<PathBuf>) {
+        let document = document.or_else(|| self.document_in_front());
+        let Some(document) = document else {
+            self.say("Open a document first: notes are kept for the one in front");
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        let path = crate::notes::file(&root, &document);
+        if let Some(folder) = path.parent()
+            && let Err(e) = std::fs::create_dir_all(folder)
+        {
+            self.say(format!("Could not make the notes' folder: {e}"));
+            return;
+        }
+        if !path.exists() {
+            match crate::notes::load(&root, &document) {
+                Ok((text, recovered)) => {
+                    if let Err(e) = crate::notes::save(&root, &document, &text) {
+                        self.say(format!("Could not open the notes: {e}"));
+                        return;
+                    }
+                    if recovered {
+                        self.say("The note was read from its last good copy");
+                    }
+                }
+                Err(e) => {
+                    self.say(format!("Could not read the notes: {e}"));
+                    return;
+                }
+            }
+        }
+        if let Err(e) = self.open(&path) {
+            self.say(format!("Could not open the notes: {e}"));
+        }
+    }
+
+    /// The document the reading surface in front is: the pane's PDF when that's showing, else
+    /// the file in the editor.
+    fn document_in_front(&self) -> Option<PathBuf> {
+        if self.dock.front == Front::Pdf {
+            return self.dock.pdf.as_ref().map(|view| view.path.clone());
+        }
+        let index = self.active();
+        self.editors
+            .get(index)
+            .and_then(|editor| editor.buffer.path().map(Path::to_path_buf))
+    }
+
     /// Makes the document-review exercise fresh under the cache and opens it as a workspace:
     /// the methods section, its table, the comment on the changed sentence and the prepared
     /// reply. Choosing it again starts the exercise over.
@@ -10233,6 +10286,7 @@ impl App {
                 }
             }
             Command::TryReview => self.try_review(),
+            Command::DocumentNotes => self.open_document_notes(None),
             Command::NewDocument => {
                 let root = self.workspace.root().to_path_buf();
                 self.ask(
@@ -17982,6 +18036,9 @@ impl App {
                 .when(path.is_some()),
             MenuItem::new("Copy Relative Path", on_file(MenuAction::CopyRelativePath))
                 .when(path.is_some()),
+            MenuItem::new("Document Notes", on_file(MenuAction::DocumentNotes))
+                .after_rule()
+                .when(path.is_some()),
             MenuItem::new("Reveal in Sidebar", on_file(MenuAction::Reveal)).when(path.is_some()),
         ];
         self.show_menu((x, y), items);
@@ -18295,6 +18352,7 @@ impl App {
             }
             MenuAction::RejectLine(undo) => self.reject_line(undo),
             MenuAction::OpenTodo(id) => self.open_todo_form_id(&id),
+            MenuAction::DocumentNotes(path) => self.open_document_notes(Some(path)),
             MenuAction::OpenDiscussion(file, comment) => {
                 let here = self.workspace.root().join(&file);
                 if self.open(&here).is_ok() {
@@ -23577,6 +23635,8 @@ mod glance_tests;
 mod link_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod page_look_tests;
 #[cfg(test)]

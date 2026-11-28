@@ -113,6 +113,8 @@ pub enum Action {
     OpenTodo(String),
     /// Opens the comment a to-do was made from, at its words.
     OpenDiscussion(String, u32),
+    /// Opens a document's Notes entry in a tab: one per document, kept outside it.
+    DocumentNotes(PathBuf),
     /// Removes the to-do with this id, whatever the list holds by now.
     RemoveTodo(String),
     /// Opens the transcript of the agent in a tab of the side pane, by its place there.
