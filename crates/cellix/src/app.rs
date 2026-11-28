@@ -600,6 +600,8 @@ enum PromptAction {
     SaveReview,
     /// Reviews the doc at the link typed, read through the agent.
     ReviewRemote,
+    /// Receives a file named on the local machine into this folder.
+    ReceiveFiles(PathBuf),
 }
 
 struct Prompt {
@@ -792,6 +794,9 @@ enum Choice {
     /// Paste the Explorer's files into this folder, replacing or keeping both where a name is
     /// already taken.
     PasteFiles(PathBuf, crate::files::Conflict),
+    /// Receive a file from the terminal's machine into this folder, replacing or keeping both
+    /// where its name is already taken.
+    ReceiveFile(String, PathBuf, crate::files::Conflict),
     CloseSession(usize),
     Undo(String),
     /// Remove a comment and its replies.
@@ -1594,6 +1599,10 @@ pub struct App {
     file_clip: Option<crate::files::Clip>,
     /// Text for the terminal's clipboard, sent with OSC 52 by the terminal loop.
     pub outgoing_clipboard: Option<String>,
+    /// OSC 5113 packets and cancels for the terminal, written by its loop.
+    pub outgoing_terminal: Vec<String>,
+    /// A file going to or coming from the terminal, kitty's OSC 5113.
+    transfer: crate::transfer::Transfer,
     ticks: u32,
     review: Option<Review>,
     /// The Task page, kept while something else is in front so it comes back where it was.
@@ -2018,6 +2027,8 @@ impl App {
             clipboard: String::new(),
             file_clip: None,
             outgoing_clipboard: None,
+            outgoing_terminal: Vec::new(),
+            transfer: crate::transfer::Transfer::default(),
             ticks: 0,
             review: None,
             task_page: None,
@@ -3834,6 +3845,7 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
+        self.poll_transfer();
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let changed = self.poll_rest() || scrolled;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
@@ -8006,6 +8018,12 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        // Esc stops a file transfer under way, before it means anything else.
+        if self.transfer.active() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
+            self.transfer.cancel();
+            self.poll_transfer();
+            return;
+        }
         if key.key == Key::Esc && self.cancel_drag() {
             return;
         }
@@ -8603,6 +8621,9 @@ impl App {
             Choice::ExportPdf(accepted) => self.export_pdf_with(accepted),
             Choice::ExportWord(path) => self.export_word_of(&path),
             Choice::PasteFiles(dir, conflict) => self.paste_files_into(dir, conflict),
+            Choice::ReceiveFile(local, dir, conflict) => {
+                self.receive_file_now(local, dir, conflict)
+            }
             Choice::Git(choice) => self.choose_git(choice),
             Choice::Worktree(choice) => self.choose_worktree(choice),
             Choice::DiscardFile(path, untracked) => {
@@ -10463,6 +10484,10 @@ impl App {
                 self.review_remote(name);
                 Ok(())
             }
+            PromptAction::ReceiveFiles(dir) => {
+                self.receive_files_from(name, dir.clone());
+                Ok(())
+            }
             PromptAction::NewFile(dir) => self.workspace.create_file(&dir.join(name)),
             PromptAction::NewFolder(dir) => self.workspace.create_dir(&dir.join(name)),
             PromptAction::Rename(path) => match path.parent() {
@@ -10608,6 +10633,8 @@ impl App {
             Command::CopyFile => self.copy_explorer_file(false),
             Command::CutFile => self.copy_explorer_file(true),
             Command::PasteFiles => self.paste_files_into_selected(),
+            Command::SaveToLocal => self.save_to_local(),
+            Command::ReceiveFiles => self.receive_files(),
             Command::SaveReview => self.ask_where_to_save_review(),
             Command::ApprovePlan => {
                 let path = self.plan.as_ref().map(|p| p.path.as_path());
@@ -18573,6 +18600,10 @@ impl App {
                 },
             )
             .when(target.is_file()),
+            MenuItem::new("Save to Local", MenuAction::Run(Command::SaveToLocal))
+                .when(target.is_file()),
+            MenuItem::new("Receive Files…", MenuAction::Run(Command::ReceiveFiles))
+                .when(target.is_dir()),
             MenuItem::new("Paste Files", MenuAction::PasteFiles(dir))
                 .when(self.file_clip.is_some()),
             MenuItem::new("Copy Path", MenuAction::CopyPath(target.clone())).after_rule(),
@@ -19807,6 +19838,186 @@ impl App {
                 self.say(said);
             }
             Err(e) => self.say(format!("Couldn't paste into {}: {e}", self.relative(&dir))),
+        }
+    }
+
+    /// Sends the file chosen in the Explorer to the terminal, which asks the person and
+    /// writes it on their machine: kitty's own file transfer, the explicit way across SSH.
+    fn save_to_local(&mut self) {
+        if !crate::transfer::supported() {
+            self.say(
+                "This terminal can't take files: Save to Local needs kitty's transfer protocol \
+                 (Ghostty and multiplexers don't have it here)",
+            );
+            return;
+        }
+        let Some(path) = self.explorer_chosen() else {
+            self.say("Choose a file in the Explorer first");
+            return;
+        };
+        if !path.is_file() {
+            self.say("Only regular files can be sent to the terminal");
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match self.transfer.send(path) {
+            Ok(()) => {
+                self.poll_transfer();
+                self.say(format!(
+                    "Sent {name} to your terminal, which will ask you to accept it. Esc cancels"
+                ));
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// Asks for a file on the local machine, to come into the folder chosen in the Explorer.
+    fn receive_files(&mut self) {
+        if !crate::transfer::supported() {
+            self.say(
+                "This terminal can't send files: Receive Files needs kitty's transfer protocol \
+                 (Ghostty and multiplexers don't have it here)",
+            );
+            return;
+        }
+        let Some(chosen) = self.explorer_chosen() else {
+            self.say("Choose the folder to receive into first");
+            return;
+        };
+        let dir = if chosen.is_dir() {
+            chosen
+        } else {
+            chosen
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.workspace.root().to_path_buf())
+        };
+        self.overlay = Overlay::Prompt(Prompt::new(
+            "Local file to receive",
+            String::new(),
+            PromptAction::ReceiveFiles(dir),
+        ));
+    }
+
+    fn receive_files_from(&mut self, local: &str, dir: PathBuf) {
+        let local = local.trim().to_string();
+        if local.is_empty() {
+            self.say("Name a file on your computer to receive");
+            return;
+        }
+        let Some(name) = Path::new(&local).file_name().map(|name| name.to_owned()) else {
+            self.say("That doesn't name a file");
+            return;
+        };
+        let target = dir.join(&name);
+        if target.exists() {
+            self.overlay = Overlay::Confirm(Confirm {
+                title: format!("{} is already there", name.to_string_lossy()),
+                detail: format!(
+                    "Receiving into {} would write over it. Write over it, or keep both?",
+                    self.relative(&dir)
+                ),
+                buttons: vec![
+                    (
+                        "Replace",
+                        Choice::ReceiveFile(
+                            local.clone(),
+                            dir.clone(),
+                            crate::files::Conflict::Replace,
+                        ),
+                    ),
+                    (
+                        "Keep Both",
+                        Choice::ReceiveFile(
+                            local.clone(),
+                            dir.clone(),
+                            crate::files::Conflict::KeepBoth,
+                        ),
+                    ),
+                    ("Cancel", Choice::Cancel),
+                ],
+                selected: 1,
+            });
+            return;
+        }
+        self.receive_file_now(local, dir, crate::files::Conflict::KeepBoth);
+    }
+
+    fn receive_file_now(&mut self, local: String, dir: PathBuf, conflict: crate::files::Conflict) {
+        let Some(name) = Path::new(&local).file_name().map(|name| name.to_owned()) else {
+            self.say("That doesn't name a file");
+            return;
+        };
+        let mut target = dir.join(&name);
+        if matches!(conflict, crate::files::Conflict::KeepBoth) && target.exists() {
+            let text = name.to_string_lossy();
+            let (stem, extension) = match text.rfind('.') {
+                Some(at) if at > 0 => (&text[..at], &text[at..]),
+                _ => (&*text, ""),
+            };
+            for n in 2.. {
+                let candidate = dir.join(format!("{stem} {n}{extension}"));
+                if !candidate.exists() {
+                    target = candidate;
+                    break;
+                }
+            }
+        }
+        let replace = matches!(conflict, crate::files::Conflict::Replace);
+        match self.transfer.receive(local, target, replace) {
+            Ok(()) => {
+                self.poll_transfer();
+                self.say(
+                    "Waiting for your terminal to send the file; it will ask you to accept. \
+                     Esc cancels",
+                );
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// Whether the terminal's OSC 5113 messages are to be read: a transfer is waiting on it.
+    pub fn transfer_waiting(&self) -> bool {
+        self.transfer.active()
+    }
+
+    /// One of the terminal's OSC 5113 packets, its body after `5113;`.
+    pub fn transfer_message(&mut self, body: &str) {
+        self.transfer.message(body);
+        self.poll_transfer();
+    }
+
+    /// Moves the transfer along: sends what's due, writes its packets out, and says how it
+    /// ended. Called each turn, so a file streams without holding the window.
+    fn poll_transfer(&mut self) {
+        self.transfer.tick();
+        self.outgoing_terminal.append(&mut self.transfer.outgoing);
+        let Some(outcome) = self.transfer.take_outcome() else {
+            return;
+        };
+        match outcome {
+            crate::transfer::Outcome::Sent { files } => self.say(format!(
+                "Sent {files} file{} to your terminal, which saves it where it asks",
+                if files == 1 { "" } else { "s" }
+            )),
+            crate::transfer::Outcome::Received { path } => {
+                self.explorer.refresh(&self.workspace);
+                let dir = path
+                    .parent()
+                    .map(|dir| self.relative(dir))
+                    .unwrap_or_default();
+                self.say(format!("Received the file into {dir}"));
+            }
+            crate::transfer::Outcome::Declined => {
+                self.say("The terminal's user declined the file transfer")
+            }
+            crate::transfer::Outcome::Cancelled => self.say("The file transfer was cancelled"),
+            crate::transfer::Outcome::Failed(why) => {
+                self.say(format!("The file transfer failed: {why}"))
+            }
         }
     }
 

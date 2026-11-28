@@ -8043,6 +8043,20 @@
     "passes": true
   },
   {
+    "id": "explorer-save-to-local",
+    "milestone": 16,
+    "title": "Save to Local sends the regular file chosen in the Explorer to kitty through OSC 5113: the terminal asks its person first, the name is exact and the bytes go in packets of 4,096, and a refusal or Esc cancel leaves the terminal with nothing",
+    "test": "the_real_binary_saves_a_file_to_its_terminal_in_packets",
+    "passes": true
+  },
+  {
+    "id": "explorer-receive-files",
+    "milestone": 16,
+    "title": "Receive Files asks kitty through OSC 5113 for a file on its machine, lists it with its size, streams it, and writes it into the Explorer's folder under its exact name through a hidden temporary: a name already there asks Replace or Keep Both first, and a failed or denied receive leaves no file and no temporary",
+    "test": "the_real_binary_receives_a_file_from_its_terminal",
+    "passes": true
+  },
+  {
     "id": "explorer-file-copy-paste",
     "milestone": 16,
     "title": "A regular file copies or cuts in the Explorer and pastes into a folder there, its exact name and bytes kept (Unicode and spaces too); a name already taken is replaced or kept both only after the person is asked, a cut takes its source away only once the copy is in place, and a failed paste leaves no target and no temporary behind",

@@ -558,14 +558,27 @@ fn typed(event: &ct::Event) -> Option<char> {
 /// they were.
 #[derive(Default)]
 struct Osc {
-    /// Paste events are on, so messages can come.
+    /// Paste events are on, so clipboard messages can come.
     on: bool,
+    /// A file transfer is under way, so its messages can come.
+    transfer_on: bool,
     /// Keys held while they spell the start of a message, and how much of it.
     held: Vec<ct::Event>,
     matched: usize,
+    /// Which kind of message it has turned out to be, once it's certain.
+    kind: Option<Msg>,
     /// The message so far, once it's certain, and whether an `ESC` just came in it.
     body: Option<String>,
     escaped: bool,
+}
+
+/// Which of the terminal's messages a body is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Msg {
+    /// Its clipboard, OSC 5522.
+    Clipboard,
+    /// A file transfer, OSC 5113.
+    Transfer,
 }
 
 /// What a key comes to, read by `Osc`.
@@ -574,8 +587,8 @@ enum Took {
     Held,
     /// Keys for Cellix as usual.
     Keys(Vec<ct::Event>),
-    /// A whole message's body, after `5522;`.
-    Message(String),
+    /// A whole message's body: which kind, and what follows its prefix.
+    Message(Msg, String),
 }
 
 /// A key as the bytes the terminal sent for it.
@@ -594,6 +607,17 @@ const OSC_START: [Sent; 7] = [
     Sent::Char('5'),
     Sent::Char('2'),
     Sent::Char('2'),
+    Sent::Char(';'),
+];
+
+/// How a file transfer's message starts: `ESC ] 5113 ;`.
+const OSC_XFER: [Sent; 7] = [
+    Sent::Esc,
+    Sent::Char(']'),
+    Sent::Char('5'),
+    Sent::Char('1'),
+    Sent::Char('1'),
+    Sent::Char('3'),
     Sent::Char(';'),
 ];
 
@@ -649,10 +673,15 @@ fn patience(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) 
 }
 
 /// Gives what the answers' filter let through to `osc`, and what that makes of it.
-fn through_osc(osc: &mut Osc, event: ct::Event, keys: &mut Vec<ct::Event>, said: &mut Vec<String>) {
+fn through_osc(
+    osc: &mut Osc,
+    event: ct::Event,
+    keys: &mut Vec<ct::Event>,
+    said: &mut Vec<(Msg, String)>,
+) {
     match osc.take(event) {
         Took::Held => {}
-        Took::Message(body) => said.push(body),
+        Took::Message(kind, body) => said.push((kind, body)),
         Took::Keys(more) => keys.extend(more),
     }
 }
@@ -672,7 +701,7 @@ impl Osc {
     }
 
     fn take(&mut self, event: ct::Event) -> Took {
-        if !self.on {
+        if !self.on && !self.transfer_on {
             return Took::Keys(vec![event]);
         }
         let bytes = sent(&event);
@@ -680,6 +709,7 @@ impl Osc {
             let Some(bytes) = bytes else {
                 // Anything else ends it unfinished: what came of it is dropped.
                 self.body = None;
+                self.kind = None;
                 self.escaped = false;
                 return Took::Keys(vec![event]);
             };
@@ -687,12 +717,14 @@ impl Osc {
                 match (self.escaped, byte) {
                     (true, Sent::Char('\\')) | (false, Sent::Bell) => {
                         self.escaped = false;
-                        return Took::Message(self.body.take().unwrap_or_default());
+                        let kind = self.kind.take().unwrap_or(Msg::Clipboard);
+                        return Took::Message(kind, self.body.take().unwrap_or_default());
                     }
                     (false, Sent::Esc) => self.escaped = true,
                     (false, Sent::Char(c)) if body.len() < OSC_LIMIT => body.push(c),
                     _ => {
                         self.body = None;
+                        self.kind = None;
                         self.escaped = false;
                         return Took::Keys(vec![event]);
                     }
@@ -700,20 +732,41 @@ impl Osc {
             }
             return Took::Held;
         }
-        let spells = bytes.as_ref().is_some_and(|bytes| {
-            let rest = &OSC_START[self.matched..];
-            rest.len() >= bytes.len() && rest[..bytes.len()] == bytes[..]
-        });
-        if !spells {
+        let Some(bytes) = bytes else {
+            let mut keys = self.release();
+            keys.push(event);
+            return Took::Keys(keys);
+        };
+        let starts: [(Msg, &[Sent; 7]); 2] =
+            [(Msg::Clipboard, &OSC_START), (Msg::Transfer, &OSC_XFER)];
+        let survivors: Vec<(Msg, &[Sent; 7])> = starts
+            .into_iter()
+            .filter(|(kind, prefix)| {
+                let open = match kind {
+                    Msg::Clipboard => self.on,
+                    Msg::Transfer => self.transfer_on,
+                };
+                open && self.matched + bytes.len() <= prefix.len()
+                    && prefix[self.matched..self.matched + bytes.len()] == bytes[..]
+            })
+            .collect();
+        if survivors.is_empty() {
             let mut keys = self.release();
             keys.push(event);
             return Took::Keys(keys);
         }
-        self.matched += bytes.map_or(0, |b| b.len());
-        if self.matched == OSC_START.len() {
+        if let Some((kind, _)) = survivors
+            .iter()
+            .find(|(_, prefix)| self.matched + bytes.len() == prefix.len())
+        {
             self.release();
+            self.kind = Some(*kind);
             self.body = Some(String::new());
         } else {
+            if survivors.len() == 1 {
+                self.kind = Some(survivors[0].0);
+            }
+            self.matched += bytes.len();
             self.held.push(event);
         }
         Took::Held
@@ -722,6 +775,7 @@ impl Osc {
     /// Gives back what's held when no more input came: an Alt+] on its own was a key.
     fn release(&mut self) -> Vec<ct::Event> {
         self.matched = 0;
+        self.kind = None;
         std::mem::take(&mut self.held)
     }
 }
@@ -1487,6 +1541,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     let encoded = base64::engine::general_purpose::STANDARD.encode(text);
                     write!(out, "\x1b]52;c;{encoded}\x07")?;
                 }
+                for packet in std::mem::take(&mut spaces.app_mut().outgoing_terminal) {
+                    out.write_all(packet.as_bytes())?;
+                }
                 // The terminal's own idea of the pointer drifts, so it's told each time.
                 let pointer = spaces.app().pointer();
                 if shape != Some(pointer) {
@@ -1502,8 +1559,12 @@ pub fn run(options: Options) -> io::Result<()> {
             // Woken by what's on screen as it prints, by every answer it waits on, and by a
             // resize, the loop looks only when something is due: the tick, a spinner's step,
             // a frame of output, or what `soon` says is timed.
-            let rest = if woken {
-                if spaces.soon() { POLL } else { IDLE }
+            let rest = if woken || spaces.app().transfer_waiting() {
+                if spaces.soon() || spaces.app().transfer_waiting() {
+                    POLL
+                } else {
+                    IDLE
+                }
             } else if spaces.list.iter().any(|w| w.app.has_session()) {
                 session_wait(lively.elapsed())
             } else {
@@ -1553,6 +1614,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut left = false;
                 let mut messages = Vec::new();
                 loop {
+                    osc.transfer_on = spaces.app().transfer_waiting();
                     let read = ct::read()?;
                     let bytes = bytes_of(&read);
                     let mut events = Vec::new();
@@ -1615,7 +1677,11 @@ pub fn run(options: Options) -> io::Result<()> {
                         break;
                     }
                 }
-                for body in messages {
+                for (kind, body) in messages {
+                    if kind == Msg::Transfer {
+                        spaces.app_mut().transfer_message(&body);
+                        continue;
+                    }
                     use cellix_term::clipboard::{Pasted, choose, read_request};
                     match clipboard.take(&body) {
                         // A paste: what to read of it is asked for with its password.
@@ -2158,7 +2224,7 @@ mod tests {
             match osc.take(event) {
                 Took::Held => {}
                 Took::Keys(k) => keys += k.len(),
-                Took::Message(m) => messages.push(m),
+                Took::Message(_, m) => messages.push(m),
             }
         }
         keys += osc.release().len();
@@ -2194,18 +2260,24 @@ mod tests {
     fn through(events: Vec<ct::Event>) -> (Vec<ct::Event>, Vec<String>) {
         let mut replies = cellix_term::Replies::default();
         let mut osc = Osc::new(true);
-        let (mut keys, mut said) = (Vec::new(), Vec::new());
+        let (mut keys, mut messages) = (Vec::new(), Vec::new());
         for event in events {
             let bytes = bytes_of(&event);
             for event in replies.take(event, bytes.as_deref()) {
-                through_osc(&mut osc, event, &mut keys, &mut said);
+                through_osc(&mut osc, event, &mut keys, &mut messages);
             }
         }
         for event in replies.release() {
-            through_osc(&mut osc, event, &mut keys, &mut said);
+            through_osc(&mut osc, event, &mut keys, &mut messages);
         }
         keys.extend(osc.release());
-        (keys, said)
+        (
+            keys,
+            messages
+                .into_iter()
+                .map(|(_, body)| body)
+                .collect::<Vec<String>>(),
+        )
     }
 
     /// An answer that comes after its wait is read by the loop as the keys crossterm makes of

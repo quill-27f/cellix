@@ -320,7 +320,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 142] = [
+pub const COMMANDS: [(&str, Command); 144] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -335,6 +335,8 @@ pub const COMMANDS: [(&str, Command); 142] = [
     ("Explorer: Copy File", Command::CopyFile),
     ("Explorer: Cut File", Command::CutFile),
     ("Explorer: Paste Files", Command::PasteFiles),
+    ("Explorer: Save to Local", Command::SaveToLocal),
+    ("Explorer: Receive Files", Command::ReceiveFiles),
     ("Git: Review Changes", Command::OpenDiff),
     ("Comments: Add Comment", Command::AddComment),
     ("Agent: Ask Agent", Command::AskAgent),
@@ -803,9 +805,19 @@ fn matched(query: &str, text: &str, name_start: usize) -> Option<i32> {
 fn command_score(typed: &str, label: &str) -> Option<i32> {
     let name = bare(label);
     let category = &label[..label.len() - name.len()];
-    matched(typed, name, 0)
+    let score = matched(typed, name, 0)
         .max(matched(typed, label, category.len()))
-        .max(in_category(typed, category, name))
+        .max(in_category(typed, category, name))?;
+    // A command named exactly what's typed comes first: "save" is File: Save, not the first
+    // of everything whose name holds the letters too, as Explorer: Save to Local does.
+    Some(
+        score
+            + if name.eq_ignore_ascii_case(typed.trim()) {
+                8
+            } else {
+                0
+            },
+    )
 }
 
 /// A command's score for its category typed before a space: "git st" is Git's commands with

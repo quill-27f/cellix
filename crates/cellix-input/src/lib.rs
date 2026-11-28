@@ -240,6 +240,10 @@ pub enum Command {
     CutFile,
     /// Pastes the Explorer's copied file into the folder chosen there.
     PasteFiles,
+    /// Sends the file chosen in the Explorer to the terminal, through kitty's file transfer.
+    SaveToLocal,
+    /// Asks the terminal for a file on its own machine, into the folder chosen in the Explorer.
+    ReceiveFiles,
     MentionSelection,
     AcceptProposal,
     RejectProposal,

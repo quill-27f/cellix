@@ -65,6 +65,7 @@ mod timeline;
 mod todos;
 mod toolbar;
 mod transcript;
+mod transfer;
 mod wake;
 mod wheel;
 mod workspaces;

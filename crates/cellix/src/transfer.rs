@@ -1,0 +1,765 @@
+//! Kitty's file transfer over the tty, OSC 5113: the explicit way files cross an SSH session
+//! when the terminal can't hand over OS file objects. Save to Local sends a regular file to
+//! the terminal, which asks the person and writes it on their own machine; Receive Files asks
+//! the terminal for a file on its machine and writes it into the Explorer's folder, through a
+//! hidden temporary so a denial, a cancel or an error leaves no half destination.
+//!
+//! The protocol, kitty's `file-transfer-protocol.rst`: packets are `ESC ] 5113 ; key=value ;
+//! ... ST`, names and data base64, an action `send` then a consented `file`, data chunks of at
+//! most 4,096 bytes and `end_data`, then `finish`; `receive` with a path query, the terminal's
+//! consent and listing, then `file` requests and its data. The terminal's replies are
+//! `status` packets, and every transfer needs its consent: a terminal without the protocol
+//! answers nothing, and this says so rather than pretending a file arrived.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
+/// The bytes one data packet carries, the protocol's most.
+const CHUNK: usize = 4096;
+/// Packets sent in one turn, so a large file streams without holding the window.
+const CHUNKS_A_TURN: usize = 8;
+/// The session's id, safe by the protocol's rules: one transfer at a time here.
+const ID: &str = "cellix";
+/// How long a terminal has to answer before it's taken for one without the protocol.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Whether this terminal is one known to take OSC 5113: kitty's, whose `TERM` says so. The
+/// terminal asks the person before anything is read or written; nothing here assumes another
+/// terminal, a multiplexer or an SSH host has it.
+pub fn supported() -> bool {
+    std::env::var("TERM").is_ok_and(|term| term.starts_with("xterm-kitty"))
+}
+
+/// What a transfer is doing, for the words the app says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The terminal is being asked to accept the transfer.
+    Consent,
+    /// A file's metadata was sent; its data waits on the terminal's start.
+    Started,
+    /// Its data is going out.
+    Sending,
+    /// Its last data went; the terminal is asked to close it.
+    Ending,
+    /// A file was asked for; the terminal is asked to accept the transfer.
+    ReceiveConsent,
+    /// The terminal listed what it has.
+    Listing,
+    /// Its data is coming in.
+    Receiving,
+    /// A cancel was sent; the terminal's answer is waited on, for a moment, so its reply is
+    /// read as a message and not as keys.
+    Cancelling,
+}
+
+/// What the last transfer came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The terminal took the files; it saves them where it chose, after asking.
+    Sent {
+        files: usize,
+    },
+    /// A file came from the terminal into this folder.
+    Received {
+        path: PathBuf,
+    },
+    /// The person at the terminal said no.
+    Declined,
+    Cancelled,
+    Failed(String),
+}
+
+/// A transfer under way, or the one just ended until its outcome is taken.
+#[derive(Default)]
+pub struct Transfer {
+    active: Option<Active>,
+    outcome: Option<Outcome>,
+    /// What to write to the terminal, drained by the app each turn.
+    pub outgoing: Vec<String>,
+    since: Option<Instant>,
+}
+
+enum Active {
+    Send {
+        stage: Stage,
+        files: Vec<PathBuf>,
+        which: usize,
+        reading: Option<File>,
+        at: u64,
+    },
+    Receive {
+        stage: Stage,
+        target: PathBuf,
+        temp: PathBuf,
+        sink: Option<File>,
+        got: u64,
+        fid: Option<String>,
+        size: Option<u64>,
+    },
+}
+
+impl Transfer {
+    /// Whether a transfer is waiting on the terminal, and so its messages are to be read.
+    pub fn active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Takes the last outcome, once.
+    pub fn take_outcome(&mut self) -> Option<Outcome> {
+        self.outcome.take()
+    }
+
+    /// Sends `path` to the terminal, which asks the person and writes it on its machine. The
+    /// transfer starts by asking its consent; nothing is sent before it answers.
+    pub fn send(&mut self, path: PathBuf) -> Result<(), String> {
+        if self.active.is_some() {
+            return Err("A file transfer is already under way".to_string());
+        }
+        if !path.is_file() {
+            return Err("Only regular files can be sent to the terminal".to_string());
+        }
+        if path.file_name().and_then(|name| name.to_str()).is_none() {
+            return Err("The file's name isn't UTF-8, so the terminal can't take it".to_string());
+        }
+        self.outcome = None;
+        self.outgoing.push(packet(&[
+            ("ac", "send".to_string()),
+            ("id", ID.to_string()),
+        ]));
+        self.active = Some(Active::Send {
+            stage: Stage::Consent,
+            files: vec![path],
+            which: 0,
+            reading: None,
+            at: 0,
+        });
+        self.since = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Asks the terminal for a file on its own machine, at `local` (an absolute path or one
+    /// under `~`), writing it at `target` through a hidden temporary beside it. `replace` says
+    /// the person agreed to write over a file already there.
+    pub fn receive(&mut self, local: String, target: PathBuf, replace: bool) -> Result<(), String> {
+        if self.active.is_some() {
+            return Err("A file transfer is already under way".to_string());
+        }
+        if !(local.starts_with('/') || local.starts_with("~/")) {
+            return Err(
+                "Name the file by an absolute path on your computer, or one under ~".to_string(),
+            );
+        }
+        let Some(parent) = target.parent() else {
+            return Err("The folder to receive into is gone".to_string());
+        };
+        if !parent.is_dir() {
+            return Err(format!("{} isn't a folder", parent.display()));
+        }
+        if target.exists() && !replace {
+            return Err(format!("{} is already there", target.display()));
+        }
+        let (temp, sink) = match receive_temp(parent) {
+            Ok(made) => made,
+            Err(e) => return Err(format!("Couldn't start the file: {e}")),
+        };
+        self.outcome = None;
+        self.outgoing.push(packet(&[
+            ("ac", "receive".to_string()),
+            ("id", ID.to_string()),
+            ("sz", "1".to_string()),
+        ]));
+        self.outgoing.push(packet(&[
+            ("ac", "file".to_string()),
+            ("id", ID.to_string()),
+            ("fid", "0".to_string()),
+            ("n", b64(local.as_bytes())),
+        ]));
+        self.active = Some(Active::Receive {
+            stage: Stage::ReceiveConsent,
+            target,
+            temp,
+            sink: Some(sink),
+            got: 0,
+            fid: None,
+            size: None,
+        });
+        self.since = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Stops a transfer: the terminal is told to cancel, and whatever came of it is dropped
+    /// at once. A received file's temporary is removed: no half destination stays. The
+    /// terminal's answer is waited on for a moment, so it is read as a message, not as keys.
+    pub fn cancel(&mut self) {
+        if self.active.is_none() {
+            return;
+        }
+        self.outgoing.push(packet(&[
+            ("ac", "cancel".to_string()),
+            ("id", ID.to_string()),
+        ]));
+        if let Some(Active::Receive { temp, sink, .. }) = &mut self.active {
+            drop(sink.take());
+            let _ = fs::remove_file(temp);
+        }
+        match &mut self.active {
+            Some(Active::Send { stage, .. }) | Some(Active::Receive { stage, .. }) => {
+                *stage = Stage::Cancelling;
+            }
+            None => {}
+        }
+        self.since = Some(Instant::now());
+    }
+
+    /// One of the terminal's packets, its body after `5113;`.
+    pub fn message(&mut self, body: &str) {
+        let fields = fields(body);
+        match fields.get("ac").copied().unwrap_or_default() {
+            "status" => self.status(&fields),
+            "file" => self.listed(&fields),
+            "data" => self.data(&fields),
+            "end_data" => self.end_data(&fields),
+            _ => {}
+        }
+    }
+
+    /// Sends what's due: a file's data as the terminal takes it. Called each turn of the app;
+    /// one or a few chunks go at a time, never the whole file at once.
+    pub fn tick(&mut self) {
+        if self
+            .since
+            .is_some_and(|since| self.active.is_some() && since.elapsed() > PATIENCE)
+        {
+            self.outgoing.push(packet(&[
+                ("ac", "cancel".to_string()),
+                ("id", ID.to_string()),
+            ]));
+            self.finish(Outcome::Failed(
+                "The terminal didn't answer: its file transfer isn't available here".to_string(),
+            ));
+            return;
+        }
+        if self.stage() == Some(Stage::Cancelling) {
+            if self
+                .since
+                .is_some_and(|since| since.elapsed() > Duration::from_secs(1))
+            {
+                self.finish(Outcome::Cancelled);
+            }
+            return;
+        }
+        let mut failed = None;
+        let mut ended = false;
+        let which;
+        {
+            let Some(Active::Send {
+                stage,
+                reading,
+                at,
+                files,
+                which: current,
+            }) = &mut self.active
+            else {
+                return;
+            };
+            if *stage != Stage::Sending {
+                return;
+            }
+            let Some(file) = reading.as_mut() else {
+                return;
+            };
+            which = *current;
+            for _ in 0..CHUNKS_A_TURN {
+                let mut chunk = vec![0u8; CHUNK];
+                match file.read(&mut chunk) {
+                    Ok(0) => {
+                        ended = true;
+                        break;
+                    }
+                    Ok(read) => {
+                        chunk.truncate(read);
+                        *at += read as u64;
+                        self.outgoing.push(packet(&[
+                            ("ac", "data".to_string()),
+                            ("id", ID.to_string()),
+                            ("fid", which.to_string()),
+                            ("d", b64(&chunk)),
+                        ]));
+                    }
+                    Err(e) => {
+                        failed = Some(format!("Couldn't read {}: {e}", files[*current].display()));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(why) = failed {
+            self.outgoing.push(packet(&[
+                ("ac", "cancel".to_string()),
+                ("id", ID.to_string()),
+            ]));
+            self.finish(Outcome::Failed(why));
+            return;
+        }
+        if ended {
+            self.outgoing.push(packet(&[
+                ("ac", "end_data".to_string()),
+                ("id", ID.to_string()),
+                ("fid", which.to_string()),
+            ]));
+            if let Some(Active::Send { stage, .. }) = &mut self.active {
+                *stage = Stage::Ending;
+            }
+        }
+        self.since = Some(Instant::now());
+    }
+
+    fn status(&mut self, fields: &HashMap<&str, &str>) {
+        let Some(stage) = self.stage() else {
+            return;
+        };
+        let status = fields
+            .get("st")
+            .map(|raw| text(raw).unwrap_or_else(|| (*raw).to_string()))
+            .unwrap_or_default();
+        let code = status
+            .split([' ', ':'])
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        if stage == Stage::Cancelling {
+            if code == "CANCELED" {
+                self.finish(Outcome::Cancelled);
+            }
+            return;
+        }
+        if code == "EPERM" {
+            self.finish(Outcome::Declined);
+            return;
+        }
+        if code == "CANCELED" {
+            self.finish(Outcome::Cancelled);
+            return;
+        }
+        if code.starts_with('E') {
+            self.failed(&status);
+            return;
+        }
+        match (stage, code.as_str()) {
+            (Stage::Consent, "OK") => self.begin_file(),
+            (Stage::Started, "STARTED") => {
+                if let Some(Active::Send { stage, .. }) = &mut self.active {
+                    *stage = Stage::Sending;
+                }
+                self.since = Some(Instant::now());
+                self.tick();
+            }
+            (Stage::Ending, "OK") => self.next_file(),
+            (Stage::ReceiveConsent, "OK") => {
+                if let Some(Active::Receive { stage, .. }) = &mut self.active {
+                    *stage = Stage::Listing;
+                }
+                self.since = Some(Instant::now());
+            }
+            (Stage::Listing, "OK") => {
+                let fid = match &self.active {
+                    Some(Active::Receive { fid, .. }) => fid.clone(),
+                    _ => None,
+                };
+                let Some(fid) = fid else {
+                    self.finish(Outcome::Failed(
+                        "The terminal didn't list the file".to_string(),
+                    ));
+                    return;
+                };
+                self.outgoing.push(packet(&[
+                    ("ac", "file".to_string()),
+                    ("id", ID.to_string()),
+                    ("fid", fid),
+                    ("tt", "simple".to_string()),
+                ]));
+                if let Some(Active::Receive { stage, .. }) = &mut self.active {
+                    *stage = Stage::Receiving;
+                }
+                self.since = Some(Instant::now());
+            }
+            _ => {}
+        }
+    }
+
+    fn listed(&mut self, fields: &HashMap<&str, &str>) {
+        let listing = matches!(
+            &self.active,
+            Some(Active::Receive {
+                stage: Stage::Listing,
+                ..
+            })
+        );
+        if !listing {
+            return;
+        }
+        if fields.get("ft").copied().unwrap_or("regular") != "regular" {
+            self.finish(Outcome::Failed(
+                "Only regular files can be received".to_string(),
+            ));
+            return;
+        }
+        if let Some(Active::Receive { fid, size, .. }) = &mut self.active {
+            if let Some(actual) = fields.get("st") {
+                *fid = Some((*actual).to_string());
+            }
+            if let Some(found) = fields.get("sz").and_then(|raw| raw.parse::<u64>().ok()) {
+                *size = Some(found);
+            }
+        }
+    }
+
+    fn data(&mut self, fields: &HashMap<&str, &str>) {
+        let Some(raw) = fields.get("d") else {
+            return;
+        };
+        let failure = match &mut self.active {
+            Some(Active::Receive {
+                stage, sink, got, ..
+            }) if *stage == Stage::Receiving => match STANDARD.decode(raw) {
+                Ok(bytes) => match sink.as_mut() {
+                    Some(sink) => match sink.write_all(&bytes) {
+                        Ok(()) => {
+                            *got += bytes.len() as u64;
+                            None
+                        }
+                        Err(e) => Some(format!("Couldn't write the received file: {e}")),
+                    },
+                    None => None,
+                },
+                Err(e) => Some(format!("The terminal's data was cut: {e}")),
+            },
+            _ => None,
+        };
+        match failure {
+            Some(why) => self.finish(Outcome::Failed(why)),
+            None => self.since = Some(Instant::now()),
+        }
+    }
+
+    fn end_data(&mut self, fields: &HashMap<&str, &str>) {
+        let Some(raw) = fields.get("d") else {
+            self.finish_receive();
+            return;
+        };
+        let failure = match &mut self.active {
+            Some(Active::Receive {
+                stage, sink, got, ..
+            }) if *stage == Stage::Receiving => match STANDARD.decode(raw) {
+                Ok(bytes) => match sink.as_mut() {
+                    Some(sink) => match sink.write_all(&bytes) {
+                        Ok(()) => {
+                            *got += bytes.len() as u64;
+                            None
+                        }
+                        Err(e) => Some(format!("Couldn't write the received file: {e}")),
+                    },
+                    None => None,
+                },
+                Err(e) => Some(format!("The terminal's data was cut: {e}")),
+            },
+            _ => None,
+        };
+        match failure {
+            Some(why) => self.finish(Outcome::Failed(why)),
+            None => self.finish_receive(),
+        }
+    }
+
+    fn begin_file(&mut self) {
+        let (path, which) = match &self.active {
+            Some(Active::Send { files, which, .. }) => (files[*which].clone(), *which),
+            _ => return,
+        };
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) => {
+                self.finish(Outcome::Failed(format!(
+                    "Couldn't read {}: {e}",
+                    path.display()
+                )));
+                return;
+            }
+        };
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            self.finish(Outcome::Failed(
+                "The file's name isn't UTF-8, so the terminal can't take it".to_string(),
+            ));
+            return;
+        };
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                self.finish(Outcome::Failed(format!(
+                    "Couldn't read {}: {e}",
+                    path.display()
+                )));
+                return;
+            }
+        };
+        let mut fields = vec![
+            ("ac", "file".to_string()),
+            ("id", ID.to_string()),
+            ("fid", which.to_string()),
+            ("n", b64(name.as_bytes())),
+            ("sz", meta.len().to_string()),
+            ("ft", "regular".to_string()),
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fields.push(("prm", (meta.permissions().mode() & 0o7777).to_string()));
+        }
+        if let Ok(modified) = meta.modified()
+            && let Ok(since) = modified.duration_since(UNIX_EPOCH)
+        {
+            fields.push(("mod", since.as_nanos().to_string()));
+        }
+        self.outgoing.push(packet(&fields));
+        if let Some(Active::Send {
+            stage, reading, at, ..
+        }) = &mut self.active
+        {
+            *stage = Stage::Started;
+            *reading = Some(file);
+            *at = 0;
+        }
+        self.since = Some(Instant::now());
+    }
+
+    fn next_file(&mut self) {
+        let (next, count) = match &self.active {
+            Some(Active::Send { files, which, .. }) => (
+                (*which + 1 < files.len()).then_some(*which + 1),
+                files.len(),
+            ),
+            _ => return,
+        };
+        if let Some(next) = next {
+            if let Some(Active::Send { which, .. }) = &mut self.active {
+                *which = next;
+            }
+            self.begin_file();
+            return;
+        }
+        self.outgoing.push(packet(&[
+            ("ac", "finish".to_string()),
+            ("id", ID.to_string()),
+        ]));
+        self.finish(Outcome::Sent { files: count });
+    }
+
+    fn finish_receive(&mut self) {
+        let Some((target, temp, mut sink, got, size)) = (match &mut self.active {
+            Some(Active::Receive {
+                target,
+                temp,
+                sink,
+                got,
+                size,
+                ..
+            }) => Some((target.clone(), temp.clone(), sink.take(), *got, *size)),
+            _ => None,
+        }) else {
+            return;
+        };
+        if let Some(sink) = sink.as_mut()
+            && let Err(e) = sink.flush().and_then(|()| sink.sync_all())
+        {
+            let _ = fs::remove_file(temp);
+            self.finish(Outcome::Failed(format!(
+                "Couldn't write the received file: {e}"
+            )));
+            return;
+        }
+        if let Some(size) = size
+            && size != got
+        {
+            let _ = fs::remove_file(temp);
+            self.finish(Outcome::Failed(format!(
+                "The terminal sent {got} of {size} bytes, so nothing was written"
+            )));
+            return;
+        }
+        if let Err(e) = fs::rename(&temp, &target) {
+            let _ = fs::remove_file(temp);
+            self.finish(Outcome::Failed(format!(
+                "Couldn't put the received file at {}: {e}",
+                target.display()
+            )));
+            return;
+        }
+        self.outgoing.push(packet(&[
+            ("ac", "finish".to_string()),
+            ("id", ID.to_string()),
+        ]));
+        self.finish(Outcome::Received { path: target });
+    }
+
+    fn failed(&mut self, status: &str) {
+        self.finish(Outcome::Failed(format!(
+            "The terminal couldn't do it: {status}"
+        )));
+    }
+
+    fn stage(&self) -> Option<Stage> {
+        match &self.active {
+            Some(Active::Send { stage, .. }) | Some(Active::Receive { stage, .. }) => Some(*stage),
+            None => None,
+        }
+    }
+
+    /// Ends the transfer with `outcome`, dropping any received temporary not yet in place.
+    fn finish(&mut self, outcome: Outcome) {
+        if let Some(Active::Receive { temp, sink, .. }) = &mut self.active {
+            drop(sink.take());
+            let _ = fs::remove_file(temp);
+        }
+        self.active = None;
+        self.since = None;
+        self.outcome = Some(outcome);
+    }
+}
+
+/// A packet's body as its fields: `ac=send;id=cellix`.
+fn fields(body: &str) -> HashMap<&str, &str> {
+    body.split(';')
+        .filter_map(|part| part.split_once('='))
+        .collect()
+}
+
+fn b64(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
+
+/// The text a base64 field holds, where it is base64 of UTF-8; the raw field otherwise.
+fn text(raw: &str) -> Option<String> {
+    STANDARD
+        .decode(raw)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// One OSC 5113 packet.
+fn packet(fields: &[(&str, String)]) -> String {
+    let mut out = String::from("\x1b]5113;");
+    for (index, (key, value)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(';');
+        }
+        out.push_str(key);
+        out.push('=');
+        out.push_str(value);
+    }
+    out.push_str("\x1b\\");
+    out
+}
+
+/// A hidden temporary beside the file being received, opened so no other does.
+fn receive_temp(folder: &Path) -> io::Result<(PathBuf, File)> {
+    for n in 0..1000 {
+        let path = folder.join(format!(".cellix-receive-{}-{n}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no free name for a received temporary"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A packet's fields, as the terminal would read them.
+    fn parsed(packet: &str) -> HashMap<String, String> {
+        let body = packet
+            .strip_prefix("\x1b]5113;")
+            .and_then(|rest| rest.strip_suffix("\x1b\\"))
+            .expect("an OSC 5113 packet");
+        fields(body)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    /// A saved file goes out as kitty's protocol says: consent first, then its name in base64,
+    /// its size and kind, data in chunks of no more than 4,096 bytes, and its end.
+    #[test]
+    fn a_send_is_consent_then_name_size_and_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a paper final.pdf");
+        let bytes: Vec<u8> = (0..9000u32).map(|i| (i % 256) as u8).collect();
+        fs::write(&path, &bytes).unwrap();
+        let mut transfer = Transfer::default();
+        transfer.send(path).unwrap();
+        assert_eq!(parsed(&transfer.outgoing[0])["ac"], "send");
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"OK")));
+        let file = parsed(&transfer.outgoing[1]);
+        assert_eq!(file["ac"], "file");
+        assert_eq!(
+            text(&file["n"]).unwrap(),
+            "a paper final.pdf",
+            "the exact name"
+        );
+        assert_eq!(file["sz"], "9000");
+        assert_eq!(file["ft"], "regular");
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"STARTED")));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !transfer
+            .outgoing
+            .iter()
+            .any(|packet| parsed(packet)["ac"] == "end_data")
+        {
+            transfer.tick();
+            assert!(Instant::now() < deadline, "the file never ended");
+        }
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"OK")));
+        let data: Vec<Vec<u8>> = transfer
+            .outgoing
+            .iter()
+            .filter_map(|packet| {
+                let p = parsed(packet);
+                (p.get("ac").map(String::as_str) == Some("data"))
+                    .then(|| STANDARD.decode(&p["d"]).unwrap())
+            })
+            .collect();
+        assert!(data.len() >= 3, "more than one packet of data");
+        assert!(data.iter().all(|chunk| chunk.len() <= CHUNK));
+        assert_eq!(
+            data.iter().map(Vec::len).sum::<usize>(),
+            9000,
+            "every byte went"
+        );
+        assert_eq!(
+            transfer.take_outcome(),
+            Some(Outcome::Sent { files: 1 }),
+            "the terminal took it"
+        );
+    }
+
+    /// The consent is the person's: a refusal ends the transfer with nothing sent.
+    #[test]
+    fn a_refused_send_sends_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.bin");
+        fs::write(&path, b"x").unwrap();
+        let mut transfer = Transfer::default();
+        transfer.send(path).unwrap();
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"EPERM")));
+        assert_eq!(transfer.take_outcome(), Some(Outcome::Declined));
+        assert!(!transfer.outgoing.iter().any(|p| parsed(p)["ac"] == "file"));
+    }
+}
