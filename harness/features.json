@@ -7735,6 +7735,83 @@
     "passes": true
   },
   {
+    "id": "remote-doc-copy",
+    "milestone": 15,
+    "title": "A comment on the second of two like passages is anchored on that copy: the post prompt names the copy and the version read, and the doc adds it there",
+    "test": "a_comment_on_the_second_copy_is_placed_on_that_copy",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-copy-same-line",
+    "milestone": 15,
+    "title": "Two copies of the words on one line are told apart by where the selection began, so a comment on the second is never placed on the first",
+    "test": "two_copies_on_one_line_are_told_apart",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-copy-followed",
+    "milestone": 15,
+    "title": "Following a draft in text with two copies of its words on one line keeps the copy it was made on, and a changed number of copies is not guessed into another one",
+    "test": "the_second_of_two_copies_on_one_line_keeps_its_copy",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-moved",
+    "milestone": 15,
+    "title": "When the document moved under a comment and the agent says the words are no longer where they were, the draft stays with that answer and nothing is added",
+    "test": "a_document_that_moved_answers_rather_than_placing_the_comment",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-retry-once",
+    "milestone": 15,
+    "title": "A post whose answer was lost may have reached the doc: Retry asks the agent to check for the person's own comment first and add nothing when it finds it, so the doc holds it once",
+    "test": "a_retry_after_a_lost_answer_adds_no_second_comment",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-reply-retry-once",
+    "milestone": 15,
+    "title": "A reply whose answer was lost is checked for before it's added again: Retry finds the person's own reply under its comment and the doc holds it once",
+    "test": "a_reply_retry_after_a_lost_answer_adds_no_second_reply",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-other-author",
+    "milestone": 15,
+    "title": "Another author's identical words are not taken for the person's post: the retry check is for the person's own comment, and the person's is added once",
+    "test": "a_post_is_not_taken_for_another_authors_same_words",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-reattach",
+    "milestone": 15,
+    "title": "A like passage inserted above the comment's own after a Sync moves the ordinal but not the words: the post is reattached by the words around it and placed on the copy the comment was made on",
+    "test": "a_like_passage_inserted_above_keeps_the_comment_on_its_passage",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-removed",
+    "milestone": 15,
+    "title": "When the comment's passage was removed and a like one remains, the post is refused rather than moved onto it: nothing is added and the draft stays with why",
+    "test": "a_passage_removed_under_a_comment_refuses_rather_than_moving_it",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-ambiguous",
+    "milestone": 15,
+    "title": "When the changed document holds two copies the comment's own neighbours fit equally, the post refuses the guess, keeping the draft and saying why",
+    "test": "a_change_that_leaves_two_like_copies_refuses_the_guess",
+    "passes": true
+  },
+  {
+    "id": "remote-doc-words-gone",
+    "milestone": 15,
+    "title": "Words gone from the document after a Sync keep the draft and say so, rather than post a comment on nothing",
+    "test": "words_gone_after_a_sync_keep_the_draft_and_say_so",
+    "passes": true
+  },
+  {
     "id": "tests-never-run-own-shell",
     "milestone": 15,
     "title": "A test's Terminal is /bin/sh whatever SHELL says, and the PTY and tmux tests start Cellix with SHELL=/bin/sh, so no test reads the person's own shell or its startup files; a person's Terminal is still their SHELL",

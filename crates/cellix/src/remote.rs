@@ -194,26 +194,188 @@ pub fn read_prompt(server: &str, link: &str) -> String {
     )
 }
 
-/// What the agent is told to post one comment with.
-pub fn post_prompt(server: &str, link: &str, quote: &str, text: &str) -> String {
+/// What the agent is told to post one comment with: its words, which copy of them when the
+/// document writes them more than once, the version read, and to look for it before adding.
+/// A run whose answer is lost may have posted it: a check first keeps a retry from posting it
+/// twice, and the version says when the doc moved under the comment.
+pub fn post_prompt(
+    server: &str,
+    link: &str,
+    quote: &str,
+    text: &str,
+    copy: (usize, usize),
+    version: &str,
+) -> String {
+    let occurrence = if copy.1 > 1 {
+        format!(
+            "\nThe quoted words appear {} times in the document. They are on copy {} of them, \
+             counting from the top: anchor the comment on that copy.",
+            copy.1, copy.0
+        )
+    } else {
+        String::new()
+    };
+    let read = if version.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nRead at version {version}: if the document is now a later version and the quoted \
+             words can't be placed where they were, answer {{\"error\": \"why\"}} instead of \
+             adding."
+        )
+    };
     format!(
         "Using the tools of the MCP server \"{server}\", add this one comment to the document \
          at {link}, anchored on the words quoted, as the person you're working for:\n\n\
-         Quoted words: {quote}\n\nComment: {text}\n\nAdd only this comment, once. Change, \
-         resolve and delete nothing else. Your answer is read by a program: answer with one \
-         JSON object and nothing else, {{\"id\": \"the new comment's id\"}}. {ERROR}"
+         Quoted words: {quote}{occurrence}\n\nComment: {text}\n{read}\n\
+         Before adding, check whether this same comment, by the person you're working for, is \
+         already on the document, as a run that posted it may have lost its answer: if it is, \
+         answer with its id and add nothing. Otherwise add only this comment, once. Change, \
+         resolve and delete nothing \
+         else. Your answer is read by a program: answer with one JSON object and nothing else, \
+         {{\"id\": \"the new comment's id\"}}. {ERROR}"
     )
 }
 
-/// What the agent is told to post one reply with.
+/// What the agent is told to post one reply with, and to look for it first, as a post does.
 pub fn reply_prompt(server: &str, link: &str, comment: &str, text: &str) -> String {
     format!(
         "Using the tools of the MCP server \"{server}\", add this one reply to the comment \
          whose id is {comment} on the document at {link}, as the person you're working for:\n\n\
-         Reply: {text}\n\nAdd only this reply, once. Change, resolve and delete nothing else. \
-         Your answer is read by a program: answer with one JSON object and nothing else, \
+         Reply: {text}\n\n\
+         Before adding, check whether this same reply, by the person you're working for, is \
+         already under that comment, as a run that posted it may have lost its answer: if it \
+         is, answer with its id and add nothing. Otherwise add only this reply, once. Change, \
+         resolve and delete nothing \
+         else. Your answer is read by a program: answer with one JSON object and nothing else, \
          {{\"id\": \"the new reply's id\"}}. {ERROR}"
     )
+}
+
+/// Every copy of `quote` in `text`, counting from the top: the words may be written more
+/// than once, and a comment belongs to the copy it was made on.
+pub fn copies(text: &str, quote: &str) -> usize {
+    let quote = quote.trim();
+    if quote.is_empty() {
+        return 0;
+    }
+    let mut found = 0;
+    let mut at = 0;
+    while let Some(seen) = text[at..].find(quote) {
+        found += 1;
+        at += seen + quote.len().max(1);
+    }
+    found
+}
+
+/// Which copy of `quote` a selection at char `at` is on, and how many there are: the selection
+/// itself names the copy, including two copies of one sentence on one line. Zero for words
+/// that aren't there, so a guess is never made.
+pub fn copy_at(text: &str, quote: &str, at: usize) -> (usize, usize) {
+    let quote = quote.trim();
+    if quote.is_empty() {
+        return (0, 0);
+    }
+    let byte = text
+        .char_indices()
+        .nth(at)
+        .map_or(text.len(), |(byte, _)| byte);
+    let mut starts = Vec::new();
+    let mut from = 0;
+    while let Some(seen) = text[from..].find(quote) {
+        starts.push(from + seen);
+        from += seen + quote.len().max(1);
+    }
+    let total = starts.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    // The copy whose words start nearest the selection's: two copies on one line are told
+    // apart by where the selection began, and words that moved say so by being far from
+    // every copy.
+    let chosen = starts
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, start)| (*start).abs_diff(byte))
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    (chosen + 1, total)
+}
+
+/// The words just before and after a quote at char `at`, whitespace as one space: the
+/// context a document that changed can be reattached by.
+pub fn around(text: &str, quote: &str, at: usize) -> (String, String) {
+    let quote = quote.trim();
+    if quote.is_empty() {
+        return (String::new(), String::new());
+    }
+    let byte = text
+        .char_indices()
+        .nth(at)
+        .map_or(text.len(), |(byte, _)| byte);
+    let mut starts = Vec::new();
+    let mut from = 0;
+    while let Some(seen) = text[from..].find(quote) {
+        starts.push(from + seen);
+        from += seen + quote.len().max(1);
+    }
+    let Some(&start) = starts.iter().min_by_key(|start| (*start).abs_diff(byte)) else {
+        return (String::new(), String::new());
+    };
+    let plain = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut before: Vec<char> = text[..start].chars().rev().take(80).collect();
+    before.reverse();
+    let before: String = before.into_iter().collect();
+    let after: String = text[start + quote.len()..].chars().take(80).collect();
+    (plain(&before), plain(&after))
+}
+
+/// Which copy of `quote` in `text` a comment made on other words was on, by the words around
+/// it: the one copy whose own words before or after it still begin where they did, and nothing
+/// when none does or two copies can't be told apart. A like passage elsewhere may share a
+/// sentence's end, so only a run of words long enough to name the passage counts, and a copy
+/// the document moved away is not a match however much of its sentence it shares.
+pub fn reattach(text: &str, quote: &str, before: &str, after: &str) -> Option<(usize, usize)> {
+    /// How many words of the old context must still sit beside the words, as one run, for the
+    /// copy to be the one the comment was made on.
+    const NAMED: usize = 24;
+    let quote = quote.trim();
+    if quote.is_empty() {
+        return None;
+    }
+    let mut starts = Vec::new();
+    let mut from = 0;
+    while let Some(seen) = text[from..].find(quote) {
+        starts.push(from + seen);
+        from += seen + quote.len().max(1);
+    }
+    let total = starts.len();
+    if total == 0 {
+        return None;
+    }
+    let shared_end = |was: &str, now: &str| {
+        was.chars()
+            .rev()
+            .zip(now.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let shared_start = |was: &str, now: &str| {
+        was.chars()
+            .zip(now.chars())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let matched: Vec<usize> = starts
+        .iter()
+        .enumerate()
+        .filter(|(_, start)| {
+            let (was_before, was_after) = around(text, quote, text[..**start].chars().count());
+            shared_end(before, &was_before) >= NAMED || shared_start(after, &was_after) >= NAMED
+        })
+        .map(|(index, _)| index)
+        .collect();
+    (matched.len() == 1).then(|| (matched[0] + 1, total))
 }
 
 /// What Polish asks of a comment, with the words it's on and the paragraph round them.
@@ -896,5 +1058,76 @@ mod tests {
         let text = "# H\n\nOne two.\nThree four.\n\nFive.\n";
         assert_eq!(paragraph_around(text, "Three"), "One two.\nThree four.");
         assert_eq!(words("One slow  consumer\nstalls."), 4);
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::{around, copies, copy_at, reattach};
+
+    #[test]
+    fn a_copy_is_the_one_the_selection_is_on() {
+        let text =
+            "# Doc\n\nThe study sampled 24 plots.\n\nSome words.\n\nThe study sampled 24 plots.\n";
+        let first = text.find("sampled 24 plots").unwrap();
+        let second = text.rfind("sampled 24 plots").unwrap();
+        let chars = |byte: usize| text[..byte].chars().count();
+        assert_eq!(copies(text, "sampled 24 plots"), 2);
+        assert_eq!(copy_at(text, "sampled 24 plots", chars(first) + 3), (1, 2));
+        assert_eq!(copy_at(text, "sampled 24 plots", chars(second) + 3), (2, 2));
+        assert_eq!(copy_at(text, "sampled 24 plots", chars(second)), (2, 2));
+        assert_eq!(copy_at(text, "not there", 0), (0, 0));
+    }
+
+    #[test]
+    fn two_copies_on_one_line_are_told_apart() {
+        let text = "the cat sat; the cat sat\n";
+        let first = text.find("the cat").unwrap();
+        let second = text.rfind("the cat").unwrap();
+        let chars = |byte: usize| text[..byte].chars().count();
+        assert_eq!(copies(text, "the cat"), 2);
+        assert_eq!(copy_at(text, "the cat", chars(first)), (1, 2));
+        assert_eq!(copy_at(text, "the cat", chars(second)), (2, 2));
+    }
+
+    fn basis(text: &str, which: usize) -> (String, String) {
+        let at = text.match_indices("sampled 24 plots").nth(which).unwrap().0;
+        around(text, "sampled 24 plots", text[..at].chars().count())
+    }
+
+    const TWO: &str = "# Doc\n\nIntro A.\n\nThe study sampled 24 plots after the recount.\n\n\
+                       Intro B.\n\nThe study sampled 24 plots after the recount.\n";
+
+    /// A passage inserted above moves the ordinal; the words around it find the copy meant.
+    #[test]
+    fn a_copy_is_reattached_by_its_own_neighbours() {
+        let (before, after) = basis(TWO, 1);
+        let inserted = "# Doc\n\nIntro X.\n\nThe study sampled 24 plots after the recount.\n\n\
+                        Intro A.\n\nThe study sampled 24 plots after the recount.\n\nIntro \
+                        B.\n\nThe study sampled 24 plots after the recount.\n";
+        assert_eq!(
+            reattach(inserted, "sampled 24 plots", &before, &after),
+            Some((3, 3)),
+            "the copy the comment was made on"
+        );
+    }
+
+    /// A like passage left after the comment's was removed is not the one it was made on,
+    /// however much of its sentence it shares: the ordinal moves to no copy at all.
+    #[test]
+    fn a_removed_copy_is_not_the_like_one_left() {
+        let (before, after) = basis(TWO, 1);
+        let removed = "# Doc\n\nIntro A.\n\nThe study sampled 24 plots after the recount.\n";
+        assert_eq!(reattach(removed, "sampled 24 plots", &before, &after), None);
+    }
+
+    /// Two copies the old neighbours fit equally are a guess, and the guess isn't made.
+    #[test]
+    fn two_copies_the_same_neighbours_fit_are_ambiguous() {
+        let (before, after) = basis(TWO, 1);
+        let doubled = "# Doc\n\nIntro A.\n\nThe study sampled 24 plots after the recount.\n\n\
+                       Intro B.\n\nThe study sampled 24 plots after the recount.\n\nIntro \
+                       B.\n\nThe study sampled 24 plots after the recount.\n";
+        assert_eq!(reattach(doubled, "sampled 24 plots", &before, &after), None);
     }
 }

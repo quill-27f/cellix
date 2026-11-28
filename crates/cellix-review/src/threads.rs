@@ -162,6 +162,19 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// Where a comment's words stood in a document when it was made: the version then, and the
+/// words just before and after them, so a later version can tell the same words in another
+/// place from the passage this comment means.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Basis {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Thread {
     pub id: u32,
@@ -192,6 +205,10 @@ pub struct Thread {
     /// sentence written twice keeps its comment on the copy it was made on.
     #[serde(default)]
     pub copy: (usize, usize),
+    /// The version and words around the quote when the comment was made, so a document that
+    /// changed can be reattached by context, or refused when it can't be told apart.
+    #[serde(default)]
+    pub basis: Option<Basis>,
     /// The version of a plan its words were last in, once a later version doesn't have them,
     /// so it stays in view as what was said about that version.
     #[serde(default)]
@@ -384,26 +401,44 @@ impl Thread {
     }
 
     /// Where `words` stand in `text` as they are, or only rewrapped: the copy it was on while
-    /// the copies stay as many, else the nearest.
+    /// the copies stay as many, else the nearest. A copy is an occurrence, so two on one line
+    /// are two; when their number changed, the line is followed but the ordinal isn't guessed.
     fn found(&self, text: &str, words: &str) -> Option<Place> {
         let distance = |line: &usize| line.abs_diff(self.line);
         // Words over several lines are never all on one.
         let copies: Vec<usize> = if words.contains('\n') {
             Vec::new()
         } else {
-            text.lines()
-                .enumerate()
-                .filter(|(_, line)| line.contains(words))
-                .map(|(index, _)| index + 1)
-                .collect()
+            let mut copies = Vec::new();
+            let mut from = 0;
+            while let Some(seen) = text[from..].find(words) {
+                let start = from + seen;
+                copies.push(text[..start].matches('\n').count() + 1);
+                from = start + words.len().max(1);
+            }
+            copies
         };
         // While the copies stay as many, the same one: lines added above can bring another
-        // copy nearer than this one's new place.
+        // copy nearer than this one's new place. The copy is the one the person counts: the
+        // second of two is 2, not 1. When their number changed, the ordinal is stale, so it
+        // is left as it was: a post says it can't be told, rather than taking a like copy.
         let (copy, count) = self.copy;
-        let same = (count == copies.len() && copy < count).then(|| copies[copy]);
-        if let Some(line) = same.or_else(|| copies.iter().copied().min_by_key(distance)) {
-            let copy = copies.iter().position(|l| *l == line).unwrap_or(0);
-            return Some(Place::Same(line, Some((copy, copies.len()))));
+        if count == copies.len() && (1..=count).contains(&copy) {
+            return Some(Place::Same(copies[copy - 1], Some((copy, count))));
+        }
+        let nearest = copies
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, line)| distance(line));
+        if let Some((index, line)) = nearest {
+            // A thread that never knew its copy learns the nearest, if the line names it; one
+            // whose copies changed keeps the ordinal it had, so a post can say it's unsure.
+            let tied = copies
+                .iter()
+                .filter(|other| distance(other) == distance(line))
+                .count();
+            let copy = (count == 0 && tied == 1).then(|| (index + 1, copies.len()));
+            return Some(Place::Same(*line, copy));
         }
         let found = rewrapped(text, words).into_iter().min_by_key(distance);
         found.map(|line| Place::Same(line, None))
@@ -755,12 +790,41 @@ mod tests {
         on.quote = "We use the cache.".into();
         on.line = 4;
         on.follow(text);
-        assert_eq!((on.line, on.copy), (4, (1, 2)));
+        assert_eq!(
+            (on.line, on.copy),
+            (4, (2, 2)),
+            "the second copy, as counted"
+        );
         // Twenty lines go in above it: its copy is at 24 now, the other nearer its old place.
         let added = "new line\n".repeat(20);
         let moved = format!("Intro.\nWe use the cache.\nMiddle.\n{added}We use the cache.\nEnd.\n");
         on.follow(&moved);
         assert_eq!(on.line, 24);
+    }
+
+    /// Two copies on one line are two copies: a thread on the second keeps the second when
+    /// the text is followed, rather than falling back to the first.
+    #[test]
+    fn the_second_of_two_copies_on_one_line_keeps_its_copy() {
+        let mut on = thread();
+        on.quote = "the cat".into();
+        on.line = 1;
+        on.copy = (2, 2);
+        assert!(on.follow("the cat sat; the cat sat\n"));
+        assert_eq!((on.line, on.copy), (1, (2, 2)));
+    }
+
+    /// When the words are now written a different number of times, the ordinal would point at
+    /// another copy: the line is followed, and the ordinal left saying what it was made on.
+    #[test]
+    fn a_copy_whose_count_changed_is_not_guessed_again() {
+        let mut on = thread();
+        on.quote = "the cat".into();
+        on.line = 2;
+        on.copy = (2, 2);
+        assert!(on.follow("Intro.\nthe cat sat.\nthe cat sat.\nthe cat sat.\n"));
+        assert_eq!(on.line, 2, "the nearest copy, for the card");
+        assert_eq!(on.copy, (2, 2), "not renumbered onto a guess");
     }
 
     /// Reworded, a comment keeps the words it was made on, which its card quotes, and follows

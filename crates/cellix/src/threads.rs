@@ -910,6 +910,12 @@ pub struct Draft {
     pub file: String,
     pub line: usize,
     pub quote: String,
+    /// Which copy of the quote it's on, and how many there were when it was made, so the
+    /// copy it means survives a document writing the words more than once.
+    pub copy: (usize, usize),
+    /// The version and words around the quote when it was made, so a post never guesses a
+    /// copy in a document that moved.
+    pub basis: Option<cellix_review::threads::Basis>,
     /// All that was selected, when it ran past the quote's one line.
     pub selection: String,
     /// What's written, with its caret or selection.

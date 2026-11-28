@@ -1089,6 +1089,14 @@ answers with data that Cellix checks and writes itself (`remote.rs`, `app/remote
   Sync, not Enter: a post carries one comment, its quote and words, and asks for `{"id": …}`;
   a reply goes under its comment by the doc's id. One posting or posted isn't posted again;
   one under way when Cellix closed comes back failed, saying to look in the doc before Retry.
+- A quote anchors a comment to the copy it was made on: the selection's place names the copy
+  where the doc writes the words more than once, and the draft keeps the version and the words
+  around it. The prompt names the copy and the version read, and asks the agent to look for
+  the person's own comment (or reply) before adding, so a retry after a lost answer adds it
+  once and another author's same words are not taken for it. When the doc has moved, the copy
+  is found again by its own neighbours; a passage removed with a like one left, or two copies
+  the same neighbours fit equally, is refused with the draft kept and the reason said, never
+  guessed onto copy one.
 - At the top of the Comments pane, on a page and a remote doc alike, under its head: Validate
   All and Polish All, each where a comment of the reviewer's has nothing from it yet (Polish
   leaving posted ones), and on a remote doc Post All Drafts (25 November 2026). Validate and

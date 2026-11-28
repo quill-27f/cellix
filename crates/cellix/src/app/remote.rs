@@ -307,6 +307,25 @@ impl App {
         (!self.remote.posts.is_empty()).then(|| "Posting to the doc".to_string())
     }
 
+    /// Keeps a draft whose post can't go out as it stands, saying why on its card.
+    fn fail_post(&mut self, id: u32, reply: Option<usize>, why: String) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
+            let target = match reply {
+                None => thread.remote.as_mut(),
+                Some(n) => thread
+                    .replies
+                    .get_mut(n)
+                    .and_then(|reply| reply.remote.as_mut()),
+            };
+            if let Some(remote) = target {
+                remote.state = Sent::Failed { why: why.clone() };
+            }
+        }
+        self.threads_seen = None;
+        self.save_threads();
+        self.say(why);
+    }
+
     /// Takes in what the reads and posts said since. True when anything changed.
     pub(super) fn poll_remote(&mut self) -> bool {
         let mut changed = false;
@@ -399,7 +418,7 @@ impl App {
     /// Posts one comment, or one reply, of the reviewer's to the doc: only ever from a press
     /// on its own Post button. One already posting, or posted, isn't posted again.
     pub(super) fn post_remote(&mut self, id: u32, reply: Option<usize>) {
-        let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
+        let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
             return;
         };
         let Some(slug) = doc::slug_of(&thread.file).map(str::to_string) else {
@@ -414,8 +433,74 @@ impl App {
                 else {
                     return;
                 };
-                let prompt =
-                    doc::post_prompt(&meta.server, &meta.link, &thread.quote, &thread.text);
+                // Which copy of the words, where the document writes them more than once,
+                // and the version it was read at: the agent can anchor the comment on the
+                // copy meant, and say so rather than add when the doc moved under it.
+                let path = self.workspace.root().join(doc::doc_file(&slug));
+                let text = self
+                    .editors
+                    .iter()
+                    .find(|editor| editor.buffer.path() == Some(path.as_path()))
+                    .map(|editor| editor.buffer.text())
+                    .or_else(|| std::fs::read_to_string(&path).ok())
+                    .unwrap_or_default();
+                // The copy made with the comment, checked against the document as it reads
+                // now. Words gone, or words whose copy is unknown where the document writes
+                // them more than once, keep the draft here and say why: never copy one.
+                let total = doc::copies(&text, &thread.quote);
+                let copy = if total == 0 {
+                    self.fail_post(
+                        id,
+                        None,
+                        "The words this comment is on are no longer in the document. Sync, then \
+                         make the comment on the passage again."
+                            .to_string(),
+                    );
+                    return;
+                } else if let Some(basis) = &thread.basis
+                    && basis.version != meta.version
+                {
+                    // The document moved since the comment was made: the passage is found
+                    // again by the words around it. An ordinal alone would point at another
+                    // copy when a like passage is inserted above, so it is never used here.
+                    match doc::reattach(&text, &thread.quote, &basis.before, &basis.after) {
+                        Some(copy) => copy,
+                        None => {
+                            self.fail_post(
+                                id,
+                                None,
+                                "The document changed, and this comment's words can't be told \
+                                 apart from another copy. Make the comment on the passage \
+                                 again."
+                                    .to_string(),
+                            );
+                            return;
+                        }
+                    }
+                } else if thread.copy.0 >= 1 && thread.copy.0 <= total && thread.copy.1 == total {
+                    (thread.copy.0, total)
+                } else if thread.copy == (0, 0) && total == 1 {
+                    (1, 1)
+                } else {
+                    self.fail_post(
+                        id,
+                        None,
+                        format!(
+                            "The words this comment is on appear {total} times in the \
+                             document, and which copy it means isn't known. Make the comment \
+                             on the passage again."
+                        ),
+                    );
+                    return;
+                };
+                let prompt = doc::post_prompt(
+                    &meta.server,
+                    &meta.link,
+                    &thread.quote,
+                    &thread.text,
+                    copy,
+                    &meta.version,
+                );
                 (remote.state.clone(), prompt)
             }
             Some(n) => {

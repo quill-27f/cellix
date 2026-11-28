@@ -6721,7 +6721,8 @@ impl App {
                     asked: false,
                     kind: draft.kind,
                     suggested_by: String::new(),
-                    copy: (0, 0),
+                    copy: draft.copy,
+                    basis: draft.basis,
                     earlier: None,
                     reworded: false,
                     selection: draft.selection,
@@ -7442,6 +7443,8 @@ impl App {
             .map(|(file, line)| format!("{file}:{line}"))
             .collect();
         self.write_comment(Draft {
+            basis: None,
+            copy: (0, 0),
             thread: None,
             file: String::new(),
             line: 0,
@@ -7513,6 +7516,8 @@ impl App {
             return;
         }
         self.write_comment(Draft {
+            basis: None,
+            copy: (0, 0),
             thread: None,
             file,
             line,
@@ -7926,6 +7931,8 @@ impl App {
         };
         self.pdf_pick = picked;
         self.write_comment(Draft {
+            basis: None,
+            copy: (0, 0),
             thread: None,
             file,
             line,
@@ -7957,6 +7964,8 @@ impl App {
         let line = picked.page;
         self.pdf_pick = Some(PickedAt { path, picked });
         self.write_comment(Draft {
+            basis: None,
+            copy: (0, 0),
             thread: None,
             file,
             line,
@@ -8231,6 +8240,8 @@ impl App {
         };
         let file = self.relative(&path);
         self.write_comment(Draft {
+            basis: None,
+            copy: (0, 0),
             thread: None,
             file,
             line: line + 1,
@@ -15742,6 +15753,8 @@ impl App {
             }
             ThreadHit::Reply(id) => {
                 self.dock.draft = Some(Draft {
+                    basis: None,
+                    copy: (0, 0),
                     thread: Some(id),
                     file: String::new(),
                     line: 0,
@@ -15877,6 +15890,8 @@ impl App {
                     return;
                 };
                 self.dock.draft = Some(Draft {
+                    basis: None,
+                    copy: (0, 0),
                     thread: Some(id),
                     file: String::new(),
                     line: 0,
@@ -15982,6 +15997,8 @@ impl App {
             ThreadHit::NotDone(id) => {
                 let text = "Not done: ".to_string();
                 self.dock.draft = Some(Draft {
+                    basis: None,
+                    copy: (0, 0),
                     thread: Some(id),
                     file: String::new(),
                     line: 0,
@@ -16030,6 +16047,8 @@ impl App {
                 let text = thread.text.clone();
                 let kind = thread.kind.clone();
                 self.dock.draft = Some(Draft {
+                    basis: None,
+                    copy: (0, 0),
                     thread: Some(id),
                     file: String::new(),
                     line: 0,
@@ -16266,7 +16285,25 @@ impl App {
                     return;
                 }
                 let code = !editor.rendered;
+                // The copy of the words this selection is on, made here where the selection
+                // is: a post never guesses one later.
+                let lead = whole.find(&quote).unwrap_or(0);
+                let at = editor.selections.primary().start() + whole[..lead].chars().count();
+                let copy = crate::remote::copy_at(&editor.buffer.text(), &quote, at);
+                // The version and words around it, so a document that moved can be
+                // reattached to the same passage later, or refused when it can't be told
+                // apart from another.
+                let basis = self.remote_meta_of(&path).map(|meta| {
+                    let (before, after) = crate::remote::around(&editor.buffer.text(), &quote, at);
+                    cellix_review::threads::Basis {
+                        version: meta.version.clone(),
+                        before,
+                        after,
+                    }
+                });
                 self.write_comment(Draft {
+                    basis,
+                    copy,
                     thread: None,
                     file,
                     line,

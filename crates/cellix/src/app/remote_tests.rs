@@ -290,6 +290,18 @@ fn state_of(app: &App, text: &str) -> Option<Sent> {
         .map(|r| r.state.clone())
 }
 
+/// The person's own thread saying `text`, not one read from elsewhere that says the same.
+fn ours<'a>(app: &'a App, text: &str) -> &'a cellix_review::Thread {
+    app.threads
+        .iter()
+        .find(|t| t.text == text && t.author.is_empty())
+        .unwrap_or_else(|| panic!("no thread of the person's saying {text:?}"))
+}
+
+fn ours_state(app: &App, text: &str) -> Option<Sent> {
+    ours(app, text).remote.as_ref().map(|r| r.state.clone())
+}
+
 /// The doc read as the palette reads it, the server picked already.
 fn read_doc(dir: &Path, app: &mut App) {
     app.settings.remote_docs_mcp = Some(SERVER.to_string());
@@ -518,7 +530,14 @@ fn a_draft_is_posted_only_by_its_own_press_and_only_once() {
         "{prompt}"
     );
     assert!(prompt.contains("Quoted words: slow consumer"), "{prompt}");
-    assert!(prompt.contains("Add only this comment, once"), "{prompt}");
+    assert!(
+        prompt.contains("Before adding, check whether this same comment"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Otherwise add only this comment, once"),
+        "{prompt}"
+    );
     assert!(!prompt.contains("Which week exactly?"), "{prompt}");
     let posted = thread_saying(&app, "What happens when one consumer is slow?");
     assert_eq!(posted.remote.as_ref().unwrap().id, "c-41");
@@ -1363,7 +1382,10 @@ fn post_all_drafts_asks_first_and_posts_each_once_one_at_a_time() {
         assert_eq!(told, 1, "{text:?} posted once");
     }
     for prompt in &prompts {
-        assert!(prompt.contains("Add only this comment, once"), "{prompt}");
+        assert!(
+            prompt.contains("Otherwise add only this comment, once"),
+            "{prompt}"
+        );
     }
     // The second post failed, and the third went all the same.
     let second = drafts
@@ -2046,4 +2068,485 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
         third.remote.docs.contains_key(&second),
         "the cache is still there to open on purpose"
     );
+}
+
+/// A project whose `claude` is a deterministic shared-document fixture: it reads and posts
+/// against `$HOME/shared-doc.json`, and writes each prompt it was given under
+/// `$HOME/shared-doc-prompts`. The fixture stands for the agent and the doc tool's read and
+/// write tools together, so a test sees exactly what Cellix asked and what the doc then holds.
+fn provider_project(state: serde_json::Value) -> (TempDir, App) {
+    let (dir, app) = project();
+    // The side run's PATH is its bin folder alone, so python is named by its path.
+    let script = include_str!("../../tests/fixtures/shared_doc.py").replacen(
+        "#!/usr/bin/env python3",
+        "#!/usr/bin/python3",
+        1,
+    );
+    let bin = dir.path().join("bin").join("claude");
+    fs::write(&bin, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let folder = dir.path().join(".shared-doc");
+    fs::create_dir_all(folder.join("prompts")).unwrap();
+    fs::write(folder.join("state.json"), state.to_string()).unwrap();
+    fs::write(folder.join("mode"), "").unwrap();
+    (dir, app)
+}
+
+fn provider_state(dir: &Path) -> serde_json::Value {
+    let text = fs::read_to_string(dir.join(".shared-doc").join("state.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn set_provider_state(dir: &Path, state: &serde_json::Value) {
+    fs::write(
+        dir.join(".shared-doc").join("state.json"),
+        state.to_string(),
+    )
+    .unwrap();
+}
+
+fn provider_prompts(dir: &Path) -> Vec<String> {
+    let folder = dir.join(".shared-doc").join("prompts");
+    let mut found: Vec<(usize, String)> = fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let n = name.strip_suffix(".txt")?.parse().ok()?;
+                    Some((n, fs::read_to_string(entry.path()).ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort_by_key(|(n, _)| *n);
+    found.into_iter().map(|(_, text)| text).collect()
+}
+
+fn select_nth(app: &mut App, words: &str, n: usize) {
+    let editor = app.editor_mut().unwrap();
+    let text = editor.buffer.text();
+    let start = text
+        .match_indices(words)
+        .nth(n)
+        .unwrap_or_else(|| panic!("{words:?} copy {n}"))
+        .0;
+    let start = text[..start].chars().count();
+    editor.selections.set_single(cellix_core::Selection {
+        anchor: start,
+        head: start + words.chars().count(),
+        goal: None,
+    });
+}
+
+fn provider_read(_dir: &Path, app: &mut App) {
+    app.settings.remote_docs_mcp = Some(SERVER.to_string());
+    app.run(Command::ReviewRemoteDoc);
+    typed(app, LINK);
+    key(app, Key::Enter);
+    shows(app, "From team-docs, read by Claude Code");
+}
+
+fn provider_doc(version: u64, markdown: &str) -> serde_json::Value {
+    json!({
+        "title": "Shared methods",
+        "link": LINK,
+        "version": version,
+        "markdown": markdown,
+        "comments": [],
+        "next": 0,
+    })
+}
+
+/// A sentence written twice keeps its comment on the copy it was made on: the prompt names
+/// the copy and the version, the fixture places it there, and the app keeps the doc's id.
+#[test]
+fn a_comment_on_the_second_copy_is_placed_on_that_copy() {
+    let markdown = "# Shared methods\n\nThe study sampled 24 plots after the recount.\n\nSome \
+                    words between.\n\nThe study sampled 24 plots after the recount.\n";
+    let (dir, mut app) = provider_project(provider_doc(12, markdown));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 1);
+    app.run(Command::AddComment);
+    typed(&mut app, "Which count is this?");
+    key(&mut app, Key::Enter);
+    press_on_card(&mut app, "Which count is this?", "Post to Doc");
+    until(&mut app, "posted", |app| {
+        matches!(
+            state_of(app, "Which count is this?"),
+            Some(Sent::Posted { .. })
+        )
+    });
+    let prompts = provider_prompts(dir.path());
+    assert_eq!(prompts.len(), 2, "a read and a post");
+    let post = &prompts[1];
+    assert!(
+        post.contains("They are on copy 2 of them"),
+        "the second copy named: {post}"
+    );
+    assert!(
+        post.contains("Read at version 12:"),
+        "the version read: {post}"
+    );
+    let state = provider_state(dir.path());
+    let comments = state["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0]["copy"], 2, "placed on the second copy");
+    let thread = thread_saying(&app, "Which count is this?");
+    assert_eq!(thread.remote.as_ref().unwrap().id, comments[0]["id"]);
+}
+
+/// The document moving under a comment is said, not posted somewhere else: the read version
+/// is in the prompt, the fixture answers that it moved, and the draft stays with its words.
+#[test]
+fn a_document_that_moved_answers_rather_than_placing_the_comment() {
+    let markdown = "# Shared methods\n\nThe study sampled 24 plots after the recount.\n";
+    let (dir, mut app) = provider_project(provider_doc(12, markdown));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 0);
+    app.run(Command::AddComment);
+    typed(&mut app, "Where did the count go?");
+    key(&mut app, Key::Enter);
+    // The doc is version 13 now, and the words moved.
+    let mut state = provider_state(dir.path());
+    state["version"] = json!(13);
+    state["moved"] = json!(true);
+    set_provider_state(dir.path(), &state);
+    press_on_card(&mut app, "Where did the count go?", "Post to Doc");
+    until(&mut app, "failed", |app| {
+        matches!(
+            state_of(app, "Where did the count go?"),
+            Some(Sent::Failed { .. })
+        )
+    });
+    let state = provider_state(dir.path());
+    assert!(
+        state["comments"].as_array().unwrap().is_empty(),
+        "nothing was added"
+    );
+    let thread = thread_saying(&app, "Where did the count go?");
+    assert_eq!(thread.text, "Where did the count go?", "the draft stays");
+    let said = screen(&app).text();
+    assert!(said.contains("version 13"), "{said}");
+    assert!(said.contains("no longer where they were"), "{said}");
+}
+
+/// A post whose answer was lost may have reached the doc: Retry asks the agent to look first,
+/// the fixture finds the same comment and answers with its id, and the doc holds it once.
+#[test]
+fn a_retry_after_a_lost_answer_adds_no_second_comment() {
+    let markdown = "# Shared methods\n\nThe study sampled 24 plots after the recount.\n";
+    let (dir, mut app) = provider_project(provider_doc(12, markdown));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 0);
+    app.run(Command::AddComment);
+    typed(&mut app, "Check this count.");
+    key(&mut app, Key::Enter);
+    // The post reaches the doc and its answer is lost.
+    fs::write(dir.path().join(".shared-doc").join("mode"), "lose").unwrap();
+    press_on_card(&mut app, "Check this count.", "Post to Doc");
+    until(&mut app, "failed", |app| {
+        matches!(
+            state_of(app, "Check this count."),
+            Some(Sent::Failed { .. })
+        )
+    });
+    let state = provider_state(dir.path());
+    assert_eq!(
+        state["comments"].as_array().unwrap().len(),
+        1,
+        "it reached the doc"
+    );
+    // The retry finds it before adding: one comment, posted.
+    fs::write(dir.path().join(".shared-doc").join("mode"), "").unwrap();
+    press_beside(&mut app, "Check this count.", "Copy", "Retry");
+    until(&mut app, "posted", |app| {
+        matches!(
+            state_of(app, "Check this count."),
+            Some(Sent::Posted { .. })
+        )
+    });
+    let state = provider_state(dir.path());
+    let comments = state["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 1, "no second comment");
+    let prompts = provider_prompts(dir.path());
+    let retry = prompts.last().unwrap();
+    assert!(
+        retry.contains("check whether this same comment, by the person you're working for, is"),
+        "{retry}"
+    );
+    let thread = thread_saying(&app, "Check this count.");
+    assert_eq!(thread.remote.as_ref().unwrap().id, comments[0]["id"]);
+}
+
+/// A reply whose answer was lost may have reached the doc: Retry checks for the person's own
+/// reply first, the fixture finds it, and Priya's comment holds it once.
+#[test]
+fn a_reply_retry_after_a_lost_answer_adds_no_second_reply() {
+    let markdown = "# Shared methods\n\nThe study sampled 24 plots after the recount.\n";
+    let mut state = provider_doc(12, markdown);
+    state["comments"] = json!([{
+        "id": "p1", "author": "Priya", "quote": "sampled 24 plots",
+        "text": "Check this count.", "at": "2026-11-24T09:30:00Z",
+        "resolved": false, "replies": [],
+    }]);
+    let (dir, mut app) = provider_project(state);
+    provider_read(dir.path(), &mut app);
+    press_beside(&mut app, "Check this count.", "Ask Agent", "Reply");
+    typed(&mut app, "Counted twice, yes.");
+    key(&mut app, Key::Enter);
+    // The reply reaches the doc and its answer is lost.
+    fs::write(dir.path().join(".shared-doc").join("mode"), "lose").unwrap();
+    press_on_card(&mut app, "Counted twice, yes.", "Post Reply");
+    until(&mut app, "failed", |app| {
+        thread_saying(app, "Check this count.")
+            .replies
+            .iter()
+            .any(|r| {
+                r.text == "Counted twice, yes."
+                    && matches!(
+                        r.remote.as_ref().map(|r| &r.state),
+                        Some(Sent::Failed { .. })
+                    )
+            })
+    });
+    let state = provider_state(dir.path());
+    assert_eq!(
+        state["comments"][0]["replies"].as_array().unwrap().len(),
+        1,
+        "it reached the doc"
+    );
+    // The retry finds it before adding: one reply, posted.
+    fs::write(dir.path().join(".shared-doc").join("mode"), "").unwrap();
+    press_beside(&mut app, "Counted twice, yes.", "Copy", "Retry");
+    until(&mut app, "posted", |app| {
+        thread_saying(app, "Check this count.")
+            .replies
+            .iter()
+            .any(|r| {
+                r.text == "Counted twice, yes."
+                    && matches!(
+                        r.remote.as_ref().map(|r| &r.state),
+                        Some(Sent::Posted { .. })
+                    )
+            })
+    });
+    let state = provider_state(dir.path());
+    let replies = state["comments"][0]["replies"].as_array().unwrap();
+    assert_eq!(replies.len(), 1, "no second reply");
+    let prompt = provider_prompts(dir.path()).last().unwrap().clone();
+    assert!(
+        prompt.contains("check whether this same reply, by the person you're working for, is"),
+        "{prompt}"
+    );
+    let ours = thread_saying(&app, "Check this count.")
+        .replies
+        .iter()
+        .find(|r| r.text == "Counted twice, yes.")
+        .unwrap();
+    assert_eq!(ours.remote.as_ref().unwrap().id, replies[0]["id"]);
+}
+
+/// The document with two like passages, each with words of its own around it.
+const TWO_PASSAGES: &str = "# Shared methods\n\nIntro A.\n\nThe study sampled 24 plots after \
+                            the recount.\n\nIntro B.\n\nThe study sampled 24 plots after the \
+                            recount.\n";
+
+fn sync_doc(dir: &Path, app: &mut App) {
+    let before = provider_prompts(dir).len();
+    let (x, y) = find(&screen(app), "Sync");
+    click(app, x + 1, y);
+    until(app, "synced", |app| {
+        app.remote.reading.is_none() && provider_prompts(dir).len() > before
+    });
+}
+
+/// A passage inserted above the comment's own moves its ordinal but not its words: after a
+/// Sync, the post is reattached by the words around it, on the copy it means.
+#[test]
+fn a_like_passage_inserted_above_keeps_the_comment_on_its_passage() {
+    let (dir, mut app) = provider_project(provider_doc(12, TWO_PASSAGES));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 1);
+    app.run(Command::AddComment);
+    typed(&mut app, "Which count is this?");
+    key(&mut app, Key::Enter);
+    // Version 13 puts another like passage ahead of both, so the comment's is copy three.
+    let inserted = "# Shared methods\n\nIntro X.\n\nThe study sampled 24 plots after the \
+                    recount.\n\nIntro A.\n\nThe study sampled 24 plots after the recount.\n\n\
+                    Intro B.\n\nThe study sampled 24 plots after the recount.\n";
+    let mut state = provider_state(dir.path());
+    state["version"] = json!(13);
+    state["markdown"] = json!(inserted);
+    set_provider_state(dir.path(), &state);
+    sync_doc(dir.path(), &mut app);
+    press_on_card(&mut app, "Which count is this?", "Post to Doc");
+    until(&mut app, "posted", |app| {
+        matches!(
+            state_of(app, "Which count is this?"),
+            Some(Sent::Posted { .. })
+        )
+    });
+    let prompts = provider_prompts(dir.path());
+    let post = prompts.last().unwrap();
+    assert!(post.contains("They are on copy 3 of them"), "{post}");
+    let state = provider_state(dir.path());
+    let comments = state["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0]["copy"], 3, "the passage it was made on");
+}
+
+/// When the document changed and the comment's own passage was removed, leaving a like one,
+/// the post stops: nothing is added to the other passage, and the draft stays with why.
+#[test]
+fn a_passage_removed_under_a_comment_refuses_rather_than_moving_it() {
+    let (dir, mut app) = provider_project(provider_doc(12, TWO_PASSAGES));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 1);
+    app.run(Command::AddComment);
+    typed(&mut app, "Where did this go?");
+    key(&mut app, Key::Enter);
+    let removed = "# Shared methods\n\nIntro A.\n\nThe study sampled 24 plots after the \
+                   recount.\n";
+    let mut state = provider_state(dir.path());
+    state["version"] = json!(13);
+    state["markdown"] = json!(removed);
+    set_provider_state(dir.path(), &state);
+    sync_doc(dir.path(), &mut app);
+    press_on_card(&mut app, "Where did this go?", "Post to Doc");
+    until(&mut app, "refused", |app| {
+        matches!(
+            state_of(app, "Where did this go?"),
+            Some(Sent::Failed { .. })
+        )
+    });
+    let state = provider_state(dir.path());
+    assert!(
+        state["comments"].as_array().unwrap().is_empty(),
+        "nothing added to the like passage"
+    );
+    let thread = thread_saying(&app, "Where did this go?");
+    assert_eq!(thread.text, "Where did this go?", "the draft stays");
+    assert!(
+        screen(&app).text().contains("can't be told apart"),
+        "{}",
+        screen(&app).text()
+    );
+}
+
+/// When the changed document holds two copies the words around the comment fit equally, the
+/// post stops rather than guessing one: the draft stays and says why.
+#[test]
+fn a_change_that_leaves_two_like_copies_refuses_the_guess() {
+    let (dir, mut app) = provider_project(provider_doc(12, TWO_PASSAGES));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 1);
+    app.run(Command::AddComment);
+    typed(&mut app, "Which count is this?");
+    key(&mut app, Key::Enter);
+    // Version 13 has two passages preceded by the same words as the comment's was.
+    let doubled = "# Shared methods\n\nIntro A.\n\nThe study sampled 24 plots after the \
+                   recount.\n\nIntro B.\n\nThe study sampled 24 plots after the recount.\
+                   \n\nIntro B.\n\nThe study sampled 24 plots after the recount.\n";
+    let mut state = provider_state(dir.path());
+    state["version"] = json!(13);
+    state["markdown"] = json!(doubled);
+    set_provider_state(dir.path(), &state);
+    sync_doc(dir.path(), &mut app);
+    press_on_card(&mut app, "Which count is this?", "Post to Doc");
+    until(&mut app, "refused", |app| {
+        matches!(
+            state_of(app, "Which count is this?"),
+            Some(Sent::Failed { .. })
+        )
+    });
+    let state = provider_state(dir.path());
+    assert!(
+        state["comments"].as_array().unwrap().is_empty(),
+        "neither copy guessed"
+    );
+    let thread = thread_saying(&app, "Which count is this?");
+    assert_eq!(thread.text, "Which count is this?", "the draft stays");
+    assert!(
+        screen(&app).text().contains("can't be told apart"),
+        "{}",
+        screen(&app).text()
+    );
+}
+
+/// Words gone from the document after a Sync keep the draft and say so, rather than post a
+/// comment on nothing.
+#[test]
+fn words_gone_after_a_sync_keep_the_draft_and_say_so() {
+    let (dir, mut app) = provider_project(provider_doc(12, TWO_PASSAGES));
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 0);
+    app.run(Command::AddComment);
+    typed(&mut app, "Which count is this?");
+    key(&mut app, Key::Enter);
+    let mut state = provider_state(dir.path());
+    state["version"] = json!(13);
+    state["markdown"] = json!("# Shared methods\n\nThe plots were counted.\n");
+    set_provider_state(dir.path(), &state);
+    sync_doc(dir.path(), &mut app);
+    press_on_card(&mut app, "Which count is this?", "Post to Doc");
+    until(&mut app, "refused", |app| {
+        matches!(
+            state_of(app, "Which count is this?"),
+            Some(Sent::Failed { .. })
+        )
+    });
+    let comments = provider_state(dir.path())["comments"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(comments, 0, "nothing added");
+    let thread = thread_saying(&app, "Which count is this?");
+    assert_eq!(thread.text, "Which count is this?", "the draft stays");
+    assert!(
+        screen(&app).text().contains("no longer in the document"),
+        "{}",
+        screen(&app).text()
+    );
+}
+
+/// A retry's check is for the person's own comment: someone else's identical words are not
+/// taken for it, and the person's comment is added once.
+#[test]
+fn a_post_is_not_taken_for_another_authors_same_words() {
+    let markdown = "# Shared methods\n\nThe study sampled 24 plots after the recount.\n";
+    let mut state = provider_doc(12, markdown);
+    state["comments"] = json!([{
+        "id": "p1", "author": "Priya", "quote": "sampled 24 plots",
+        "text": "Check this count.", "at": "2026-11-24T09:30:00Z",
+        "resolved": false, "replies": [],
+    }]);
+    let (dir, mut app) = provider_project(state);
+    provider_read(dir.path(), &mut app);
+    select_nth(&mut app, "sampled 24 plots", 0);
+    app.run(Command::AddComment);
+    typed(&mut app, "Check this count.");
+    key(&mut app, Key::Enter);
+    press_on_card(&mut app, "Draft, not posted yet", "Post to Doc");
+    until(&mut app, "posted", |app| {
+        matches!(
+            ours_state(app, "Check this count."),
+            Some(Sent::Posted { .. })
+        )
+    });
+    let comments = provider_state(dir.path())["comments"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    assert_eq!(comments.len(), 2, "Priya's and the person's");
+    let mine = comments
+        .iter()
+        .find(|comment| comment["author"] == "You")
+        .expect("the person's comment");
+    let thread = ours(&app, "Check this count.");
+    assert_eq!(thread.remote.as_ref().unwrap().id, mine["id"]);
 }
