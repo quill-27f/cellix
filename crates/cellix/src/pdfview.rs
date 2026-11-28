@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 
 use cellix_doc::pdf::{Document, Page, Word};
 use cellix_doc::synctex::Map;
-use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rect, Style};
+use cellix_render::{Bitmap, Bounds, Grid, Icon, Paint, Pixels, Rect, Style};
 
 use crate::pdf_anchors::Anchor;
 use crate::theme::Theme;
@@ -104,6 +104,9 @@ pub struct PdfView {
     requests: Option<std::sync::mpsc::Sender<usize>>,
     /// Which pages of this read have been asked for.
     asked: Vec<bool>,
+    /// The passage or region picked in the view, tinted as a selection while its buttons
+    /// stand by it.
+    pub highlight: Option<Picked>,
     /// The page in front where pages themselves are drawn as words, as on the cell tier.
     pub page: usize,
     /// How many of the page's rows the cell tier has scrolled past.
@@ -160,6 +163,7 @@ impl PdfView {
             pending: None,
             requests: None,
             asked: Vec::new(),
+            highlight: None,
             page: 0,
             text_top: 0,
         }
@@ -485,6 +489,32 @@ impl PdfView {
     #[cfg(test)]
     pub fn page_rect_for_test(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
         self.page_rect(page, area)
+    }
+
+    /// Whether a row of the view, over a span of columns, is clear of a page's words: where
+    /// buttons by a picked passage may stand without covering any.
+    pub fn row_clear(&self, page: usize, area: Rect, row: u16, left: u16, width: u16) -> bool {
+        let Some((x, y, w, h)) = self.page_rect(page, area) else {
+            return true;
+        };
+        let Some((points_x, points_y)) = self.sizes.get(page).copied() else {
+            return true;
+        };
+        if h <= 0.0 || w <= 0.0 {
+            return true;
+        }
+        let top = ((f32::from(row) - y) / h * points_y).max(0.0);
+        let bottom = ((f32::from(row + 1) - y) / h * points_y).max(0.0);
+        let from = ((f32::from(left) - x) / w * points_x).max(0.0);
+        let to = ((f32::from(left + width) - x) / w * points_x).max(0.0);
+        !self.words.get(page).is_some_and(|words| {
+            words.iter().any(|word| {
+                word.bounds[1] < bottom
+                    && word.bounds[3] > top
+                    && word.bounds[0] < to
+                    && word.bounds[2] > from
+            })
+        })
     }
 
     /// A place in the view as a point on the page it started on, counting from zero, with
@@ -827,9 +857,10 @@ impl PdfView {
     pub fn hit(&self, area: Rect, x: u16, y: u16) -> Option<Hit> {
         if y == area.y {
             let (minus, plus, fit) = buttons(area);
-            return if x == minus {
+            // Two cells at least under each mark, as a press aims at a glyph.
+            return if x <= minus && x + 1 >= minus {
                 Some(Hit::ZoomOut)
-            } else if x == plus {
+            } else if x >= plus && x <= plus + 1 {
                 Some(Hit::ZoomIn)
             } else if x >= fit && x < fit + 3 {
                 Some(Hit::Fit)
@@ -969,22 +1000,60 @@ impl PdfView {
             fg: theme.status.fg,
             ..theme.tab
         };
-        // An image has no pages to count, so the bar names it instead.
+        // An image has no pages to count, so the bar names it instead; a PDF names itself
+        // first, so a reviewer knows which document is in front.
         let count = if self.is_image() {
             let name = self.path.file_name().unwrap_or_default();
             name.to_string_lossy().into_owned()
         } else {
-            format!("Page {} of {}", self.page_in_view(), self.page_count())
+            let name = self.path.file_name().unwrap_or_default();
+            format!(
+                "{} · Page {} of {}",
+                name.to_string_lossy(),
+                self.page_in_view(),
+                self.page_count()
+            )
         };
         // Under the tab's own name, which starts half a cell in.
         let under_tab = area.x as f32 + 1.5;
         let end = minus.saturating_sub(1);
         grid.label_at(under_tab, left, area.y, &count, quiet_bar, end, 100);
-        grid.label(minus, area.y, "−", quiet_bar, minus + 1);
+        // The marks as quiet buttons, each two cells wide; Fit is filled while the pages
+        // are fitted, which is the state it names.
+        let chip =
+            |x: u16, wide: f32| Bounds::cells(f32::from(x) - 0.5, area.y as f32 + 0.12, wide, 0.76);
+        for x in [minus, plus] {
+            grid.panel(
+                chip(x, 2.0),
+                30,
+                Some(theme.tab_active.bg),
+                Some(theme.border),
+            );
+        }
+        let fitting = (self.zoom - 1.0).abs() < 0.001;
+        grid.panel(
+            chip(fit, 3.5),
+            30,
+            Some(if fitting {
+                theme.tint
+            } else {
+                theme.tab_active.bg
+            }),
+            Some(if fitting { theme.accent } else { theme.border }),
+        );
+        grid.label(minus, area.y, "−", quiet_bar, minus + 2);
         let size = format!("{:.0}%", self.zoom * 100.0);
         grid.label(minus + 2, area.y, &size, quiet_bar, plus);
         grid.label(plus, area.y, "+", quiet_bar, plus + 1);
-        grid.label(fit, area.y, "Fit", quiet_bar, area.right());
+        let fit_style = if fitting {
+            Style {
+                fg: theme.accent,
+                ..quiet_bar
+            }
+        } else {
+            quiet_bar
+        };
+        grid.label(fit, area.y, "Fit", fit_style, area.right());
         let area = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(1));
         // Pages scroll under the bar's own margin, not up against its text, and keep
         // `SIDE_AIR` from the sheet's lines: zoomed past them, a picture ran to the line on
@@ -999,7 +1068,13 @@ impl PdfView {
             area.right() as f32 - side,
         );
         let clip = Bounds::cells(from, area.y as f32 + GAP, to - from, area.h as f32 - GAP);
-        let view = (from, f32::from(area.y), to, f32::from(area.bottom()));
+        // The sheet's own edges reach the pane's, while what's painted on it keeps its air.
+        let edges = (
+            from,
+            f32::from(area.y),
+            f32::from(area.right()),
+            f32::from(area.bottom()),
+        );
         let mut y = area.y as f32 + GAP - self.top;
         for index in 0..self.page_count() {
             let Some(height) = self.page_height(index) else {
@@ -1009,19 +1084,53 @@ impl PdfView {
                 break;
             };
             let x = self.page_x(area, width);
-            if let Some((bitmap, _, _)) = self.pages.get(index).and_then(Option::as_ref) {
-                if y + height > area.y as f32 && y < area.bottom() as f32 {
-                    let bounds = Bounds::cells(x, y, width, height);
-                    grid.paint.push(Paint::Image {
-                        bounds,
-                        clip,
-                        bitmap: bitmap.clone(),
-                        color: theme.text.fg,
-                    });
-                    draw_edge(grid, (x, y, width, height), view, theme);
-                }
-                self.draw_marks(grid, index, (x, y, width, height), view, theme);
+            if let Some((bitmap, _, _)) = self.pages.get(index).and_then(Option::as_ref)
+                && y + height > area.y as f32
+                && y < area.bottom() as f32
+            {
+                let bounds = Bounds::cells(x, y, width, height);
+                grid.paint.push(Paint::Image {
+                    bounds,
+                    clip,
+                    bitmap: bitmap.clone(),
+                    color: theme.text.fg,
+                });
+                draw_edge(grid, (x, y, width, height), edges, theme);
             }
+            // The picked words tinted as a selection, on any page, drawn or not.
+            if let Some(high) = self
+                .highlight
+                .as_ref()
+                .filter(|high| high.page == index + 1)
+            {
+                // The line's box, a little beyond the words, so the tint reads as a
+                // selection of the line and not a band through its letters.
+                let bounds = Bounds::cells(
+                    x + high.bounds[0] * width - 0.15,
+                    y + high.bounds[1] * height - 0.1,
+                    (high.bounds[2] - high.bounds[0]) * width + 0.3,
+                    (high.bounds[3] - high.bounds[1]) * height + 0.28,
+                );
+                let (x0, y0) = (bounds.x.max(clip.x), bounds.y.max(clip.y));
+                let (x1, y1) = (
+                    (bounds.x + bounds.w).min(clip.x + clip.w),
+                    (bounds.y + bounds.h).min(clip.y + clip.h),
+                );
+                if x1 > x0 && y1 > y0 {
+                    grid.wash(
+                        Bounds {
+                            x: x0,
+                            y: y0,
+                            w: x1 - x0,
+                            h: y1 - y0,
+                        },
+                        4,
+                        (theme.selection, 190),
+                        None,
+                    );
+                }
+            }
+            self.draw_marks(grid, index, (x, y, width, height), edges, theme);
             y += height + GAP;
         }
         self.draw_thumbs(grid, area, theme);
@@ -1038,11 +1147,15 @@ impl PdfView {
         theme: &Theme,
     ) {
         for anchor in self.anchors.iter().filter(|a| a.page == index + 1) {
+            // Air round the words' own box, so no edge crosses a letter's descenders; and a
+            // comment's mark in the margin, in the same colour as the ring.
+            const ACROSS: f32 = 0.4;
+            const DOWN: f32 = 0.16;
             let ring = [
-                x + anchor.bounds[0].clamp(0.0, 1.0) * width,
-                y + anchor.bounds[1].clamp(0.0, 1.0) * height,
-                x + anchor.bounds[2].clamp(0.0, 1.0) * width,
-                y + anchor.bounds[3].clamp(0.0, 1.0) * height,
+                x + anchor.bounds[0].clamp(0.0, 1.0) * width - ACROSS,
+                y + anchor.bounds[1].clamp(0.0, 1.0) * height - DOWN,
+                x + anchor.bounds[2].clamp(0.0, 1.0) * width + ACROSS,
+                y + anchor.bounds[3].clamp(0.0, 1.0) * height + DOWN,
             ];
             let colour = if anchor.uncertain {
                 theme.warning()
@@ -1052,6 +1165,14 @@ impl PdfView {
                 theme.accent
             };
             ring_rect(grid, ring, view, colour);
+            let row = ring[1].floor();
+            if row >= view.1 && row < view.3 && ring[0] - 1.4 >= view.0 {
+                let style = Style {
+                    fg: colour,
+                    ..theme.sidebar
+                };
+                grid.glyph(ring[0] - 1.4, row as u16, Icon::Comment, colour, "◆", style);
+            }
         }
         if let Some((page, a, b, c, d)) = self.marking
             && page == index

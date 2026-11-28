@@ -132,9 +132,23 @@ enum Row {
     /// The pages the question was sent, and the pages the answer cites among them — what a
     /// claim rests on. A supplied page alone is context, not evidence.
     Evidence { sent: Vec<usize>, cited: Vec<usize> },
+    /// The page a local answer is about, where no agent saw anything: a real place, and
+    /// nothing said to have been sent.
+    Here(Vec<usize>),
     /// Pages the answer names that were never sent with the question: references the card
     /// can't back with the material the answer was given.
     Unsupported(Vec<usize>),
+}
+
+/// Why a page stands under an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// Sent with the question: the context the answer had.
+    Sent,
+    /// Cited by the answer among what was sent: evidence for a claim.
+    Cited,
+    /// The page a local answer is about.
+    Here,
 }
 
 /// The card as it stands.
@@ -143,18 +157,16 @@ pub(super) struct Card {
     rows: Vec<Row>,
     /// The buttons, each as (label, cells, column), on their rows.
     buttons: Vec<Vec<(&'static str, String, u16)>>,
-    /// The pages shown under an answer, where each is drawn and whether the answer cites it
-    /// (evidence) or it was only sent (context).
-    evidence: Vec<(usize, Rect, bool)>,
+    /// The pages shown under an answer, where each is drawn and why it's there.
+    evidence: Vec<(usize, Rect, Why)>,
     /// Which button on the last row is the one to press, filled.
     filled: Option<&'static str>,
 }
 
 impl Card {
-    /// The pages shown under an answer, as drawn: each with where a press opens it, and
-    /// whether the answer cites it rather than it being only what was sent.
+    /// The pages shown under an answer, as drawn: each with where a press opens it and why.
     #[cfg(test)]
-    pub(super) fn evidence(&self) -> &[(usize, Rect, bool)] {
+    pub(super) fn evidence(&self) -> &[(usize, Rect, Why)] {
         &self.evidence
     }
 
@@ -230,13 +242,13 @@ fn cited_pages(answer: &str) -> Vec<usize> {
     pages
 }
 
-/// What a page under an answer says: the supplied context, or the answer's evidence for a
-/// claim among what was sent.
-fn evidence_label(page: usize, cited: bool) -> String {
-    if cited {
-        format!("Cited p. {page}")
-    } else {
-        format!("Sent p. {page}")
+/// What a page under an answer says: the supplied context, the answer's evidence for a claim
+/// among what was sent, or the place a local answer is about.
+fn evidence_label(page: usize, why: Why) -> String {
+    match why {
+        Why::Sent => format!("Sent p. {page}"),
+        Why::Cited => format!("Cited p. {page}"),
+        Why::Here => format!("On p. {page}"),
     }
 }
 
@@ -1228,7 +1240,13 @@ impl App {
             rows = kept;
         }
         let tall = rows.len() as u16 + fixed;
-        let left = ((starts - f32::from(INSET)).round().max(0.0) as u16)
+        let left = if matches!(side.about, About::Pdf { .. }) {
+            // Over the reader, the card keeps a column of ground from either side of the pane.
+            area.x + area.w.saturating_sub(wide + 1) / 2
+        } else {
+            (starts - f32::from(INSET)).round().max(0.0) as u16
+        };
+        let left = left
             .min(area.right().saturating_sub(wide + 1))
             .max(area.x + 1);
         let card_area = Rect::new(left, top, wide, tall);
@@ -1250,6 +1268,8 @@ impl App {
             Phase::Asking => Some(ASK),
             _ if side.field.is_some() => Some(ASK),
             Phase::Missing(_) => Some(SET_UP),
+            // Keeping a document's answer is what the card is for.
+            Phase::Answered if matches!(&side.about, About::Pdf { .. }) => Some(KEEP),
             _ => None,
         };
         // Where the sent and cited pages are drawn, and what a press on each opens.
@@ -1257,23 +1277,33 @@ impl App {
             .iter()
             .enumerate()
             .find_map(|(n, row)| match row {
-                Row::Evidence { sent, cited } => Some((n as u16, sent.clone(), cited.clone())),
+                Row::Evidence { sent, cited } => Some((
+                    n as u16,
+                    sent.iter()
+                        .map(|page| (*page, Why::Sent))
+                        .chain(cited.iter().map(|page| (*page, Why::Cited)))
+                        .collect::<Vec<_>>(),
+                )),
+                Row::Here(pages) => Some((
+                    n as u16,
+                    pages.iter().map(|page| (*page, Why::Here)).collect(),
+                )),
                 _ => None,
             })
-            .map(|(n, sent, cited)| {
+            .map(|(n, pages)| {
                 let y = card_area.y + 1 + n;
                 let mut x = card_area.x + INSET;
                 let mut placed = Vec::new();
-                let mut pages: Vec<(usize, bool)> =
-                    sent.into_iter().map(|page| (page, false)).collect();
-                pages.extend(cited.into_iter().map(|page| (page, true)));
-                for (page, cited) in pages {
-                    let label = evidence_label(page, cited);
-                    let wide = (self.measure.width(&label, Font::default()).ceil() as u16).max(1);
+                for (page, why) in pages {
+                    let label = evidence_label(page, why);
+                    // Its letters' room at the least, so no reference loses its number.
+                    let wide = (self.measure.width(&label, Font::default()).ceil() as u16)
+                        .max(label.chars().count() as u16)
+                        .max(1);
                     if x + wide > card_area.right().saturating_sub(INSET) {
                         break;
                     }
-                    placed.push((page, Rect::new(x, y, wide, 1), cited));
+                    placed.push((page, Rect::new(x, y, wide, 1), why));
                     x += wide + 1;
                 }
                 placed
@@ -1296,7 +1326,14 @@ impl App {
             _ if side.field.is_some() => vec![CANCEL, ASK],
             Phase::Waiting => vec![DISMISS],
             Phase::Answered => {
-                let mut labels = vec![COPY, FOLLOW_UP, MAKE_COMMENT];
+                let local =
+                    matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+                let mut labels = vec![COPY];
+                // A local answer has no conversation to follow up in.
+                if !local {
+                    labels.push(FOLLOW_UP);
+                }
+                labels.push(MAKE_COMMENT);
                 // A question about a document can be kept in its own Notes, outside it.
                 if matches!(&side.about, About::Pdf { .. }) {
                     labels.push(KEEP);
@@ -1352,7 +1389,13 @@ impl App {
     /// What the card says, row by row, its words set to `width` columns.
     fn side_rows(&self, side: &Side, width: f32) -> Vec<Row> {
         let measure = &*self.measure;
-        let who = side.cli.map_or("", Cli::name).to_string();
+        let local = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+        let who = if local && matches!(side.phase, Phase::Answered) {
+            // Cellix answered here; no agent saw the question.
+            "Cellix".to_string()
+        } else {
+            side.cli.map_or("", Cli::name).to_string()
+        };
         let shown_quote = {
             let words: Vec<&str> = side.quote.split_whitespace().collect();
             let mut shown = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
@@ -1413,6 +1456,12 @@ impl App {
                 // answer names that wasn't sent is said to be just that, not shown as
                 // evidence; a supplied page is context even when nothing is cited.
                 if matches!(phase, Phase::Answered)
+                    && let About::Pdf { page, .. } = &side.about
+                    && local
+                {
+                    // Nothing was sent to anyone: the page here is a place, not evidence.
+                    rows.push(Row::Here(vec![*page]));
+                } else if matches!(phase, Phase::Answered)
                     && let About::Pdf { page, .. } = &side.about
                 {
                     let sent = vec![*page];
@@ -1649,7 +1698,7 @@ impl App {
                 Row::Doing(text) => {
                     grid.label(x, y, text, dim, right);
                 }
-                Row::Evidence { .. } => {}
+                Row::Evidence { .. } | Row::Here(_) => {}
                 Row::Unsupported(pages) => {
                     let cites = pages
                         .iter()
@@ -1667,17 +1716,17 @@ impl App {
         }
         // What was sent, quietly, and what the answer cites of it, in the accent: each a
         // press away from its page.
-        for (page, rect, cited) in &card.evidence {
+        for (page, rect, why) in &card.evidence {
             let style = Style {
-                fg: if *cited {
-                    theme.accent
-                } else {
+                fg: if *why == Why::Sent {
                     theme.popup_dim
+                } else {
+                    theme.accent
                 },
                 underline: true,
                 ..base
             };
-            let label = evidence_label(*page, *cited);
+            let label = evidence_label(*page, *why);
             grid.label(rect.x, rect.y, &label, style, rect.right());
             if let Some(Paint::Text { underline, .. }) = grid.paint.last_mut() {
                 *underline = true;

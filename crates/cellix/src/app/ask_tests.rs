@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use cellix_agent::{AgentEvent, AgentState, Request};
 
 use super::App;
-use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT};
+use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT, Why};
 use crate::dock::Front;
 use crate::field::TextBox;
 
@@ -998,7 +998,7 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     let cited = card
         .evidence()
         .iter()
-        .find(|(_, _, cited)| *cited)
+        .find(|(_, _, why)| *why == Why::Cited)
         .copied()
         .expect("the page it cites");
     assert_eq!(cited.0, 3);
@@ -1087,6 +1087,21 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
         "no agent answered, so none is named: {}",
         grid.text()
     );
+    assert!(
+        grid.text().contains("On p. 1"),
+        "the page is a place, not something sent: {}",
+        grid.text()
+    );
+    assert!(
+        !grid.text().contains("Sent p."),
+        "nothing was sent: {}",
+        grid.text()
+    );
+    assert!(
+        !grid.text().contains(FOLLOW_UP),
+        "no conversation to follow up in: {}",
+        grid.text()
+    );
     assert_eq!(runs(dir.path(), "claude"), 0, "no agent was run");
     let side = app.side.as_ref().expect("the answer's card");
     assert_eq!(side.phase, Phase::Answered);
@@ -1144,17 +1159,21 @@ fn citations_are_evidence_only_when_the_page_was_sent() {
     answered(&mut app);
 
     let card = app.side_card().expect("the answer's card");
-    let shown: Vec<(usize, bool)> = card.evidence().iter().map(|(p, _, c)| (*p, *c)).collect();
+    let shown: Vec<(usize, Why)> = card
+        .evidence()
+        .iter()
+        .map(|(p, _, why)| (*p, *why))
+        .collect();
     assert!(
         shown.iter().all(|(page, _)| *page == 3),
         "only the sent page is a press away: {shown:?}"
     );
     assert!(
-        shown.iter().any(|(_, cited)| !cited),
+        shown.iter().any(|(_, why)| *why == Why::Sent),
         "the sent page stays context"
     );
     assert!(
-        !shown.iter().any(|(_, cited)| *cited),
+        !shown.iter().any(|(_, why)| *why == Why::Cited),
         "nothing cited was sent: {shown:?}"
     );
     let text = screen(&app).text();
@@ -1176,9 +1195,15 @@ fn citations_are_evidence_only_when_the_page_was_sent() {
     key(&mut app, Key::Enter);
     answered(&mut app);
     let card = app.side_card().expect("the answer's card");
-    let shown: Vec<(usize, bool)> = card.evidence().iter().map(|(p, _, c)| (*p, *c)).collect();
+    let shown: Vec<(usize, Why)> = card
+        .evidence()
+        .iter()
+        .map(|(p, _, why)| (*p, *why))
+        .collect();
     assert!(
-        shown.iter().all(|(page, cited)| *page == 3 && !cited),
+        shown
+            .iter()
+            .all(|(page, why)| *page == 3 && *why == Why::Sent),
         "context alone: {shown:?}"
     );
     let text = screen(&app).text();

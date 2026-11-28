@@ -7079,7 +7079,9 @@ impl App {
             return label.chars().count() as u16 + 2;
         }
         let wide = self.measure.width(label, Font::default()) + measures::BUTTON_ROOM * 2.0;
-        wide.ceil() as u16
+        // Its letters' room, and the column its edge takes, at the least, so no chip drops
+        // its last letter from the screen's text; the paint itself has the whole label.
+        (wide.ceil() as u16).max(label.chars().count() as u16 + 1)
     }
 
     /// The same buttons by what's selected in a terminal tab, where they cover none of its
@@ -7531,25 +7533,56 @@ impl App {
             .as_ref()
             .filter(|view| view.path == held.path)?;
         let picked = &held.picked;
-        let (x, y, width, height) = view.page_rect(picked.page.saturating_sub(1), screen_area)?;
+        let page = picked.page.saturating_sub(1);
+        let (x, y, width, height) = view.page_rect(page, screen_area)?;
+        let (comment, ask) = self.pdf_labels();
+        let width_cells = self.chip_width(&comment) + self.chip_width(&ask);
         let top = y + picked.bounds[1].clamp(0.0, 1.0) * height;
         let foot = y + picked.bounds[3].clamp(0.0, 1.0) * height;
+        let start = x + picked.bounds[0].clamp(0.0, 1.0) * width;
+        let end = x + picked.bounds[2].clamp(0.0, 1.0) * width;
         let furthest = screen_area
             .right()
-            .saturating_sub(COMMENT_WIDTH + ASK_WIDTH + 1)
+            .saturating_sub(width_cells + 1)
             .max(screen_area.x + 1);
-        let left = (x + picked.bounds[0].clamp(0.0, 1.0) * width).floor() as u16;
-        let left = left.clamp(screen_area.x + 1, furthest);
-        let over = top.floor() as i32 - 1;
-        let row = if over > i32::from(screen_area.y) {
-            over as u16
-        } else {
-            (foot.floor() as u16 + 1).min(screen_area.bottom().saturating_sub(1))
-        };
+        let clamped =
+            |left: f32| (left.max(f32::from(screen_area.x + 1)).floor() as u16).min(furthest);
+        let low = screen_area.y + 1;
+        let high = screen_area.bottom().saturating_sub(1).max(low);
+        let row_of = |at: f32| (at.floor() as i32).clamp(i32::from(low), i32::from(high)) as u16;
+        // As the app's selection buttons are placed: beside what's picked at its end, then
+        // in a clear row under it, over it, or, only where nothing is clear, at the top.
+        let beside = clamped(end + 1.0);
+        let under = clamped(start);
+        let candidates = [
+            (beside, row_of(foot)),
+            (under, row_of(foot + 1.0)),
+            (under, row_of(top - 1.0)),
+            (under, low),
+        ];
+        let (left, row) = candidates
+            .iter()
+            .copied()
+            .find(|(left, row)| view.row_clear(page, screen_area, *row, *left, width_cells))
+            .unwrap_or((under, row_of(foot + 1.0)));
+        let (comment_wide, ask_wide) = (self.chip_width(&comment), self.chip_width(&ask));
         Some((
-            Rect::new(left, row, COMMENT_WIDTH, 1),
-            Rect::new(left + COMMENT_WIDTH, row, ASK_WIDTH, 1),
+            Rect::new(left, row, comment_wide, 1),
+            Rect::new(left + comment_wide, row, ask_wide, 1),
         ))
+    }
+
+    /// The words the buttons by a picked passage carry, with their keys as the app's do.
+    fn pdf_labels(&self) -> (String, String) {
+        self.selection_labels()
+    }
+
+    /// Puts the picked words' buttons and their tint away.
+    fn drop_pdf_selection(&mut self) {
+        self.pdf_selected = None;
+        if let Some(view) = &mut self.dock.pdf {
+            view.highlight = None;
+        }
     }
 
     /// Writes a comment on the passage or region just picked.
@@ -7702,6 +7735,8 @@ impl App {
         }
         let view = self.dock.pdf.as_mut().expect("shown above");
         view.set_anchors(anchors);
+        view.highlight = None;
+        self.pdf_selected = None;
         let mut places: Vec<crate::pdf_anchors::Anchor> = view.anchors().to_vec();
         places.sort_by(|a, b| {
             a.page
@@ -7761,8 +7796,13 @@ impl App {
             self.draw_chip(grid, chip, "Comment");
         }
         if let Some((comment, ask)) = self.pdf_bar() {
-            self.draw_chip(grid, comment, "Comment");
-            self.draw_chip(grid, ask, side::ASK);
+            // The app's pair by a selection: edged and filled, no shadow, so the air
+            // between them stays air, and each naming its key.
+            let (comment_says, ask_says) = self.pdf_labels();
+            let lift = (0.0, 1.0);
+            let quiet = (false, false);
+            self.draw_chip_as(grid, comment, &comment_says, lift, quiet);
+            self.draw_chip_as(grid, ask, &ask_says, lift, quiet);
         }
         if let Some((chip, _)) = self.run_button() {
             self.draw_chip(grid, chip, "Run");
@@ -7910,7 +7950,7 @@ impl App {
 
     /// Opens the comments, with one being written.
     fn write_comment(&mut self, draft: Draft) {
-        self.pdf_selected = None;
+        self.drop_pdf_selection();
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
@@ -13111,6 +13151,7 @@ impl App {
             (MouseKind::Left, _) => {
                 // A press anywhere else on the page moves on from what was picked.
                 self.pdf_selected = None;
+                view.highlight = None;
                 // The keyboard comes here too, so a Space held for a drag types nothing.
                 self.dock.focused = true;
                 match view.hit(screen, x, y) {
@@ -13225,8 +13266,11 @@ impl App {
                     if let Some(picked) = picked
                         && let Some(path) = self.dock.pdf.as_ref().map(|view| view.path.clone())
                     {
-                        // The words are picked; Comment and Ask stand by them until one is
-                        // pressed or the pointer moves on.
+                        // The words are picked and tinted as a selection; Comment and Ask
+                        // stand by them until one is pressed or the pointer moves on.
+                        if let Some(view) = &mut self.dock.pdf {
+                            view.highlight = Some(picked.clone());
+                        }
                         self.pdf_selected = Some(PickedAt { path, picked });
                     }
                 }
@@ -13269,6 +13313,24 @@ impl App {
                 return true;
             }
         }
+        // The keys the chips by a picked passage name, as the editor's selection chips do.
+        if key.mods.alt
+            && !key.mods.ctrl
+            && self.pdf_selected.is_some()
+            && let Key::Char(letter) = key.key
+        {
+            match letter {
+                'c' | 'C' => {
+                    self.pdf_comment_held();
+                    return true;
+                }
+                'a' | 'A' => {
+                    self.pdf_ask_held();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let step = match key.key {
             Key::Left => Some((-crate::pdfview::SIDEWAYS, 0.0)),
             Key::Right => Some((crate::pdfview::SIDEWAYS, 0.0)),
@@ -13284,7 +13346,7 @@ impl App {
         }
         if key.key == Key::Esc {
             self.dock.focused = false;
-            self.pdf_selected = None;
+            self.drop_pdf_selection();
             return true;
         }
         // A chord means something wherever it's pressed, and it's about the file again.
@@ -22989,6 +23051,7 @@ impl App {
         // A document's anchors are kept outside it, and come back with it, never in it.
         let root = self.workspace.root().to_path_buf();
         if let Some(view) = &mut self.dock.pdf {
+            view.highlight = None;
             let anchors = crate::pdf_anchors::load(&root, &view.path).unwrap_or_default();
             view.set_anchors(anchors);
         }
@@ -35193,7 +35256,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (dir, mut app) = project();
         app.open(&dir.path().join("alpha.txt")).unwrap();
         select_word(&mut app, "first");
-        let text = screen(&app).text();
+        let grid = screen(&app);
+        eprintln!("row 18 {:?}", grid.row_text(18));
+        eprintln!(
+            "paint {:?}",
+            grid.paint
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Text { text, y, .. } if *y / cellix_render::UNIT == 18 => Some(text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        );
+        let text = grid.text();
         assert!(text.contains("Comment (Alt+C)"), "{text}");
         assert!(text.contains("Ask (Alt"), "{text}");
         // The two stand side by side, neither over the other.
@@ -36253,7 +36328,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
         // The picked region stands with Comment and Ask by it; Comment opens the draft.
         let (comment, ask) = app.pdf_bar().expect("the buttons by the region");
-        assert_eq!(ask.x, comment.x + COMMENT_WIDTH, "Ask stands by Comment");
+        assert_eq!(ask.x, comment.x + comment.w, "Ask stands by Comment");
         app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
         app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
         assert!(app.dock.draft.is_some(), "Comment opens the draft");
@@ -36326,6 +36401,48 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "the region is back at its place: {corner:?}"
         );
         assert_eq!(fs::read(&document).unwrap(), before, "still untouched");
+    }
+
+    /// The keys the buttons by a picked passage name do what the buttons do: Alt+C opens the
+    /// comment, Alt+A Ask's card, and neither reaches the editor.
+    #[test]
+    fn a_picked_passages_keys_open_comment_and_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("scanned.pdf");
+        fs::write(&document, cellix_doc::pdf::scan_pages(1)).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let area = app.dock_screen().unwrap();
+        let (x, y, w, h) = app.dock.pdf.as_ref().unwrap().page_rect(0, area).unwrap();
+        let at = |fx: f32, fy: f32| ((x + fx * w) as u16, (y + fy * h) as u16);
+        let alt = |letter: char| {
+            Event::Key(KeyEvent {
+                key: Key::Char(letter),
+                mods: Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+            })
+        };
+        // The chips name their keys.
+        drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
+        let text = screen(&app).text();
+        assert!(text.contains("Comment (Alt+C)"), "{text}");
+        assert!(text.contains("Ask (Alt+A)"), "{text}");
+        app.handle(alt('c'));
+        assert!(app.dock.draft.is_some(), "Alt+C opens the comment");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        // The Preview's tab brings the reader back, as a press on it does; picked again,
+        // Alt+A opens Ask's card about the same place.
+        let (x, y) = find(&screen(&app), "Preview");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+        drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
+        app.handle(alt('a'));
+        assert!(app.side.is_some(), "Alt+A opens Ask's card");
     }
 
     /// The keyboard's way to a page comment: the page in view, its place kept whole, so a

@@ -8092,6 +8092,13 @@
     "passes": true
   },
   {
+    "id": "pdf-pick-keys",
+    "milestone": 17,
+    "title": "The buttons by a picked passage name their keys as the editor's selection chips do, and Alt+C and Alt+A open the comment and Ask's card on the picked place",
+    "test": "a_picked_passages_keys_open_comment_and_ask",
+    "passes": true
+  },
+  {
     "id": "pdf-ask-citations-bounded",
     "milestone": 17,
     "title": "A page answer's citations are evidence only when the page was sent: other pages are said not to have been sent and aren't links, and an answer citing nothing leaves the sent page as context alone",
