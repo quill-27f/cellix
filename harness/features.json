@@ -8349,5 +8349,19 @@
     "title": "A picked passage or region on a PDF is ringed in the accent, not washed over the page's pixels, so the selected words keep the page's own contrast",
     "test": "a_picked_passage_is_ringed_not_washed_out",
     "passes": true
+  },
+  {
+    "id": "notes-follow-document",
+    "milestone": 17,
+    "title": "Whole-document Notes open the entry of the document in front: a PDF's, a second PDF's, or an unrelated Markdown file's, never the last PDF's by habit",
+    "test": "notes_follow_the_active_document_and_pdf_ask_names_its_source",
+    "passes": true
+  },
+  {
+    "id": "pdf-ask-names-source",
+    "milestone": 17,
+    "title": "An Ask about a PDF names the file and page it is about on its card, and in what the agent is told, even when another document's tab is in front",
+    "test": "notes_follow_the_active_document_and_pdf_ask_names_its_source",
+    "passes": true
   }
 ]

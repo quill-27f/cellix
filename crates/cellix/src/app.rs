@@ -37907,6 +37907,69 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(shown_pdf(&app).ready_page_for_test(1), "page two is drawn");
     }
 
+    /// Whole-document Notes follow the document in front — a PDF's own, or a Markdown file's
+    /// — and an Ask about a PDF names the file and page it is about before it is sent, even
+    /// with another document in front.
+    #[test]
+    fn notes_follow_the_active_document_and_pdf_ask_names_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let one = root.join("one.pdf");
+        let two = root.join("two.pdf");
+        let markdown = root.join("notes.md");
+        fs::write(
+            &one,
+            cellix_doc::pdf::text_pages(&[vec![(40.0, 60.0, 12.0, "One")]]),
+        )
+        .unwrap();
+        fs::write(
+            &two,
+            cellix_doc::pdf::text_pages(&[vec![(40.0, 60.0, 12.0, "Two")]]),
+        )
+        .unwrap();
+        fs::write(&markdown, "# Notes\n\nWords.\n").unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&one).unwrap();
+        preview_page(&mut app, 0);
+        app.open(&two).unwrap();
+        preview_page(&mut app, 0);
+        // The Notes of the PDF in front; then of the other; then of the Markdown tab.
+        app.run(Command::DocumentNotes);
+        assert_eq!(
+            app.editors[app.active()].buffer.path(),
+            Some(crate::notes::file(root, &two).as_path()),
+            "the second PDF's notes"
+        );
+        app.open(&one).unwrap();
+        app.run(Command::DocumentNotes);
+        assert_eq!(
+            app.editors[app.active()].buffer.path(),
+            Some(crate::notes::file(root, &one).as_path()),
+            "the first PDF's notes"
+        );
+        app.open(&markdown).unwrap();
+        app.run(Command::DocumentNotes);
+        assert_eq!(
+            app.editors[app.active()].buffer.path(),
+            Some(crate::notes::file(root, &markdown).as_path()),
+            "the Markdown file's notes, not a PDF's"
+        );
+
+        // Ask about a PDF with the Markdown in front: the card names the PDF it means.
+        app.run(Command::AskPage);
+        let side = app.side.as_ref().expect("Ask's card");
+        match &side.about {
+            crate::app::side::About::Pdf { file, page, .. } => {
+                assert!(file.ends_with("one.pdf"), "{file}");
+                assert_eq!(*page, 1);
+            }
+            _ => panic!("a PDF's question"),
+        }
+        let text = screen(&app).text();
+        assert!(text.contains("on one.pdf, page 1"), "{text}");
+    }
+
     /// A PDF refits to its pane whenever the pane's width changes, as when the Comments
     /// pane opens beside it: at Fit the page stays whole, never cut by the divider.
     #[test]

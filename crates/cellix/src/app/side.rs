@@ -1427,6 +1427,11 @@ impl App {
             shown
         };
         let mut rows = Vec::new();
+        // A PDF's question names the file and page it is about, which may not be the tab in
+        // front: the document's Notes can stand there while the page is read.
+        if let About::Pdf { file, page, .. } = &side.about {
+            rows.push(Row::Doing(format!("on {file}, page {page}")));
+        }
         match &side.phase {
             Phase::Asking => {
                 rows.push(Row::Head(format!("Ask {who}"), String::new()));
