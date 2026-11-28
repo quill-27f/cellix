@@ -40,6 +40,10 @@ tmux to keep it running there.
   leaves your review and its own work alone.
 - **Documents are pages, not markup.** Markdown and LaTeX open typeset, with math, diagrams,
   citations, Track Changes and offline spelling, while the file stays plain text for git.
+- **PDFs and documents that live elsewhere.** A PDF opens as a tab with a reader, notes and
+  page-cited answers of its own, read locally and offline; a document behind your agent's doc tool
+  opens as a page whose comments post one at a time, anchored to the words and version they were
+  made on.
 - **A second reader for your review.** Check My Review has the agent weigh each of your comments and
   suggest the ones you missed, without editing a word.
 - **Or inside your agent.** A pane inside Claude Code, plugins for Codex, Gemini CLI, OpenCode,
@@ -171,7 +175,8 @@ words and Comment as you go, then press **Check My Review** in the Comments pane
 - **Transcripts.** Open Transcript on an agent's tab shows its Claude Code or Codex transcript as a
   page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and
   the agent hears which one. What an agent printed is only shown: control characters appear as
-  symbols such as ␛, and output can't break out of its code block.
+  symbols such as ␛, and output can't break out of its code block. A chat bigger than its page
+  shows its last 16 MB as text; **Show All Turns** reads every turn so Find can reach an early one.
 - **Source Control** stages, commits, pushes and pulls, settles merge conflicts and shows history,
   as in VS Code.
 - **Data and notebooks.** CSV as a table with Excel's keys, and notebooks on a real Jupyter kernel.
@@ -368,8 +373,18 @@ or Ctrl+Alt+B, saves the paper's open files, runs `tectonic`, `latexmk` or `pdfl
 in the side pane's Preview, keeps what the build said in a Log tab, and goes to the line of any error.
 Clicking the PDF goes to that place in the source. Zoomed past the pane's
 width, a page moves when dragged, and Shift+scroll or a sideways scroll goes across. Set `latex_engine` in the settings file to use
-your own command. Export to PDF does the same for Markdown, through LaTeX, with
-diagrams and footnotes.
+your own command. Ctrl+click what a citation prints to open its entry in the `.bib`, or what a
+reference prints to open its label; Go Back returns to the paragraph. Export to PDF does the same
+for Markdown, through LaTeX, with diagrams, footnotes and links, and **Export to Word** writes it
+as an editable `.docx` with your tracked changes as Word's own revisions.
+
+**PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
+scroll belong to that tab, and two papers keep independent places. Select a passage, or mark a
+region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
+the document's Notes. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
+the file and saved with the last good copy; comments on a PDF that changed are flagged where they
+can't be placed rather than dropped. A PDF from a TeX build still opens beside its source with
+SyncTeX both ways.
 
 **Data and notebooks.** CSV and TSV files open as a table you can edit in place, with Tab and Enter
 moving as they do in Excel. Show Source at the top right goes between the table and the file. A
@@ -443,7 +458,11 @@ that server's tools and nothing else. You read, Ask, and write your comments as 
 the agent make one short and clear, to use or not. A comment goes to the doc only when you press **Post
 to Doc** on it, one at a time as you read, never in a batch; **Copy** is there to paste it yourself.
 Replies work the same way, **Sync** brings in what others have added, and **End Review** removes the
-copy kept under `.cellix/remote`. Codex and Gemini CLI can't read remote docs yet.
+copy kept under `.cellix/remote`. A comment is anchored to the copy of the words it was made on and
+the version it was read at: after a Sync, it is found again by the words around it, and a passage
+that moved away, lost its words or can't be told apart from another copy is refused with the reason
+rather than placed on the wrong one. Each post checks for your own same comment first, so Retry
+after a lost answer leaves exactly one. Codex and Gemini CLI can't read remote docs yet.
 
 The icons at the top right start a real agent, a terminal or a browser in the side pane, beside your file. Press Ctrl+` to
 move the keyboard between the two (Ctrl+P and Ctrl+Shift+P open their lists from either, and a
@@ -464,7 +483,8 @@ runs a real browser there with `terminal-browser` if it's installed.
 
 Ctrl+F with the keyboard in a terminal's tab finds in what it has printed, its scrollback too, and
 keeps looking as more is printed. In the tab of an agent that keeps its own screen, as Claude Code
-does, it opens the agent's transcript and finds there, since that holds the whole chat.
+does, it opens the agent's transcript and finds there, since that holds the whole chat; a chat too
+big for its page can be read whole with Show All Turns, so Find reaches the turns before it.
 
 After a click in one of the side pane's lists (Comments, the Inbox, Problems, Agents, a build's
 log), Ctrl+F finds in that list: everything it holds, not only what's in view. Enter goes to the

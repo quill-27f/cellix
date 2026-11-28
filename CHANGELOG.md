@@ -2,6 +2,25 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.18.0] - 2026-11-28
+
+PDFs you read and review, documents that live elsewhere, and a paper's citations to follow.
+
+### Added
+- **PDFs as documents.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit, scroll, a picked passage or a marked region, anchors and rings, comments beside the page, and Ask whose answer cites the pages it used. Each tab keeps its own place; two papers are independent, and two with one basename are told apart. A PDF is read-only: Save says so and leaves the file untouched.
+- **Reading a PDF locally.** Document Notes keeps one editable entry per document, outside the file and saved with the last good copy. A passage or region is anchored with its page and quoted words; a comment on a PDF that changed is flagged where it can't be placed rather than dropped. Ask uses only what is sent, keeps an answer in Notes, and works offline.
+- **Reviewing a shared document.** **Review Remote Doc…**, or `cellix review <link>`, has Claude Code read a document through its own doc tool into a read-only page: others' comments under their names, yours as drafts posted one at a time by **Post to Doc**. A draft keeps the copy of the words it was made on and the version it was read at; **Sync** merges by id and keeps drafts; a post names the copy and version and checks for your own same comment first, so **Retry** after a lost answer adds nothing twice. A passage that moved, was removed, lost its words or can't be told apart from another copy is refused with the reason, never placed on a guess. Replies, **Post All Drafts**, **End Review**, and a closed tab that stays closed.
+- **Citations followed.** In a paper, Ctrl+click what a `\cite` prints to open its `.bib` entry (or an inline `\bibitem`), or what a `\ref` prints to open its `\label`; **Go Back** returns to the same paragraph. Right-click has **Go to Reference** and **Copy Key**.
+- **Every turn of a chat.** A transcript bigger than its page shows the last 16 MB as text; **Show All Turns** reads all of it, so Find reaches an early match. Esc stops the read and leaves no page behind.
+- **Exports.** Markdown exports to PDF through LaTeX with equations, footnotes and links, and **Export to Word** writes an editable `.docx` with your tracked changes as Word's own revisions. A multi-file LaTeX paper builds with BibTeX citations; the Word sample and the five-person review exercise are in `docs/ACCEPTANCE.md`.
+- **Files across the terminal.** **Save to Local** and **Receive Files** through kitty's OSC 5113 transfer, both directions, over SSH too.
+- **Try a document review.** A prepared exercise opens a methods section with a comment on the changed sample size, the cited table it follows and returns from, an agent's answer waiting, and an unresolved comment to resume at.
+- An embedded browser's pane now gets the mouse in pixels when its session asks for SGR-Pixels.
+
+### Fixed
+- A parent's fold mark reads as a control in the title's ink; the To-do dialog sits closer; a review's front line stops after its title; a pager's disabled end is dimmed; severity has a shape; a two-line title is balanced; narrow headers keep their actions; quiet words keep AA contrast on tinted, raised and selected grounds.
+- A PDF tab refits when the Comments pane opens beside it, and a picked passage is ringed in the accent rather than washed out.
+
 ## [0.17.0] - 2026-11-27
 
 A shared list of what is left, for you and your agents.
