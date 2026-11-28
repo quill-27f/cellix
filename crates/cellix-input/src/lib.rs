@@ -279,6 +279,9 @@ pub enum Command {
     TryReview,
     /// Opens the document in front's Notes entry, one per document, kept outside it.
     DocumentNotes,
+    /// Comments on the page in view of a PDF, for the keyboard: the passage's place is kept
+    /// with the comment, as a drag's is.
+    CommentPage,
     /// Starts a new document.
     NewDocument,
     /// Keeps typing in this document as suggested changes.

@@ -32,6 +32,10 @@ pub struct Anchor {
     pub comment: String,
     #[serde(default)]
     pub at: u64,
+    /// The comment this anchor was made with, where it has one: the comment card opens it
+    /// here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u32>,
     /// Set by `placed`, never saved: the words were not found on their page as the PDF stands.
     #[serde(default, skip_serializing_if = "is_false")]
     pub uncertain: bool,
@@ -141,6 +145,7 @@ mod tests {
             quote: quote.into(),
             comment: format!("about {quote}"),
             at: 0,
+            thread: None,
             uncertain: false,
         }
     }

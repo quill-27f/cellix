@@ -1,4 +1,7 @@
-//! A PDF's pages as pixels, from pure Rust, so a paper shows beside its source on any host.
+//! A PDF's pages as pixels and words, from pure Rust, so a paper shows beside its source on
+//! any host. The pixels come from hayro; the text layer, with where each word stands, from
+//! pdf-extract, so a passage can be selected on a paper and a comment can say what it was
+//! made on.
 
 use std::sync::Arc;
 
@@ -6,6 +9,7 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use pdf_extract::{MediaBox, OutputDev, OutputError, Transform};
 
 /// One page, as straight RGBA.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,15 +19,27 @@ pub struct Page {
     pub rgba: Arc<Vec<u8>>,
 }
 
-/// An open PDF. Its pages render on demand.
+/// One word of a page's text layer, and the box it stands in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    /// Left, top, right and bottom in points from the page's top left.
+    pub bounds: [f32; 4],
+}
+
+/// An open PDF. Its pages render on demand, and its words are read from the text layer.
 pub struct Document {
     pdf: Pdf,
+    /// The file's bytes, shared with the renderer, so the text layer can be read without
+    /// reading the file again.
+    data: Arc<Vec<u8>>,
 }
 
 impl Document {
     pub fn open(bytes: Vec<u8>) -> Result<Self, String> {
-        let pdf = Pdf::new(bytes).map_err(|e| format!("{e:?}"))?;
-        Ok(Self { pdf })
+        let data = Arc::new(bytes);
+        let pdf = Pdf::new(data.clone()).map_err(|e| format!("{e:?}"))?;
+        Ok(Self { pdf, data })
     }
 
     pub fn pages(&self) -> usize {
@@ -68,6 +84,221 @@ impl Document {
             rgba: Arc::new(rgba),
         })
     }
+
+    /// Each page's words, in reading order, with the boxes they stand in; a page with no
+    /// text layer, as a scan is, has none. A document whose text can't be read has none
+    /// either, and says so with the empty lists rather than failing the page's picture.
+    pub fn text_layer(&self) -> Vec<Vec<Word>> {
+        let mut pages = vec![Vec::new(); self.pages()];
+        let Ok(document) = pdf_extract::Document::load_mem(self.data.as_slice()) else {
+            return pages;
+        };
+        if document.is_encrypted() {
+            return pages;
+        }
+        let mut reader = PageWords::default();
+        for (index, page) in pages.iter_mut().enumerate() {
+            reader.page = Vec::new();
+            reader.word = None;
+            let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            if pdf_extract::output_doc_page(&document, &mut reader, number).is_err() {
+                reader.flush();
+            }
+            *page = std::mem::take(&mut reader.page);
+        }
+        pages
+    }
+}
+
+/// A page's words as the text layer gives them: one letter at a time, with the box each
+/// stands in, gathered into words at spaces and at the ends of what was shown.
+#[derive(Default)]
+struct PageWords {
+    page: Vec<Word>,
+    word: Option<Word>,
+    /// Takes the page's own coordinates to the top left, as a page's text stands.
+    flip: Transform,
+}
+
+impl PageWords {
+    /// Ends the word being gathered, if one is.
+    fn flush(&mut self) {
+        if let Some(word) = self.word.take()
+            && !word.text.is_empty()
+        {
+            self.page.push(word);
+        }
+    }
+}
+
+impl OutputDev for PageWords {
+    fn begin_page(
+        &mut self,
+        _page_num: u32,
+        media_box: &MediaBox,
+        _art_box: Option<(f64, f64, f64, f64)>,
+    ) -> Result<(), OutputError> {
+        self.page.clear();
+        self.word = None;
+        self.flip = Transform::row_major(1., 0., 0., -1., 0., media_box.ury - media_box.lly);
+        Ok(())
+    }
+
+    fn end_page(&mut self) -> Result<(), OutputError> {
+        self.flush();
+        Ok(())
+    }
+
+    fn output_character(
+        &mut self,
+        trm: &Transform,
+        width: f64,
+        _spacing: f64,
+        font_size: f64,
+        letter: &str,
+    ) -> Result<(), OutputError> {
+        if letter.is_empty() {
+            return Ok(());
+        }
+        if letter == " " {
+            self.flush();
+            return Ok(());
+        }
+        let at = trm.post_transform(&self.flip);
+        // The font's size on the page, as the text matrix scales it.
+        let across = (font_size * trm.m11 + font_size * trm.m21).abs();
+        let down = (font_size * trm.m12 + font_size * trm.m22).abs();
+        let size = (across * down).sqrt();
+        if !size.is_finite() || size <= 0.0 {
+            return Ok(());
+        }
+        let left = at.m31 as f32;
+        // The baseline, counted from the page's top.
+        let baseline = at.m32 as f32;
+        let height = size as f32;
+        let step = (width * size) as f32;
+        let box_of = |text: &str, from: f32| Word {
+            text: text.to_string(),
+            bounds: [
+                from,
+                baseline - height,
+                from + step.max(height * 0.2),
+                baseline,
+            ],
+        };
+        match &mut self.word {
+            Some(word) => {
+                // The next letter stands where the one before ended, unless the text
+                // matrix moved it somewhere else, as at the start of a column.
+                let left_now = word.bounds[2];
+                word.text.push_str(letter);
+                word.bounds[2] = left_now + step.max(height * 0.2);
+                word.bounds[1] = word.bounds[1].min(baseline - height);
+                word.bounds[3] = word.bounds[3].max(baseline);
+            }
+            None => self.word = Some(box_of(letter, left)),
+        }
+        Ok(())
+    }
+
+    fn begin_word(&mut self) -> Result<(), OutputError> {
+        self.flush();
+        Ok(())
+    }
+
+    fn end_word(&mut self) -> Result<(), OutputError> {
+        self.flush();
+        Ok(())
+    }
+
+    fn end_line(&mut self) -> Result<(), OutputError> {
+        self.flush();
+        Ok(())
+    }
+}
+
+/// A PDF whose pages say what's given, for tests: each page a list of (x, y, size, words)
+/// from the page's top left, in points, set in Helvetica on a letter page. A page with no
+/// words is a page with no text layer, as a scan's is.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn text_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
+    let streams: Vec<Vec<u8>> = pages
+        .iter()
+        .map(|page| {
+            page.iter()
+                .fold(String::new(), |mut out, (x, y, size, words)| {
+                    let escaped = words
+                        .replace('\\', "\\\\")
+                        .replace('(', "\\(")
+                        .replace(')', "\\)");
+                    out.push_str(&format!(
+                        "BT /F1 {size} Tf {x} {} Td ({escaped}) Tj ET\n",
+                        792.0 - y
+                    ));
+                    out
+                })
+                .into_bytes()
+        })
+        .collect();
+    assemble(&streams)
+}
+
+/// A PDF of pages that are only a picture, as a scan is: a grey sheet with ruled lines and
+/// no text layer at all.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn scan_pages(count: usize) -> Vec<u8> {
+    let sheet = "0.82 0.82 0.80 rg 24 24 564 744 re f\n\
+                 0.55 0.55 0.53 rg 48 700 516 3 re f\n\
+                 0.55 0.55 0.53 rg 48 120 516 3 re f\n";
+    let streams = vec![sheet.as_bytes().to_vec(); count];
+    assemble(&streams)
+}
+
+/// A PDF of letter pages whose contents are the streams given, one stream a page, with
+/// Helvetica as `/F1` for those that set text.
+#[cfg(any(test, feature = "fixtures"))]
+fn assemble(streams: &[Vec<u8>]) -> Vec<u8> {
+    const WIDTH: f32 = 612.0;
+    const HEIGHT: f32 = 792.0;
+    let mut kids = String::new();
+    for index in 0..streams.len() {
+        kids.push_str(&format!("{} 0 R ", 4 + 2 * index));
+    }
+    // Written in object order, so the table's `n`th entry is object `n`.
+    let mut bodies: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", streams.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_string(),
+    ];
+    for (index, stream) in streams.iter().enumerate() {
+        bodies.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {WIDTH} {HEIGHT}] \
+             /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            5 + 2 * index
+        ));
+        bodies.push(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            stream.len(),
+            std::str::from_utf8(stream).unwrap_or_default()
+        ));
+    }
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", index + 1));
+    }
+    let table = pdf.len();
+    let count = offsets.len() + 1;
+    pdf.push_str(&format!("xref\n0 {count}\n0000000000 65535 f \n"));
+    for offset in &offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n"
+    ));
+    pdf.into_bytes()
 }
 
 /// The smallest PDF that shows something, for tests.
@@ -128,5 +359,61 @@ mod tests {
     #[test]
     fn nonsense_is_an_error() {
         assert!(Document::open(b"not a pdf".to_vec()).is_err());
+    }
+
+    /// A page's text layer comes back as words with the boxes they stand in, from the page's
+    /// top left, and a page that is only a picture has none.
+    #[test]
+    fn the_text_layer_gives_words_with_their_boxes_and_a_scan_has_none() {
+        let bytes = text_pages(&[
+            vec![
+                (40.0, 72.0, 12.0, "The study sampled 24 plots."),
+                (320.0, 72.0, 12.0, "Samples were frozen."),
+                (40.0, 96.0, 12.0, "A second line."),
+            ],
+            vec![],
+        ]);
+        let document = Document::open(bytes).unwrap();
+        let pages = document.text_layer();
+        assert_eq!(pages.len(), 2);
+        let words: Vec<&str> = pages[0].iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "The", "study", "sampled", "24", "plots.", "Samples", "were", "frozen.", "A",
+                "second", "line."
+            ]
+        );
+        let word = |text: &str| {
+            pages[0]
+                .iter()
+                .find(|word| word.text == text)
+                .unwrap_or_else(|| panic!("{text}"))
+        };
+        // On its line, above the baseline the top left counts to, and in its column.
+        let study = word("study");
+        assert!((study.bounds[1] - 60.0).abs() < 2.0, "{study:?}");
+        assert!((study.bounds[3] - 72.0).abs() < 2.0, "{study:?}");
+        assert!(
+            study.bounds[0] > 40.0 && study.bounds[2] < 300.0,
+            "{study:?}"
+        );
+        let frozen = word("frozen.");
+        assert!(frozen.bounds[0] > 320.0, "the second column: {frozen:?}");
+        let second = word("second");
+        assert!((second.bounds[1] - 84.0).abs() < 2.0, "{second:?}");
+        // A page that is only a picture has no text to place, as a scan has none.
+        assert!(pages[1].is_empty());
+    }
+
+    /// A scan is drawn as a picture and says nothing: no words at all, on any page.
+    #[test]
+    fn a_scanned_page_is_a_picture_with_no_words() {
+        let document = Document::open(scan_pages(2)).unwrap();
+        assert_eq!(document.pages(), 2);
+        let pages = document.text_layer();
+        assert_eq!(pages.len(), 2);
+        assert!(pages.iter().all(Vec::is_empty), "{pages:?}");
+        assert!(document.render(0, 200).is_some());
     }
 }

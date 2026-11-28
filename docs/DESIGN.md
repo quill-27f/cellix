@@ -1277,6 +1277,17 @@ pixels are drawn on the host and a server has no TeX. A picture holds one place 
 its source, so reaching it from either side opens it. PDFs draw with `hayro`, also pure Rust.
 Building a PDF uses a real engine, since only TeX typesets TeX, and Cellix offers to install one.
 
+A PDF read on its own can be commented on where it matters. A drag across a text-layer page's words
+picks out the passage; Alt+drag marks a rectangle on any page, a scan's as well; and a click without
+a drag still goes to the source. A comment keeps an anchor outside the PDF, in `.cellix/anchors/`,
+by page and by bounds as fractions of the page, so zoom and window size never move it, with the
+words it was made on and the document's path hashed apart from a same-basename one. The comment's
+card opens the reader at that place, and the place is ringed. A PDF changed after the comment keeps
+the anchor; a passage whose words are gone is marked uncertain, and drawn in the warning colour,
+rather than dropped. The text layer comes from `pdf-extract`, off the input thread with the pages,
+and nothing ever writes the PDF. `Comment: The Page in View` is the keyboard's way to the same
+thing, the page whole as its region.
+
 A comment on a document is a thread kept in `.cellix/threads.json`. Comments on plans and `--wait`
 files also go back as the answer the agent is waiting for. A plan's threads move onto its next
 version: words still there, or only rewrapped, take them along. A thread on words that went stays

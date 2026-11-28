@@ -548,6 +548,24 @@ struct PreviewPress {
     left: f32,
     top: f32,
     panning: bool,
+    /// What the press is for: moving the pages, picking a passage's words, or marking a
+    /// region, as Alt drags do on a scan as on any page.
+    grab: PreviewGrab,
+    /// The page it started on and the point there, in points from the page's top left.
+    page: Option<(usize, f32, f32)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewGrab {
+    Pan,
+    Passage,
+    Region,
+}
+
+/// A passage or region picked in the Preview, with the comment being written on it.
+struct PickedAt {
+    path: PathBuf,
+    picked: crate::pdfview::Picked,
 }
 
 /// How far a press must move before it pans, in columns. Rows are whole, so any row counts.
@@ -1674,6 +1692,8 @@ pub struct App {
     tab_drag: Option<TabDrag>,
     /// A press in the Preview, until it's let go.
     preview_press: Option<PreviewPress>,
+    /// The passage or region picked in the Preview, while its comment is being written.
+    pdf_pick: Option<PickedAt>,
     /// The last press in text, with where it was and how many it made in a row.
     last_click: Option<(std::time::Instant, u16, u16, u8)>,
     /// A press in the text box with the keyboard is held: a drag selects in it.
@@ -2154,6 +2174,7 @@ impl App {
             box_drag: false,
             last_toggle: None,
             preview_press: None,
+            pdf_pick: None,
             maximized: None,
             tab_drag: None,
             settings_page: None,
@@ -6430,7 +6451,10 @@ impl App {
             return false;
         };
         match key.key {
-            Key::Esc => self.dock.draft = None,
+            Key::Esc => {
+                self.dock.draft = None;
+                self.pdf_pick = None;
+            }
             Key::Enter if key.mods.shift || key.mods.alt => draft.text.insert("\n"),
             Key::Enter => {
                 let draft = self.dock.draft.take().expect("checked above");
@@ -6457,9 +6481,19 @@ impl App {
 
     fn finish_draft(&mut self, draft: Draft) {
         let text = draft.text.trim().to_string();
+        let pick = self.pdf_pick.take();
         if text.is_empty() {
             return;
         }
+        // The anchor the comment is written with, if it was made on a PDF's page.
+        let first = text
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let mut new_id = None;
         let mut asked = None;
         match draft.thread {
             // The comment itself, changed: and so is what waits to go with the review.
@@ -6498,6 +6532,7 @@ impl App {
             }
             None => {
                 let id = cellix_review::threads::next_id(&self.threads);
+                new_id = Some(id);
                 if draft.code
                     && !draft.ask
                     && let Ok(mut comments) = self.comments.lock()
@@ -6548,8 +6583,47 @@ impl App {
         }
         self.threads_seen = None;
         self.save_threads();
+        if let (Some(pick), Some(id)) = (pick, new_id) {
+            self.keep_anchor(pick, id, first);
+        }
         if let Some(id) = asked {
             self.thread_hit(ThreadHit::Ask(id));
+        }
+    }
+
+    /// Keeps the place a PDF comment was made on, outside the PDF, and shows it. A comment
+    /// that was saved without its anchor says so, rather than leaving the place unsaid.
+    fn keep_anchor(&mut self, pick: PickedAt, thread: u32, comment: String) {
+        let root = self.workspace.root().to_path_buf();
+        let mut anchor = crate::pdf_anchors::Anchor {
+            id: String::new(),
+            page: pick.picked.page,
+            bounds: pick.picked.bounds,
+            quote: pick.picked.quote.clone(),
+            comment,
+            at: 0,
+            thread: Some(thread),
+            uncertain: false,
+        };
+        if crate::pdf_anchors::add(&root, &pick.path, &mut anchor).is_err() {
+            self.say("The comment is kept, but its place on the page could not be saved");
+            return;
+        }
+        if self
+            .dock
+            .pdf
+            .as_ref()
+            .is_some_and(|view| view.path == pick.path)
+        {
+            let anchors = crate::pdf_anchors::load(&root, &pick.path).unwrap_or_default();
+            let view = self.dock.pdf.as_mut().expect("matched above");
+            view.set_anchors(anchors);
+            if let Some(found) = view.anchors().iter().find(|a| a.id == anchor.id).cloned() {
+                view.show_anchor(&found);
+            }
+            self.dock.open = true;
+            self.dock.front = Front::Pdf;
+            self.dock.focused = false;
         }
     }
 
@@ -7450,6 +7524,18 @@ impl App {
         let spot = self.dock.pdf_spot.unwrap_or_default();
         let source = view.source_at(spot.0, spot.1, spot.2);
         let shown = view.path.clone();
+        // A comment on a PDF's page keeps its place: a box around the pointed place, or the
+        // page whole when the page hasn't been measured yet.
+        let picked = is_pdf.then(|| PickedAt {
+            path: shown.clone(),
+            picked: view
+                .spot(spot.0, spot.1, spot.2)
+                .unwrap_or(crate::pdfview::Picked {
+                    page: spot.0 + 1,
+                    bounds: [0.0, 0.0, 1.0, 1.0],
+                    quote: String::new(),
+                }),
+        });
         let (file, line, quote) = match source {
             Some((path, line)) => {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -7466,6 +7552,7 @@ impl App {
             }
             None => (self.relative(&shown), 1, format!("Image {name}")),
         };
+        self.pdf_pick = picked;
         self.write_comment(Draft {
             thread: None,
             file,
@@ -7480,6 +7567,61 @@ impl App {
             reply: None,
             kind: String::new(),
         });
+    }
+
+    /// Starts a comment on a passage or a region picked in the Preview, keeping the place
+    /// it was made on with the comment.
+    fn comment_on_picked(&mut self, picked: crate::pdfview::Picked) {
+        let Some(view) = &self.dock.pdf else {
+            return;
+        };
+        let path = view.path.clone();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let quote = if picked.quote.is_empty() {
+            format!("Page {} of {name}", picked.page)
+        } else {
+            picked.quote.clone()
+        };
+        let file = self.relative(&path);
+        let line = picked.page;
+        self.pdf_pick = Some(PickedAt { path, picked });
+        self.write_comment(Draft {
+            thread: None,
+            file,
+            line,
+            quote,
+            selection: String::new(),
+            text: TextBox::default(),
+            ask: false,
+            code: false,
+            about: None,
+            editing: false,
+            reply: None,
+            kind: String::new(),
+        });
+    }
+
+    /// Comments on the page in view of a PDF, for the keyboard: the page whole is the
+    /// region, so a comment made without a mouse is found again as a drag's is.
+    fn comment_on_page(&mut self) {
+        let Some(view) = &self.dock.pdf else {
+            self.say("There's no page in view");
+            return;
+        };
+        if view.is_image() {
+            self.say("An image has no pages to comment on");
+            return;
+        }
+        let page = view.page_in_view();
+        let picked = crate::pdfview::Picked {
+            page,
+            bounds: [0.0, 0.0, 1.0, 1.0],
+            quote: String::new(),
+        };
+        self.comment_on_picked(picked);
     }
 
     /// The buttons that stand by what's selected, and on the picture under the pointer.
@@ -10287,6 +10429,7 @@ impl App {
             }
             Command::TryReview => self.try_review(),
             Command::DocumentNotes => self.open_document_notes(None),
+            Command::CommentPage => self.comment_on_page(),
             Command::NewDocument => {
                 let root = self.workspace.root().to_path_buf();
                 self.ask(
@@ -12831,6 +12974,30 @@ impl App {
                         view.follow_bar(bar, screen, mouse.fine_x, y);
                         self.drag = Drag::PreviewBar(bar);
                     }
+                    Some(PdfHit::Page(page, across, down)) => {
+                        // Alt drags out a region, on a scan as on any page; a drag that
+                        // starts on a word picks that passage; anywhere else on the page it
+                        // moves the pages, as it always has.
+                        let grab = if mouse.mods.alt {
+                            view.marking = Some((page, across, down, across, down));
+                            PreviewGrab::Region
+                        } else if view.word_at(page, across, down).is_some() {
+                            PreviewGrab::Passage
+                        } else {
+                            PreviewGrab::Pan
+                        };
+                        self.preview_press = Some(PreviewPress {
+                            x,
+                            y,
+                            fine_x: mouse.fine_x,
+                            left: view.left,
+                            top: view.top,
+                            panning: false,
+                            grab,
+                            page: Some((page, across, down)),
+                        });
+                        self.drag = Drag::Preview;
+                    }
                     _ if y > screen.y => {
                         self.preview_press = Some(PreviewPress {
                             x,
@@ -12839,6 +13006,8 @@ impl App {
                             left: view.left,
                             top: view.top,
                             panning: false,
+                            grab: PreviewGrab::Pan,
+                            page: None,
                         });
                         self.drag = Drag::Preview;
                     }
@@ -12855,18 +13024,56 @@ impl App {
                 let across = mouse.fine_x - press.fine_x;
                 let down = f32::from(y) - f32::from(press.y);
                 press.panning |= across.abs() >= PAN_START || y != press.y;
-                if press.panning {
-                    view.place(press.left - across, press.top - down);
-                    self.dock.pan_hint_done |= wide;
+                match (press.grab, press.page) {
+                    (PreviewGrab::Pan, _) => {
+                        if press.panning {
+                            view.place(press.left - across, press.top - down);
+                            self.dock.pan_hint_done |= wide;
+                        }
+                    }
+                    // A passage or a region draws its rectangle as the pointer moves, and
+                    // stays on the page it started on.
+                    (_, Some((page, _, _))) => {
+                        if press.panning
+                            && let Some((to_x, to_y)) = view.point_on(page, screen, mouse.fine_x, y)
+                        {
+                            let (_, from_x, from_y) = press.page.unwrap_or((page, 0.0, 0.0));
+                            view.marking = Some((page, from_x, from_y, to_x, to_y));
+                        }
+                    }
+                    _ => {}
                 }
             }
             (MouseKind::Up, _) => {
                 let was = std::mem::replace(&mut self.drag, Drag::None);
                 let press = self.preview_press.take();
-                if let (Drag::Preview, Some(press)) = (was, press)
-                    && !press.panning
-                {
-                    self.pdf_click(press.x, press.y);
+                if let (Drag::Preview, Some(press)) = (was, press) {
+                    let picked = match press.grab {
+                        // A click still goes to the source, whichever row its press began
+                        // on; it's the drag that picks words out.
+                        PreviewGrab::Pan | PreviewGrab::Passage if !press.panning => {
+                            self.pdf_click(press.x, press.y);
+                            None
+                        }
+                        PreviewGrab::Pan => None,
+                        grab => press.page.and_then(|(page, from_x, from_y)| {
+                            let moved = press.panning;
+                            let to = view.point_on(page, screen, mouse.fine_x, y);
+                            view.marking = None;
+                            match (moved, to) {
+                                (true, Some((to_x, to_y))) if grab == PreviewGrab::Region => {
+                                    view.region(page, (from_x, from_y), (to_x, to_y))
+                                }
+                                (true, Some((to_x, to_y))) => {
+                                    view.passage(page, (from_x, from_y), (to_x, to_y))
+                                }
+                                _ => None,
+                            }
+                        }),
+                    };
+                    if let Some(picked) = picked {
+                        self.comment_on_picked(picked);
+                    }
                 }
             }
             (MouseKind::Right, _) => {
@@ -12919,6 +13126,7 @@ impl App {
         self.drag = Drag::None;
         if let (Some(press), Some(view)) = (self.preview_press.take(), &mut self.dock.pdf) {
             view.place(press.left, press.top);
+            view.marking = None;
         }
         true
     }
@@ -14739,6 +14947,25 @@ impl App {
                 }
             }
             ThreadHit::Open(id) => {
+                // A comment on a PDF opens the page at the place it was made on.
+                let on_pdf = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .filter(|t| t.file.to_ascii_lowercase().ends_with(".pdf"))
+                    .map(|t| (t.file.clone(), t.line));
+                if let Some((file, line)) = on_pdf {
+                    let path = self.workspace.root().join(&file);
+                    if let Err(e) = self.open(&path) {
+                        self.say(format!("Could not open {file}: {e}"));
+                        return;
+                    }
+                    self.dock.open = true;
+                    self.dock.front = Front::Pdf;
+                    self.dock.focused = false;
+                    self.reveal_pdf_thread(id, line);
+                    return;
+                }
                 // Output goes to the first place it names, as Ctrl+click on it does.
                 let output =
                     self.threads
@@ -14914,7 +15141,10 @@ impl App {
                     self.finish_draft(draft);
                 }
             }
-            ThreadHit::Cancel => self.dock.draft = None,
+            ThreadHit::Cancel => {
+                self.dock.draft = None;
+                self.pdf_pick = None;
+            }
             ThreadHit::Sort => {
                 if let Some(panel) = self.dock_panel() {
                     self.show_sort_menu((panel.x + 2, panel.y + 4));
@@ -16090,8 +16320,19 @@ impl App {
     /// does, and a to-do made from a comment.
     fn open_thread(&mut self, id: u32) {
         if let Some(thread) = self.threads.iter().find(|t| t.id == id) {
-            let (file, line) = (self.workspace.root().join(&thread.file), thread.line);
+            let (file, line, on_pdf) = (
+                self.workspace.root().join(&thread.file),
+                thread.line,
+                thread.file.to_ascii_lowercase().ends_with(".pdf"),
+            );
             if self.open(&file).is_ok() {
+                if on_pdf {
+                    self.dock.open = true;
+                    self.dock.front = Front::Pdf;
+                    self.dock.focused = false;
+                    self.reveal_pdf_thread(id, line);
+                    return;
+                }
                 let area = self.focused_area();
                 if let Some(editor) = self.editor_mut() {
                     editor.go_to_line(line, area);
@@ -22559,6 +22800,38 @@ impl App {
         let width = self.dock_screen().map_or(40, |a| a.w);
         if let (Some(view), Some(cell)) = (&mut self.dock.pdf, self.measure.cell_pixels()) {
             view.load(width, cell);
+        }
+        // A document's anchors are kept outside it, and come back with it, never in it.
+        let root = self.workspace.root().to_path_buf();
+        if let Some(view) = &mut self.dock.pdf {
+            let anchors = crate::pdf_anchors::load(&root, &view.path).unwrap_or_default();
+            view.set_anchors(anchors);
+        }
+    }
+
+    /// Moves the Preview to a comment's place on its page, if it has an anchor, or to its
+    /// page. The words being gone is said, as the anchor is kept and flagged.
+    fn reveal_pdf_thread(&mut self, id: u32, page: usize) {
+        let root = self.workspace.root().to_path_buf();
+        let Some(path) = self.dock.pdf.as_ref().map(|view| view.path.clone()) else {
+            return;
+        };
+        let anchors = crate::pdf_anchors::load(&root, &path).unwrap_or_default();
+        let Some(view) = &mut self.dock.pdf else {
+            return;
+        };
+        view.set_anchors(anchors);
+        match view.anchor_for_thread(id) {
+            Some(anchor) => {
+                view.show_anchor(&anchor);
+                if anchor.uncertain {
+                    self.say(
+                        "This comment's words are no longer on the page; it is kept, and its \
+                         place is marked uncertain",
+                    );
+                }
+            }
+            None => view.show_page(page),
         }
     }
 
@@ -35615,6 +35888,427 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    /// Waits until every page the document holds has been drawn.
+    fn preview_whole(app: &mut App) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            let read = app.dock.pdf.as_ref().map(|view| {
+                (
+                    view.pages_ready(),
+                    view.pages_known_for_test(),
+                    view.error.clone(),
+                )
+            });
+            if let Some((ready, known, error)) = read
+                && (error.is_some() || (known > 0 && ready == known))
+            {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the Preview never read every page"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// A drag of the pointer, as a press that moves and is let go: `alt` marks a region
+    /// rather than picking a passage.
+    fn drag(app: &mut App, from: (u16, u16), to: (u16, u16), alt: bool) {
+        let event = |kind, x: u16, y: u16| {
+            Event::Mouse(MouseEvent {
+                kind,
+                x,
+                y,
+                fine_x: f32::from(x),
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods {
+                    alt,
+                    ..Mods::default()
+                },
+            })
+        };
+        app.handle(event(MouseKind::Left, from.0, from.1));
+        let middle = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+        app.handle(event(MouseKind::Drag, middle.0, middle.1));
+        app.handle(event(MouseKind::Drag, to.0, to.1));
+        app.handle(event(MouseKind::Up, to.0, to.1));
+    }
+
+    /// Whether an anchor's ring is drawn on screen in a colour: the reader marks every
+    /// anchor of a page it has in view, and none of one it hasn't.
+    fn ring_painted(app: &App, colour: cellix_render::Rgb) -> bool {
+        let screen_area = app.dock_screen().unwrap_or_default();
+        let (right, bottom) = (
+            i32::from(screen_area.right()),
+            i32::from(screen_area.bottom()),
+        );
+        let grid = screen(app);
+        grid.paint.iter().any(|paint| match paint {
+            Paint::Hairline { bounds, color } => {
+                *color == colour
+                    && bounds.x / cellix_render::UNIT < right
+                    && bounds.y / cellix_render::UNIT < bottom
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether a ring's top left corner is drawn where a passage or region's fractions put
+    /// it on a page, in cells, as the reader draws it at the zoom it's at.
+    fn ring_at(app: &App, colour: cellix_render::Rgb, expected: [f32; 4]) -> bool {
+        let grid = screen(app);
+        let unit = cellix_render::UNIT as f32;
+        grid.paint.iter().any(|paint| match paint {
+            Paint::Hairline { bounds, color } => {
+                *color == colour
+                    && (bounds.x as f32 / unit - expected[0]).abs() < 1.5
+                    && (bounds.y as f32 / unit - expected[1]).abs() < 1.5
+            }
+            _ => false,
+        })
+    }
+
+    /// Where an anchor's top left stands on the page it's on, in cells, at the view's
+    /// current zoom.
+    fn anchor_corner(app: &App, anchor: &crate::pdf_anchors::Anchor) -> [f32; 4] {
+        let area = app.dock_screen().unwrap();
+        let view = app.dock.pdf.as_ref().unwrap();
+        let (x, y, w, h) = view
+            .page_rect_for_test(anchor.page.saturating_sub(1), area)
+            .unwrap();
+        [
+            x + anchor.bounds[0] * w,
+            y + anchor.bounds[1] * h,
+            x + anchor.bounds[2] * w,
+            y + anchor.bounds[3] * h,
+        ]
+    }
+
+    /// A PDF of a small two-column paper: the same sentence twice, on pages one and three,
+    /// and a labelled results table.
+    fn synthetic_paper() -> Vec<u8> {
+        const SENTENCE: &str = "The study sampled 24 plots after the recount.";
+        cellix_doc::pdf::text_pages(&[
+            vec![
+                (40.0, 60.0, 16.0, "A synthetic paper"),
+                (40.0, 100.0, 10.0, "We measured each plot before the tide."),
+                (320.0, 100.0, 10.0, "Table 1 counts the plots."),
+                (320.0, 130.0, 10.0, SENTENCE),
+            ],
+            vec![(40.0, 100.0, 10.0, "The discussion follows the counts.")],
+            vec![
+                (
+                    40.0,
+                    100.0,
+                    10.0,
+                    "The baseline uses the same metric as the recount.",
+                ),
+                (40.0, 130.0, 10.0, SENTENCE),
+                (
+                    40.0,
+                    160.0,
+                    10.0,
+                    "Table 1 reports 36 plots after the recount.",
+                ),
+            ],
+        ])
+    }
+
+    /// A standalone PDF opened on its own, with no TeX beside it, takes a region marked on
+    /// a scanned page with a comment; the source's bytes never change; after a zoom and a
+    /// restart the comment brings the reader back to the same region.
+    #[test]
+    fn a_region_comment_on_a_scanned_page_returns_to_its_place_after_zoom_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("scanned.pdf");
+        fs::write(&document, cellix_doc::pdf::scan_pages(2)).unwrap();
+        let before = fs::read(&document).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        let area = app.dock_screen().unwrap();
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert!(
+            view.text(0).is_empty() && view.text(1).is_empty(),
+            "a scan has no text layer"
+        );
+        let (x, y, w, h) = view.page_rect_for_test(0, area).unwrap();
+        let at = |fx: f32, fy: f32| ((x + fx * w) as u16, (y + fy * h) as u16);
+        drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
+        assert!(app.dock.draft.is_some(), "a region starts a comment");
+        typed(&mut app, "This figure is too faint to read.");
+        enter(&mut app);
+
+        let thread = app.threads.last().expect("a comment").clone();
+        assert_eq!(thread.file, "scanned.pdf");
+        assert_eq!(thread.line, 1);
+        assert!(
+            thread.quote.contains("Page 1 of scanned.pdf"),
+            "{:?}",
+            thread.quote
+        );
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors.len(), 1);
+        let anchor = anchors[0].clone();
+        assert_eq!(anchor.page, 1);
+        assert_eq!(anchor.thread, Some(thread.id));
+        assert!(anchor.quote.is_empty(), "a region has no words: {anchor:?}");
+        for (got, want) in anchor.bounds.iter().zip([0.2, 0.3, 0.6, 0.45]) {
+            assert!(
+                (got - want).abs() < 0.05,
+                "{:?} is not {want}",
+                anchor.bounds
+            );
+        }
+        assert_eq!(fs::read(&document).unwrap(), before, "the PDF untouched");
+
+        // The comment shows the place it was made on, ringed.
+        assert_eq!(app.dock.front, Front::Pdf);
+        assert_eq!(app.dock.pdf.as_ref().unwrap().lit, Some(anchor.id.clone()));
+        let corner = anchor_corner(&app, &anchor);
+        assert!(
+            ring_at(&app, app.theme.attention, corner),
+            "the region is ringed"
+        );
+
+        // Zoomed, and scrolled to the other end of the pages, the place is out of view.
+        let plus = (0..area.w)
+            .map(|dx| area.x + dx)
+            .find(|x| app.dock.pdf.as_ref().unwrap().hit(area, *x, area.y) == Some(PdfHit::ZoomIn))
+            .unwrap();
+        for _ in 0..2 {
+            app.handle(mouse(MouseKind::Left, plus, area.y));
+            app.handle(mouse(MouseKind::Up, plus, area.y));
+        }
+        preview_whole(&mut app);
+        app.dock.pdf.as_mut().unwrap().place(0.0, 10_000.0);
+        assert!(!ring_painted(&app, app.theme.attention), "out of view");
+
+        // A restart: a new app reads the workspace's own files, then the comment is picked
+        // from the list and the reader comes back to the same region, at the size it is now.
+        drop(app);
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        app.run(Command::ShowComments);
+        let (x, y) = find(&screen(&app), "too faint");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+        assert_eq!(app.dock.front, Front::Pdf, "the comment opens its page");
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert_eq!(view.lit, Some(anchor.id.clone()));
+        assert_eq!(view.page_in_view(), 1);
+        let corner = anchor_corner(&app, &anchor);
+        assert!(
+            ring_at(&app, app.theme.attention, corner),
+            "the region is back at its place: {corner:?}"
+        );
+        assert_eq!(fs::read(&document).unwrap(), before, "still untouched");
+    }
+
+    /// The keyboard's way to a page comment: the page in view, its place kept whole, so a
+    /// comment made without a mouse is found again as a drag's is.
+    #[test]
+    fn the_page_in_view_is_commented_on_by_keyboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("scanned.pdf");
+        fs::write(&document, cellix_doc::pdf::scan_pages(1)).unwrap();
+        let before = fs::read(&document).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        app.run(Command::CommentPage);
+        assert!(app.dock.draft.is_some(), "the page starts a comment");
+        typed(&mut app, "Read this page again.");
+        enter(&mut app);
+        let thread = app.threads.last().expect("a comment").clone();
+        assert_eq!(thread.file, "scanned.pdf");
+        assert_eq!(thread.line, 1);
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].page, 1);
+        assert_eq!(anchors[0].bounds, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(anchors[0].thread, Some(thread.id));
+        assert_eq!(fs::read(&document).unwrap(), before, "the PDF untouched");
+    }
+
+    /// A passage picked out of a two-column paper's words keeps its quote, its page and its
+    /// place. The same sentence stands on two pages; the comment made on page three comes
+    /// back to page three, the copy it was made on.
+    #[test]
+    fn a_passage_comment_keeps_its_copy_of_a_sentence_across_zoom_and_restart() {
+        const SENTENCE: &str = "The study sampled 24 plots after the recount.";
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        let before = fs::read(&document).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        // The sentence the drag is made on stands on page three as it does on page one.
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert!(view.text(0).contains(SENTENCE), "{}", view.text(0));
+        assert!(view.text(2).contains(SENTENCE), "{}", view.text(2));
+        app.dock.pdf.as_mut().unwrap().show_page(3);
+        let area = app.dock_screen().unwrap();
+        let (x, y, w, h) = app
+            .dock
+            .pdf
+            .as_ref()
+            .unwrap()
+            .page_rect_for_test(2, area)
+            .unwrap();
+        // The middle of the cell whose middle lands on the point, so the point aimed at is
+        // the one the reader sees under it.
+        let at = |px: f32, py: f32| {
+            (
+                (x + px / 612.0 * w - 0.5).round() as u16,
+                (y + py / 792.0 * h - 0.5).round() as u16,
+            )
+        };
+        // Across the sentence's line, from its first word to past its last.
+        drag(&mut app, at(40.0, 125.0), at(285.0, 125.0), false);
+        assert!(app.dock.draft.is_some(), "a passage starts a comment");
+        typed(&mut app, "What baseline does this metric use?");
+        enter(&mut app);
+
+        let thread = app.threads.last().expect("a comment").clone();
+        assert_eq!(thread.file, "paper.pdf");
+        assert_eq!(thread.line, 3);
+        assert_eq!(thread.quote, SENTENCE);
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors.len(), 1);
+        let anchor = anchors[0].clone();
+        assert_eq!(anchor.page, 3, "the second copy's page");
+        assert_eq!(anchor.quote, SENTENCE);
+        assert_eq!(anchor.thread, Some(thread.id));
+        assert!(
+            (anchor.bounds[1] - 120.0 / 792.0).abs() < 0.02,
+            "{:?}",
+            anchor.bounds
+        );
+        assert_eq!(fs::read(&document).unwrap(), before, "the PDF untouched");
+
+        // Zoomed away and restarted, the comment still comes back to page three's copy.
+        let plus = (0..area.w)
+            .map(|dx| area.x + dx)
+            .find(|x| app.dock.pdf.as_ref().unwrap().hit(area, *x, area.y) == Some(PdfHit::ZoomIn))
+            .unwrap();
+        for _ in 0..2 {
+            app.handle(mouse(MouseKind::Left, plus, area.y));
+            app.handle(mouse(MouseKind::Up, plus, area.y));
+        }
+        preview_whole(&mut app);
+        drop(app);
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        app.run(Command::ShowComments);
+        let (x, y) = find(&screen(&app), "baseline does this");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+        assert_eq!(app.dock.front, Front::Pdf);
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert_eq!(view.lit, Some(anchor.id.clone()));
+        assert_eq!(view.page_in_view(), 3, "the copy on page three");
+        let corner = anchor_corner(&app, &anchor);
+        assert!(
+            ring_at(&app, app.theme.attention, corner),
+            "the passage's place at this zoom: {corner:?}"
+        );
+    }
+
+    /// A PDF that changes keeps the comment and its words, and the place it can no longer
+    /// find is kept and marked uncertain rather than dropped.
+    #[test]
+    fn a_changed_pdf_keeps_the_comment_and_flags_what_it_cannot_place() {
+        const SENTENCE: &str = "The study sampled 24 plots after the recount.";
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        app.dock.pdf.as_mut().unwrap().show_page(3);
+        let area = app.dock_screen().unwrap();
+        let (x, y, w, h) = app
+            .dock
+            .pdf
+            .as_ref()
+            .unwrap()
+            .page_rect_for_test(2, area)
+            .unwrap();
+        // The middle of the cell whose middle lands on the point, so the point aimed at is
+        // the one the reader sees under it.
+        let at = |px: f32, py: f32| {
+            (
+                (x + px / 612.0 * w - 0.5).round() as u16,
+                (y + py / 792.0 * h - 0.5).round() as u16,
+            )
+        };
+        drag(&mut app, at(40.0, 125.0), at(285.0, 125.0), false);
+        typed(&mut app, "Check the count.");
+        enter(&mut app);
+        let thread = app.threads.last().expect("a comment").clone();
+
+        // The paper is rebuilt with the sentence rewritten: its words are gone from the page.
+        fs::write(
+            &document,
+            cellix_doc::pdf::text_pages(&[
+                vec![(40.0, 100.0, 10.0, "The paper was rebuilt.")],
+                vec![(40.0, 100.0, 10.0, "The paper was rebuilt again.")],
+                vec![
+                    (40.0, 100.0, 10.0, "The recount changed every number."),
+                    (40.0, 130.0, 10.0, "The plots were recounted in spring."),
+                ],
+            ]),
+        )
+        .unwrap();
+        drop(app);
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_whole(&mut app);
+        app.run(Command::ShowComments);
+        let (x, y) = find(&screen(&app), "Check the count");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+
+        assert_eq!(app.dock.front, Front::Pdf, "its page still opens");
+        let view = app.dock.pdf.as_ref().unwrap();
+        let kept = view
+            .anchor_for_thread(thread.id)
+            .expect("the anchor is kept");
+        assert!(kept.uncertain, "the words are gone: {kept:?}");
+        assert_eq!(kept.quote, SENTENCE, "the words it was made on are kept");
+        assert_eq!(app.threads.last().unwrap().text, "Check the count.");
+        assert!(
+            ring_painted(&app, app.theme.warning()),
+            "the place is marked uncertain"
+        );
+        assert!(
+            screen(&app).text().contains("uncertain"),
+            "{}",
+            screen(&app).text()
+        );
+        // And it's still on disk with its comment and its words.
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors[0].quote, SENTENCE);
+        assert_eq!(anchors[0].thread, Some(thread.id));
     }
 
     #[test]

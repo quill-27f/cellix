@@ -8043,6 +8043,41 @@
     "passes": true
   },
   {
+    "id": "pdf-text-layer",
+    "milestone": 17,
+    "title": "A PDF's text layer gives each page's words with the boxes they stand in, from the page's top left, and a page that is only a picture has none",
+    "test": "the_text_layer_gives_words_with_their_boxes_and_a_scan_has_none",
+    "passes": true
+  },
+  {
+    "id": "pdf-region-anchors",
+    "milestone": 17,
+    "title": "A region marked on a PDF's page, scanned or not, is commented on and kept as an anchor; the comment opens the reader at that region after zoom and restart, and the PDF's bytes are unchanged",
+    "test": "a_region_comment_on_a_scanned_page_returns_to_its_place_after_zoom_and_restart",
+    "passes": true
+  },
+  {
+    "id": "pdf-passage-anchors",
+    "milestone": 17,
+    "title": "A passage selected from a two-column paper's words keeps its quote and the page of the copy it was made on; its comment returns to that copy after zoom and restart",
+    "test": "a_passage_comment_keeps_its_copy_of_a_sentence_across_zoom_and_restart",
+    "passes": true
+  },
+  {
+    "id": "pdf-anchors-survive-changes",
+    "milestone": 17,
+    "title": "A PDF changed after a comment on it keeps the comment and its words, and the anchor whose words are gone is kept, marked uncertain and drawn in the warning colour",
+    "test": "a_changed_pdf_keeps_the_comment_and_flags_what_it_cannot_place",
+    "passes": true
+  },
+  {
+    "id": "pdf-page-comment-keyboard",
+    "milestone": 17,
+    "title": "Comment: The Page in View opens a comment on the PDF page in front from the keyboard, keeping the whole page as its anchor",
+    "test": "the_page_in_view_is_commented_on_by_keyboard",
+    "passes": true
+  },
+  {
     "id": "pdf-anchors-store",
     "milestone": 17,
     "title": "A PDF's passage and region anchors are kept outside it in .cellix/anchors/<name>-<path-hash>.json with page, bounds as fractions of the page, quoted words and document identity, so same-basename PDFs stay apart and nothing writes the PDF; when the PDF changes, a passage whose words left its page is kept and marked uncertain, while one still there and every region stay placed",

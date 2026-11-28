@@ -4,10 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
-use cellix_doc::pdf::{Document, Page};
+use cellix_doc::pdf::{Document, Page, Word};
 use cellix_doc::synctex::Map;
 use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rect, Style};
 
+use crate::pdf_anchors::Anchor;
 use crate::theme::Theme;
 
 /// Space between pages, and around them, in rows and columns.
@@ -45,10 +46,24 @@ pub enum Hit {
     Page(usize, f32, f32),
 }
 
+/// What a drag on a page picked out: a passage's words, or a region marked as a rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picked {
+    /// Counting from one.
+    pub page: usize,
+    /// Left, top, right and bottom as fractions of the page, so zoom and window size never
+    /// move it.
+    pub bounds: [f32; 4],
+    /// The words it was made on; empty for a region.
+    pub quote: String,
+}
+
 enum Update {
     /// The size of each page, in points.
     Sizes(Vec<(f32, f32)>),
     Done(usize, Page),
+    /// Each page's words, with the boxes they stand in, from the text layer.
+    Words(Vec<Vec<Word>>),
     Failed(String),
 }
 
@@ -72,6 +87,18 @@ pub struct PdfView {
     generation: u64,
     /// When the file last changed, as of the last load.
     seen: Option<std::time::SystemTime>,
+    /// Each page's words from its text layer, in reading order. A scan's page has none.
+    words: Vec<Vec<Word>>,
+    /// This document's anchors, as last read, with the ones their words can no longer place
+    /// marked uncertain.
+    anchors: Vec<Anchor>,
+    /// The anchor last opened, so it's plain which one a comment went to.
+    pub lit: Option<String>,
+    /// A rectangle being dragged on a page, in points from its top left: page, then left,
+    /// top, right and bottom.
+    pub marking: Option<(usize, f32, f32, f32, f32)>,
+    /// A page and a place on it to move to as soon as the page has rendered.
+    pending: Option<(usize, f32)>,
 }
 
 fn modified(path: &Path) -> Option<std::time::SystemTime> {
@@ -117,6 +144,11 @@ impl PdfView {
             error: None,
             generation: 0,
             seen: None,
+            words: Vec::new(),
+            anchors: Vec::new(),
+            lit: None,
+            marking: None,
+            pending: None,
         }
     }
 
@@ -165,6 +197,10 @@ impl PdfView {
             };
             let sizes = (0..document.pages()).filter_map(|p| document.size(p));
             let _ = sender.send(Update::Sizes(sizes.collect()));
+            // The words come from the same read, off the input thread: a passage is picked
+            // out of them, and a comment's quote is checked against them when the PDF
+            // changes.
+            let _ = sender.send(Update::Words(document.text_layer()));
             for index in 0..document.pages() {
                 let Some(page) = document.render(index, pixels) else {
                     continue;
@@ -194,12 +230,21 @@ impl PdfView {
 
     /// Takes in finished pages. Returns true if there's something new to show.
     pub fn poll(&mut self) -> bool {
-        let Some(updates) = &self.updates else {
+        let Some(channel) = &self.updates else {
             return false;
         };
+        // Taken off the channel before any of them is used, so a page or a word can settle
+        // the anchors, which is a borrow of the whole view.
+        let mut received = Vec::new();
+        while let Ok(update) = channel.try_recv() {
+            received.push(update);
+        }
+        if received.is_empty() {
+            return false;
+        }
         let cell = self.fit.1;
         let mut changed = false;
-        while let Ok(update) = updates.try_recv() {
+        for update in received {
             changed = true;
             match update {
                 Update::Sizes(sizes) => {
@@ -207,6 +252,10 @@ impl PdfView {
                     self.sizes = sizes;
                 }
                 Update::Failed(e) => self.error = Some(e),
+                Update::Words(words) => {
+                    self.words = words;
+                    self.settle();
+                }
                 Update::Done(index, page) => {
                     let bitmap = Bitmap {
                         id: self.generation << 16 | index as u64,
@@ -226,12 +275,247 @@ impl PdfView {
         if changed {
             self.pan(0.0, 0.0);
         }
+        self.reveal();
         changed
     }
 
     #[cfg(test)]
     pub fn pages_ready(&self) -> usize {
         self.pages.iter().flatten().count()
+    }
+
+    /// How many pages the document has, as its sizes were read.
+    #[cfg(test)]
+    pub fn pages_known_for_test(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// A page's rectangle in the view, in cells: left, top, width and height. The drag in a
+    /// test reaches the words it means by the same geometry the reader lays them out with.
+    #[cfg(test)]
+    pub fn page_rect_for_test(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
+        let mut top = area.y as f32 + 1.0 + GAP - self.top;
+        for (index, item) in self.pages.iter().enumerate() {
+            let Some((_, width, height)) = item else {
+                continue;
+            };
+            if index == page {
+                return Some((self.page_x(area, *width), top, *width, *height));
+            }
+            top += height + GAP;
+        }
+        None
+    }
+
+    /// A place in the view as a point on the page it started on, counting from zero, with
+    /// the point kept on it: a region dragged past the page's edge stops at the edge.
+    pub fn point_on(&self, page: usize, area: Rect, fine_x: f32, y: u16) -> Option<(f32, f32)> {
+        let mut top = area.y as f32 + 1.0 + GAP - self.top;
+        for (index, item) in self.pages.iter().enumerate() {
+            let Some((_, width, height)) = item else {
+                continue;
+            };
+            if index == page {
+                let left = self.page_x(area, *width);
+                let (points_x, points_y) = self.sizes.get(index).copied()?;
+                let across = ((fine_x - left) / width * points_x).clamp(0.0, points_x);
+                let down = ((y as f32 + 0.5 - top) / height * points_y).clamp(0.0, points_y);
+                return Some((across, down));
+            }
+            top += height + GAP;
+        }
+        None
+    }
+
+    /// The word at a place on a page, if there is one. A row is taller than a line of small
+    /// print, so half a cell of air is kept around a word: a press on the row its letters
+    /// stand on reaches them, as a person pointing at the line means to.
+    pub fn word_at(&self, page: usize, x: f32, y: f32) -> Option<&Word> {
+        let (across, down) = self.cell_points(page);
+        self.words.get(page)?.iter().find(|word| {
+            x >= word.bounds[0] - across * 0.5
+                && x <= word.bounds[2] + across * 0.5
+                && y >= word.bounds[1] - down * 0.5
+                && y <= word.bounds[3] + down * 0.5
+        })
+    }
+
+    /// How many points a column and a row of the view stand for on a page, as it's drawn.
+    fn cell_points(&self, page: usize) -> (f32, f32) {
+        let (wide, high) = self.sizes.get(page).copied().unwrap_or((1.0, 1.0));
+        let Some((_, width, height)) = self.pages.get(page).and_then(Option::as_ref) else {
+            return (0.0, 0.0);
+        };
+        (wide / width.max(1.0), high / height.max(1.0))
+    }
+
+    /// The words a passage drag covers, and the box they stand in as fractions of the page.
+    /// None when the drag covers no words, as on a page with no text layer.
+    pub fn passage(&self, page: usize, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {
+        let (wide, high) = self.sizes.get(page).copied()?;
+        if wide <= 0.0 || high <= 0.0 {
+            return None;
+        }
+        // The drag's own rectangle, with half a cell of air: a drag along one line is only
+        // a few points tall, and the row a person aimed at must still be covered.
+        let (across, down) = self.cell_points(page);
+        let (air_x, air_y) = ((across * 0.5).max(3.0), (down * 0.5).max(3.0));
+        let (left, right) = (from.0.min(to.0) - air_x, from.0.max(to.0) + air_x);
+        let (top, bottom) = (from.1.min(to.1) - air_y, from.1.max(to.1) + air_y);
+        let words: Vec<&Word> = self
+            .words
+            .get(page)?
+            .iter()
+            .filter(|word| {
+                word.bounds[0] < right
+                    && word.bounds[2] > left
+                    && word.bounds[1] < bottom
+                    && word.bounds[3] > top
+            })
+            .collect();
+        if words.is_empty() {
+            return None;
+        }
+        let quote = words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let bounds = words
+            .iter()
+            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |bounds, word| {
+                [
+                    bounds[0].min(word.bounds[0]),
+                    bounds[1].min(word.bounds[1]),
+                    bounds[2].max(word.bounds[2]),
+                    bounds[3].max(word.bounds[3]),
+                ]
+            });
+        Some(Picked {
+            page: page + 1,
+            bounds: fraction(bounds, wide, high),
+            quote,
+        })
+    }
+
+    /// A rectangle marked on a page, as fractions of it. A scan has no words to select, so
+    /// this is how a place on one is commented on.
+    pub fn region(&self, page: usize, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {
+        let (wide, high) = self.sizes.get(page).copied()?;
+        let rectangle = [
+            from.0.min(to.0).clamp(0.0, wide),
+            from.1.min(to.1).clamp(0.0, high),
+            from.0.max(to.0).clamp(0.0, wide),
+            from.1.max(to.1).clamp(0.0, high),
+        ];
+        if rectangle[2] - rectangle[0] < 1.0 || rectangle[3] - rectangle[1] < 1.0 {
+            return None;
+        }
+        Some(Picked {
+            page: page + 1,
+            bounds: fraction(rectangle, wide, high),
+            quote: String::new(),
+        })
+    }
+
+    /// A small box around a place on a page, as fractions of it: where a page's comment sits
+    /// when the page is pointed at rather than a passage selected.
+    pub fn spot(&self, page: usize, x: f32, y: f32) -> Option<Picked> {
+        let (wide, high) = self.sizes.get(page).copied()?;
+        const ACROSS: f32 = 24.0;
+        const DOWN: f32 = 6.0;
+        let rectangle = [
+            (x - ACROSS).clamp(0.0, wide),
+            (y - DOWN).clamp(0.0, high),
+            (x + ACROSS).clamp(0.0, wide),
+            (y + DOWN).clamp(0.0, high),
+        ];
+        Some(Picked {
+            page: page + 1,
+            bounds: fraction(rectangle, wide, high),
+            quote: String::new(),
+        })
+    }
+
+    /// A page's words as the text layer holds them, in reading order.
+    pub fn text(&self, page: usize) -> String {
+        let words = self.words.get(page).map(Vec::as_slice).unwrap_or_default();
+        words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The document's anchors, with those the text layer can no longer place marked
+    /// uncertain. A passage whose words are gone is kept and flagged, never dropped.
+    pub fn set_anchors(&mut self, anchors: Vec<Anchor>) {
+        self.anchors = anchors;
+        self.settle();
+    }
+
+    pub fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+
+    /// The anchor a comment was made with, if it has one.
+    pub fn anchor_for_thread(&self, id: u32) -> Option<Anchor> {
+        self.anchors
+            .iter()
+            .find(|anchor| anchor.thread == Some(id))
+            .cloned()
+    }
+
+    fn settle(&mut self) {
+        if self.anchors.is_empty() {
+            return;
+        }
+        let pages = (0..self.words.len().max(self.pages.len()))
+            .map(|page| self.text(page))
+            .collect::<Vec<_>>();
+        self.anchors = crate::pdf_anchors::placed(&self.anchors, &pages);
+    }
+
+    /// Moves the pages so an anchor's place stands in view, once its page has rendered, and
+    /// rings it.
+    pub fn show_anchor(&mut self, anchor: &Anchor) {
+        self.lit = Some(anchor.id.clone());
+        self.pending = Some((
+            anchor.page.saturating_sub(1),
+            anchor.bounds[1].clamp(0.0, 1.0),
+        ));
+        self.reveal();
+    }
+
+    /// Moves the pages to the top of a page, counting from one, as an older comment's page
+    /// number asks.
+    pub fn show_page(&mut self, page: usize) {
+        self.pending = Some((page.saturating_sub(1), 0.0));
+        self.reveal();
+    }
+
+    /// Takes a page to the place asked for as soon as it can be measured.
+    fn reveal(&mut self) {
+        let Some((page, down)) = self.pending else {
+            return;
+        };
+        let Some((_, _, height)) = self.pages.get(page).and_then(Option::as_ref) else {
+            return;
+        };
+        let height = *height;
+        let above: f32 = self.pages[..page.min(self.pages.len())]
+            .iter()
+            .flatten()
+            .map(|(_, _, height)| height + GAP)
+            .sum();
+        let rows = if self.rows > 0 {
+            f32::from(self.rows)
+        } else {
+            20.0
+        };
+        self.top = (above + GAP + down * height - rows / 3.0).max(0.0);
+        self.pan(0.0, 0.0);
+        self.pending = None;
     }
 
     /// Changes the size, and draws the pages again at it.
@@ -281,7 +565,7 @@ impl PdfView {
     }
 
     /// The page at the top of the view, counting from one.
-    fn page_in_view(&self) -> usize {
+    pub fn page_in_view(&self) -> usize {
         let mut y = 0.0;
         for (index, page) in self.pages.iter().flatten().enumerate() {
             y += page.2 + GAP;
@@ -471,10 +755,12 @@ impl PdfView {
         let clip = Bounds::cells(from, area.y as f32 + GAP, to - from, area.h as f32 - GAP);
         let view = (from, f32::from(area.y), to, f32::from(area.bottom()));
         let mut y = area.y as f32 + GAP - self.top;
-        for page in self.pages.iter().flatten() {
-            let (bitmap, width, height) = page;
+        for (index, page) in self.pages.iter().enumerate() {
+            let Some((bitmap, width, height)) = page else {
+                continue;
+            };
+            let x = self.page_x(area, *width);
             if y + height > area.y as f32 && y < area.bottom() as f32 {
-                let x = self.page_x(area, *width);
                 let bounds = Bounds::cells(x, y, *width, *height);
                 grid.paint.push(Paint::Image {
                     bounds,
@@ -484,9 +770,50 @@ impl PdfView {
                 });
                 draw_edge(grid, (x, y, *width, *height), view, theme);
             }
+            self.draw_marks(grid, index, (x, y, *width, *height), view, theme);
             y += height + GAP;
         }
         self.draw_thumbs(grid, area, theme);
+    }
+
+    /// The rings of the anchors on a page, and the rectangle being dragged on it: as far as
+    /// the view has the page, so a ring never draws over what stands beside the view.
+    fn draw_marks(
+        &self,
+        grid: &mut Grid,
+        index: usize,
+        (x, y, width, height): (f32, f32, f32, f32),
+        view: (f32, f32, f32, f32),
+        theme: &Theme,
+    ) {
+        for anchor in self.anchors.iter().filter(|a| a.page == index + 1) {
+            let ring = [
+                x + anchor.bounds[0].clamp(0.0, 1.0) * width,
+                y + anchor.bounds[1].clamp(0.0, 1.0) * height,
+                x + anchor.bounds[2].clamp(0.0, 1.0) * width,
+                y + anchor.bounds[3].clamp(0.0, 1.0) * height,
+            ];
+            let colour = if anchor.uncertain {
+                theme.warning()
+            } else if self.lit.as_deref() == Some(anchor.id.as_str()) {
+                theme.attention
+            } else {
+                theme.accent
+            };
+            ring_rect(grid, ring, view, colour);
+        }
+        if let Some((page, a, b, c, d)) = self.marking
+            && page == index
+        {
+            let (points_x, points_y) = self.sizes.get(index).copied().unwrap_or((1.0, 1.0));
+            let ring = [
+                x + a.min(c) / points_x.max(1.0) * width,
+                y + b.min(d) / points_y.max(1.0) * height,
+                x + a.max(c) / points_x.max(1.0) * width,
+                y + b.max(d) / points_y.max(1.0) * height,
+            ];
+            ring_rect(grid, ring, view, theme.selection);
+        }
     }
 
     /// Thin thumbs over the pages' bottom and right edges, while there's more to see.
@@ -551,4 +878,40 @@ fn draw_edge(
     if x + w <= right {
         grid.hairline(Bounds::cells(x + w, y0, 0.0, y1 - y0), colour);
     }
+}
+
+/// A rectangle's four edges, each only as far as the view has it.
+fn ring_rect(
+    grid: &mut Grid,
+    [x0, y0, x1, y1]: [f32; 4],
+    (left, top, right, bottom): (f32, f32, f32, f32),
+    colour: cellix_render::Rgb,
+) {
+    let (xa, xb) = (x0.max(left), x1.min(right));
+    let (ya, yb) = (y0.max(top), y1.min(bottom));
+    if xb <= xa || yb <= ya {
+        return;
+    }
+    if y0 >= top {
+        grid.hairline(Bounds::cells(xa, y0, xb - xa, 0.0), colour);
+    }
+    if y1 <= bottom {
+        grid.hairline(Bounds::cells(xa, y1, xb - xa, 0.0), colour);
+    }
+    if x0 >= left {
+        grid.hairline(Bounds::cells(x0, ya, 0.0, yb - ya), colour);
+    }
+    if x1 <= right {
+        grid.hairline(Bounds::cells(x1, ya, 0.0, yb - ya), colour);
+    }
+}
+
+/// A box in points on a page, as fractions of it: the same place at any zoom.
+fn fraction(bounds: [f32; 4], wide: f32, high: f32) -> [f32; 4] {
+    [
+        (bounds[0] / wide.max(1.0)).clamp(0.0, 1.0),
+        (bounds[1] / high.max(1.0)).clamp(0.0, 1.0),
+        (bounds[2] / wide.max(1.0)).clamp(0.0, 1.0),
+        (bounds[3] / high.max(1.0)).clamp(0.0, 1.0),
+    ]
 }
