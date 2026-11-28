@@ -8041,5 +8041,12 @@
     "title": "A note tab's ordinary saves keep the words they replace as the note's last good copy, and a note file lost later comes back to that copy when its entry is opened",
     "test": "a_note_tabs_saves_keep_its_last_good_copy",
     "passes": true
+  },
+  {
+    "id": "pdf-anchors-store",
+    "milestone": 17,
+    "title": "A PDF's passage and region anchors are kept outside it in .cellix/anchors/<name>-<path-hash>.json with page, bounds as fractions of the page, quoted words and document identity, so same-basename PDFs stay apart and nothing writes the PDF; when the PDF changes, a passage whose words left its page is kept and marked uncertain, while one still there and every region stay placed",
+    "test": "a_changed_pdf_keeps_its_anchors_and_flags_what_it_cannot_place",
+    "passes": true
   }
 ]

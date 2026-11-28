@@ -38,6 +38,7 @@ mod pace;
 mod palette;
 pub mod pane;
 mod panels;
+pub mod pdf_anchors;
 mod pdfview;
 pub mod plugin;
 mod prof;
