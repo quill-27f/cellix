@@ -8363,5 +8363,33 @@
     "title": "An Ask about a PDF names the file and page it is about on its card, and in what the agent is told, even when another document's tab is in front",
     "test": "notes_follow_the_active_document_and_pdf_ask_names_its_source",
     "passes": true
+  },
+  {
+    "id": "review-tab-front-line",
+    "milestone": 18,
+    "title": "The review page's accent line under the tab in front stops after its title and its ×, as a file tab's does, not under the whole strip",
+    "test": "the_reviews_front_line_stops_after_its_title",
+    "passes": true
+  },
+  {
+    "id": "task-turn-meta-narrow",
+    "milestone": 18,
+    "title": "At 72 columns a turn's timestamp and agent name move to a row of their own rather than cutting the agent's name with the buttons' padding still free",
+    "test": "a_narrow_turns_agent_name_moves_to_its_own_row",
+    "passes": true
+  },
+  {
+    "id": "task-title-balanced",
+    "milestone": 18,
+    "title": "A task title that wraps to two lines is balanced around the middle, not filled to the first line's edge with one word left alone",
+    "test": "a_two_line_title_is_balanced",
+    "passes": true
+  },
+  {
+    "id": "problems-severity-shape",
+    "milestone": 18,
+    "title": "A problem's severity is a shape as well as a colour: a circle with an × for an error and a triangle with a ! for a warning, in Problems and in the status count's mark",
+    "test": "a_problems_row_names_its_line",
+    "passes": true
   }
 ]

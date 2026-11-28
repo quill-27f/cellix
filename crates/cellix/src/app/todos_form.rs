@@ -184,7 +184,7 @@ impl App {
     /// the toolbar (the ui-expert, 28 November). On cells it is the row `card_gap` gave.
     pub(super) fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
-        self.todo_form_marks_row() + 2 + error
+        self.todo_form_marks_row() + 1 + error
     }
 
     /// The title's box: its line, and the box itself.

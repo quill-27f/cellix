@@ -881,7 +881,7 @@ mod tests {
             assert_eq!(icons.len(), 2, "the two arrows: {icons:?}");
             (icons[0].1, icons[1].1)
         };
-        let (lit, quiet) = (app.theme.text.fg, app.theme.status.fg);
+        let (lit, quiet) = (app.theme.text.fg, app.theme.disabled);
         // The last step: the next arrow is quiet.
         assert_eq!(arrows(&app), (lit, quiet));
         press(&mut app, Key::Left);
@@ -891,6 +891,28 @@ mod tests {
         press(&mut app, Key::Left);
         assert!(screen(&app).text().contains("Step 1 of 4"));
         assert_eq!(arrows(&app), (quiet, lit), "the first step's previous");
+    }
+
+    /// At 72 columns a turn says its whole agent name: the timestamp and name move to a row
+    /// of their own rather than cutting "Claude Code" with the buttons' padding still free.
+    #[test]
+    fn a_narrow_turns_agent_name_moves_to_its_own_row() {
+        let (_dir, mut app) = worked_on();
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        app.handle(Input::Resize(72, 44));
+        app.run(Command::ShowAgentTask);
+        wait_for(&mut app, "Step 4 of 4");
+        let grid = screen(&app);
+        let turn = (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("Turn 2"))
+            .expect("the turn's row");
+        let said = format!(
+            "{} {}",
+            grid.row_text(turn),
+            grid.row_text(turn.saturating_add(1))
+        );
+        assert!(said.contains("Claude Code"), "{said:?}\n{}", grid.text());
+        assert!(!said.contains("Claude…"), "{said:?}");
     }
 
     /// Review's Compare-with rows start where its headings and files do, and one too long for

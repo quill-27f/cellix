@@ -1175,9 +1175,10 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     let marks = app.todo_form_marks(form);
     let marks_row = marks.first().expect("the marks").0.y - dialog.y;
     let buttons_row = app.todo_form_button_row(form);
-    assert!(
-        buttons_row > marks_row + 1,
-        "a row of air under the toolbar: rows {marks_row} and {buttons_row}"
+    assert_eq!(
+        buttons_row,
+        marks_row + 1,
+        "one row between the toolbar and the buttons: rows {marks_row} and {buttons_row}"
     );
     assert!(
         dialog.h > buttons_row,

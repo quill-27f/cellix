@@ -62,7 +62,7 @@ const ELBOW_SHARE: f32 = 0.21;
 /// the chevron's square, in columns and rows, as the canvas draws them.
 const FOLD_ROOM: f32 = 0.7;
 const FOLD_GAP: f32 = 0.35;
-const FOLD_MARK: f32 = 0.4;
+const FOLD_MARK: f32 = 0.6;
 /// What Clear done says where there are pictures, and on cells where the row is narrow.
 const CLEAR: &str = "Clear done";
 const CLEAR_CELLS: &str = "Clear";
@@ -793,7 +793,8 @@ impl Todos {
         cell: u16,
         (theme, measure): (&Theme, &dyn Measure),
     ) {
-        let colour = theme.gutter.fg;
+        // The words' colour, not the gutter's grey: a control the person can press.
+        let colour = theme.tab.fg;
         let fallback = if folded { "▸" } else { "▾" };
         let shown = Style {
             fg: colour,

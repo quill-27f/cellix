@@ -423,12 +423,12 @@ impl Theme {
         }
     }
 
-    /// A to-do's words once it's done: dark, the tabs' quiet words; light, the quiet words'
-    /// token, where the tabs' colour is all but the text's own (7 RGB points from it) and a
-    /// done row read as one still to do.
+    /// A to-do's words once it's done: dark, the tabs' quiet words; light, #60637c, which
+    /// reads 5.2 to 1 on the sidebar's ground where the quiet words' token was 4.37, and
+    /// stays 20 RGB points from the text's own, so a done row still reads as one.
     pub fn done_words(&self) -> Rgb {
         if self.is_light() {
-            self.secondary_words()
+            Rgb(0x60, 0x63, 0x7c)
         } else {
             self.tab.fg
         }
@@ -1008,11 +1008,16 @@ mod tests {
                 apart.iter().max().copied().unwrap_or(0) >= 20,
                 "{done:?} against {normal:?}: {apart:?}"
             );
+            assert!(
+                contrast(done, theme.sidebar.bg) >= 4.5,
+                "done words on the sidebar: {}",
+                contrast(done, theme.sidebar.bg)
+            );
             if theme.is_light() {
-                assert_eq!(
-                    done,
-                    theme.secondary_words(),
-                    "the light theme's quiet token"
+                assert!(
+                    contrast(done, theme.sidebar.bg) >= 5.0,
+                    "the light theme's quiet floor: {}",
+                    contrast(done, theme.sidebar.bg)
                 );
             } else {
                 assert_eq!(done, theme.tab.fg, "dark's tabs' words, as before");

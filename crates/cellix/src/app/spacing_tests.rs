@@ -203,14 +203,20 @@ fn gaps(app: &App, band: Bounds) -> (f32, f32) {
 #[test]
 fn a_problems_row_names_its_line() {
     let (dir, mut app) = project((150, 40));
-    let problem = Diagnostic {
+    let warning = Diagnostic {
         line: 1,
         column: 0,
         message: "unused parameter".to_string(),
         severity: 2,
     };
+    let error = Diagnostic {
+        line: 3,
+        column: 0,
+        message: "undeclared count".to_string(),
+        severity: 1,
+    };
     app.diagnostics
-        .insert(dir.path().join("src/lib.rs"), vec![problem]);
+        .insert(dir.path().join("src/lib.rs"), vec![warning, error]);
     app.toggle_problems();
     let grid = screen(&app);
     let row = (0..grid.height())
@@ -218,8 +224,16 @@ fn a_problems_row_names_its_line() {
         .expect("the problem's row");
     let text = grid.row_text(row);
     assert!(
-        text.contains("● Ln 2  unused parameter"),
-        "its line, named: {text}"
+        text.contains("⚠ Ln 2  unused parameter"),
+        "its line, named, and a warning by shape: {text}"
+    );
+    let row = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("undeclared count"))
+        .expect("the error's row");
+    let text = grid.row_text(row);
+    assert!(
+        text.contains("⊗ Ln 4  undeclared count"),
+        "an error by shape: {text}"
     );
 }
 

@@ -143,6 +143,27 @@ fn wrap_name(
     if !line.is_empty() || lines.is_empty() {
         lines.push(line);
     }
+    // Two lines are balanced: the greedy wrap filled the first and could leave one word
+    // alone on the second, with half the band unused beside it. The split whose longer line
+    // is the shortest keeps both readable (the ui-expert, 28 November).
+    if lines.len() == 2 {
+        let words: Vec<&str> = name.split_whitespace().collect();
+        let mut best: Option<(f32, Vec<String>)> = None;
+        for cut in 1..words.len() {
+            let (a, b) = (words[..cut].join(" "), words[cut..].join(" "));
+            let (wide_a, wide_b) = (measure.width(&a, font), measure.width(&b, font));
+            if wide_a > room as f32 || wide_b > room as f32 {
+                continue;
+            }
+            let worst = wide_a.max(wide_b);
+            if best.as_ref().is_none_or(|(held, _)| worst < *held) {
+                best = Some((worst, vec![a, b]));
+            }
+        }
+        if let Some((_, even)) = best {
+            lines = even;
+        }
+    }
     lines
 }
 
@@ -440,8 +461,10 @@ impl Pen<'_> {
     ) -> u16 {
         let x = self.button(right, y, glyph, false, theme, hit);
         let measure = self.measure;
-        // At the first or last step there's nowhere to go: the mark is quiet then.
-        let colour = if live { theme.text.fg } else { theme.status.fg };
+        // At the first or last step there's nowhere to go: the mark is quiet then. The
+        // disabled ink, not the status words' colour: in light the two were 7 RGB apart and
+        // the end read as live (the ui-expert, 28 November).
+        let colour = if live { theme.text.fg } else { theme.disabled };
         if !measure.in_cells()
             && !live
             && let Some(grid) = self.grid.as_deref_mut()
@@ -1583,9 +1606,21 @@ impl TaskPage {
             }
         };
         let end = pen.label(left, y, &title.0, heading, buttons.saturating_sub(2));
-        // One column for what it is, whatever the title's length.
+        // One column for what it is, whatever the title's length. What it says moves to a
+        // row of its own when the buttons leave it no room beside them, rather than cutting
+        // the agent's name at 72 columns with the buttons' own padding still free.
         let meta = (left + 10).max(end + 2);
-        pen.label_sized(meta, y, &title.1, dim, buttons.saturating_sub(2), SMALL);
+        let small = Font {
+            size: SMALL,
+            ..Font::default()
+        };
+        let room = buttons.saturating_sub(2).saturating_sub(meta);
+        let (meta_x, meta_y, meta_max) = if pen.measure.width(&title.1, small) <= f32::from(room) {
+            (meta, y, buttons.saturating_sub(2))
+        } else {
+            (left + 10, y + 1, right)
+        };
+        pen.label_sized(meta_x, meta_y, &title.1, dim, meta_max, SMALL);
         y += 2;
         let width = right.saturating_sub(left) as usize;
         let lines = self.lines(task, step, width, context);
@@ -2027,5 +2062,32 @@ mod tests {
         assert_eq!(took(42_000), "42s");
         assert_eq!(took(220_000), "3m 40s");
         assert_eq!(took(3_900_000), "1h 05m");
+    }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use cellix_render::{Font, FontMeasure, Measure};
+
+    use super::wrap_name;
+
+    /// Two lines are balanced around the middle rather than the first filled to its edge.
+    #[test]
+    fn a_two_line_title_is_balanced() {
+        let measure = FontMeasure::new(10, 20);
+        let font = Font {
+            bold: true,
+            ..Font::default()
+        };
+        let name = "Bound the queue so a fast producer can't outrun its consumer during a \
+                    burst of writes";
+        let lines = wrap_name(name, 45, font, &measure);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let (a, b) = (
+            measure.width(&lines[0], font),
+            measure.width(&lines[1], font),
+        );
+        assert!(a <= 45.0 && b <= 45.0, "{a} and {b}: {lines:?}");
+        assert!((a - b).abs() < 4.0, "{a} and {b}: {lines:?}");
     }
 }

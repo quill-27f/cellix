@@ -1116,7 +1116,8 @@ impl Review {
         // The accent line under the tab in front, as a file tab's front line is.
         const TITLE_FRONT_LINE: f32 = 0.06;
         // Its title stands in the strip's row, on the frame's colour as every strip is, with
-        // the accent line under the tab in front that says which it is.
+        // the accent line under the tab in front that says which it is. The line is drawn
+        // after the title, under its own width and its ×, not the whole strip.
         grid.fill(Rect::new(body.x, body.y, body.w, 1), theme.tab);
         // In cells, where no line is painted, the title's own cells are underlined, as a
         // tab's are.
@@ -1124,19 +1125,6 @@ impl Review {
             .measure
             .as_ref()
             .is_none_or(|measure| measure.in_cells());
-        if !in_cells {
-            grid.panel(
-                Bounds::cells(
-                    f32::from(body.x),
-                    f32::from(body.y) + 1.0 - TITLE_FRONT_LINE,
-                    f32::from(body.w),
-                    TITLE_FRONT_LINE,
-                ),
-                0,
-                Some(theme.accent),
-                None,
-            );
-        }
         let body = self.title_body(body);
         let y = body.y;
         let strong = Style {
@@ -1167,7 +1155,10 @@ impl Review {
                 fg: theme.text.fg,
                 ..theme.tab
             };
-            grid.label(body.x + 2, y, &file, strong, reject.saturating_sub(1));
+            let end = grid.label(body.x + 2, y, &file, strong, reject.saturating_sub(1));
+            if !in_cells {
+                self.front_line(grid, body, f32::from(end), theme, TITLE_FRONT_LINE);
+            }
             let reject_fill = if self.on_button(reject, y, &self.cells_of("Reject")) {
                 theme.quiet_button(theme.tint)
             } else {
@@ -1214,6 +1205,9 @@ impl Review {
                 &[(&title, strong), (&fixed, dim)],
                 room,
             );
+            if !in_cells {
+                self.front_line(grid, body, end, theme, TITLE_FRONT_LINE);
+            }
             grid.put_str(body.right().saturating_sub(3), y, "▸", dim, body.right());
             self.draw_close(grid, end, y, theme);
             return;
@@ -1233,7 +1227,27 @@ impl Review {
             &[(&file, strong), (&described, dim)],
             room,
         );
+        if !in_cells {
+            self.front_line(grid, body, end, theme, TITLE_FRONT_LINE);
+        }
         self.draw_close(grid, end, y, theme);
+    }
+
+    /// The accent line under the review's title, as under a file's tab: from the strip's
+    /// left to the title's end and its ×, not across the whole strip.
+    fn front_line(&self, grid: &mut Grid, body: Rect, end: f32, theme: &Theme, thick: f32) {
+        let right = (end + CLOSE_GAP + 2.0).min(f32::from(body.right()));
+        grid.panel(
+            Bounds::cells(
+                f32::from(body.x),
+                f32::from(body.y) + 1.0 - thick,
+                (right - f32::from(body.x)).max(0.0),
+                thick,
+            ),
+            0,
+            Some(theme.accent),
+            None,
+        );
     }
 
     /// Writes the title's parts from `x`, a measured gap apart where the text is drawn in
@@ -1526,7 +1540,9 @@ impl Review {
                         RowKind::Added => theme.added,
                         _ => theme.text.bg,
                     };
-                    let number_fg = theme.gutter.fg;
+                    // Readable on the line's own tint: on the added green the gutter's grey
+                    // was 3.6 to 1 (the ui-expert, 28 November).
+                    let number_fg = crate::theme::readable(theme.gutter.fg, bg, 4.5);
                     let lines = if *kind == RowKind::Removed {
                         &self.tokens.0
                     } else {

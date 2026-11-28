@@ -16474,11 +16474,11 @@ impl App {
             }
             Request::Test(run) => {
                 self.note_test(&run);
-                let text = format!(
-                    "{} {}",
-                    run.command,
-                    if run.passed { "passed" } else { "failed" }
-                );
+                let text = if run.passed {
+                    format!("{} passed", run.command)
+                } else {
+                    format!("⊗ {} failed", run.command)
+                };
                 self.say(text);
                 self.tests.push(run);
                 if let Some(review) = &mut self.review {
@@ -23860,7 +23860,10 @@ impl App {
                         fg: colour,
                         ..theme.sidebar
                     };
-                    grid.label(screen.x + 2, y, "●", mark, screen.x + 4);
+                    // Severity by shape as well as colour: a circle with an × for an error,
+                    // a triangle with a ! for a warning.
+                    let glyph = if problem.severity == 1 { "⊗" } else { "⚠" };
+                    grid.label(screen.x + 2, y, glyph, mark, screen.x + 4);
                     // The line named as the status bar names it: a bare number read as a
                     // count beside the dot (the ui-expert, 28 November).
                     let at = format!("Ln {}  ", problem.line + 1);
@@ -24419,8 +24422,18 @@ impl App {
         let start = self
             .status_branch()
             .map_or(self.status_start(), |(_, end)| end + 1);
-        let problems: usize = self.all_problems().values().map(Vec::len).sum();
-        let problems = (problems > 0 && !self.compact()).then(|| format!("⊗ {problems}  "));
+        let found = self.all_problems();
+        let problems: usize = found.values().map(Vec::len).sum();
+        let errors: usize = found
+            .values()
+            .flatten()
+            .filter(|item| item.severity == 1)
+            .count();
+        // Errors' own shape, or warnings' when there are no errors: the count was a circle
+        // with an × even for a project with only warnings.
+        let count_mark = if errors > 0 { "⊗" } else { "⚠" };
+        let problems =
+            (problems > 0 && !self.compact()).then(|| format!("{count_mark} {problems}  "));
         let flagged = problems.as_ref().map_or(0, |p| p.chars().count() as u16);
         let bell = self.status_bell();
         let quit = self.quit_button();
@@ -24491,8 +24504,8 @@ impl App {
             {
                 // Round the mark and the count as they're drawn. By the cells the chip
                 // began on the mark's own edge and ran well past the count.
-                let count = problems.trim().trim_start_matches('⊗').trim();
-                let wide = self.measure.width("⊗", problem_font)
+                let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
+                let wide = self.measure.width(count_mark, problem_font)
                     + 0.4
                     + self.measure.width(count, status_font);
                 let (from, to) = status_chip(self.measure.as_ref());
@@ -24502,9 +24515,26 @@ impl App {
             }
             // The mark at the size of the bar's other marks, and the count at its words'.
             // Both were at full size, the one thing in the bar that was.
-            let count = problems.trim().trim_start_matches('⊗').trim();
-            let mark = self.measure.width("⊗", problem_font);
-            grid.label_at(x as f32, x, y, "⊗", bar, right_x, PROBLEM_MARK);
+            let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
+            let mark_colour = if errors > 0 {
+                self.theme.deleted()
+            } else {
+                self.theme.warning()
+            };
+            let mark_style = Style {
+                fg: mark_colour,
+                ..bar
+            };
+            let mark = self.measure.width(count_mark, problem_font);
+            grid.label_at(
+                x as f32,
+                x,
+                y,
+                count_mark,
+                mark_style,
+                right_x,
+                PROBLEM_MARK,
+            );
             let after = format!("{count}  ");
             x = grid.label_at(x as f32 + mark + 0.4, x + 2, y, &after, bar, right_x, 90);
         }
@@ -24666,10 +24696,17 @@ impl App {
         if count == 0 || self.compact() {
             return None;
         }
+        let errors = self
+            .diagnostics
+            .values()
+            .flatten()
+            .filter(|item| item.severity == 1)
+            .count();
+        let mark = if errors > 0 { "⊗" } else { "⚠" };
         let at = self
             .status_branch()
             .map_or(self.status_start(), |(_, end)| end + 1);
-        Some((at, at + format!("⊗ {count}  ").chars().count() as u16))
+        Some((at, at + format!("{mark} {count}  ").chars().count() as u16))
     }
 
     /// The pointer for what's under it: a hand for what can be pressed, a bar for text.
@@ -27628,6 +27665,34 @@ mod tests {
         enter(&mut app);
         assert!(screen(&app).text().contains("Committed"));
         assert!(cellix_review::changed_files(dir.path()).is_empty());
+    }
+
+    /// The review page's accent line under the tab in front stops after its title and its
+    /// ×, as a file tab's does, rather than running under the whole strip.
+    #[test]
+    fn the_reviews_front_line_stops_after_its_title() {
+        let (_dir, mut app) = reviewed();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.run(Command::OpenDiff);
+        let grid = screen(&app);
+        let main = app.main_area();
+        let line = grid
+            .paint
+            .iter()
+            .find_map(|paint| match paint {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(colour),
+                    ..
+                } if *colour == app.theme.accent && bounds.h < cellix_render::UNIT => Some(*bounds),
+                _ => None,
+            })
+            .expect("the front line");
+        assert!(line.w > 0, "the line is drawn");
+        assert!(
+            line.w < i32::from(main.w) * cellix_render::UNIT / 3,
+            "the line is its title's, not the strip's: {line:?} in {main:?}"
+        );
     }
 
     /// Review's list ends a row of air under its files with Commit, which says how many it
