@@ -302,6 +302,66 @@ const PRINTED_MOST: usize = 8 << 20;
 const UPDATE_START: &[u8] = b"\x1b[?2026h";
 
 /// A program running on a PTY, and the screen it has drawn.
+/// A program's ask for SGR-Pixels (mode 1016): the mode is on while it asked for, and reads
+/// that split the sequence are kept together.
+#[derive(Default)]
+struct PixelMouse {
+    on: bool,
+    tail: Vec<u8>,
+}
+
+impl PixelMouse {
+    /// Takes what the program printed, and gives back a DECRQM answer where it asked about
+    /// the mode: 1 where it is set, 2 where it is reset and known.
+    fn feed(&mut self, text: &[u8]) -> Option<String> {
+        let mut seen = std::mem::take(&mut self.tail);
+        seen.extend_from_slice(text);
+        if contains(&seen, b"\x1b[?1016h") {
+            self.on = true;
+        }
+        if contains(&seen, b"\x1b[?1016l") {
+            self.on = false;
+        }
+        let reply = contains(&seen, b"\x1b[?1016$p").then(|| {
+            let state = if self.on { 1 } else { 2 };
+            format!("\x1b[?1016;{state}$y")
+        });
+        if reply.is_some() {
+            seen.clear();
+        } else if seen.len() > 16 {
+            // Enough only to complete a sequence asked for across two reads.
+            let keep = seen.len() - 16;
+            seen.drain(..keep);
+        }
+        self.tail = seen;
+        reply
+    }
+}
+
+/// The SGR mouse report a program gets: its spot in cells, or in the terminal's pixels when
+/// it asked for those.
+fn mouse_report(
+    button: u8,
+    (x, y): Spot,
+    fine: (f32, f32),
+    cell: CellPixels,
+    pixels: bool,
+    size: (u16, u16),
+    press: bool,
+) -> String {
+    let end = if press { 'M' } else { 'm' };
+    let (x, y) = if pixels {
+        let width = size.0.max(1) as f32 * cell.0.max(1) as f32;
+        let height = size.1.max(1) as f32 * cell.1.max(1) as f32;
+        let x = (fine.0 * cell.0.max(1) as f32).clamp(0.0, width - 1.0) as u16;
+        let y = (fine.1 * cell.1.max(1) as f32).clamp(0.0, height - 1.0) as u16;
+        (x, y)
+    } else {
+        (x, y)
+    };
+    format!("\x1b[<{button};{};{}{end}", x + 1, y + 1)
+}
+
 pub struct Session {
     pub name: String,
     /// A plain shell, which runs what it's sent. Comments must never reach one.
@@ -326,6 +386,9 @@ pub struct Session {
     refused: bool,
     size: (u16, u16),
     cell: CellPixels,
+    /// Whether the program asked for the mouse in pixels (SGR-Pixels, mode 1016), and the
+    /// tail of what it printed, so a mode asked for across two reads is seen whole.
+    pixel_mouse: PixelMouse,
     /// Where the selection started and where it ends now, in the order they were made. A
     /// click leaves both on the place it pressed, so a Shift+click after it selects from there.
     selection: Option<(Place, Place)>,
@@ -764,6 +827,7 @@ impl Session {
             refused: false,
             size,
             cell,
+            pixel_mouse: PixelMouse::default(),
             selection: None,
             selecting: false,
             scanner: Scanner::default(),
@@ -1223,6 +1287,13 @@ impl Session {
             let reply = format!("\x1b[6;{};{}t", self.cell.1, self.cell.0);
             self.write(reply.as_bytes());
         }
+        // A program that asks for SGR-Pixels (mode 1016) gets its mouse in the terminal's
+        // pixels, as it asked, and a reply to its question about the mode, as a terminal
+        // answers one. A terminal-browser in the pane takes its page's clicks by pixels:
+        // cells put every click near the page's top left.
+        if let Some(reply) = self.pixel_mouse.feed(text) {
+            self.write(reply.as_bytes());
+        }
     }
 
     /// Clearing a screen takes its pictures with it.
@@ -1574,16 +1645,24 @@ impl Session {
         self.term.mode().intersects(TermMode::MOUSE_MODE)
     }
 
-    /// Reports the mouse to a program that asked, in the SGR form they all read.
-    fn report_mouse(&mut self, button: u8, (x, y): Spot, press: bool) {
-        let end = if press { 'M' } else { 'm' };
-        let report = format!("\x1b[<{button};{};{}{end}", x + 1, y + 1);
+    /// Reports the mouse to a program that asked, in the SGR form they all read: in cells,
+    /// or in the terminal's pixels when the program asked for those (mode 1016).
+    fn report_mouse(&mut self, button: u8, spot: Spot, fine: (f32, f32), press: bool) {
+        let report = mouse_report(
+            button,
+            spot,
+            fine,
+            self.cell,
+            self.pixel_mouse.on,
+            self.size,
+            press,
+        );
         self.write(report.as_bytes());
     }
 
-    pub fn wheel(&mut self, up: bool, spot: Spot) {
+    pub fn wheel(&mut self, up: bool, spot: Spot, fine: (f32, f32)) {
         if self.wants_mouse() {
-            self.report_mouse(if up { 64 } else { 65 }, spot, true);
+            self.report_mouse(if up { 64 } else { 65 }, spot, fine, true);
         } else if self.term.mode().contains(TermMode::ALT_SCREEN) {
             let key = KeyEvent::plain(if up { Key::Up } else { Key::Down });
             for _ in 0..WHEEL_LINES {
@@ -1599,7 +1678,13 @@ impl Session {
     /// the pane copies the way a terminal does. A Shift+click ends the selection where it
     /// lands, from where it started or the last click, however far it has scrolled since. With
     /// Shift held a press selects even where the program takes the mouse, as in any terminal.
-    pub fn mouse(&mut self, kind: MouseKind, spot: Spot, shift: bool) -> Option<String> {
+    pub fn mouse(
+        &mut self,
+        kind: MouseKind,
+        spot: Spot,
+        fine: (f32, f32),
+        shift: bool,
+    ) -> Option<String> {
         let own = match kind {
             MouseKind::Left => {
                 self.selecting = shift || !self.wants_mouse();
@@ -1610,15 +1695,15 @@ impl Session {
         };
         if !own {
             match kind {
-                MouseKind::Left => self.report_mouse(0, spot, true),
-                MouseKind::Up => self.report_mouse(0, spot, false),
-                MouseKind::Drag => self.report_mouse(32, spot, true),
+                MouseKind::Left => self.report_mouse(0, spot, fine, true),
+                MouseKind::Up => self.report_mouse(0, spot, fine, false),
+                MouseKind::Drag => self.report_mouse(32, spot, fine, true),
                 MouseKind::Right => {
-                    self.report_mouse(2, spot, true);
-                    self.report_mouse(2, spot, false);
+                    self.report_mouse(2, spot, fine, true);
+                    self.report_mouse(2, spot, fine, false);
                 }
                 MouseKind::Move if self.term.mode().contains(TermMode::MOUSE_MOTION) => {
-                    self.report_mouse(35, spot, true);
+                    self.report_mouse(35, spot, fine, true);
                 }
                 _ => {}
             }
@@ -5036,5 +5121,49 @@ mod tests {
         assert_eq!(asked_colour(2, &theme), Rgb(0xa6, 0xbd, 0x91), "green");
         assert_eq!(asked_colour(15, &theme), Rgb(0xf0, 0xf0, 0xf2), "white");
         session.stop();
+    }
+}
+
+#[cfg(test)]
+mod pixel_mouse_tests {
+    use super::{PixelMouse, mouse_report};
+
+    /// The mode is read whole across reads, and the question about it is answered as a
+    /// terminal answers one.
+    #[test]
+    fn a_pixel_mouse_ask_is_known_whole_and_answered() {
+        let mut mouse = PixelMouse::default();
+        assert_eq!(mouse.feed(b"\x1b[?10"), None);
+        assert_eq!(mouse.feed(b"16h"), None);
+        assert!(mouse.on, "set across two reads");
+        assert_eq!(
+            mouse.feed(b"\x1b[?1016$p"),
+            Some("\x1b[?1016;1$y".to_string()),
+            "set"
+        );
+        assert_eq!(mouse.feed(b"\x1b[?1016l"), None, "reset and nothing asked");
+        assert!(!mouse.on);
+        assert_eq!(
+            mouse.feed(b"\x1b[?1016$p"),
+            Some("\x1b[?1016;2$y".to_string()),
+            "reset but known"
+        );
+    }
+
+    /// A program that asked for pixels gets its mouse in them; one that didn't gets cells.
+    #[test]
+    fn a_pixel_mouse_is_reported_in_pixels_and_a_cell_mouse_in_cells() {
+        let cell = (10_u16, 20_u16);
+        let size = (50_u16, 20_u16);
+        assert_eq!(
+            mouse_report(0, (5, 3), (5.0, 3.0), cell, true, size, true),
+            "\x1b[<0;51;61M",
+            "the cell's own pixels, 1-based"
+        );
+        assert_eq!(
+            mouse_report(0, (5, 3), (5.0, 3.0), cell, false, size, false),
+            "\x1b[<0;6;4m",
+            "cells, as before"
+        );
     }
 }

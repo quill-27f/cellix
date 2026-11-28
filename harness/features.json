@@ -8405,5 +8405,19 @@
     "title": "A deliberately submitted cached link still opens its review and syncs as before, with an unposted draft surviving the sync; startup and closing a tab run no agent",
     "test": "a_closed_remote_tab_stays_closed_after_a_restart",
     "passes": true
+  },
+  {
+    "id": "session-pixel-mouse",
+    "milestone": 18,
+    "title": "A program in the side pane that asks for SGR-Pixels (mode 1016) gets its mouse in the session terminal's pixels, and one that doesn't gets cells as before",
+    "test": "a_pixel_mouse_is_reported_in_pixels_and_a_cell_mouse_in_cells",
+    "passes": true
+  },
+  {
+    "id": "session-pixel-mouse-ask",
+    "milestone": 18,
+    "title": "A session's ask for SGR-Pixels is read whole across reads, and its DECRQM question about the mode is answered with the mode's state, as a terminal answers it",
+    "test": "a_pixel_mouse_ask_is_known_whole_and_answered",
+    "passes": true
   }
 ]

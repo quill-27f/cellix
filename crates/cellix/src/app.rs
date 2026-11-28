@@ -13422,9 +13422,14 @@ impl App {
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let up = mouse.kind == MouseKind::ScrollUp;
                 let spot = self.session_spot(x, y);
+                let screen = self.dock_screen().unwrap_or_default();
+                let fine = (
+                    (mouse.fine_x - f32::from(screen.x)).max(0.0),
+                    (mouse.fine_y - f32::from(screen.y)).max(0.0),
+                );
                 let dragging = self.drag == Drag::Session;
                 if let Some(session) = self.dock.session_mut() {
-                    session.wheel(up, spot);
+                    session.wheel(up, spot, fine);
                     // Turned while a selection is dragged, it follows to what's under the
                     // pointer now.
                     if dragging {
@@ -13955,10 +13960,15 @@ impl App {
 
     fn dock_session_mouse(&mut self, mouse: MouseEvent) {
         let spot = self.session_spot(mouse.x, mouse.y);
+        let screen = self.dock_screen().unwrap_or_default();
+        let fine = (
+            (mouse.fine_x - f32::from(screen.x)).max(0.0),
+            (mouse.fine_y - f32::from(screen.y)).max(0.0),
+        );
         let copied = self
             .dock
             .session_mut()
-            .and_then(|session| session.mouse(mouse.kind, spot, mouse.mods.shift));
+            .and_then(|session| session.mouse(mouse.kind, spot, fine, mouse.mods.shift));
         if let Some(text) = copied {
             self.copy_text(text, "Copied");
         }

@@ -459,12 +459,16 @@ impl App {
                 }
                 return true;
             }
+            let fine = (
+                (mouse.fine_x - f32::from(screen.x)).max(0.0),
+                (mouse.fine_y - f32::from(screen.y)).max(0.0),
+            );
             let session = &mut self.dock.sessions[index];
             match mouse.kind {
-                MouseKind::ScrollUp => session.wheel(true, spot),
-                MouseKind::ScrollDown => session.wheel(false, spot),
+                MouseKind::ScrollUp => session.wheel(true, spot, fine),
+                MouseKind::ScrollDown => session.wheel(false, spot, fine),
                 kind => {
-                    if let Some(text) = session.mouse(kind, spot, mouse.mods.shift) {
+                    if let Some(text) = session.mouse(kind, spot, fine, mouse.mods.shift) {
                         self.copy_text(text, "Copied");
                     }
                 }
