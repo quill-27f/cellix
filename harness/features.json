@@ -8043,6 +8043,13 @@
     "passes": true
   },
   {
+    "id": "task-turn-decision",
+    "milestone": 16,
+    "title": "The reviewer's decision on an agent's proposed rewrite is kept in the task's turn history under the comment that proposed it, \"You  Accepted the rewrite\" or \"Applied the rewrite as a suggestion\" with when, logged by the comment's id; the Try a Document Review exercise seeds the turn it happens in",
+    "test": "a_rewrites_decision_is_shown_in_the_turns_history",
+    "passes": true
+  },
+  {
     "id": "review-strip-active-line",
     "milestone": 16,
     "title": "The Review Turn's strip wears the line that says it's in front, as a file tab does: the accent's line in pixels, an underline on its cells, with its close after the title",

@@ -79,6 +79,15 @@ pub enum Event {
     Split { at: u64, session: String },
     /// The reviewer named a task.
     Rename { at: u64, task: String, name: String },
+    /// The reviewer answered a rewrite an agent proposed in a comment: taken as it stood, or
+    /// put in as a suggestion to accept or reject. The turn that was running when the comment
+    /// was made holds it, so the task's history says what was accepted.
+    Decision {
+        at: u64,
+        /// The comment whose reply proposed the rewrite.
+        thread: u32,
+        accepted: bool,
+    },
 }
 
 impl Event {
@@ -89,7 +98,8 @@ impl Event {
             | Event::Answer { at, .. }
             | Event::Test { at, .. }
             | Event::Split { at, .. }
-            | Event::Rename { at, .. } => *at,
+            | Event::Rename { at, .. }
+            | Event::Decision { at, .. } => *at,
         }
     }
 
@@ -264,6 +274,19 @@ pub struct TurnStep {
     pub tests: Vec<TestStep>,
     /// Thread ids made while it was the latest turn: above the first, up to the second.
     pub threads: (u32, Option<u32>),
+    /// The reviewer's answers to rewrites proposed in it, oldest first, each under the
+    /// comment whose reply proposed it.
+    pub decisions: Vec<DecisionStep>,
+}
+
+/// The reviewer's answer to a rewrite an agent proposed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionStep {
+    pub at: u64,
+    /// The comment whose reply proposed the rewrite.
+    pub thread: u32,
+    /// Taken as it stood, or put in as a suggestion to accept or reject.
+    pub accepted: bool,
 }
 
 impl TurnStep {
@@ -421,6 +444,7 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                     ended: None,
                     tests: Vec::new(),
                     threads: (*threads, None),
+                    decisions: Vec::new(),
                 }));
                 if let Some(&(before, step)) = order.last()
                     && let Step::Turn(previous) = &mut tasks[before].steps[step]
@@ -525,6 +549,33 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                     });
                 }
             }
+            // Decided after the turns are known, so the one holding its comment gets it.
+            Event::Decision { .. } => {}
+        }
+    }
+
+    // A decision belongs to the turn that was the latest when its comment was made.
+    for event in &events {
+        let Event::Decision {
+            at,
+            thread,
+            accepted,
+        } = event
+        else {
+            continue;
+        };
+        let holder = tasks.iter_mut().rev().find_map(|task| {
+            task.steps.iter_mut().rev().find_map(|step| match step {
+                Step::Turn(turn) if turn.holds_thread(*thread) => Some(turn),
+                _ => None,
+            })
+        });
+        if let Some(turn) = holder {
+            turn.decisions.push(DecisionStep {
+                at: *at,
+                thread: *thread,
+                accepted: *accepted,
+            });
         }
     }
 
@@ -707,6 +758,56 @@ mod tests {
         assert_eq!(turn.until, None);
         assert!(turn.holds_thread(99));
         assert_eq!(second.waiting_plan().map(|p| p.version), Some(1));
+    }
+
+    /// A reviewer's decision on a rewrite is kept by the turn that held its comment, in the
+    /// task's history, and the log on disk brings it back. A comment made before the first
+    /// prompt belongs to no turn, so its decision is dropped.
+    #[test]
+    fn a_decision_is_kept_by_the_turn_that_held_its_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = 10;
+        for event in [
+            prompt(start, "s1", "Add a refund route", 0),
+            Event::Decision {
+                at: start + 1000,
+                thread: 3,
+                accepted: true,
+            },
+            prompt(start + 2000, "s1", "Continue", 3),
+            Event::Decision {
+                at: start + 3000,
+                thread: 5,
+                accepted: false,
+            },
+            Event::Decision {
+                at: start + 4000,
+                thread: 0,
+                accepted: true,
+            },
+        ] {
+            record(dir.path(), &event).unwrap();
+        }
+        let tasks = tasks(&load(dir.path()), |_| None);
+        let turns: Vec<&TurnStep> = tasks[0].turns().collect();
+        assert_eq!(turns.len(), 2, "two turns");
+        assert_eq!(
+            turns[0].decisions,
+            [DecisionStep {
+                at: start + 1000,
+                thread: 3,
+                accepted: true,
+            }]
+        );
+        assert_eq!(
+            turns[1].decisions,
+            [DecisionStep {
+                at: start + 3000,
+                thread: 5,
+                accepted: false,
+            }],
+            "a suggestion kept, not taken"
+        );
     }
 
     #[test]

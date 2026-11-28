@@ -11,7 +11,9 @@ use std::time::SystemTime;
 
 use cellix_agent::{AgentEvent, AgentState};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Style};
-use cellix_review::tasks::{self, Event, Outcome, PlanStep, Step, Task, TestStep, TurnStep};
+use cellix_review::tasks::{
+    self, DecisionStep, Event, Outcome, PlanStep, Step, Task, TestStep, TurnStep,
+};
 use cellix_review::{Thread, changed_between, changed_since, numstat, numstat_between};
 use unicode_width::UnicodeWidthStr;
 
@@ -322,6 +324,8 @@ enum Line<'a> {
     File(&'a Changed),
     Test(usize, &'a TestStep),
     Thread(&'a Thread),
+    /// The reviewer's answer to a rewrite proposed in the comment above it.
+    Decision(&'a DecisionStep),
 }
 
 struct Header {
@@ -1397,7 +1401,16 @@ impl TaskPage {
                     lines.push(Line::Gap);
                     let open = threads.iter().filter(|t| !t.resolved).count();
                     lines.push(Line::Heading(format!("COMMENTS  {open} open")));
-                    lines.extend(threads.into_iter().map(Line::Thread));
+                    for thread in threads {
+                        lines.push(Line::Thread(thread));
+                        // What the reviewer answered, under the comment that proposed it.
+                        lines.extend(
+                            turn.decisions
+                                .iter()
+                                .filter(|d| d.thread == thread.id)
+                                .map(Line::Decision),
+                        );
+                    }
                 }
             }
             Step::Plan(plan) => {
@@ -1756,6 +1769,27 @@ impl TaskPage {
                     };
                     pen.label_right(right.saturating_sub(1), y, &state, dim);
                 }
+                Line::Decision(decision) => {
+                    // The reviewer's answer, named as their prompt and notes are, and when:
+                    // the task's history says what was accepted and what was only suggested.
+                    pen.label(
+                        left + 1,
+                        y,
+                        "You",
+                        Style {
+                            fg: theme.status.fg,
+                            ..theme.text
+                        },
+                        left + 5,
+                    );
+                    let said = if decision.accepted {
+                        "Accepted the rewrite"
+                    } else {
+                        "Applied the rewrite as a suggestion"
+                    };
+                    pen.label(left + 6, y, said, theme.text, right.saturating_sub(10));
+                    pen.label_right(right.saturating_sub(1), y, &clock(decision.at), dim);
+                }
             }
             y += 1;
         }
@@ -1856,6 +1890,55 @@ mod tests {
         let text = grid.text();
         assert!(text.contains("context 41k → 88k"), "{text}");
         assert!(text.contains("[Open Transcript]"), "{text}");
+    }
+
+    /// The reviewer's decision on a rewrite stands in the turn's history, under the comment
+    /// whose reply proposed it, so the task says what was accepted and when.
+    #[test]
+    fn a_rewrites_decision_is_shown_in_the_turns_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = tasks::now();
+        let prompt = Event::Prompt {
+            at: start,
+            session: "s1".into(),
+            agent: "Claude Code".into(),
+            text: "Check the sample size".into(),
+            commit: None,
+            threads: 0,
+        };
+        tasks::record(dir.path(), &prompt).unwrap();
+        tasks::record(
+            dir.path(),
+            &Event::Decision {
+                at: start + 60_000,
+                thread: 7,
+                accepted: true,
+            },
+        )
+        .unwrap();
+        let threads = [Thread {
+            id: 7,
+            file: "methods.md".into(),
+            line: 3,
+            quote: "24 participants".into(),
+            text: "The sample size says 24".into(),
+            resolved: true,
+            ..Thread::default()
+        }];
+        let page = TaskPage::new(dir.path().to_path_buf());
+        let mut grid = Grid::new(140, 30, Style::default());
+        let context = Context {
+            threads: &threads,
+            running: &[],
+            pending_plan: None,
+            measure: &cellix_render::CellMeasure,
+        };
+        let area = grid.area();
+        page.draw(&mut grid, area, None, &context, &Theme::named(None));
+        let text = grid.text();
+        assert!(text.contains("COMMENTS"), "{text}");
+        assert!(text.contains("The sample size says 24"), "{text}");
+        assert!(text.contains("Accepted the rewrite"), "{text}");
     }
 
     #[test]

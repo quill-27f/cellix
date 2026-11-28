@@ -89,6 +89,17 @@ pub fn create(at: &Path) -> io::Result<()> {
         ..Thread::default()
     };
     cellix_review::threads::save(at, &[thread]).map_err(io::Error::other)?;
+    // The turn the comment was made in, as the agent's hooks would have logged it: the
+    // reviewer's decision on its rewrite is kept in the task's history, under this turn.
+    let prompt = cellix_review::tasks::Event::Prompt {
+        at: cellix_review::tasks::now().saturating_sub(10 * 60 * 1000),
+        session: "exercise".to_string(),
+        agent: "Claude".to_string(),
+        text: "Check the methods section against the table it cites.".to_string(),
+        commit: None,
+        threads: 0,
+    };
+    cellix_review::tasks::record(at, &prompt)?;
     fs::write(
         at.join(".cellix").join("exercise.json"),
         format!("{{\"thread\": {THREAD}}}\n"),
@@ -130,5 +141,9 @@ mod tests {
         // A table that disagrees with the sentence is the evidence the exercise turns on.
         let table = fs::read_to_string(dir.path().join("table-1.md")).unwrap();
         assert!(table.contains("36"), "{table}");
+        // Its turn is there, holding the comment, so the reviewer's decision has a history.
+        let tasks = cellix_review::tasks::tasks(&cellix_review::tasks::load(dir.path()), |_| None);
+        let turn = tasks[0].turns().next().expect("its turn");
+        assert!(turn.holds_thread(THREAD), "{turn:?}");
     }
 }

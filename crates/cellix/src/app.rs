@@ -15708,11 +15708,23 @@ impl App {
             thread.resolved |= accept;
         }
         self.save_threads();
-        self.say(if accept {
+        // The task's history keeps the decision, so the turn that was the latest when the
+        // comment was made says in its comments what was accepted and what was only suggested.
+        let decided = cellix_review::tasks::Event::Decision {
+            at: cellix_review::tasks::now(),
+            thread: id,
+            accepted: accept,
+        };
+        let logged = cellix_review::tasks::record(self.workspace.root(), &decided);
+        let said = if accept {
             "Took the rewrite and resolved the comment. Undo puts the old words back"
         } else {
             "The rewrite is in as a suggestion: accept or reject it"
-        });
+        };
+        match logged {
+            Ok(()) => self.say(said),
+            Err(e) => self.say(format!("{said}. Its decision couldn't be logged: {e}")),
+        }
     }
 
     /// Asks the agent to check the reviewer's comments on the document in view, and to
@@ -42463,7 +42475,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
     #[test]
     fn a_rewrite_reply_applies_as_a_suggestion() {
-        let (_dir, mut app) = page_app("Our method is better on every benchmark.\n");
+        let (dir, mut app) = page_app("Our method is better on every benchmark.\n");
         select_word(&mut app, "better");
         app.run(Command::AddComment);
         typed(&mut app, "Vague");
@@ -42486,6 +42498,49 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.active_text().unwrap(),
             "Our method is {~~better~>3.6 points better~~} on every benchmark.\n"
         );
+        assert_eq!(
+            decisions_in(dir.path()),
+            [(id, false)],
+            "kept as a suggestion, not taken"
+        );
+    }
+
+    /// Taking a rewrite whole records the reviewer's decision in the task log, so the task's
+    /// history can say what was accepted and what was only suggested.
+    #[test]
+    fn taking_a_rewrite_whole_records_the_decision_for_the_tasks_history() {
+        let (dir, mut app) = page_app("Our method is better on every benchmark.\n");
+        select_word(&mut app, "better");
+        app.run(Command::AddComment);
+        typed(&mut app, "Vague");
+        enter(&mut app);
+        let id = app.threads[0].id;
+        let (found, _) = std::sync::mpsc::channel();
+        app.serve(Request::Reply {
+            id,
+            author: "Claude".into(),
+            text: "Rewrite: 3.6 points better".into(),
+            found,
+        });
+        app.thread_hit(ThreadHit::AcceptRewrite(id));
+        assert_eq!(
+            app.active_text().unwrap(),
+            "Our method is 3.6 points better on every benchmark.\n"
+        );
+        assert_eq!(decisions_in(dir.path()), [(id, true)]);
+    }
+
+    /// The decisions in a workspace's task log, as (comment, taken whole).
+    fn decisions_in(root: &std::path::Path) -> Vec<(u32, bool)> {
+        cellix_review::tasks::load(root)
+            .into_iter()
+            .filter_map(|event| match event {
+                cellix_review::tasks::Event::Decision {
+                    thread, accepted, ..
+                } => Some((thread, accepted)),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]

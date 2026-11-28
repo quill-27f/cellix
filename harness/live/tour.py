@@ -150,6 +150,7 @@ EXPECT = {
     "164-todo-dialog": "Description",
     "165-todo-title-tip": "TO-DOS",
     "166-program-monograms": "C  I  J  W",
+    "167-task-decision": "Accepted the rewrite",
     "35-hover-review": "Accept",
     "36-hover-accept": "Accept",
     "37-hover-settings": "files save",
@@ -2987,8 +2988,10 @@ with tempfile.TemporaryDirectory() as made:
     seed_todos()
     # The tip's words are painted, not in the cells, so the scene waits on the view and the
     # picture shows the tip.
+    # The fold mark took a column from the parent's title at this width, so the place is
+    # found by the words all three remainders keep.
     shoot("165-todo-title-tip",
-          [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Fix the comment")],
+          [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Fix the")],
            ["wait", 0.8]],
           CODE_FILE, size="100x30", cellix=True)
 
@@ -3003,6 +3006,14 @@ with tempfile.TemporaryDirectory() as made:
     shoot("166-program-monograms",
           [*started, *LIST_AGENTS, ["until", "C  I  J  W"]],
           CODE_FILE, size="180x44", env={"PS1": "sh$ "})
+
+    # Section 4, end to end in the exercise: the author takes Claude's correction, and the
+    # turn that proposed it says so in the task's history.
+    shoot("167-task-decision",
+          [*command("try a document review"), ["until", "suggests a rewrite"], ["wait", 0.6],
+           ["click", ["Accept Rewrite"]], ["wait", 0.8],
+           *command("agent task"), ["until", "Accepted the rewrite"], ["wait", 0.6]],
+          size="150x46")
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)
