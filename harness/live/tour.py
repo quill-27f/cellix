@@ -2109,11 +2109,13 @@ with tempfile.TemporaryDirectory() as made:
     shoot("130-run-task", palette("run task"), CODE_FILE)
     tasks = f"{scratch}/tasks"
     os.makedirs(f"{tasks}/src")
+    # The command fails on a source that earns both of its lines: `count` is undeclared on
+    # line 3, and `argc` is a parameter line 1 never uses. Each quotes what the compiler does.
     with open(f"{tasks}/src/main.c", "w") as f:
-        f.write("int main(void) {\n    return count;\n}\n")
+        f.write("int main(int argc, char **argv) {\n    (void)argv;\n    return count;\n}\n")
     with open(f"{tasks}/Makefile", "w") as f:
-        f.write("build:\n\t@echo 'src/main.c:2:12: error: use of undeclared identifier count'"
-                "; echo 'src/main.c:1:5: warning: unused parameter'; exit 2\n")
+        f.write("build:\n\t@echo \"src/main.c:3:12: error: use of undeclared identifier 'count'\""
+                "; echo \"src/main.c:1:14: warning: unused parameter 'argc'\"; exit 2\n")
     shoot("131-task-failed", [*palette("run task"), ["wait", 1.0], ["keys", "\r"], ["wait", 4.0]], "src/main.c",
           cwd=tasks)
     shoot("132-task-problems", [*palette("run task"), ["keys", "\r"], ["wait", 2.5],

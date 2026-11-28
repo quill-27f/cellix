@@ -218,12 +218,15 @@ impl App {
         for (_, file, problem) in &self.workflow.tasks.problems {
             let list = all.entry(file.clone()).or_default();
             // A server and a build often say the same thing, quoted or not: once is enough.
+            // The build's words are the ones the person ran, so they replace the server's:
+            // the Problems row and the task's output then quote one message.
             let plain = |m: &str| m.replace(['\'', '`', '"'], "").to_lowercase();
             let same = |d: &Diagnostic| {
                 d.line == problem.line && plain(&d.message) == plain(&problem.message)
             };
-            if !list.iter().any(same) {
-                list.push(problem.clone());
+            match list.iter().position(same) {
+                Some(at) => list[at] = problem.clone(),
+                None => list.push(problem.clone()),
             }
         }
         all

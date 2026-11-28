@@ -198,6 +198,31 @@ fn gaps(app: &App, band: Bounds) -> (f32, f32) {
     (px(band.x) - left_line, right_line - px(band.x + band.w))
 }
 
+/// A problem's row names its line, "Ln 2", as the status bar names one: a bare "2" beside
+/// the dot read as a count of problems.
+#[test]
+fn a_problems_row_names_its_line() {
+    let (dir, mut app) = project((150, 40));
+    let problem = Diagnostic {
+        line: 1,
+        column: 0,
+        message: "unused parameter".to_string(),
+        severity: 2,
+    };
+    app.diagnostics
+        .insert(dir.path().join("src/lib.rs"), vec![problem]);
+    app.toggle_problems();
+    let grid = screen(&app);
+    let row = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("unused parameter"))
+        .expect("the problem's row");
+    let text = grid.row_text(row);
+    assert!(
+        text.contains("● Ln 2  unused parameter"),
+        "its line, named: {text}"
+    );
+}
+
 /// A pointed row's band in the pane is 8 px in from the sheet's line on both sides: the
 /// Problems list's stood 15 px from it on the left and 6 on the right, the Agents list's 8
 /// and 5. A comment's card is as far from the line on its right as on its left.

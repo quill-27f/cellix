@@ -22977,7 +22977,9 @@ impl App {
                         ..theme.sidebar
                     };
                     grid.label(screen.x + 2, y, "●", mark, screen.x + 4);
-                    let at = format!("{}  ", problem.line + 1);
+                    // The line named as the status bar names it: a bare number read as a
+                    // count beside the dot (the ui-expert, 28 November).
+                    let at = format!("Ln {}  ", problem.line + 1);
                     let text = grid.label(screen.x + 4, y, &at, quiet, end);
                     // Cut with an ellipsis where it doesn't fit: cut at a letter, a column
                     // from the button, what was left read as a word of its own.

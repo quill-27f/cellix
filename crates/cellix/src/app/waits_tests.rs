@@ -144,6 +144,88 @@ fn a_running_task_turns_in_its_tab() {
     assert!(!screen(&app).spinning, "ended: nothing turns");
 }
 
+/// A task's failure is one diagnostic in both places it shows: the output its command wrote
+/// and the Problems list quote the same file, line and message, and the command's own words
+/// stand over a server's rewrite of them at that place.
+#[test]
+#[cfg(unix)]
+fn a_tasks_failure_reads_the_same_in_its_output_and_in_problems() {
+    use cellix_lang::lsp::Diagnostic;
+    let (dir, mut app) = project();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    let source = dir.path().join("src/main.c");
+    fs::write(&source, "int main(void) {\n    return count;\n}\n").unwrap();
+    fs::write(
+        dir.path().join("Makefile"),
+        "build:\n\t@echo \"src/main.c:2:12: error: use of undeclared identifier 'count'\"; exit 2\n",
+    )
+    .unwrap();
+    // A server already said the same place in its own words.
+    app.diagnostics.insert(
+        source.clone(),
+        vec![Diagnostic {
+            line: 1,
+            column: 11,
+            message: "Use of undeclared identifier 'count'".to_string(),
+            severity: 1,
+        }],
+    );
+    app.run(cellix_input::Command::RunTask);
+    app.handle(cellix_input::Event::Key(cellix_input::KeyEvent::plain(
+        cellix_input::Key::Enter,
+    )));
+    let from_the_task = |app: &App| {
+        app.all_problems().get(&source).is_some_and(|list| {
+            list.iter()
+                .any(|d| d.line == 1 && d.message == "use of undeclared identifier 'count'")
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        // A tick is what takes a task that ended into Problems.
+        app.handle(cellix_input::Event::Tick);
+        if from_the_task(&app) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the task never ended: {}",
+            screen(&app).text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // What the command wrote, as its tab holds it.
+    let said = app
+        .dock
+        .sessions
+        .iter()
+        .find(|s| s.name == "make build")
+        .and_then(|s| s.printed.as_deref())
+        .map(|said| String::from_utf8_lossy(said).into_owned())
+        .expect("its output");
+    assert!(
+        said.contains("src/main.c:2:12: error: use of undeclared identifier 'count'"),
+        "{said}"
+    );
+    // The problem is the command's, not the server's, at the same place.
+    let shown = app
+        .all_problems()
+        .get(&source)
+        .and_then(|list| list.iter().find(|d| d.line == 1).cloned())
+        .expect("the problem");
+    assert_eq!(shown.message, "use of undeclared identifier 'count'");
+    assert_eq!(shown.column, 11, "the command's column");
+    app.toggle_problems();
+    let pane = screen(&app).text();
+    assert!(pane.contains("Ln 2"), "{pane}");
+    assert!(
+        pane.contains("use of undeclared identifier"),
+        "the same message in the list: {pane}"
+    );
+    assert!(!pane.contains("Use of undeclared"), "not the server's");
+}
+
 /// A language server says what it's doing as it starts and loads: here a stand-in that
 /// answers, says it's indexing, and stays at that.
 #[test]

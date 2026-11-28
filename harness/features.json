@@ -8029,6 +8029,20 @@
     "passes": true
   },
   {
+    "id": "problems-line-named",
+    "milestone": 16,
+    "title": "A problem's row names its line as the status bar does, \"Ln 2\", where a bare number beside the dot read as a count",
+    "test": "a_problems_row_names_its_line",
+    "passes": true
+  },
+  {
+    "id": "task-problem-same-words",
+    "milestone": 16,
+    "title": "A task's failure reads the same in its output and in Problems: the command's own file, line and message, its words replacing a server's rewrite of that place, so a cited source line earns the warning it gets",
+    "test": "a_tasks_failure_reads_the_same_in_its_output_and_in_problems",
+    "passes": true
+  },
+  {
     "id": "review-strip-active-line",
     "milestone": 16,
     "title": "The Review Turn's strip wears the line that says it's in front, as a file tab does: the accent's line in pixels, an underline on its cells, with its close after the title",
