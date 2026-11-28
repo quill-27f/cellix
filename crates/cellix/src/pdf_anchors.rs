@@ -115,15 +115,17 @@ pub fn add(root: &Path, document: &Path, anchor: &mut Anchor) -> io::Result<()> 
 
 /// The anchors as the document stands: a passage whose words are no longer on its page is
 /// marked uncertain and kept; one that is there, and every region, is placed. `pages` holds
-/// each page's text, in order, from the document's text layer; a page with no text (a scan)
-/// makes no passage of it uncertain, since there was never text to check.
-pub fn placed(anchors: &[Anchor], pages: &[String]) -> Vec<Anchor> {
+/// each page's text as far as it has been read — `Some` with the words, `Some` empty for a
+/// page with no text layer such as a scan, and `None` for a page whose text hasn't been read
+/// yet. A page not read yet can't make an anchor uncertain, and an empty one was never text
+/// to check.
+pub fn placed(anchors: &[Anchor], pages: &[Option<String>]) -> Vec<Anchor> {
     anchors
         .iter()
         .map(|anchor| {
             let mut anchor = anchor.clone();
             if !anchor.quote.is_empty()
-                && let Some(text) = pages.get(anchor.page.saturating_sub(1))
+                && let Some(Some(text)) = pages.get(anchor.page.saturating_sub(1))
                 && !text.is_empty()
             {
                 anchor.uncertain = !text.contains(&anchor.quote);
@@ -179,6 +181,29 @@ mod tests {
         );
     }
 
+    /// A page whose text hasn't been read is not a page without words: it makes no anchor
+    /// uncertain, while a page read as empty (a scan) never does either.
+    #[test]
+    fn an_unread_page_makes_no_anchor_uncertain() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, b"%PDF-1.7").unwrap();
+        add(root, &document, &mut anchor(3, "we sampled each plot")).unwrap();
+        let anchors = load(root, &document).unwrap();
+        // Not read yet: nothing is said about it.
+        let unread = placed(&anchors, &[None, None, None]);
+        assert!(!unread[0].uncertain, "{unread:?}");
+        // Read and holding the words: placed. Read and gone: uncertain. Read and empty (a
+        // scan): no text to check, so placed.
+        let here = vec![None, None, Some("we sampled each plot once".to_string())];
+        assert!(!placed(&anchors, &here)[0].uncertain);
+        let gone = vec![None, None, Some("the plots were recounted".to_string())];
+        assert!(placed(&anchors, &gone)[0].uncertain);
+        let scan = vec![None, None, Some(String::new())];
+        assert!(!placed(&anchors, &scan)[0].uncertain);
+    }
+
     /// A passage whose words left its page when the PDF changed is kept and marked uncertain;
     /// one still there is placed, and a region on a page with no text stays as it was.
     #[test]
@@ -193,16 +218,20 @@ mod tests {
         region.bounds = [0.6, 0.7, 0.2, 0.1];
         add(root, &document, &mut region).unwrap();
         let pages = vec![
-            String::new(),
-            String::new(),
-            "we sampled each plot once in the spring".to_string(),
-            String::new(),
-            String::new(),
+            Some(String::new()),
+            Some(String::new()),
+            Some("we sampled each plot once in the spring".to_string()),
+            Some(String::new()),
+            Some(String::new()),
         ];
         let placed_now = placed(&load(root, &document).unwrap(), &pages);
         assert!(!placed_now[0].uncertain);
         assert!(placed_now[1].uncertain, "its words are gone");
         assert!(!placed_now[2].uncertain, "a region has no words to lose");
+        // A page whose text hasn't been read yet makes nothing uncertain.
+        let unread = vec![None, None, None, None, None];
+        let kept = placed(&load(root, &document).unwrap(), &unread);
+        assert!(kept.iter().all(|anchor| !anchor.uncertain), "{kept:?}");
         // The uncertain one is still saved and still there on the next read.
         assert_eq!(load(root, &document).unwrap().len(), 3);
         assert_eq!(placed_now[1].comment, "about the second copy");

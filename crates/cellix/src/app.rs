@@ -1696,6 +1696,11 @@ pub struct App {
     pdf_selected: Option<PickedAt>,
     /// The passage or region picked in the Preview, while its comment is being written.
     pdf_pick: Option<PickedAt>,
+    /// A page an Ask waits for: its words were being read when the question was asked, and
+    /// the card opens once they're in rather than answering a page not read yet.
+    pending_page_ask: Option<(usize, Option<String>)>,
+    /// The uncertain anchor already told of, so its warning is said once.
+    told_uncertain: Option<String>,
     /// The last press in text, with where it was and how many it made in a row.
     last_click: Option<(std::time::Instant, u16, u16, u8)>,
     /// A press in the text box with the keyboard is held: a drag selects in it.
@@ -2178,6 +2183,8 @@ impl App {
             preview_press: None,
             pdf_selected: None,
             pdf_pick: None,
+            pending_page_ask: None,
+            told_uncertain: None,
             maximized: None,
             tab_drag: None,
             settings_page: None,
@@ -3871,6 +3878,38 @@ impl App {
         let polled = self.dock.poll(&self.theme, self.shown_session());
         self.printed |= polled.shown;
         self.behind |= polled.behind;
+        // A comment whose words were read and are gone says so once the page's text is in.
+        if let Some(view) = &self.dock.pdf {
+            let uncertain = view
+                .lit
+                .clone()
+                .and_then(|id| view.anchors().iter().find(|a| a.id == id).cloned())
+                .filter(|anchor| anchor.uncertain);
+            match uncertain {
+                Some(anchor) if self.told_uncertain.as_deref() != Some(anchor.id.as_str()) => {
+                    self.told_uncertain = Some(anchor.id.clone());
+                    self.say(
+                        "This comment's words are no longer on the page; it is kept, and its \
+                         place is marked uncertain",
+                    );
+                }
+                None => self.told_uncertain = None,
+                _ => {}
+            }
+        }
+        // An Ask waiting for a page's words opens once they've been read.
+        if let Some((page, words)) = self.pending_page_ask.take() {
+            let ready = self
+                .dock
+                .pdf
+                .as_ref()
+                .is_some_and(|view| view.text_ready(page.saturating_sub(1)));
+            if ready {
+                self.ask_about_pdf(Some(page), words);
+            } else {
+                self.pending_page_ask = Some((page, words));
+            }
+        }
         let terminal = polled.shown | self.hear_programs();
         // What a terminal prints while Find looks through it is looked through as it comes.
         if terminal && matches!(&self.overlay, Overlay::Find(find) if find.pane) {
@@ -23070,15 +23109,7 @@ impl App {
         };
         view.set_anchors(anchors);
         match view.anchor_for_thread(id) {
-            Some(anchor) => {
-                view.show_anchor(&anchor);
-                if anchor.uncertain {
-                    self.say(
-                        "This comment's words are no longer on the page; it is kept, and its \
-                         place is marked uncertain",
-                    );
-                }
-            }
+            Some(anchor) => view.show_anchor(&anchor),
             None => view.show_page(page),
         }
     }
@@ -36159,11 +36190,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let deadline = std::time::Instant::now() + BACKGROUND;
         loop {
             app.poll();
-            let read = app
-                .dock
-                .pdf
-                .as_ref()
-                .map(|view| (view.ready_page_for_test(page), view.error.clone()));
+            let read = app.dock.pdf.as_ref().map(|view| {
+                (
+                    view.ready_page_for_test(page) && view.text_ready(page),
+                    view.error.clone(),
+                )
+            });
             if let Some((ready, error)) = read
                 && (ready || error.is_some())
             {
@@ -36187,13 +36219,35 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 .dock
                 .pdf
                 .as_ref()
-                .map(|view| !view.text(0).is_empty() || view.error.is_some());
+                .map(|view| view.text_ready(0) || view.error.is_some());
             if read == Some(true) {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
                 "the PDF never read:\n{}",
+                screen(app).text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Waits until the cell tier's reader has read a page's words.
+    fn cell_text(app: &mut App, page: usize) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            let read = app
+                .dock
+                .pdf
+                .as_ref()
+                .map(|view| view.text_ready(page) || view.error.is_some());
+            if read == Some(true) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "page {page} was never read:\n{}",
                 screen(app).text()
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -36491,9 +36545,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // The sentence the drag is made on stands on page three as it does on page one.
         let view = app.dock.pdf.as_ref().unwrap();
         assert!(view.text(0).contains(SENTENCE), "{}", view.text(0));
-        assert!(view.text(2).contains(SENTENCE), "{}", view.text(2));
         app.dock.pdf.as_mut().unwrap().show_page(3);
         preview_page(&mut app, 2);
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert!(view.text(2).contains(SENTENCE), "{}", view.text(2));
         let area = app.dock_screen().unwrap();
         let (x, y, w, h) = app
             .dock
@@ -36734,13 +36789,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(text.contains("A synthetic paper"), "{text}");
         assert!(text.contains("Page 1 of 3"), "{text}");
 
-        // The arrows read it: right turns the page, as the keyboard's way through.
+        // The arrows read it: right turns the page, whose words are read as it's reached.
         app.dock.focused = true;
         app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        cell_text(&mut app, 1);
         let text = screen(&app).text();
         assert!(text.contains("The discussion follows"), "{text}");
         assert!(text.contains("Page 2 of 3"), "{text}");
         app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        cell_text(&mut app, 2);
         let text = screen(&app).text();
         assert!(text.contains("Table 1 reports 36 plots"), "{text}");
         assert!(text.contains("Page 3 of 3"), "{text}");
@@ -36788,16 +36845,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&document).unwrap();
         preview_page(&mut app, 0);
-        // What's near the first page is drawn; the rest of the paper waits.
+        // What's near the first page is drawn and read; the rest of the paper waits.
         for _ in 0..6 {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let ready = app.dock.pdf.as_ref().unwrap().pages_ready();
+        let view = app.dock.pdf.as_ref().unwrap();
+        let ready = view.pages_ready();
         assert!(ready >= 1, "the first page was never drawn");
         assert!(ready <= 4, "{ready} pages drawn of forty");
+        let read = view.read_pages_for_test();
+        assert!((1..=4).contains(&read), "{read} pages read of forty");
 
-        // Far down the paper, its page and neighbours are drawn, and none between.
+        // Far down the paper, its page and neighbours are read and drawn, and none between.
         app.dock.pdf.as_mut().unwrap().show_page(30);
         preview_page(&mut app, 29);
         for _ in 0..6 {
@@ -36806,18 +36866,64 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
         let view = app.dock.pdf.as_ref().unwrap();
         assert!(view.ready_page_for_test(29), "page thirty was drawn");
+        assert!(view.text_ready(29), "and its words were read");
         let ready = view.pages_ready();
+        let read = view.read_pages_for_test();
         assert!(ready < 12, "{ready} pages drawn of forty");
+        assert!(read < 12, "{read} pages read of forty");
         assert!(
-            !view.ready_page_for_test(15),
-            "the pages between were never drawn"
+            !view.ready_page_for_test(15) && !view.text_ready(15),
+            "the pages between were never drawn or read"
         );
-        // The words come from the one read of the text layer, page thirty among them.
         assert!(
             view.text(29).contains("Page 30 of the long paper."),
             "{}",
             view.text(29)
         );
+
+        // Asked about, page thirty is a page with words: the card is not a scan's answer.
+        app.run(Command::AskPage);
+        assert!(app.side.is_some(), "Ask's card opened");
+        assert!(
+            screen(&app).text().contains("Ask needs an agent"),
+            "the page was read, so it isn't answered as a scan: {}",
+            screen(&app).text()
+        );
+
+        // A comment on page thirty-five is a place away from here: stepping to it reads and
+        // draws that page, which was never read before.
+        app.dock.focused = false;
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(app.side.is_none(), "the card closed");
+        let mut anchor = crate::pdf_anchors::Anchor {
+            id: String::new(),
+            page: 35,
+            bounds: [0.1, 0.1, 0.4, 0.2],
+            quote: String::new(),
+            comment: "The table on this page needs a caption.".to_string(),
+            at: 0,
+            thread: None,
+            uncertain: false,
+        };
+        crate::pdf_anchors::add(root, &document, &mut anchor).unwrap();
+        app.run(Command::AnchorNext);
+        preview_page(&mut app, 34);
+        let view = app.dock.pdf.as_ref().unwrap();
+        assert_eq!(view.lit, Some(anchor.id.clone()));
+        assert!(view.text_ready(34), "page thirty-five's words were read");
+        assert!(
+            view.read_pages_for_test() < 12,
+            "{} pages read of forty",
+            view.read_pages_for_test()
+        );
+        assert!(
+            screen(&app)
+                .text()
+                .contains("The table on this page needs a caption."),
+            "the place's comment is said: {}",
+            screen(&app).text()
+        );
+        assert!(ring_painted(&app, app.theme.attention), "its ring is drawn");
     }
 
     #[test]

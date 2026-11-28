@@ -110,6 +110,42 @@ impl Document {
     }
 }
 
+/// A document's text layer, opened once and read a page at a time: a long paper's words
+/// are only parsed for the pages a reader reaches.
+pub struct TextReader {
+    document: pdf_extract::Document,
+    /// Encrypted text can't be read without its password, so every page comes back empty.
+    encrypted: bool,
+}
+
+impl Document {
+    /// Opens the text layer for reading page by page, once. None when the file's text
+    /// can't be read at all.
+    pub fn text_reader(&self) -> Option<TextReader> {
+        let document = pdf_extract::Document::load_mem(self.data.as_slice()).ok()?;
+        let encrypted = document.is_encrypted();
+        Some(TextReader {
+            document,
+            encrypted,
+        })
+    }
+}
+
+impl TextReader {
+    /// A page's words, counting from zero; empty for a page with no text layer, as a scan's.
+    pub fn page(&self, page: usize) -> Vec<Word> {
+        if self.encrypted {
+            return Vec::new();
+        }
+        let mut reader = PageWords::default();
+        let number = u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX);
+        if pdf_extract::output_doc_page(&self.document, &mut reader, number).is_err() {
+            reader.flush();
+        }
+        reader.page
+    }
+}
+
 /// A page's words as the text layer gives them: one letter at a time, with the box each
 /// stands in, gathered into words at spaces and at the ends of what was shown.
 #[derive(Default)]
@@ -404,6 +440,26 @@ mod tests {
         assert!((second.bounds[1] - 84.0).abs() < 2.0, "{second:?}");
         // A page that is only a picture has no text to place, as a scan has none.
         assert!(pages[1].is_empty());
+    }
+
+    /// The text layer can be read a page at a time, as a long paper needs: the page asked
+    /// for comes back, and a scan's page is empty while its neighbour's words are there.
+    #[test]
+    fn the_text_layer_reads_one_page_at_a_time() {
+        let bytes = text_pages(&[
+            vec![(40.0, 72.0, 12.0, "The first page.")],
+            vec![],
+            vec![(40.0, 72.0, 12.0, "The third page.")],
+        ]);
+        // A scan's page in the middle, to tell an empty page from an unread one.
+        let document = Document::open(bytes).unwrap();
+        let reader = document.text_reader().expect("the text layer opens");
+        let first: Vec<String> = reader.page(0).into_iter().map(|word| word.text).collect();
+        assert_eq!(first, ["The", "first", "page."]);
+        assert!(reader.page(1).is_empty(), "a page that is only a picture");
+        let third: Vec<String> = reader.page(2).into_iter().map(|word| word.text).collect();
+        assert_eq!(third, ["The", "third", "page."]);
+        assert_eq!(document.text_layer().len(), 3);
     }
 
     /// A scan is drawn as a picture and says nothing: no words at all, on any page.

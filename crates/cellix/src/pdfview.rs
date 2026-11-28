@@ -62,9 +62,17 @@ enum Update {
     /// The size of each page, in points.
     Sizes(Vec<(f32, f32)>),
     Done(usize, Page),
-    /// Each page's words, with the boxes they stand in, from the text layer.
-    Words(Vec<Vec<Word>>),
+    /// One page's words, with the boxes they stand in, from the text layer.
+    Words(usize, Vec<Word>),
     Failed(String),
+}
+
+/// What the view asks the thread that reads the file for.
+enum Demand {
+    /// Draw a page.
+    Draw(usize),
+    /// Read a page's words from the text layer.
+    Text(usize),
 }
 
 pub struct PdfView {
@@ -100,10 +108,15 @@ pub struct PdfView {
     /// A page and a place on it to move to as soon as the page has rendered, and whether the
     /// page's own top is what's wanted rather than a place on it.
     pending: Option<(usize, f32, bool)>,
-    /// Where the page to draw next is asked for: a long paper draws only what's read.
-    requests: Option<std::sync::mpsc::Sender<usize>>,
-    /// Which pages of this read have been asked for.
+    /// Where a page to draw or to read is asked for: a long paper reads and draws only
+    /// what's reached.
+    requests: Option<std::sync::mpsc::Sender<Demand>>,
+    /// Which pages of this read have been asked for to draw, and to read.
     asked: Vec<bool>,
+    text_asked: Vec<bool>,
+    /// Which pages' text has been read: an empty page is a scan, and a page not read yet is
+    /// not one.
+    text_read: Vec<bool>,
     /// The passage or region picked in the view, tinted as a selection while its buttons
     /// stand by it.
     pub highlight: Option<Picked>,
@@ -163,6 +176,8 @@ impl PdfView {
             pending: None,
             requests: None,
             asked: Vec::new(),
+            text_asked: Vec::new(),
+            text_read: Vec::new(),
             highlight: None,
             page: 0,
             text_top: 0,
@@ -192,15 +207,16 @@ impl PdfView {
         let pixels = pixels as u32 * cell.0;
         self.seen = modified(&self.path);
         self.sync = Map::beside(&self.path);
-        // A PDF's pages are drawn only when they're asked for, as they come into view; an
-        // image is one picture and is drawn at once.
-        let (requests, wanted) = std::sync::mpsc::channel::<usize>();
+        // A PDF's pages are read and drawn only when they're asked for, as they come into
+        // view; an image is one picture and is drawn at once.
+        let (requests, wanted) = std::sync::mpsc::channel::<Demand>();
         if path.extension().is_some_and(|e| e == "pdf") {
             self.requests = Some(requests);
         } else {
             self.requests = None;
         }
         self.asked = Vec::new();
+        self.text_asked = Vec::new();
         std::thread::spawn(move || {
             if !path.extension().is_some_and(|e| e == "pdf") {
                 let _ = match image_page(&path, pixels) {
@@ -223,18 +239,29 @@ impl PdfView {
             };
             let sizes = (0..document.pages()).filter_map(|p| document.size(p));
             let _ = sender.send(Update::Sizes(sizes.collect()));
-            // The words come from the same read, off the input thread: a passage is picked
-            // out of them, and a comment's quote is checked against them when the PDF
-            // changes.
-            let _ = sender.send(Update::Words(document.text_layer()));
-            // Only the pages the view asks for are drawn: a long paper's later pages wait
-            // until they're read.
-            while let Ok(index) = wanted.recv() {
-                let Some(page) = document.render(index, pixels) else {
-                    continue;
-                };
-                if sender.send(Update::Done(index, page)).is_err() {
-                    return;
+            // Only what the view asks for is read or drawn: a long paper's later pages wait
+            // until they're reached. The text layer is opened once, on the first page whose
+            // words are wanted.
+            let mut text: Option<Option<cellix_doc::pdf::TextReader>> = None;
+            while let Ok(demand) = wanted.recv() {
+                match demand {
+                    Demand::Draw(index) => {
+                        let Some(page) = document.render(index, pixels) else {
+                            continue;
+                        };
+                        if sender.send(Update::Done(index, page)).is_err() {
+                            return;
+                        }
+                    }
+                    Demand::Text(index) => {
+                        let reader = text.get_or_insert_with(|| document.text_reader());
+                        let words = reader
+                            .as_ref()
+                            .map_or_else(Vec::new, |reader| reader.page(index));
+                        if sender.send(Update::Words(index, words)).is_err() {
+                            return;
+                        }
+                    }
                 }
             }
         });
@@ -245,8 +272,12 @@ impl PdfView {
     /// rasterised at all.
     pub fn load_text(&mut self) {
         let (sender, updates) = crate::wake::channel();
+        let (requests, wanted) = std::sync::mpsc::channel::<Demand>();
         let path = self.path.clone();
         self.updates = Some(updates);
+        self.requests = Some(requests);
+        self.asked = Vec::new();
+        self.text_asked = Vec::new();
         self.error = None;
         self.seen = modified(&self.path);
         self.sync = Map::beside(&self.path);
@@ -263,7 +294,19 @@ impl PdfView {
             };
             let sizes = (0..document.pages()).filter_map(|p| document.size(p));
             let _ = sender.send(Update::Sizes(sizes.collect()));
-            let _ = sender.send(Update::Words(document.text_layer()));
+            // The pages are read as the reader reaches them, a page at a time.
+            let mut text: Option<Option<cellix_doc::pdf::TextReader>> = None;
+            while let Ok(demand) = wanted.recv() {
+                if let Demand::Text(index) = demand {
+                    let reader = text.get_or_insert_with(|| document.text_reader());
+                    let words = reader
+                        .as_ref()
+                        .map_or_else(Vec::new, |reader| reader.page(index));
+                    if sender.send(Update::Words(index, words)).is_err() {
+                        return;
+                    }
+                }
+            }
         });
     }
 
@@ -329,6 +372,9 @@ impl PdfView {
     pub fn refresh(&mut self) {
         let (width, cell) = self.fit;
         if width > 0 && modified(&self.path) != self.seen {
+            // The words of a file that changed are read again as they're reached.
+            self.words.clear();
+            self.text_read.clear();
             self.load(width, cell);
         }
     }
@@ -365,11 +411,19 @@ impl PdfView {
                 Update::Sizes(sizes) => {
                     self.pages.resize(sizes.len(), None);
                     self.asked.resize(sizes.len(), false);
+                    self.text_asked.resize(sizes.len(), false);
+                    self.text_read.resize(sizes.len(), false);
+                    self.words.resize(sizes.len(), Vec::new());
                     self.sizes = sizes;
                 }
                 Update::Failed(e) => self.error = Some(e),
-                Update::Words(words) => {
-                    self.words = words;
+                Update::Words(index, words) => {
+                    if let Some(slot) = self.words.get_mut(index) {
+                        *slot = words;
+                    }
+                    if let Some(slot) = self.text_read.get_mut(index) {
+                        *slot = true;
+                    }
                     self.settle();
                 }
                 Update::Done(index, page) => {
@@ -396,11 +450,17 @@ impl PdfView {
         changed
     }
 
-    /// Asks the thread that draws pages for those in view and one either side of it.
+    /// Asks the thread that reads the file: first for the words of the page in front, then
+    /// for the pages in view, and then to draw those and one either side of them.
     fn ask_visible(&mut self) {
         let Some(requests) = self.requests.clone() else {
             return;
         };
+        // Where pages are words, the page in front is the one to read.
+        if self.fit.0 == 0 {
+            self.want_text(self.page.min(self.page_count().saturating_sub(1)));
+            return;
+        }
         let rows = if self.rows > 0 {
             f32::from(self.rows)
         } else {
@@ -408,25 +468,39 @@ impl PdfView {
         };
         let (top, bottom) = (self.top, self.top + rows);
         let mut y = 0.0;
-        let mut ask = Vec::new();
+        let mut texts = Vec::new();
+        let mut draws = Vec::new();
         for index in 0..self.page_count() {
             let Some(height) = self.page_height(index) else {
                 break;
             };
+            let in_view = y + height >= top && y <= bottom;
             let near = y + height >= top - height && y <= bottom + height;
+            if in_view
+                && self.text_read.get(index) == Some(&false)
+                && self.text_asked.get(index) == Some(&false)
+            {
+                texts.push(index);
+            }
             if near
                 && !self.pages.get(index).is_some_and(Option::is_some)
                 && self.asked.get(index) == Some(&false)
             {
-                ask.push(index);
+                draws.push(index);
             }
             y += height + GAP;
         }
-        for index in ask {
+        for index in texts {
+            if let Some(slot) = self.text_asked.get_mut(index) {
+                *slot = true;
+            }
+            let _ = requests.send(Demand::Text(index));
+        }
+        for index in draws {
             if let Some(slot) = self.asked.get_mut(index) {
                 *slot = true;
             }
-            let _ = requests.send(index);
+            let _ = requests.send(Demand::Draw(index));
         }
     }
 
@@ -439,6 +513,12 @@ impl PdfView {
     #[cfg(test)]
     pub fn ready_page_for_test(&self, page: usize) -> bool {
         self.pages.get(page).is_some_and(Option::is_some)
+    }
+
+    /// How many pages' text has been read.
+    #[cfg(test)]
+    pub fn read_pages_for_test(&self) -> usize {
+        self.text_read.iter().filter(|read| **read).count()
     }
 
     /// A page's width in the view, in columns: its own once drawn, and the width every page
@@ -656,6 +736,26 @@ impl PdfView {
             .join(" ")
     }
 
+    /// Whether a page's text has been read: an empty page that's been read is a scan, one
+    /// that hasn't is only not read yet.
+    pub fn text_ready(&self, page: usize) -> bool {
+        self.text_read.get(page).copied().unwrap_or(false)
+    }
+
+    /// Asks for a page's words now, where they haven't been read yet and aren't on their way.
+    pub fn want_text(&mut self, page: usize) {
+        if self.text_ready(page) || self.text_asked.get(page) != Some(&false) {
+            return;
+        }
+        let Some(requests) = self.requests.clone() else {
+            return;
+        };
+        if let Some(slot) = self.text_asked.get_mut(page) {
+            *slot = true;
+        }
+        let _ = requests.send(Demand::Text(page));
+    }
+
     /// The document's anchors, with those the text layer can no longer place marked
     /// uncertain. A passage whose words are gone is kept and flagged, never dropped.
     pub fn set_anchors(&mut self, anchors: Vec<Anchor>) {
@@ -679,8 +779,8 @@ impl PdfView {
         if self.anchors.is_empty() {
             return;
         }
-        let pages = (0..self.words.len().max(self.pages.len()))
-            .map(|page| self.text(page))
+        let pages = (0..self.page_count())
+            .map(|page| self.text_ready(page).then(|| self.text(page)))
             .collect::<Vec<_>>();
         self.anchors = crate::pdf_anchors::placed(&self.anchors, &pages);
     }
@@ -977,7 +1077,12 @@ impl PdfView {
             let width = area.w.saturating_sub(4) as usize;
             let rows = self.page_rows(page, width);
             if rows.is_empty() {
-                grid.label(left, y, "This page has no text layer.", quiet, area.right());
+                let said = if self.text_ready(page) {
+                    "This page has no text layer."
+                } else {
+                    "Reading the page…"
+                };
+                grid.label(left, y, said, quiet, area.right());
                 return;
             }
             let top = self.text_top.min(rows.len().saturating_sub(1));

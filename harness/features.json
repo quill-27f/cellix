@@ -8043,6 +8043,20 @@
     "passes": true
   },
   {
+    "id": "pdf-text-layer-pages",
+    "milestone": 17,
+    "title": "A document's text layer can be read a page at a time, once opened: the page asked for comes back, a scan's page is empty, and its neighbours' words are there",
+    "test": "the_text_layer_reads_one_page_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "pdf-unread-pages",
+    "milestone": 17,
+    "title": "A page whose text hasn't been read makes no anchor uncertain, a page read as empty (a scan) never does, and a read page whose quote is gone does",
+    "test": "an_unread_page_makes_no_anchor_uncertain",
+    "passes": true
+  },
+  {
     "id": "pdf-text-layer",
     "milestone": 17,
     "title": "A PDF's text layer gives each page's words with the boxes they stand in, from the page's top left, and a page that is only a picture has none",
@@ -8080,7 +8094,7 @@
   {
     "id": "pdf-pages-on-demand",
     "milestone": 17,
-    "title": "A PDF's pages are rasterised only as they come into view: opening a forty-page paper draws the first pages, a jump far down draws that page and its neighbours, and the pages between are never drawn",
+    "title": "A PDF's words and pages are read only as they're reached: opening a forty-page paper reads and draws the first pages, a jump far down reads and draws that page and its neighbours with none between, an Ask there is not a scan's answer, and stepping to a comment on another page reads it",
     "test": "a_long_paper_draws_only_the_pages_that_are_read",
     "passes": true
   },

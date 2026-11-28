@@ -401,6 +401,15 @@ impl App {
             return;
         }
         let page = page.unwrap_or_else(|| view.page_in_view()).max(1);
+        if !view.text_ready(page.saturating_sub(1)) {
+            // The page's words are being read: the card opens as soon as they're in, so a
+            // page not read yet is never answered as though it had no text layer.
+            if let Some(view) = &mut self.dock.pdf {
+                view.want_text(page.saturating_sub(1));
+            }
+            self.pending_page_ask = Some((page, about_words));
+            return;
+        }
         let words = view.text(page.saturating_sub(1));
         let path = view.path.clone();
         let name = path

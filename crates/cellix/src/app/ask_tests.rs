@@ -866,11 +866,12 @@ fn draw_page(app: &mut App, page: usize) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         app.poll();
-        let read = app
-            .dock
-            .pdf
-            .as_ref()
-            .map(|view| (view.ready_page_for_test(page), view.error.clone()));
+        let read = app.dock.pdf.as_ref().map(|view| {
+            (
+                view.ready_page_for_test(page) && view.text_ready(page),
+                view.error.clone(),
+            )
+        });
         if let Some((ready, error)) = read
             && (ready || error.is_some())
         {
@@ -969,6 +970,7 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     app.open(&path).unwrap();
     read_pdf(&mut app);
     app.dock.pdf.as_mut().unwrap().show_page(3);
+    draw_page(&mut app, 2);
 
     pick_sentence(&mut app);
     // The words stand with Comment and Ask by them; no comment is being written.
@@ -1153,6 +1155,7 @@ fn citations_are_evidence_only_when_the_page_was_sent() {
     app.open(&path).unwrap();
     read_pdf(&mut app);
     app.dock.pdf.as_mut().unwrap().show_page(3);
+    draw_page(&mut app, 2);
     app.run(Command::AskPage);
     typed(&mut app, "What baseline is used?");
     key(&mut app, Key::Enter);
@@ -1234,6 +1237,7 @@ fn keeping_an_answer_joins_notes_open_with_unsaved_edits() {
     app.open(&path).unwrap();
     read_pdf(&mut app);
     app.dock.pdf.as_mut().unwrap().show_page(3);
+    draw_page(&mut app, 2);
 
     // The document's Notes are open and hold a thought not yet saved.
     app.run(Command::DocumentNotes);
@@ -1294,6 +1298,7 @@ fn an_unreadable_notes_entry_is_not_written_over() {
     app.open(&path).unwrap();
     read_pdf(&mut app);
     app.dock.pdf.as_mut().unwrap().show_page(3);
+    draw_page(&mut app, 2);
     // The Notes entry is there, and can't be read as a note.
     let note = crate::notes::file(dir.path(), &path);
     fs::create_dir_all(note.join("kept")).unwrap();
