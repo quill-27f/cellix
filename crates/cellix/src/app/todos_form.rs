@@ -215,12 +215,13 @@ impl App {
         marks
     }
 
-    /// The dialog's Save (or Add) and Cancel, as (cells, x) from its right edge.
+    /// The dialog's Cancel and its Save (or Add), the primary at the pair's right as the
+    /// app's pairs stand, as (cells, x) from its right edge.
     pub(super) fn todo_form_buttons(&self, form: &TodoForm) -> Vec<(String, u16)> {
         let area = self.todo_form_area(form);
         let mut x = area.right().saturating_sub(2);
         let mut placed = Vec::new();
-        let labels: [&str; 2] = [if form.id.is_some() { "Save" } else { "Add" }, "Cancel"];
+        let labels: [&str; 2] = ["Cancel", if form.id.is_some() { "Save" } else { "Add" }];
         for label in labels.into_iter().rev() {
             let cells = measures::button_cells(label, &*self.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
@@ -415,7 +416,7 @@ impl App {
         for (index, (cells, bx)) in buttons.iter().enumerate() {
             let width = cells.chars().count() as u16;
             if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
-                if index == 0 {
+                if index == 1 {
                     self.save_todo_form(form);
                 } else {
                     self.overlay = Overlay::None;
@@ -569,13 +570,14 @@ impl App {
         }
         let buttons = grid.painted_so_far();
         let labels = if form.id.is_some() {
-            ["Save", "Cancel"]
+            ["Cancel", "Save"]
         } else {
-            ["Add", "Cancel"]
+            ["Cancel", "Add"]
         };
         let y = area.y + self.todo_form_button_row(form);
         for (index, (cells, x)) in self.todo_form_buttons(form).iter().enumerate() {
-            let on = index == 0;
+            // The primary is the pair's right-hand one, as Review Turn's is.
+            let on = index == 1;
             let width = cells.chars().count() as u16;
             let hovered = self.over_raised_button((*x, y), width, raise);
             let quiet = theme.quiet_button(theme.popup);

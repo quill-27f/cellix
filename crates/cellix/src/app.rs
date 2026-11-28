@@ -20287,17 +20287,27 @@ impl App {
                 } else {
                     item.owner.as_str()
                 };
-                let room = 2.0 * self.tip_end(0.0) - f32::from(self.size.0);
-                // One line, the id and owner with the title, so the tip covers one row and
-                // not the two under it.
-                let line = format!(
-                    "{} · #{} · {owner}",
-                    item.text,
-                    cellix_review::todos::short(&item.id)
-                );
-                let said = wrap_tip(&line, room.max(8.0), |text| self.measure.width(text, font));
+                // Its words keep to the sidebar: 8 px and a line clear of its panel's right
+                // border, rather than running on over the file beside it.
                 let left = f32::from(area.x) + 1.0;
-                Some((said, left))
+                let margin = match self.measure.cell_pixels() {
+                    Some((cell, _)) => {
+                        (measures::LINE_AIR + measures::line_pixels(&*self.measure))
+                            / cell.max(1) as f32
+                            + 0.01
+                    }
+                    None => 0.5,
+                };
+                let room = f32::from(area.right().saturating_sub(1)) - left - margin;
+                // The title in as many lines as the sidebar needs, never cut, and the id
+                // and owner on a line of their own so a name isn't split across two:
+                // keeping inside the panel is what the clamp is for, not losing the words.
+                let wide = |text: &str| self.measure.width(text, font);
+                let room = room.max(8.0);
+                let mut said = wrap_words(&item.text, room, &wide);
+                let meta = format!("#{} · {owner}", cellix_review::todos::short(&item.id));
+                said.extend(wrap_words(&meta, room, &wide));
+                Some((said.join("\n"), left))
             });
         // Where each one goes: its name, left edge and top, in cells and rows.
         let spot = match &self.overlay {
@@ -38559,6 +38569,31 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "with its own list"
         );
         assert!(!PANE_ACTIONS.iter().any(|(_, c, _)| *c == Command::OpenDiff));
+        // The strip says it's the one in front: an accent line in pixels, an underline on
+        // the title's cells where none is painted, as a file tab does.
+        let unit = cellix_render::UNIT;
+        let (x, title_row) = find(&grid, "since the last commit");
+        if app.measure.in_cells() {
+            assert!(
+                grid.cell(x, title_row).style.underline,
+                "the active strip's underline"
+            );
+        } else {
+            let lined = grid.paint.iter().any(|paint| match paint {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } => {
+                    *fill == app.theme.accent
+                        && bounds.y >= i32::from(title_row) * unit
+                        && bounds.y < (i32::from(title_row) + 1) * unit
+                        && bounds.w >= unit
+                }
+                _ => false,
+            });
+            assert!(lined, "the active strip's line");
+        }
         // The × at the end of the title closes it, and Source Control stays.
         // The first × after its title: the window's own is further right, past the icons.
         let (at, y) = find(&grid, "since the last commit");

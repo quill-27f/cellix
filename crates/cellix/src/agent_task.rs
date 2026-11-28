@@ -430,11 +430,25 @@ impl Pen<'_> {
         right: u16,
         y: u16,
         (glyph, icon): (&str, Icon),
+        live: bool,
         theme: &Theme,
         hit: Hit,
     ) -> u16 {
         let x = self.button(right, y, glyph, false, theme, hit);
         let measure = self.measure;
+        // At the first or last step there's nowhere to go: the mark is quiet then.
+        let colour = if live { theme.text.fg } else { theme.status.fg };
+        if !measure.in_cells()
+            && !live
+            && let Some(grid) = self.grid.as_deref_mut()
+        {
+            let cells = crate::measures::button_cells(glyph, measure).width() as u16;
+            let dim = Style {
+                fg: colour,
+                ..theme.text
+            };
+            grid.put_str(x, y, glyph, dim, x + cells);
+        }
         let Some(grid) = self.grid.as_deref_mut().filter(|_| !measure.in_cells()) else {
             return x;
         };
@@ -458,7 +472,7 @@ impl Pen<'_> {
                 tall,
             ),
             icon,
-            color: theme.text.fg,
+            color: colour,
         });
         x
     }
@@ -1445,7 +1459,14 @@ impl TaskPage {
             // the words as wide as they're drawn, so they stand in the middle between the
             // two: by their cells they stood 34 px from one and 90 from the other.
             let wide = crate::measures::button_cells(PREVIOUS.0, pen.measure).width() as u16;
-            let after = pen.arrow(left + wide, y, PREVIOUS, theme, Hit::Previous);
+            let after = pen.arrow(
+                left + wide,
+                y,
+                PREVIOUS,
+                self.step > 0,
+                theme,
+                Hit::Previous,
+            );
             let words = after + wide + BUTTON_GAP;
             let end = if pen.measure.in_cells() {
                 pen.label(words, y, &place, dim, right)
@@ -1463,7 +1484,8 @@ impl TaskPage {
                 }
                 words + cells as u16
             };
-            pen.arrow(end + BUTTON_GAP + wide, y, NEXT, theme, Hit::Next);
+            let last = self.step + 1 >= task.steps.len();
+            pen.arrow(end + BUTTON_GAP + wide, y, NEXT, !last, theme, Hit::Next);
             y += 2;
         }
         // The step's own title, and what can be done with it.

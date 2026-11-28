@@ -851,6 +851,48 @@ mod tests {
         }
     }
 
+    /// The pager's arrow with nowhere to go is quiet: the next at the last step, the
+    /// previous at the first, and both lit in between.
+    #[test]
+    fn the_pager_dims_the_arrow_with_nowhere_to_go() {
+        use cellix_render::{Paint, Rgb, UNIT};
+        let (_dir, mut app) = worked_on();
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        app.run(Command::ShowAgentTask);
+        // The pager stands where the timeline has no column, on a narrow page.
+        app.handle(Input::Resize(72, 44));
+        wait_for(&mut app, "Step 4 of 4");
+        let arrows = |app: &App| -> (Rgb, Rgb) {
+            let grid = screen(app);
+            let y = (0..grid.height())
+                .find(|y| grid.row_text(*y).contains("Step"))
+                .expect("the pager");
+            let mut icons: Vec<(i32, Rgb)> = grid
+                .paint
+                .iter()
+                .filter_map(|paint| match paint {
+                    Paint::Icon { bounds, color, .. } if bounds.y / UNIT == i32::from(y) => {
+                        Some((bounds.x, *color))
+                    }
+                    _ => None,
+                })
+                .collect();
+            icons.sort_by_key(|(x, _)| *x);
+            assert_eq!(icons.len(), 2, "the two arrows: {icons:?}");
+            (icons[0].1, icons[1].1)
+        };
+        let (lit, quiet) = (app.theme.text.fg, app.theme.status.fg);
+        // The last step: the next arrow is quiet.
+        assert_eq!(arrows(&app), (lit, quiet));
+        press(&mut app, Key::Left);
+        assert!(screen(&app).text().contains("Step 3 of 4"));
+        assert_eq!(arrows(&app), (lit, lit), "both go somewhere");
+        press(&mut app, Key::Left);
+        press(&mut app, Key::Left);
+        assert!(screen(&app).text().contains("Step 1 of 4"));
+        assert_eq!(arrows(&app), (quiet, lit), "the first step's previous");
+    }
+
     /// Review's Compare-with rows start where its headings and files do, and one too long for
     /// the list is cut with a "…" that stands 16 px clear of the band behind a picked row,
     /// where they started a column further left and ran 7 px past the band, cut through a

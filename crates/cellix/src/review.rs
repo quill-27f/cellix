@@ -1113,17 +1113,41 @@ impl Review {
     }
 
     fn draw_title(&self, grid: &mut Grid, body: Rect, narrow: bool, theme: &Theme) {
-        // Its title stands in the strip's row, on the frame's colour as every strip is.
+        // The accent line under the tab in front, as a file tab's front line is.
+        const TITLE_FRONT_LINE: f32 = 0.06;
+        // Its title stands in the strip's row, on the frame's colour as every strip is, with
+        // the accent line under the tab in front that says which it is.
         grid.fill(Rect::new(body.x, body.y, body.w, 1), theme.tab);
+        // In cells, where no line is painted, the title's own cells are underlined, as a
+        // tab's are.
+        let in_cells = self
+            .measure
+            .as_ref()
+            .is_none_or(|measure| measure.in_cells());
+        if !in_cells {
+            grid.panel(
+                Bounds::cells(
+                    f32::from(body.x),
+                    f32::from(body.y) + 1.0 - TITLE_FRONT_LINE,
+                    f32::from(body.w),
+                    TITLE_FRONT_LINE,
+                ),
+                0,
+                Some(theme.accent),
+                None,
+            );
+        }
         let body = self.title_body(body);
         let y = body.y;
         let strong = Style {
             bold: true,
             fg: theme.heading,
+            underline: in_cells,
             ..theme.tab
         };
         let dim = Style {
             fg: theme.status.fg,
+            underline: in_cells,
             ..theme.tab
         };
         let Some(file) = self

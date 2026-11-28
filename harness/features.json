@@ -8001,6 +8001,34 @@
     "passes": true
   },
   {
+    "id": "pager-arrow-end-state",
+    "milestone": 16,
+    "title": "The pager's next arrow is quiet at the last step and its previous at the first, and both are lit in between",
+    "test": "the_pager_dims_the_arrow_with_nowhere_to_go",
+    "passes": true
+  },
+  {
+    "id": "todo-tip-inside-sidebar",
+    "milestone": 16,
+    "title": "A to-do's title tip keeps inside the sidebar's panel, its words wrapped in as many lines as they need and the id and owner on a line of their own, never cut",
+    "test": "the_pointer_over_a_to_do_shows_its_whole_title_and_owner",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-primary-right",
+    "milestone": 16,
+    "title": "The to-do dialog's Cancel stands left of its Save (or Add), the primary at the pair's right as the app's other pairs have it",
+    "test": "the_to_do_dialogs_save_answers_at_the_edges_of_its_paint",
+    "passes": true
+  },
+  {
+    "id": "review-strip-active-line",
+    "milestone": 16,
+    "title": "The Review Turn's strip wears the line that says it's in front, as a file tab does: the accent's line in pixels, an underline on its cells, with its close after the title",
+    "test": "review_opens_beside_source_control_and_closes_with_its_x",
+    "passes": true
+  },
+  {
     "id": "task-header-actions-narrow",
     "milestone": 16,
     "title": "At a 72-column page the Agent Task header keeps Review All Changes and Open Transcript, on a row under the title when they don't fit beside it, wraps the name by its letters so no line loses its tail, keeps the approval phrase whole, and the pager's step clears its arrows",

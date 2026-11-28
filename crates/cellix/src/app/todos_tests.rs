@@ -1047,14 +1047,40 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
         })
         .collect();
     let tip = painted.join("\n");
+    // Its lines read as one run: the title wraps inside the sidebar, so a pair of words
+    // may sit either side of a line's end.
+    let flat = tip.split('\n').collect::<Vec<_>>().join(" ");
     let cells = grid.text();
     assert!(
-        tip.contains("refunded twice") || cells.contains("refunded twice"),
+        flat.contains("refunded twice") || cells.contains("refunded twice"),
         "its whole title: {tip:?} / {cells}"
     );
     assert!(
-        tip.contains("Claude Code") || cells.contains("Claude Code"),
+        flat.contains("Claude Code") || cells.contains("Claude Code"),
         "and its owner: {tip:?} / {cells}"
+    );
+    // The tip keeps inside the sidebar's panel: its box's right edge is at the panel's edge
+    // or left of it, never out over the file beside it.
+    use cellix_render::UNIT;
+    let box_right = grid
+        .paint
+        .iter()
+        .filter_map(|paint| match paint {
+            Paint::Panel {
+                bounds,
+                fill: Some(fill),
+                ..
+            } if *fill == app.theme.popup && bounds.x < i32::from(area.right()) * UNIT => {
+                Some(bounds.x + bounds.w)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("the tip's box");
+    assert!(
+        box_right <= i32::from(area.right()) * UNIT,
+        "{} px past the panel",
+        (box_right - i32::from(area.right()) * UNIT) as f32 / UNIT as f32
     );
 }
 
@@ -1120,7 +1146,17 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
             ),
             _ => panic!("the dialog"),
         };
-        let (_, x) = &buttons[0];
+        // Cancel first, the primary Save at the pair's right.
+        assert!(buttons[0].0.contains("Cancel"), "{buttons:?}");
+        assert!(
+            buttons[1].0.contains("Save") || buttons[1].0.contains("Add"),
+            "{buttons:?}"
+        );
+        assert!(
+            buttons[1].1 > buttons[0].1,
+            "the primary at the right: {buttons:?}"
+        );
+        let (_, x) = &buttons[1];
         // The paint's edges, in the pointer's own place: top just inside 0.06, foot inside
         // 0.94, each raised as the paint is.
         let fine_y = match edge {
