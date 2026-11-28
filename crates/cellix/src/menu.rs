@@ -62,6 +62,12 @@ pub enum Action {
     Delete(PathBuf),
     CopyPath(PathBuf),
     CopyRelativePath(PathBuf),
+    /// The Explorer's own clipboard: this file, copied or cut, and the folder to paste into.
+    CopyFile {
+        path: PathBuf,
+        cut: bool,
+    },
+    PasteFiles(PathBuf),
     Reveal(PathBuf),
     /// Opens a link's address as a click on it does: in the side pane's browser where there
     /// is one, the system's otherwise.

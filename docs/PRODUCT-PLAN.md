@@ -85,3 +85,26 @@ stand-ins, with live-agent use recorded separately as unverified until exercised
 1. **Primary users.** Authors and reviewers have equal priority. Both workflows are release requirements.
 2. **Sequence.** Sections 1–3 may proceed in parallel. Complete them before implementing section 4, then implement section 5.
 3. **Release scope.** Release all five sections and the three document handoffs together.
+
+## 7. General file copy/paste across SSH, in both directions
+
+The person copies files where they are and pastes them where the work is, without a separate scp, and the same the other way. It applies to every regular file, not only pictures or text: a PDF, a zip, a binary with NUL bytes, a script, a text file (text files are files too).
+
+**The two directions.**
+
+- **Local to the remote Cellix.** The person copies files in the local file manager, then pastes into the Explorer folder chosen in the remote Cellix, by mouse (the folder's own menu) or by the keyboard (the palette's Paste Files). Names and bytes are kept exactly: Unicode, spaces, no renaming.
+- **Remote Cellix to local.** The person chooses a remote Explorer file and asks for it to come to them. Where the terminal can publish transferable OS file objects the file lands as an object in the local file manager; where it can only take an explicit transfer, a clearly named **Save to Local** sends it over a supported transport and says where it went. The app never claims a file object the terminal didn't make.
+
+**What the terminals actually offer, checked independently.**
+
+- `OSC 5522` (kitty's clipboard, and Ghostty since 1.4) is MIME-labelled clipboard data with consent and read/write packets. It has **no file or URI-list semantics**: kitty's documentation defines no file-object handling, and a `text/uri-list` a terminal might expose names paths on the machine that wrote it. A remote `file://` URI is not a local file object, and a local clipboard path is not a source the remote Cellix can read.
+- `OSC 5113` (kitty's file transfer, `kitten transfer`) is the explicit transport: a program on one side sends file metadata and chunks of at most 4,096 bytes, the terminal **asks the user for consent**, and the terminal writes the files on its own machine; `receive` asks the terminal for files from its machine with the same consent. Its framing, actions, statuses and errors are defined in kitty's `file-transfer-protocol.rst`.
+- Ghostty 1.4 implements OSC 5522 but no evidence of OSC 5113. tmux and Zellij passthrough for either is unverified here. No terminal is assumed to support any of this until it answers.
+
+**The design.**
+
+1. **Cellix's own file clipboard** (this slice, done for same-machine files): the Explorer's Copy File, Cut File and Paste Files, with exact bytes and names, a conflict question (Replace / Keep Both / Cancel), no silent overwrite, no path traversal, staging and atomic commit per file so a failure or cancel leaves no half file, and clear outcomes. This is the engine both transports feed.
+2. **The transport layer**, in order: the same machine's paths (works with no terminal involvement); kitty's OSC 5113 `send` for **Save to Local** and `receive` for files the local user copied, with the terminal's consent; the native clipboard's file types where a terminal publishes bytes rather than paths. Each is offered only when it is available, and says plainly when it isn't.
+3. **Bounded streaming** for the terminal transport: 4,096-byte chunks, a size and free-space check before consent, cancel at any point, and no terminal file written by Cellix itself.
+
+**Evidence and gates.** In-app copy, cut, conflict, failure and collision tests with disposable PDF and binary fixtures (NUL bytes, hashes) prove the engine; a simulated terminal on a PTY can prove the OSC 5113 frames and bytes; a real kitty with a real SSH host (**one the person authorizes; none is assumed**) is the live gate; Ghostty, tmux and Zellij each need their own recorded outcome. Native clipboard vs explicit transfer vs unavailable, and simulated PTY vs live terminal/SSH, are reported separately, never merged into one claim.

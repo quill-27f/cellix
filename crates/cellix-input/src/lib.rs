@@ -234,6 +234,12 @@ pub enum Command {
     CopyReview,
     /// The same, written to a file in the project, which then opens.
     SaveReview,
+    /// The file chosen in the Explorer, for pasting into a folder.
+    CopyFile,
+    /// The same, and taken away once its copy is written.
+    CutFile,
+    /// Pastes the Explorer's copied file into the folder chosen there.
+    PasteFiles,
     MentionSelection,
     AcceptProposal,
     RejectProposal,

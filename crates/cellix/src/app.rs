@@ -789,6 +789,9 @@ enum Choice {
     ExportPdf(bool),
     /// Write the Word file over the one there, from the document at this path.
     ExportWord(PathBuf),
+    /// Paste the Explorer's files into this folder, replacing or keeping both where a name is
+    /// already taken.
+    PasteFiles(PathBuf, crate::files::Conflict),
     CloseSession(usize),
     Undo(String),
     /// Remove a comment and its replies.
@@ -1587,6 +1590,8 @@ pub struct App {
     autoscroll: Option<Autoscroll>,
     message: RefCell<String>,
     clipboard: String,
+    /// The files copied or cut in the Explorer, waiting for a folder to paste into.
+    file_clip: Option<crate::files::Clip>,
     /// Text for the terminal's clipboard, sent with OSC 52 by the terminal loop.
     pub outgoing_clipboard: Option<String>,
     ticks: u32,
@@ -2011,6 +2016,7 @@ impl App {
             autoscroll: None,
             message: RefCell::new(String::new()),
             clipboard: String::new(),
+            file_clip: None,
             outgoing_clipboard: None,
             ticks: 0,
             review: None,
@@ -8596,6 +8602,7 @@ impl App {
             }
             Choice::ExportPdf(accepted) => self.export_pdf_with(accepted),
             Choice::ExportWord(path) => self.export_word_of(&path),
+            Choice::PasteFiles(dir, conflict) => self.paste_files_into(dir, conflict),
             Choice::Git(choice) => self.choose_git(choice),
             Choice::Worktree(choice) => self.choose_worktree(choice),
             Choice::DiscardFile(path, untracked) => {
@@ -10598,6 +10605,9 @@ impl App {
             }
             Command::SendToAgent => self.send_to_agent(),
             Command::CopyReview => self.copy_review(),
+            Command::CopyFile => self.copy_explorer_file(false),
+            Command::CutFile => self.copy_explorer_file(true),
+            Command::PasteFiles => self.paste_files_into_selected(),
             Command::SaveReview => self.ask_where_to_save_review(),
             Command::ApprovePlan => {
                 let path = self.plan.as_ref().map(|p| p.path.as_path());
@@ -18541,11 +18551,30 @@ impl App {
         let entry = target != root;
         let items = vec![
             MenuItem::new("New File", MenuAction::NewFile(dir.clone())),
-            MenuItem::new("New Folder", MenuAction::NewFolder(dir)),
+            MenuItem::new("New Folder", MenuAction::NewFolder(dir.clone())),
             MenuItem::new("Rename", MenuAction::Rename(target.clone()))
                 .after_rule()
                 .when(entry),
             MenuItem::new("Delete", MenuAction::Delete(target.clone())).when(entry),
+            MenuItem::new(
+                "Copy File",
+                MenuAction::CopyFile {
+                    path: target.clone(),
+                    cut: false,
+                },
+            )
+            .after_rule()
+            .when(target.is_file()),
+            MenuItem::new(
+                "Cut File",
+                MenuAction::CopyFile {
+                    path: target.clone(),
+                    cut: true,
+                },
+            )
+            .when(target.is_file()),
+            MenuItem::new("Paste Files", MenuAction::PasteFiles(dir))
+                .when(self.file_clip.is_some()),
             MenuItem::new("Copy Path", MenuAction::CopyPath(target.clone())).after_rule(),
             MenuItem::new("Copy Relative Path", MenuAction::CopyRelativePath(target)),
         ];
@@ -19046,6 +19075,8 @@ impl App {
             MenuAction::CopyRelativePath(path) => {
                 self.copy_text(self.relative(&path), "Copied the relative path");
             }
+            MenuAction::CopyFile { path, cut } => self.copy_file(path, cut),
+            MenuAction::PasteFiles(dir) => self.paste_files_into_checked(dir),
             MenuAction::Reveal(path) => self.reveal_in_sidebar(&path),
             MenuAction::OpenLink(address) => {
                 // From peek, where the page may open in the side pane under it.
@@ -19649,6 +19680,133 @@ impl App {
             self.say(format!("Could not open {}: {e}", entry.name));
         } else {
             self.drawer = false;
+        }
+    }
+
+    /// The path chosen in the Explorer, if one is.
+    fn explorer_chosen(&self) -> Option<PathBuf> {
+        self.explorer
+            .selected
+            .and_then(|index| self.explorer.entries.get(index))
+            .map(|entry| entry.path.clone())
+    }
+
+    /// Copies or cuts the file chosen in the Explorer, to paste into a folder there.
+    fn copy_explorer_file(&mut self, cut: bool) {
+        let Some(path) = self.explorer_chosen() else {
+            self.say("Choose a file in the Explorer first");
+            return;
+        };
+        self.copy_file(path, cut);
+    }
+
+    fn copy_file(&mut self, path: PathBuf, cut: bool) {
+        if !path.is_file() {
+            self.say("Only regular files can be copied yet");
+            return;
+        }
+        self.file_clip = Some(crate::files::Clip {
+            paths: vec![path.clone()],
+            cut,
+        });
+        self.say(format!(
+            "{} {}. Choose a folder and paste it there",
+            if cut { "Cut" } else { "Copied" },
+            self.relative(&path)
+        ));
+    }
+
+    /// Pastes the Explorer's files into the chosen folder — or into its parent when a file is
+    /// chosen — asking first about a name already there.
+    fn paste_files_into_selected(&mut self) {
+        let Some(chosen) = self.explorer_chosen() else {
+            self.say("Choose a folder in the Explorer to paste into");
+            return;
+        };
+        let dir = if chosen.is_dir() {
+            chosen
+        } else {
+            chosen
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.workspace.root().to_path_buf())
+        };
+        self.paste_files_into_checked(dir);
+    }
+
+    fn paste_files_into_checked(&mut self, dir: PathBuf) {
+        let Some(clip) = self.file_clip.clone() else {
+            self.say("Copy a file in the Explorer first");
+            return;
+        };
+        let conflicts = crate::files::conflicts(&clip, &dir);
+        if conflicts.is_empty() {
+            self.paste_files_into(dir, crate::files::Conflict::KeepBoth);
+            return;
+        }
+        let names: Vec<String> = conflicts
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        let title = if names.len() == 1 {
+            format!("{} is already there", names[0])
+        } else {
+            format!("{} files are already there", names.len())
+        };
+        self.overlay = Overlay::Confirm(Confirm {
+            title,
+            detail: format!(
+                "Pasting into {} would write over {}. Write over {}, or keep both?",
+                self.relative(&dir),
+                names.join(", "),
+                if names.len() == 1 { "it" } else { "them" }
+            ),
+            buttons: vec![
+                (
+                    "Replace",
+                    Choice::PasteFiles(dir.clone(), crate::files::Conflict::Replace),
+                ),
+                (
+                    "Keep Both",
+                    Choice::PasteFiles(dir.clone(), crate::files::Conflict::KeepBoth),
+                ),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 1,
+        });
+    }
+
+    fn paste_files_into(&mut self, dir: PathBuf, conflict: crate::files::Conflict) {
+        let Some(clip) = self.file_clip.clone() else {
+            return;
+        };
+        match crate::files::paste(&clip, &dir, conflict) {
+            Ok(pasted) => {
+                let count = pasted.wrote.len();
+                if count > 0 && dir != self.workspace.root() {
+                    self.workspace.expand(&dir);
+                }
+                self.explorer.refresh(&self.workspace);
+                let mut said = if count == 0 {
+                    format!("Nothing was pasted into {}", self.relative(&dir))
+                } else {
+                    format!(
+                        "Pasted {count} file{} into {}",
+                        if count == 1 { "" } else { "s" },
+                        self.relative(&dir)
+                    )
+                };
+                for why in &pasted.said {
+                    said.push_str(". ");
+                    said.push_str(why);
+                }
+                if clip.cut && count > 0 {
+                    self.file_clip = None;
+                }
+                self.say(said);
+            }
+            Err(e) => self.say(format!("Couldn't paste into {}: {e}", self.relative(&dir))),
         }
     }
 
@@ -37526,6 +37684,102 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.open(&dir.path().join("loss.png")).unwrap();
         preview_read(&mut app);
         (dir, app)
+    }
+
+    /// A file copied in the Explorer and pasted into another folder keeps its exact name and
+    /// bytes; a paste where the name is taken asks first, Keep Both numbers the copy and
+    /// Replace writes the new bytes; a cut takes its source away only once the copy is in place.
+    #[test]
+    fn a_file_copies_between_folders_through_the_explorers_clipboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("from")).unwrap();
+        fs::create_dir_all(root.join("to")).unwrap();
+        let source = root.join("from/paper final.pdf");
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        bytes.extend([0u8, 1, 0, 255, 254, b'z']);
+        fs::write(&source, &bytes).unwrap();
+        let mut app = App::new(root.to_path_buf(), (160, 30));
+        let open_folders = |app: &mut App| {
+            for folder in ["from", "to", "moved"] {
+                let path = app.workspace.root().join(folder);
+                if path.is_dir() {
+                    app.workspace.expand(&path);
+                }
+            }
+            app.explorer.refresh(&app.workspace);
+        };
+        let choose = |app: &mut App, path: &std::path::Path| {
+            let index = app
+                .explorer
+                .entries
+                .iter()
+                .position(|entry| entry.path == path)
+                .unwrap_or_else(|| panic!("{path:?} isn't in the tree"));
+            app.explorer.selected = Some(index);
+        };
+        open_folders(&mut app);
+        // The mouse's way: the file's own menu copies it, the folder's pastes it.
+        let row_of = |app: &App, path: &std::path::Path| {
+            let area = app.sidebar_area().unwrap();
+            let index = app
+                .explorer
+                .entries
+                .iter()
+                .position(|entry| entry.path == path)
+                .unwrap_or_else(|| panic!("{path:?} isn't in the tree"));
+            area.y + 1 + (index - app.explorer.top) as u16
+        };
+        let area = app.sidebar_area().unwrap();
+        app.handle(mouse(MouseKind::Right, area.x + 6, row_of(&app, &source)));
+        let text = screen(&app).text();
+        assert!(text.contains("Copy File"), "{text}");
+        let (x, y) = find(&screen(&app), "Copy File");
+        click(&mut app, x + 1, y);
+        app.handle(mouse(
+            MouseKind::Right,
+            area.x + 6,
+            row_of(&app, &root.join("to")),
+        ));
+        let text = screen(&app).text();
+        assert!(text.contains("Paste Files"), "{text}");
+        let (x, y) = find(&screen(&app), "Paste Files");
+        click(&mut app, x + 1, y);
+        let target = root.join("to/paper final.pdf");
+        assert_eq!(fs::read(&target).unwrap(), bytes, "the same bytes");
+
+        // The second paste finds the name taken and asks before it writes.
+        app.run(Command::PasteFiles);
+        let text = screen(&app).text();
+        assert!(text.contains("paper final.pdf is already there"), "{text}");
+        assert!(text.contains("Keep Both"), "{text}");
+        let (x, y) = find(&screen(&app), "Keep Both");
+        click(&mut app, x + 1, y);
+        assert_eq!(fs::read(root.join("to/paper final 2.pdf")).unwrap(), bytes);
+
+        // A new version of the file goes over the old copy only when Replace is chosen.
+        fs::write(&source, b"%PDF-1.7 new").unwrap();
+        open_folders(&mut app);
+        choose(&mut app, &source);
+        app.run(Command::CopyFile);
+        choose(&mut app, &root.join("to"));
+        app.run(Command::PasteFiles);
+        let (x, y) = find(&screen(&app), "Replace");
+        click(&mut app, x + 1, y);
+        assert_eq!(fs::read(&target).unwrap(), b"%PDF-1.7 new");
+
+        // A cut moves the file: the copy is there and the source is gone.
+        fs::create_dir(root.join("moved")).unwrap();
+        open_folders(&mut app);
+        choose(&mut app, &source);
+        app.run(Command::CutFile);
+        choose(&mut app, &root.join("moved"));
+        app.run(Command::PasteFiles);
+        assert!(!source.exists(), "the cut's source is taken");
+        assert_eq!(
+            fs::read(root.join("moved/paper final.pdf")).unwrap(),
+            b"%PDF-1.7 new"
+        );
     }
 
     fn click(app: &mut App, x: u16, y: u16) {

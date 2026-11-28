@@ -15,6 +15,7 @@ mod emoji;
 mod exercise;
 mod explorer;
 mod field;
+mod files;
 mod find;
 mod fold;
 mod folders;

@@ -8043,6 +8043,20 @@
     "passes": true
   },
   {
+    "id": "explorer-file-copy-paste",
+    "milestone": 16,
+    "title": "A regular file copies or cuts in the Explorer and pastes into a folder there, its exact name and bytes kept (Unicode and spaces too); a name already taken is replaced or kept both only after the person is asked, a cut takes its source away only once the copy is in place, and a failed paste leaves no target and no temporary behind",
+    "test": "a_file_copies_between_folders_through_the_explorers_clipboard",
+    "passes": true
+  },
+  {
+    "id": "explorer-file-paste-safety",
+    "milestone": 16,
+    "title": "The Explorer's paste stages every file beside its target and commits it whole: two files of one name are kept both, a folder is said to be out of scope, and a failed or cancelled paste writes no file and leaves no hidden temporary",
+    "test": "a_failed_paste_leaves_no_file_behind",
+    "passes": true
+  },
+  {
     "id": "word-export-package",
     "milestone": 16,
     "title": "A Markdown report writes as an editable .docx package: its CriticMarkup changes become Word's native w:ins and w:del revisions with an author and a UTC date, headings, paragraphs, bullet and numbered lists, bold, italic, inline code and quotes keep their shape, and accepting or rejecting every revision yields the corrected or the original text",
