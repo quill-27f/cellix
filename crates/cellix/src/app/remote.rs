@@ -83,20 +83,6 @@ impl App {
         }
     }
 
-    /// Opens every remote doc this project has, in the tabs after those it had open.
-    pub(super) fn reopen_remote_docs(&mut self) {
-        let root = self.workspace.root().to_path_buf();
-        let mut slugs: Vec<String> = self.remote.docs.keys().cloned().collect();
-        slugs.sort();
-        for slug in slugs {
-            let path = root.join(doc::doc_file(&slug));
-            let open = self.editors.iter().any(|e| e.buffer.path() == Some(&path));
-            if !open && path.is_file() {
-                let _ = self.open(&path);
-            }
-        }
-    }
-
     /// What a remote doc is, where `path` is one.
     pub(super) fn remote_meta_of(&self, path: &Path) -> Option<&Meta> {
         let relative = self.relative(path);
@@ -301,7 +287,7 @@ impl App {
     }
 
     /// Opens a remote doc that's been read, with its comments beside it.
-    fn open_remote(&mut self, slug: &str) {
+    pub(super) fn open_remote(&mut self, slug: &str) {
         let path = self.workspace.root().join(doc::doc_file(slug));
         if let Err(e) = self.open(&path) {
             self.say(format!("Could not open the doc: {e}"));

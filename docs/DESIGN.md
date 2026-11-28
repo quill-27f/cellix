@@ -1067,7 +1067,9 @@ answers with data that Cellix checks and writes itself (`remote.rs`, `app/remote
   The row under the tabs is its strip: a cloud, "From <server>, read by Claude Code", then
   quietly the version, "synced N ago" and how many comments are others', and at its end Sync,
   Open in Browser (the system's browser, where the doc tool's sign-in is, never the pane's)
-  and a menu with End Review. A workspace's remote docs reopen next run from `.cellix/remote`.
+  and a menu with End Review. A remote doc's tab comes back with the session as any file's
+  does, and one whose tab was closed stays closed: its review waits in `.cellix/remote`, for
+  End Review to drop or a deliberate reopen to bring back.
 - Cards: someone's says "Priya · in the doc", the name bold in the words' colour as a reply's
   author's is (the reviewer's "You" stays plain), with Reply, Ask Agent and Open in Doc. Post
   to Doc, Post Reply and Retry carry a paper plane before their words and Copy two sheets, as

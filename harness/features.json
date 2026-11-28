@@ -8391,5 +8391,19 @@
     "title": "A problem's severity is a shape as well as a colour: a circle with an × for an error and a triangle with a ! for a warning, in Problems and in the status count's mark",
     "test": "a_problems_row_names_its_line",
     "passes": true
+  },
+  {
+    "id": "remote-closed-tab-stays-closed",
+    "milestone": 18,
+    "title": "A remote document tab that was closed stays closed after a restart: the session's tabs are the authority, not every cached review",
+    "test": "a_closed_remote_tab_stays_closed_after_a_restart",
+    "passes": true
+  },
+  {
+    "id": "remote-cache-open-keeps-drafts",
+    "milestone": 18,
+    "title": "A deliberately submitted cached link still opens its review and syncs as before, with an unposted draft surviving the sync; startup and closing a tab run no agent",
+    "test": "a_closed_remote_tab_stays_closed_after_a_restart",
+    "passes": true
   }
 ]

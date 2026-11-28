@@ -17348,8 +17348,8 @@ impl App {
             .ok()
             .and_then(|text| serde_json::from_str::<Kept>(&text).ok());
         let Some(state) = kept else {
-            // Nothing kept of the last run, and still the remote docs under review are back.
-            self.reopen_remote_docs();
+            // Nothing kept of the last run: no tabs are opened, remote docs' included. Their
+            // cached reviews stay, to be opened on purpose.
             return 0;
         };
         self.dock.width = state.pane.width;
@@ -17393,9 +17393,9 @@ impl App {
                 cellix_core::Selections::single(Selection::cursor(file.cursor.min(length)));
             editor.top = file.top;
         }
-        // A remote doc under review comes back with its workspace, whether or not its tab
-        // was open, until End Review takes it away.
-        self.reopen_remote_docs();
+        // Remote docs come back as the tabs they were: the kept files name them like any
+        // other, and one whose tab was closed stays closed. Its cached review, drafts and
+        // comments stay for an intentional open; End Review is what takes them away.
         if let Some(index) = state.active.and_then(|a| opened.get(a)) {
             self.set_active(*index);
         }

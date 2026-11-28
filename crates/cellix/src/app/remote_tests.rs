@@ -421,9 +421,10 @@ fn a_remote_doc_is_read_through_its_mcp_server_and_opens_as_a_page() {
         "nothing of the reviewer's yet"
     );
 
-    // The next run reopens it from .cellix/remote, title and strip and all.
+    // The next run restores it as the tab it was, from the session, title and strip and all.
+    app.keep_state();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
-    again.reopen_remote_docs();
+    again.restore_state();
     let grid = screen(&again);
     assert!(
         grid.row_text(0).contains("Queue service launch"),
@@ -1014,8 +1015,9 @@ fn validate_on_a_draft_is_kept_through_sync_and_reopening_till_dismissed() {
         runs(dir.path()) == 4 && app.remote.reading.is_none()
     });
     assert!(screen(&app).text().contains("Holds up"));
+    app.keep_state();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
-    again.reopen_remote_docs();
+    again.restore_state();
     again.dock.open = true;
     again.dock.show_comments();
     let text = screen(&again).text();
@@ -1908,4 +1910,140 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
         "{menu:?}"
     );
     key(&mut app, Key::Esc);
+}
+
+/// A remote doc's tab is a tab: closed, it stays closed after a restart, while its cached
+/// review, drafts and comments stay for an intentional open with no read at all, and a remote
+/// tab still open comes back beside the local tabs.
+#[test]
+fn a_closed_remote_tab_stays_closed_after_a_restart() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    let root = dir.path().to_path_buf();
+    // A local file beside it, and a second cached review opened and then closed.
+    fs::write(root.join("notes.md"), "# Local\n\nWords.\n").unwrap();
+    app.open(&root.join("notes.md")).unwrap();
+    let second_read = remote::Fetched {
+        title: "Second doc".to_string(),
+        link: "https://docs.example/d/second".to_string(),
+        version: "3".to_string(),
+        markdown: "# Second doc\n\nAnother page.\n".to_string(),
+        comments: Vec::new(),
+    };
+    let second_meta = remote::Meta {
+        title: second_read.title.clone(),
+        link: second_read.link.clone(),
+        version: second_read.version.clone(),
+        server: SERVER.to_string(),
+        synced: 1_795_500_000,
+        others: 0,
+    };
+    let second = remote::slug(&second_read.link);
+    remote::write(&root, &second, &second_read, &second_meta).unwrap();
+    app.load_remote_docs();
+    app.open_remote(&second);
+    assert!(screen(&app).text().contains("Second doc"));
+    // An unposted draft on that doc, whose tab is then closed.
+    comment(&mut app, "Another page", "Check the wording.");
+    let kept = thread_saying(&app, "Check the wording.").clone();
+    assert_eq!(state_of(&app, "Check the wording."), Some(Sent::Draft));
+    let closed = root.join(remote::doc_file(&second));
+    let at = app
+        .editors
+        .iter()
+        .position(|editor| editor.buffer.path() == Some(closed.as_path()))
+        .expect("the second doc's tab");
+    app.set_active(at);
+    app.run(Command::CloseTab);
+    assert!(
+        !screen(&app).text().contains("Second doc"),
+        "its tab closes"
+    );
+    assert_eq!(
+        app.editors.len(),
+        2,
+        "the other doc and the local file stay"
+    );
+
+    app.keep_state();
+    drop(app);
+    let mut again = App::new(root.clone(), (210, 46));
+    again.side_path = Some(root.join("bin").into_os_string());
+    again.remote.env = Some(HashMap::from([(
+        "HOME".to_string(),
+        root.join("home").display().to_string(),
+    )]));
+    again.restore_state();
+    let paths: Vec<std::path::PathBuf> = again
+        .editors
+        .iter()
+        .filter_map(|editor| editor.buffer.path().map(Path::to_path_buf))
+        .collect();
+    let first = root.join(remote::doc_file(&remote::slug(LINK)));
+    assert!(
+        paths.contains(&root.join("notes.md")),
+        "the local file is back: {paths:?}"
+    );
+    assert!(
+        paths.contains(&first),
+        "the remote doc still open is back: {paths:?}"
+    );
+    assert!(
+        !paths.contains(&closed),
+        "the closed remote doc stays closed: {paths:?}"
+    );
+    assert!(
+        again.remote.docs.contains_key(&second),
+        "its cached review is kept"
+    );
+    // Its unposted draft is still there, with its words and state.
+    let draft = thread_saying(&again, "Check the wording.");
+    assert_eq!(draft.text, kept.text);
+    assert_eq!(draft.file, kept.file);
+    assert_eq!(state_of(&again, "Check the wording."), Some(Sent::Draft));
+    // Deliberately submitting its link opens the cached review and syncs it, as before; the
+    // unposted draft survives the sync.
+    let before = runs(dir.path());
+    let synced = json!({
+        "title": "Second doc",
+        "link": second_read.link,
+        "version": 4,
+        "markdown": "# Second doc\n\nAnother page.\n",
+        "comments": [],
+    })
+    .to_string();
+    answers(dir.path(), before + 1, &printed(&synced));
+    again.run(Command::ReviewRemoteDoc);
+    typed(&mut again, &second_read.link);
+    key(&mut again, Key::Enter);
+    until(&mut again, "synced", |app| app.remote.reading.is_none());
+    assert_eq!(runs(dir.path()), before + 1, "the deliberate link syncs");
+    assert_eq!(state_of(&again, "Check the wording."), Some(Sent::Draft));
+    let reopened = thread_saying(&again, "Check the wording.");
+    assert_eq!(reopened.text, kept.text);
+    assert_eq!(reopened.file, kept.file);
+    let text = screen(&again).text();
+    assert!(text.contains("Second doc"), "{text}");
+    assert!(text.contains("Check the wording."), "{text}");
+    assert!(text.contains("Draft, not posted yet"), "{text}");
+
+    // An empty workspace of tabs keeps every cached review closed, and End Review is still
+    // the only thing that takes the cache away.
+    while !again.editors.is_empty() {
+        again.run(Command::CloseTab);
+    }
+    assert!(again.editors.is_empty(), "no tabs at all");
+    again.keep_state();
+    drop(again);
+    let mut third = App::new(root.clone(), (210, 46));
+    third.restore_state();
+    assert!(
+        third.editors.is_empty(),
+        "an empty workspace reopens nothing"
+    );
+    assert!(
+        third.remote.docs.contains_key(&second),
+        "the cache is still there to open on purpose"
+    );
 }
