@@ -331,6 +331,9 @@ pub enum Command {
     NewWorktree,
     /// Opens the transcript of the agent in the side pane as a page.
     OpenTranscript,
+    /// Reads every turn of a chat whose page holds only its last bytes, so Find can look
+    /// through the turns before them.
+    ShowAllTurns,
     /// Names the side pane's tab in front, over what its program calls it.
     RenamePaneTab,
     OpenSettings,

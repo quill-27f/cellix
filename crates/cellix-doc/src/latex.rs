@@ -1067,6 +1067,220 @@ pub enum Slot {
     Ref,
 }
 
+/// The citation or label key a press at `column` of a TeX line is on, and which kind: from the
+/// command's backslash to its closing brace, so the words it prints are all one place to
+/// follow. The first key when it names several.
+pub fn key_under(line: &str, column: usize) -> Option<(Slot, String)> {
+    let code: Vec<char> = crate::paper::uncommented(line).chars().collect();
+    let mut at = 0;
+    while at < code.len() {
+        if code[at] != '\\' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let mut end = start + 1;
+        while end < code.len() && (code[end].is_ascii_alphabetic() || code[end] == '*') {
+            end += 1;
+        }
+        let name: String = code[start + 1..end]
+            .iter()
+            .collect::<String>()
+            .trim_end_matches('*')
+            .to_string();
+        let slot = if CITES.contains(&name.as_str()) {
+            Slot::Cite
+        } else if REFS.contains(&name.as_str()) {
+            Slot::Ref
+        } else {
+            at = end.max(at + 1);
+            continue;
+        };
+        // Past any options, as in `\citep[see][p.~3]{key}`.
+        let mut open = end;
+        loop {
+            while open < code.len() && code[open].is_whitespace() {
+                open += 1;
+            }
+            match code.get(open) {
+                Some('[') => match code[open..].iter().position(|c| *c == ']') {
+                    Some(close) => open += close + 1,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        if code.get(open) != Some(&'{') {
+            at = end.max(at + 1);
+            continue;
+        }
+        let close = code[open..].iter().position(|c| *c == '}')?;
+        let close = open + close;
+        // One past the brace too: what a rendered citation prints has no source of its own,
+        // so a press on the right half of its last word is placed just after the command.
+        if column >= start && column <= close + 1 {
+            // A press on a key names it; one on the command or between keys names the first.
+            let mut first = None;
+            let mut last = None;
+            let mut from = open + 1;
+            for to in open + 1..=close {
+                if to < close && code[to] != ',' {
+                    continue;
+                }
+                let part = &code[from..to];
+                let lead = part.iter().take_while(|c| c.is_whitespace()).count();
+                let key: String = part[lead..].iter().collect();
+                let key = key.trim_end().to_string();
+                let key_start = from + lead;
+                let key_end = key_start + key.chars().count();
+                if key.is_empty() {
+                    from = to + 1;
+                    continue;
+                }
+                if column >= key_start && column <= key_end {
+                    return Some((slot, key));
+                }
+                if first.is_none() {
+                    first = Some(key.clone());
+                }
+                last = Some(key);
+                from = to + 1;
+            }
+            // The last word's right half lands just past the brace: it follows the last key.
+            if column == close + 1
+                && let Some(key) = last
+            {
+                return Some((slot, key));
+            }
+            if let Some(key) = first {
+                return Some((slot, key));
+            }
+        }
+        at = close + 1;
+    }
+    None
+}
+
+/// Whether a line of TeX defines `key` with `\label` (a reference) or `\bibitem` (a citation),
+/// counting from one. The key must be the whole key, not the start of a longer one.
+pub fn defined_at(text: &str, key: &str, slot: Slot) -> Option<usize> {
+    for (index, line) in text.lines().enumerate() {
+        let code = crate::paper::uncommented(line);
+        let command = match slot {
+            Slot::Cite => "\\bibitem",
+            Slot::Ref => "\\label",
+        };
+        let mut rest = code;
+        while let Some(found) = rest.find(command) {
+            let mut after = rest[found + command.len()..].trim_start();
+            rest = after;
+            // `\bibitem[Shown Name]{key}`: the key follows the optional words.
+            if let Some(options) = after.strip_prefix('[') {
+                let Some(close) = options.find(']') else {
+                    continue;
+                };
+                after = options[close + 1..].trim_start();
+            }
+            let Some(inner) = after.strip_prefix('{') else {
+                continue;
+            };
+            let Some(close) = inner.find('}') else {
+                break;
+            };
+            if inner[..close].trim() == key {
+                return Some(index + 1);
+            }
+            rest = &inner[close..];
+        }
+    }
+    None
+}
+
+/// Where a citation's entry or a label is written in the paper `root` reads, as a file and a
+/// line counting from one: the paper's own files root first, then the bibliographies it names
+/// and any beside it, as reading the paper does.
+pub fn definition(key: &str, root: &Path, slot: Slot) -> Option<(PathBuf, usize)> {
+    let folder = root.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut files = Vec::new();
+    paper_files(root, &folder, &mut files, &mut Vec::new());
+    match slot {
+        Slot::Cite => {
+            for file in &files {
+                if let Ok(text) = std::fs::read_to_string(file)
+                    && let Some(line) = defined_at(&text, key, slot)
+                {
+                    return Some((file.clone(), line));
+                }
+            }
+            let mut bibs = Vec::new();
+            for file in &files {
+                if let Ok(text) = std::fs::read_to_string(file) {
+                    bibs.extend(bibliographies_of(&text, &folder));
+                }
+            }
+            let beside = std::fs::read_dir(&folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|extension| extension == "bib"));
+            for bib in bibs.into_iter().chain(beside) {
+                if let Ok(text) = std::fs::read_to_string(&bib)
+                    && let Some(line) = bib_entry_at(&text, key)
+                {
+                    return Some((bib, line));
+                }
+            }
+            None
+        }
+        Slot::Ref => files.into_iter().find_map(|file| {
+            let text = std::fs::read_to_string(&file).ok()?;
+            defined_at(&text, key, slot).map(|line| (file, line))
+        }),
+    }
+}
+
+/// The paper's files as reading it reaches them: the root, then each `\input` in order, once.
+fn paper_files(path: &Path, folder: &Path, out: &mut Vec<PathBuf>, stack: &mut Vec<PathBuf>) {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if stack.contains(&canonical) || stack.len() > 16 {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    stack.push(canonical);
+    out.push(path.to_path_buf());
+    for line in text.lines() {
+        for (_, name, _) in crate::paper::inputs(crate::paper::uncommented(line)) {
+            paper_files(&crate::paper::resolve(folder, name), folder, out, stack);
+        }
+    }
+    stack.pop();
+}
+
+/// The line of a `.bib` entry with `key`, counting from one: `@book{key,` or `@book(key,`.
+fn bib_entry_at(text: &str, key: &str) -> Option<usize> {
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed.strip_prefix('@') else {
+            continue;
+        };
+        let Some(open) = rest.find(['{', '(']) else {
+            continue;
+        };
+        let name = rest[open + 1..]
+            .split([',', '}', ')'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        if name == key {
+            return Some(index + 1);
+        }
+    }
+    None
+}
+
 /// Finds `file:line: message` in a build's output. Every engine's errors reduce to this.
 pub fn problems(output: &str, folder: &Path) -> Vec<Problem> {
     let mut found = Vec::new();
@@ -1710,6 +1924,69 @@ mod tests {
         assert_eq!(reference_slot("\\ref{done} and"), None);
     }
     #[test]
+    fn a_key_under_the_pointer_is_the_one_it_follows() {
+        let line = "As \\citep[see][p.~3]{knuth84, lamport94} shows, see \\ref{sec:method}.";
+        let at = |needle: &str| line.find(needle).unwrap();
+        assert_eq!(
+            key_under(line, at("\\citep")),
+            Some((Slot::Cite, "knuth84".to_string())),
+            "the command's own words follow its first key"
+        );
+        assert_eq!(
+            key_under(line, at("lamport94") + 2),
+            Some((Slot::Cite, "lamport94".to_string()))
+        );
+        assert_eq!(
+            key_under(line, at("\\ref") + 1),
+            Some((Slot::Ref, "sec:method".to_string()))
+        );
+        // What a citation prints has no source of its own, so the right half of its last
+        // word lands just past the brace and follows that word's key.
+        assert_eq!(
+            key_under(line, at(" shows")),
+            Some((Slot::Cite, "lamport94".to_string()))
+        );
+        assert_eq!(key_under(line, at(" shows") + 2), None);
+        assert_eq!(key_under("\\cite{knuth84} and", 20), None);
+    }
+    #[test]
+    fn a_citations_entry_and_a_labels_file_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sections")).unwrap();
+        let main = dir.path().join("main.tex");
+        std::fs::write(
+            &main,
+            "\\begin{document}\nSee \\cite{knuth84} and Section~\\ref{sec:method}.\n\\input{sections/method}\n\\bibliography{refs}\n\\end{document}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("sections/method.tex"),
+            "\\section{Method}\\label{sec:method}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("refs.bib"),
+            "@book{knuth84,\n  author = {Donald E. Knuth},\n}\n",
+        )
+        .unwrap();
+        let (file, line) = definition("knuth84", &main, Slot::Cite).unwrap();
+        assert!(file.ends_with("refs.bib"), "{file:?}");
+        assert_eq!(line, 1);
+        let (file, line) = definition("sec:method", &main, Slot::Ref).unwrap();
+        assert!(file.ends_with("sections/method.tex"), "{file:?}");
+        assert_eq!(line, 1);
+        assert_eq!(definition("nobody", &main, Slot::Cite), None);
+        // An inline `\bibitem` in the paper's own words comes before the `.bib`.
+        std::fs::write(
+            &main,
+            "\\begin{document}\n\\begin{thebibliography}{1}\n\\bibitem[Knuth]{knuth84} The TeXbook.\n\\end{thebibliography}\n\\bibliography{refs}\n\\end{document}\n",
+        )
+        .unwrap();
+        let (file, line) = definition("knuth84", &main, Slot::Cite).unwrap();
+        assert!(file.ends_with("main.tex"), "{file:?}");
+        assert_eq!(line, 3);
+    }
+    #[test]
     fn a_paper_reads_the_bibliography_it_names_and_its_accents() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("bib")).unwrap();
@@ -2184,7 +2461,7 @@ mod tests {
     #[test]
     fn markdown_becomes_latex_with_math_untouched() {
         let tex = from_markdown(
-            "# Title\n\nSome **bold** 50% text with $x_i^2$.\n\n$$\\frac{a}{b}$$\n\n| A | B |\n|---|--:|\n| 1 | 2 |\n\n- one\n\n```\ncode_here\n```\n",
+            "# Title\n\nSome **bold** 50% text with $x_i^2$ and a note[^why], as [the paper](https://example.com/p) says.\n\n[^why]: Worth saying.\n\n$$\\frac{a}{b}$$\n\n| A | B |\n|---|--:|\n| 1 | 2 |\n\n- one\n\n```\ncode_here\n```\n",
         );
         assert!(tex.contains("\\section*{Title}"));
         assert!(tex.contains("\\textbf{bold}"));
@@ -2194,6 +2471,11 @@ mod tests {
         assert!(tex.contains("\\begin{tabular}{lr}"));
         assert!(tex.contains("1 & 2"));
         assert!(tex.contains("\\begin{itemize}"));
+        assert!(tex.contains("\\footnote{Worth saying.}"), "{tex}");
+        assert!(
+            tex.contains("\\href{https://example.com/p}{the paper}"),
+            "{tex}"
+        );
         assert!(tex.contains("code_here"), "verbatim isn't escaped");
     }
 }

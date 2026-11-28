@@ -1391,6 +1391,13 @@ fn ran_well(command: &[String], arg: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Reading every turn of a chat whose page holds only its last bytes, on a thread of its own.
+struct AllTurns {
+    /// Set by Esc: the page isn't written, or is taken away if it just was.
+    cancel: Arc<AtomicBool>,
+    done: std::sync::mpsc::Receiver<Result<PathBuf, String>>,
+}
+
 /// How a build of a paper went.
 struct Build {
     file: PathBuf,
@@ -1962,6 +1969,8 @@ pub struct App {
     /// Each transcript page made, by its file: the transcript it shows, and how long that was
     /// when the page was last written.
     transcript_pages: crate::transcript::Sources,
+    /// A chat being read whole, when the person asked for every turn.
+    all_turns: Option<AllTurns>,
     /// Stands in for an agent's program in tests, so none really starts.
     #[cfg(test)]
     agent_program: Option<String>,
@@ -2137,6 +2146,7 @@ impl App {
             claude_sessions: Arc::default(),
             claude_home: crate::transcript::claude_home().filter(|_| !cfg!(test)),
             transcript_pages: HashMap::new(),
+            all_turns: None,
             #[cfg(test)]
             agent_program: None,
             #[cfg(test)]
@@ -3925,6 +3935,7 @@ impl App {
 
     pub fn poll(&mut self) -> bool {
         self.poll_transfer();
+        let turns = self.poll_all_turns();
         self.fit_pdf_tabs();
         let mut pdf = false;
         for editor in &mut self.editors {
@@ -3933,7 +3944,7 @@ impl App {
             }
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let changed = self.poll_rest() || scrolled || pdf;
+        let changed = self.poll_rest() || scrolled || pdf || turns;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -8274,6 +8285,10 @@ impl App {
             self.poll_transfer();
             return;
         }
+        if self.all_turns.is_some() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
+            self.cancel_all_turns();
+            return;
+        }
         if key.key == Key::Esc && self.cancel_drag() {
             return;
         }
@@ -11095,6 +11110,7 @@ impl App {
             Command::OpenGemini => self.open_agent("gemini"),
             Command::NewWorktree => self.ask_new_worktree(),
             Command::OpenTranscript => self.open_transcript(None),
+            Command::ShowAllTurns => self.show_all_turns(),
             Command::RenamePaneTab => match self.dock.active {
                 Some(index) => self.rename_session(index),
                 None => self.say("Start an agent or a terminal in the side pane first"),
@@ -11821,6 +11837,11 @@ impl App {
                 return;
             }
         };
+        // A page of the last turns keeps the chat's own file beside it, so every turn can be
+        // read later, even after a restart.
+        if big.is_some() {
+            let _ = crate::transcript::write_source(&page, &source);
+        }
         // A page of the last turns is a snapshot; only one small enough to read whole is
         // followed, where keeping it true is cheap.
         let length = std::fs::metadata(&source).map_or(0, |m| m.len());
@@ -11847,7 +11868,8 @@ impl App {
             Some(whole) => {
                 let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);
                 self.say(format!(
-                    "{} is {}, so its transcript shows its last {} as text. Earlier turns aren't shown",
+                    "{} is {}, so its transcript shows its last {} as text. Show All Turns reads \
+                     every turn for Find",
                     name,
                     mb(whole),
                     mb(crate::transcript::TAIL_BYTES)
@@ -11855,6 +11877,96 @@ impl App {
             }
             None => self.say("Select any step to comment on it, or ask the agent why it did it"),
         }
+    }
+
+    /// The transcript page in front that holds only a big chat's last turns: its page, the
+    /// chat's file, and the page's name. None on any other page, and on one of all the turns.
+    fn all_turns_page(&self) -> Option<(PathBuf, PathBuf, String)> {
+        let page = self
+            .editors
+            .get(self.active())?
+            .buffer
+            .path()?
+            .to_path_buf();
+        if !crate::transcript::is_page(self.workspace.root(), &page) {
+            return None;
+        }
+        let stem = page.file_stem()?.to_str()?.to_string();
+        if stem.ends_with("-all") {
+            return None;
+        }
+        let source = crate::transcript::source_of(&page)?;
+        let length = std::fs::metadata(&source).ok()?.len();
+        (length > crate::transcript::TAIL_BYTES).then_some((page, source, stem))
+    }
+
+    /// Reads every turn of the chat whose page in front holds only its last bytes, on a
+    /// thread, and opens all of them as text when it's done. Esc stops it.
+    fn show_all_turns(&mut self) {
+        if self.all_turns.is_some() {
+            self.say("Still reading the chat's turns");
+            return;
+        }
+        let Some((_, chat, name)) = self.all_turns_page() else {
+            self.say("Show All Turns reads a big chat's page. Open an agent's transcript first");
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        let (send, done) = crate::wake::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stopping = cancel.clone();
+        std::thread::spawn(move || {
+            let result =
+                crate::transcript::write_all(&root, &format!("{name}-all"), &chat, &stopping);
+            let _ = send.send(result);
+        });
+        self.all_turns = Some(AllTurns { cancel, done });
+        self.say("Reading every turn of the chat… Esc stops");
+    }
+
+    /// Stops reading all of a chat, before it's written or just after.
+    fn cancel_all_turns(&mut self) {
+        if let Some(job) = &self.all_turns {
+            job.cancel.store(true, Ordering::SeqCst);
+            self.say("Stopping the chat's read");
+        }
+    }
+
+    /// Takes in a whole chat's page when the thread has written it. True when anything
+    /// changed.
+    fn poll_all_turns(&mut self) -> bool {
+        let Some(job) = &self.all_turns else {
+            return false;
+        };
+        let answer = match job.done.try_recv() {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("Reading the chat stopped".to_string())
+            }
+        };
+        self.all_turns = None;
+        match answer {
+            Ok(page) => {
+                if let Err(e) = self.open(&page) {
+                    self.say(format!("Could not open all of the chat: {e}"));
+                    return true;
+                }
+                if let Some(editor) = self
+                    .editors
+                    .iter_mut()
+                    .find(|editor| editor.buffer.path() == Some(page.as_path()))
+                {
+                    // Every turn is too much to lay out, as the last bytes were: it's text.
+                    editor.rendered = false;
+                    editor.top = 0;
+                }
+                self.dock.focused = false;
+                self.say("Every turn of the chat is here. Find looks through all of them");
+            }
+            Err(why) => self.say(why),
+        }
+        true
     }
 
     /// On a transcript's page, the step a line is in, as a comment names it to the agent.
@@ -46898,9 +47010,42 @@ while True:
         assert!(!page.contains("question 0 about"), "the start is left out");
         // Find looks through it, and finds what the last turns say.
         typed(&mut app, "refund flow");
-        let screen = screen(&app).text();
-        assert!(screen.contains(" of "), "what it found: {screen}");
-        assert!(!screen.contains("No results"), "what it found: {screen}");
+        let tail = screen(&app).text();
+        assert!(tail.contains(" of "), "what it found: {tail}");
+        assert!(!tail.contains("No results"), "what it found: {tail}");
+
+        // Esc stops a read of every turn before it writes one, and leaves no page.
+        app.run(Command::ShowAllTurns);
+        assert!(app.all_turns.is_some(), "the read started");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(
+            app.all_turns
+                .as_ref()
+                .is_some_and(|job| job.cancel.load(Ordering::SeqCst)),
+            "Esc stops it"
+        );
+        ticks_until(&mut app, "Reading the chat stopped");
+        let pages = dir.path().join(crate::transcript::PAGES);
+        assert!(
+            !fs::read_dir(&pages)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().ends_with("-all.md")),
+            "a stopped read writes nothing"
+        );
+
+        // Read whole, the first turn is found, before the tail the page began with.
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        app.run(Command::ShowAllTurns);
+        ticks_until(&mut app, "Every turn of the chat is here");
+        app.handle(Event::Key(KeyEvent::ctrl('f')));
+        typed(&mut app, "question 0 about");
+        let found = screen(&app).text();
+        assert!(
+            found.contains("question 0 about"),
+            "the first turn: {found}"
+        );
+        assert!(!found.contains("No results"), "what it found: {found}");
     }
 
     #[test]

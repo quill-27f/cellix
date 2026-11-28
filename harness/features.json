@@ -3269,6 +3269,27 @@
     "passes": true
   },
   {
+    "id": "paper-citation-follow",
+    "milestone": 14,
+    "title": "A citation's printed words and a reference's printed number are places to follow: Ctrl+click opens the .bib entry or the label's file, Go Back returns to the same paragraph, and a right click offers Go to Reference and Copy Key",
+    "test": "a_citation_and_a_reference_open_their_entry_and_go_back_returns",
+    "passes": true
+  },
+  {
+    "id": "paper-citation-key",
+    "milestone": 14,
+    "title": "The key under the pointer is the one it follows, in a citation's braces or anywhere on what it prints",
+    "test": "a_key_under_the_pointer_is_the_one_it_follows",
+    "passes": true
+  },
+  {
+    "id": "paper-citation-found",
+    "milestone": 14,
+    "title": "A citation's entry is found in a .bib its paper names or an inline \bibitem, and a label in any file the paper includes, root first",
+    "test": "a_citations_entry_and_a_labels_file_are_found",
+    "passes": true
+  },
+  {
     "id": "cite-named-bibliographies",
     "milestone": 10,
     "title": "Cite offers the keys in the .bib files a paper names with \\bibliography or \\addbibresource[options], read from its root folder, from any of its files",
@@ -4827,6 +4848,20 @@
     "milestone": 14,
     "title": "Find in the tab of an agent that keeps its own screen opens the agent's transcript, which holds the whole chat, and searches there",
     "test": "find_in_the_tab_of_an_agent_with_its_own_screen_looks_through_its_transcript",
+    "passes": true
+  },
+  {
+    "id": "transcript-all-turns",
+    "milestone": 14,
+    "title": "A chat too big to lay out opens as text with its last 16 MB and says so; Show All Turns reads every turn on a thread and opens them as text, so Find reaches an early match before the tail",
+    "test": "a_big_chats_page_is_its_last_turns_as_text",
+    "passes": true
+  },
+  {
+    "id": "transcript-all-turns-stopped",
+    "milestone": 14,
+    "title": "Esc stops a read of every turn before its page is written, and no half page is left behind",
+    "test": "a_stopped_read_of_every_turn_writes_nothing",
     "passes": true
   },
   {

@@ -754,7 +754,12 @@ on Ctrl+click too, found whole where it wrapped onto the rows under it. A file p
 found whole the same way, so one a chat wrapped onto the rows under it opens. Ctrl+click in a
 file does what the hand promises: a link to a file opens the file, a web address opens in the
 browser, and a bare path the words name (a transcript's step, a page's aside) opens too, as a
-terminal's path does; elsewhere Ctrl+click is the page's own browser, as it was. Where a right click
+terminal's path does; elsewhere Ctrl+click is the page's own browser, as it was. In a paper,
+Ctrl+click on what a `\cite` prints opens its entry in the `.bib` files the paper names (or an
+inline `\bibitem`), and on what a `\ref` prints opens its `\label`, across the paper's own
+files, root first; any of a citation's printed words is the place, the key under the pointer is
+the one followed, Go Back returns to the same paragraph, and the menu says Go to Reference (or
+Label) and Copy Key. Where a right click
 already has a menu, as on a page or in code, the link's two rows stand at its top, a rule under
 them; in a terminal, where it had none, a right click off a link still opens none. On a comment's
 card it opens the card's own menu, the link's rows over it where there's a link.
@@ -2653,6 +2658,12 @@ What the transcript holds is data: tool output stays in code blocks, and nothing
 selection on it gets Comment and Ask Agent as on any page, and the comment carries the step it's
 on (`turn 1, step 3 (Bash cargo test orders)`), which is what the agent is told rather than a line
 of Cellix's copy. The page is rewritten while it's open, as the transcript grows.
+
+A chat bigger than 16 MB is read by its last bytes and shown as text, where laying it all out froze
+the window; its page says what it leaves out and names Show All Turns. That command reads every
+turn on a thread, writes `<page>-all.md` as text and opens it, so Find reaches the turns before
+the tail; Esc stops the read and leaves no page. The chat's own file is kept beside the page as
+`.source`, so the command works after a restart too.
 
 The same lines say how many tokens each reply took in, so each agent's tab shows how full its
 context is, as a percent after its name: grey, orange from 80%, red from 95%, with the numbers and

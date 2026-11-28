@@ -274,6 +274,103 @@ fn a_papers_link_and_one_in_code_have_open_and_copy_too() {
     assert_eq!(opened(&log), "https://example.com/spec#rules");
 }
 
+/// A citation and a reference in a paper are followed with Ctrl+click: the first opens its
+/// `.bib` entry, the second the label's file, and Go Back returns to the paragraph's own words.
+/// A right click has Go to Reference and Copy Key.
+#[test]
+fn a_citation_and_a_reference_open_their_entry_and_go_back_returns() {
+    let (dir, mut app, _log) = project();
+    fs::create_dir_all(dir.path().join("sections")).unwrap();
+    fs::write(
+        dir.path().join("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\section{Introduction}\\label{sec:intro}\nAs \\cite{knuth84} shows, the method is in Section~\\ref{sec:method}.\n\\input{sections/method}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sections/method.tex"),
+        "\\section{Method}\\label{sec:method}\nIt builds on Section~\\ref{sec:intro} and \\cite{lamport94}.\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("refs.bib"),
+        "@book{knuth84,\n  author = {Donald E. Knuth},\n  title = {The {\\TeX}book},\n  publisher = {Addison-Wesley},\n  year = {1984}\n}\n\n@book{lamport94,\n  author = {Leslie Lamport},\n  title = {{\\LaTeX}: A Document Preparation System},\n  publisher = {Addison-Wesley},\n  year = {1994}\n}\n",
+    )
+    .unwrap();
+    let main = dir.path().join("main.tex");
+    app.show_sidebar = false;
+    app.open(&main).unwrap();
+    let grid = screen(&app);
+    assert!(grid.text().contains("Knuth 1984"), "{}", grid.text());
+
+    // A right click on the citation names the key it would follow and copies it.
+    let (x, y) = find(&grid, "Knuth 1984");
+    right(&mut app, (x + 3, y));
+    let rows = menu_rows(&app, &["Go to Reference", "Copy Key"]);
+    assert!(rows[0].is_some() && rows[1].is_some(), "{rows:?}");
+    choose(&mut app, "Copy Key");
+    assert_eq!(app.clipboard, "knuth84");
+
+    // Anywhere on its words follows the citation; the .bib opens at its entry.
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut app, MouseKind::Left, (x + 3, y), ctrl);
+    press(&mut app, MouseKind::Up, (x + 3, y), Mods::default());
+    let bib = dir.path().join("refs.bib");
+    assert!(in_front(&app, &bib), "{}", screen(&app).text());
+    assert!(
+        screen(&app).text().contains("@book{knuth84"),
+        "{}",
+        screen(&app).text()
+    );
+
+    // Go Back returns to the paragraph, the citation's own place under the caret.
+    app.run(Command::GoBack);
+    assert!(in_front(&app, &main), "{}", screen(&app).text());
+    let editor = &app.editors[app.active()];
+    let text = editor.buffer.text();
+    let cite = text[..text.find("\\cite{knuth84}").unwrap()]
+        .chars()
+        .count();
+    let head = editor.selections.primary().head;
+    assert!(
+        (cite..=cite + "\\cite{knuth84}".chars().count()).contains(&head),
+        "the citation's place: {head} against {cite}"
+    );
+    assert!(screen(&app).text().contains("Knuth 1984"), "the paragraph");
+
+    // The reference's number opens the label's file, and Go Back comes back the same way.
+    let (x, y) = find(&screen(&app), "Section 2");
+    let number = x + "Section ".chars().count() as u16;
+    press(&mut app, MouseKind::Left, (number, y), ctrl);
+    press(&mut app, MouseKind::Up, (number, y), Mods::default());
+    let method = dir.path().join("sections/method.tex");
+    assert!(in_front(&app, &method), "{}", screen(&app).text());
+    let editor = &app.editors[app.active()];
+    assert!(
+        editor
+            .buffer
+            .text()
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains("\\label{sec:method}")),
+        "the label's own line: {}",
+        screen(&app).text()
+    );
+    assert_eq!(
+        editor
+            .buffer
+            .rope()
+            .char_to_line(editor.selections.primary().head),
+        0,
+        "the label's line"
+    );
+    app.run(Command::GoBack);
+    assert!(in_front(&app, &main), "{}", screen(&app).text());
+    assert!(screen(&app).text().contains("Knuth 1984"), "the paragraph");
+}
+
 /// Starts `script` in a terminal in the side pane, and waits until the screen shows `want`.
 fn terminal(app: &mut App, script: &str, want: &str) {
     let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];

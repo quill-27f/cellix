@@ -1016,7 +1016,52 @@ pub fn page_title(page: &Path) -> String {
         "geminicli" => "Gemini CLI",
         _ => "Agent",
     };
-    format!("Transcript · {agent}")
+    if stem.ends_with("-all") {
+        format!("Transcript · {agent} · All")
+    } else {
+        format!("Transcript · {agent}")
+    }
+}
+
+/// What a stopped read of all a chat's turns says.
+pub const STOPPED: &str = "Reading the chat stopped";
+
+/// Reads every turn of a chat and writes its page, or stops when `cancel` says so: a stopped
+/// read leaves no page behind, whether it's stopped before the page is written or just after.
+pub fn write_all(
+    root: &Path,
+    name: &str,
+    source: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PathBuf, String> {
+    use std::sync::atomic::Ordering;
+    let transcript = read(source).map_err(|e| format!("Could not read the chat: {e}"))?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(STOPPED.to_string());
+    }
+    let page = write_page(root, name, &transcript)
+        .map_err(|e| format!("Could not write all of the chat: {e}"))?;
+    if cancel.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(&page);
+        return Err(STOPPED.to_string());
+    }
+    Ok(page)
+}
+
+/// Next to a page made from a chat's last bytes, the chat's own file: kept so every turn can
+/// be read when the person asks for all of them, even after a restart.
+pub fn write_source(page: &Path, source: &Path) -> std::io::Result<()> {
+    std::fs::write(
+        page.with_extension("source"),
+        source.to_string_lossy().as_bytes(),
+    )
+}
+
+/// The chat a page was made from, when its file is still beside it.
+pub fn source_of(page: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(page.with_extension("source")).ok()?;
+    let source = PathBuf::from(text.trim());
+    source.is_file().then_some(source)
 }
 
 /// Where an agent keeps a session's transcript, when its hooks didn't say: Claude Code under
@@ -1525,6 +1570,25 @@ pub mod tests {
         assert_eq!(t.usage.window, 1_000_000);
         assert_eq!(t.usage.percent(), Some(8));
         assert_eq!(t.turns[1].prompt, "Also reject unpaid orders.");
+    }
+
+    /// A read stopped before it writes leaves no page; one let finish writes all the turns.
+    #[test]
+    fn a_stopped_read_of_every_turn_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("chat.jsonl");
+        std::fs::write(&log, CLAUDE).unwrap();
+        let stopped = std::sync::atomic::AtomicBool::new(true);
+        assert_eq!(
+            write_all(dir.path(), "chat-all", &log, &stopped),
+            Err(STOPPED.to_string())
+        );
+        assert!(!dir.path().join(PAGES).join("chat-all.md").exists());
+        let going = std::sync::atomic::AtomicBool::new(false);
+        let page = write_all(dir.path(), "chat-all", &log, &going).unwrap();
+        assert!(page.exists());
+        let text = std::fs::read_to_string(&page).unwrap();
+        assert!(text.contains("Add a refund route"), "every turn: {text}");
     }
 
     #[test]

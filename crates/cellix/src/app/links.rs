@@ -25,6 +25,9 @@ pub(super) enum Linked {
     Picture(String),
     /// Another comment, by its number: "#33", "comment 33".
     Comment(u32),
+    /// A citation's entry, or a label, in a paper: its file, the line counting from one, the
+    /// key, and whether it's a label rather than a citation.
+    Reference(PathBuf, usize, String, bool),
 }
 
 impl App {
@@ -50,6 +53,18 @@ impl App {
                 format!("Go to Comment #{id}"),
                 MenuAction::ShowComment(id),
             )],
+            Linked::Reference(path, line, key, label) => vec![
+                MenuItem::new(
+                    if label {
+                        "Go to Label"
+                    } else {
+                        "Go to Reference"
+                    }
+                    .to_string(),
+                    MenuAction::OpenFile(path.clone(), Some(line)),
+                ),
+                MenuItem::new("Copy Key", MenuAction::CopyLink(key)),
+            ],
         }
     }
 
@@ -76,6 +91,11 @@ impl App {
             Linked::File(path, line) => self.open_file_at(&path, line),
             Linked::Picture(name) => self.open_comment_picture(&name),
             Linked::Comment(id) => self.go_to_comment(id),
+            // A citation or label is a jump like Go to Line: Go Back returns to the words.
+            Linked::Reference(path, line, _, _) => {
+                self.mark_jump();
+                self.open_file_at(&path, Some(line));
+            }
         }
     }
 
@@ -310,6 +330,24 @@ impl App {
             let folder = editor.buffer.path().and_then(Path::parent).unwrap_or(root);
             let path = folder.join(file);
             return path.is_file().then_some(Linked::File(path, None));
+        }
+        // A citation or label key in a paper: a press on what it prints goes to its entry or
+        // its label, and Go Back (Ctrl+-) comes back to the words. The file in front is read
+        // as it stands, unsaved words and all; the rest of the paper as it's saved.
+        if editor.dialect() == Dialect::Latex
+            && let Some((slot, key)) = cellix_doc::latex::key_under(&text, column)
+            && let Some(path) = editor.buffer.path()
+        {
+            let whole = editor.buffer.text();
+            if let Some(line) = cellix_doc::latex::defined_at(&whole, &key, slot) {
+                let label = slot == cellix_doc::latex::Slot::Ref;
+                return Some(Linked::Reference(path.to_path_buf(), line, key, label));
+            }
+            let root = cellix_doc::latex::root_of(path, &whole);
+            if let Some((file, line)) = cellix_doc::latex::definition(&key, &root, slot) {
+                let label = slot == cellix_doc::latex::Slot::Ref;
+                return Some(Linked::Reference(file, line, key, label));
+            }
         }
         // A bare path the words name, as a transcript's step or a page's aside writes one:
         // Ctrl+click opens it, as a terminal's path does. Only one that names a file here is.

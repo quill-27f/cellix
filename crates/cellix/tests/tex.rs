@@ -205,7 +205,7 @@ fn exports_markdown(hidden: &[&str]) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("note.md"),
-        "# Attention\n\nThe weights sum to one, as $\\sum_i w_i = 1$ says.\n\n- One point\n- Another, with a [link](https://example.com)\n\n$$\nE = mc^2\n$$\n",
+        "# Attention\n\nThe weights sum to one, as $\\sum_i w_i = 1$ says,[^why] and the [paper](https://example.com/paper) proves it.\n\n[^why]: The proof is the paper's.\n\n- One point\n- Another, with a [link](https://example.com)\n\n$$\nE = mc^2\n$$\n",
     )
     .unwrap();
     let mut screen = Screen::start(&dir, &bin, &home, "note.md");

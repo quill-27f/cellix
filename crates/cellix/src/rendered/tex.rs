@@ -382,7 +382,6 @@ fn command(rest: &[char], at: usize, look: Look, context: &Context, out: &mut Ve
                 out.extend(format!("{before} ").chars().map(|c| glyph(c, None, link)));
             }
             let keys: String = inner.iter().collect();
-            let mut first = true;
             for (n, key) in keys.split(',').map(str::trim).enumerate() {
                 if n > 0 {
                     out.extend("; ".chars().map(|c| glyph(c, None, link)));
@@ -407,9 +406,10 @@ fn command(rest: &[char], at: usize, look: Look, context: &Context, out: &mut Ve
                     }
                     _ => shown.clone(),
                 };
+                // Every word of the citation holds the command's place, so a click anywhere
+                // on what it prints follows it.
                 for c in shown.chars() {
-                    out.push(glyph(c, first.then_some(start), tone));
-                    first = false;
+                    out.push(glyph(c, Some(start), tone));
                 }
             }
             if let Some(after) = after.as_ref().filter(|_| !textual && only.is_none()) {
@@ -439,9 +439,10 @@ fn command(rest: &[char], at: usize, look: Look, context: &Context, out: &mut Ve
                         ("cref" | "Cref", Some((_, kind))) => format!("{kind} {number}"),
                         _ => number,
                     };
-                    for (n, c) in shown.chars().enumerate() {
-                        let spot = (n == 0).then_some(start);
-                        out.push(glyph(c, spot, link));
+                    // Every word holds the command's place: a click anywhere on what it
+                    // prints goes to the label.
+                    for c in shown.chars() {
+                        out.push(glyph(c, Some(start), link));
                     }
                 }
                 // A label nothing defines prints as `??`, so it shows as missing.
@@ -1419,9 +1420,18 @@ ignored after the end
     #[test]
     fn every_glyph_knows_its_source_position() {
         let source: Vec<char> = PAPER.chars().collect();
+        // What a citation prints holds its key's own place, so a press anywhere on the words
+        // follows the citation: those glyphs don't stand for themselves in the source.
+        let mut held = std::collections::HashSet::new();
+        let mut from = 0;
+        while let Some(found) = PAPER[from..].find("\\cite{") {
+            let at = from + found + "\\cite{".len();
+            held.insert(PAPER[..at].chars().count());
+            from = at;
+        }
         for row in page(PAPER) {
             for g in &row.glyphs {
-                if let Some(at) = g.at {
+                if let Some(at) = g.at.filter(|at| !held.contains(at)) {
                     // A tie and a line's end both show as a space.
                     let shown = if "~\n".contains(source[at]) {
                         ' '

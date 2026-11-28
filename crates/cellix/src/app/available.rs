@@ -132,6 +132,7 @@ impl App {
                 .as_ref()
                 .is_none_or(|r| r.undo_target().is_some()),
             C::OpenTranscript => self.dock.sessions.iter().any(|s| !s.shell && !s.browser),
+            C::ShowAllTurns => self.all_turns.is_none() && self.all_turns_page().is_some(),
             C::RenamePaneTab => self.dock.active.is_some(),
 
             // Git.
