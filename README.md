@@ -176,7 +176,8 @@ words and Comment as you go, then press **Check My Review** in the Comments pane
   page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and
   the agent hears which one. What an agent printed is only shown: control characters appear as
   symbols such as ␛, and output can't break out of its code block. A chat bigger than its page
-  shows its last 16 MB as text; **Show All Turns** reads every turn so Find can reach an early one.
+  shows its last 16 MB as text; **Show All Turns** reads every turn so Find can reach an early one,
+  and **Transcript: Find in All Turns…** searches the whole chat without opening it, Esc stopping it.
 - **Source Control** stages, commits, pushes and pulls, settles merge conflicts and shows history,
   as in VS Code.
 - **Data and notebooks.** CSV as a table with Excel's keys, and notebooks on a real Jupyter kernel.
@@ -381,7 +382,9 @@ as an editable `.docx` with your tracked changes as Word's own revisions.
 **PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
 scroll belong to that tab, and two papers keep independent places. Select a passage, or mark a
 region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
-the document's Notes. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
+the document's Notes. It all works from the keyboard as well: Enter puts a word caret on the page,
+Shift with the arrows selects, Alt+R marks a region, and Alt+C or Alt+A comments or asks. **Preview**
+on Ask's card shows exactly what will be sent, a region's picture included, before anything is. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
 the file and saved with the last good copy; comments on a PDF that changed are flagged where they
 can't be placed rather than dropped. A PDF from a TeX build still opens beside its source with
 SyncTeX both ways.
@@ -617,6 +620,12 @@ Paste a picture from your own machine with Cmd+V in Ghostty 1.4 or kitty 0.44 an
 asks the terminal for it, saves it in `.cellix/pasted` and pastes its path, which is how Claude
 Code takes an image. Inside tmux or Zellij, and in other terminals, only text comes across; copy
 the file over with `scp` and paste its path. `CELLIX_PASTE_EVENTS=0` turns it off.
+
+In kitty, whole files cross the connection both ways, through kitty's own file transfer: right-click
+a file in the Explorer for **Save to Local**, which sends it to your own machine, or a folder for
+**Receive Files…**, which brings files from it into that folder. Before a byte moves, Cellix checks the size kitty lists, the
+space left where the file goes, and the terminal; elsewhere it says the terminal can't take files.
+A transfer that breaks off leaves no half-written file behind.
 
 If the server restarts, what was running has stopped. Its tab comes back with what it last showed,
 and Resume picks up the agent's own conversation (Claude Code and Codex), or Start Again opens a

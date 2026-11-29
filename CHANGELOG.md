@@ -2,6 +2,23 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.19.0] - 2026-11-29
+
+PDFs from the keyboard, Ask that shows what it sends, and a search of a whole chat.
+
+### Added
+- **A PDF by keyboard.** Enter on a page puts a word caret on it: the arrows move by word and line, Home and End take a line's ends, Shift with them selects, and Alt+C or Alt+A comments or asks on the selection; Esc puts it down. **Alt+R** marks a region: the arrows move the rectangle, Shift with them resizes it, Enter picks it. Both work on the cell tier too, where the selection is said in a line under the page. A scan, with no words, marks a region the same way.
+- **Ask shows what it will send.** Ask's card has **Preview**: the file, the page, the quoted words and the page's own words, exactly as the question will carry them, with no agent run. For a region, an agent that reads pictures, as Claude Code does, is given the crop of the page as it's drawn, saved under `.cellix/ask` and shown in the side pane first; an agent that reads only words is given the page's words instead.
+- **Transcript: Find in All Turns…** searches a big chat's whole file in bounded reads, even a turn with a line many megabytes long, keeps up to 50 matches earliest first, and opens a page of the turns around the one picked with the words found marked. Esc stops it partway and says how far it read.
+
+### Changed
+- **Receive Files** and **Save to Local** check before moving a byte: the size the terminal lists, the free space where the file goes, and the terminal itself (kitty takes files; Ghostty, tmux and Zellij are said to be unable). A receive that gets more than it was promised, or a send whose file changes while it's sent, stops and leaves no half-written file behind.
+
+### Fixed
+- A hovered problem's whole message shows in a card beside it, with Ask Agent still in reach; before, it was cut short of the button.
+- In the light theme a PDF's page edge, raised cards and quiet buttons stand off their ground; a lit comment is the accent throughout, its Edit and Delete readable on the tint; rings sit centred on the words they mark.
+- The zoom bar says Fit once while fitting and a percentage when zoomed; Ask's Preview and Ask stand apart from its quick questions on the same row; the To-do dialog's marks stand between the field and the buttons; a turn's review ends with no commit control to look for.
+
 ## [0.18.0] - 2026-11-28
 
 PDFs you read and review, documents that live elsewhere, and a paper's citations to follow.
