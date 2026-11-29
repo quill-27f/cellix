@@ -1620,6 +1620,10 @@ pub struct App {
     focus: usize,
     show_sidebar: bool,
     overlay: Overlay,
+    /// The to-do dialog a tool of its description's toolbar opened a menu, a picker or a
+    /// question over: what they write goes in its description, and it comes back when they
+    /// close.
+    todo_under: Option<TodoForm>,
     size: (u16, u16),
     theme: Theme,
     registry: Rc<Registry>,
@@ -2064,6 +2068,7 @@ impl App {
             focus: 0,
             show_sidebar: true,
             overlay: Overlay::None,
+            todo_under: None,
             size,
             theme: Theme::named(settings.theme.as_deref()),
             registry: Rc::default(),
@@ -5831,6 +5836,13 @@ impl App {
                 self.agents.docked = self.docked();
             }
             Event::Tick => self.tick(),
+        }
+        // A to-do's dialog comes back once the menu, picker or question its toolbar opened
+        // over it is closed, whatever closed it.
+        if matches!(self.overlay, Overlay::None)
+            && let Some(form) = self.todo_under.take()
+        {
+            self.overlay = Overlay::TodoForm(form);
         }
         // A menu open takes the pointer from what's under it, from the moment it opens.
         if matches!(self.overlay, Overlay::Menu(_)) {
@@ -10196,6 +10208,14 @@ impl App {
                 self.branch_changed(&name, result);
             }
             Some(Item::NewBranch) => self.ask("New branch", PromptAction::NewBranch),
+            // A picture for a to-do's description: its path from the project's top, which is
+            // where the description's Markdown is read from.
+            Some(Item::Image(path, _, _)) if self.todo_under.is_some() => {
+                let link = self.relative(&path).replace(std::path::MAIN_SEPARATOR, "/");
+                if let Some(form) = self.todo_under.as_mut() {
+                    form.description.insert_block(&format!("![]({link})"), 2);
+                }
+            }
             Some(Item::Image(path, _, replacing)) => self.place_image(&path, replacing),
             Some(Item::Attach(path, _)) => self.attach_picture(&path),
             Some(Item::Citation(key, _)) => {
@@ -10724,6 +10744,18 @@ impl App {
     fn finish_prompt(&mut self, prompt: Prompt) {
         let name = prompt.input.trim();
         let result = match &prompt.action {
+            // The description's link and picture: in its Markdown, not a page's.
+            PromptAction::Link | PromptAction::Image if self.todo_under.is_some() => {
+                let link = matches!(prompt.action, PromptAction::Link);
+                if let Some(form) = self.todo_under.as_mut().filter(|_| !name.is_empty()) {
+                    if link {
+                        form.description.make_link(name);
+                    } else {
+                        form.description.insert_block(&format!("![]({name})"), 2);
+                    }
+                }
+                Ok(())
+            }
             PromptAction::Link => {
                 let area = self.focused_area();
                 if let Some(editor) = self.editor_mut().filter(|_| !name.is_empty()) {
@@ -19873,7 +19905,23 @@ impl App {
                     );
                 }
             }
+            // The description's heading menu: its lines' level, or a code block.
+            MenuAction::Run(Command::Format(format)) if self.todo_under.is_some() => {
+                if let Some(form) = self.todo_under.as_mut() {
+                    match format {
+                        Format::Level(level) => form.description.set_level(level),
+                        Format::CodeBlock => form.description.fence(),
+                        other => form.description.format(other),
+                    }
+                }
+            }
             MenuAction::Run(command) => self.run(command),
+            // A tool from the description's More: used on the description as its button is.
+            MenuAction::Tool(tool) if self.todo_under.is_some() => {
+                if let Some(form) = self.todo_under.take() {
+                    self.todo_form_tool(form, tool);
+                }
+            }
             MenuAction::Tool(tool) => self.use_tool(tool, self.main_area().x),
             MenuAction::Fix(start, end, text) => {
                 if let Some(editor) = self.editor_mut() {
@@ -19984,6 +20032,14 @@ impl App {
             MenuAction::TypeImagePath => {
                 let action = PromptAction::Image;
                 self.overlay = Overlay::Prompt(Prompt::new("Image file", String::new(), action));
+            }
+            MenuAction::Diagram(index) if self.todo_under.is_some() => {
+                let (_, language, source) = cellix_doc::diagram::TEMPLATES[index];
+                if let Some(form) = self.todo_under.as_mut() {
+                    let block = format!("```{language}\n{source}\n```");
+                    form.description
+                        .insert_block(&block, language.chars().count() + 4);
+                }
             }
             MenuAction::Diagram(index) => {
                 let (_, language, source) = cellix_doc::diagram::TEMPLATES[index];
@@ -22513,6 +22569,10 @@ impl App {
         let theme = &self.theme;
         self.draw_dock_drag(grid);
         self.draw_sidebar_drag(grid);
+        // The to-do dialog a menu or a picker of its toolbar stands over, under it.
+        if let Some(form) = &self.todo_under {
+            self.draw_todo_form(grid, form);
+        }
         // The text's caret would stand on top of anything that floats over it.
         if matches!(
             self.overlay,
@@ -24740,6 +24800,13 @@ impl App {
     }
 
     fn insert_math(&mut self, index: usize) {
+        if let Some(form) = self.todo_under.as_mut() {
+            if let Some(symbol) = SYMBOLS.get(index) {
+                let template = (symbol.text, symbol.caret, symbol.block);
+                form.description.insert_formula(template);
+            }
+            return;
+        }
         let area = self.focused_area();
         if let (Some(symbol), Some(editor)) = (SYMBOLS.get(index), self.editor_mut()) {
             editor.prepare_edit(area);
@@ -24748,6 +24815,13 @@ impl App {
     }
 
     fn insert_table(&mut self, (rows, columns): (usize, usize)) {
+        if let Some(form) = self.todo_under.as_mut() {
+            // Below the caret's line, its first heading selected to type over, as on a page.
+            let table = cellix_doc::table::new_table(rows, columns);
+            form.description.insert_block(&table, 2);
+            form.description.select_ahead("Column 1".len());
+            return;
+        }
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.prepare_edit(area);

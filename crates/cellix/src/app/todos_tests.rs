@@ -472,8 +472,9 @@ fn a_to_do_opens_in_its_dialog_to_be_added_renamed_and_removed() {
     assert!(text.contains("1 of 3"), "{text}");
 }
 
-/// The dialog shows the whole title, which the sidebar's row cuts short, the to-do's id, and
-/// its description; the marks above the buttons write Markdown on what's selected.
+/// The dialog shows the whole title, which the sidebar's row cuts short, the to-do's number,
+/// and its description; the toolbar along the description's box writes Markdown on what's
+/// selected (the row of mark chips under the box until the toolbar came into it).
 #[test]
 fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
     use super::Overlay;
@@ -504,12 +505,18 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
         !text.contains(&format!("#{}", todos::short(&id))),
         "not its id: {text}"
     );
-    // Select the description's words and make them bold with the first mark.
-    let marks = match &app.overlay {
-        Overlay::TodoForm(form) => app.todo_form_marks(form),
+    // Select the description's words and make them bold with the toolbar's Bold.
+    let bold = match &app.overlay {
+        Overlay::TodoForm(form) => {
+            let row = app.todo_form_toolbar(form);
+            let bold = crate::toolbar::layout(row, crate::toolbar::Bar::Description)
+                .into_iter()
+                .find(|button| button.name == "Bold")
+                .expect("Bold on the bar");
+            cellix_render::Rect::new(bold.x, row.y, bold.width, 1)
+        }
         _ => panic!("the dialog"),
     };
-    let (bold, _) = marks[0];
     // A press in the description takes the keyboard there; Ctrl+A selects its words.
     let grid = screen(&app);
     let line = row_of(&grid, "The state stays Paid");
@@ -1155,9 +1162,11 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
     );
 }
 
-/// The dialog's marks read as controls, in the quiet control's colour rather than the
-/// gutter's grey that read as disabled on the raised popup, and the buttons keep a row of air
-/// under the marks' own row: their raise doesn't crowd the toolbar.
+/// The dialog's marks read as controls: they are the page's toolbar now, inside the
+/// description's box along its top, in the page's quiet colour for its tools, not a disabled
+/// grey; under the box the priority's row stands with the buttons a row under it, so their
+/// raise doesn't crowd it. (Until the toolbar came into the box, a row of letter chips stood
+/// on the first row under it, in the tab's colour.)
 #[test]
 fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     let dir = tempfile::tempdir().unwrap();
@@ -1174,43 +1183,55 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
         panic!("the dialog");
     };
     let dialog = app.todo_form_area(form);
-    let marks = app.todo_form_marks(form);
-    let marks_row = marks.first().expect("the marks").0.y - dialog.y;
-    // The toolbar stands on the first row under the field's box, with no empty row between.
     let description = app.todo_form_description(form);
+    // The toolbar is the box's first row, inside it.
+    let bar = app.todo_form_toolbar(form);
     assert_eq!(
-        marks.first().expect("the marks").0.y,
-        description.bottom(),
-        "the marks' row right under the description's border"
+        (bar.y, bar.x, bar.w),
+        (description.y, description.x, description.w)
     );
-    // The priority's row stands between them and the buttons, the row the buttons stood on
-    // until priorities came.
+    // Under the box the priority's label, its segments under that from the fields' left
+    // edge, and the buttons the row under them.
     let buttons_row = app.todo_form_button_row(form);
     let priority_row = app.todo_form_priority_row();
     assert_eq!(
-        (priority_row, buttons_row),
-        (marks_row + 1, marks_row + 2),
-        "the priority's row between the toolbar and the buttons"
+        (dialog.y + priority_row, dialog.y + buttons_row),
+        (description.bottom() + 1, description.bottom() + 2),
+        "the priority's row between the box and the buttons"
+    );
+    let segments = app.todo_form_priorities(form);
+    assert_eq!(
+        segments.first().map(|(rect, _)| rect.x),
+        Some(description.x)
+    );
+    assert!(
+        segments.windows(2).all(|pair| pair[0].0.w == pair[1].0.w),
+        "segments alike: {segments:?}"
     );
     assert!(
         dialog.h > buttons_row,
         "and the dialog holds the buttons' row"
     );
-    // The marks are painted in the quiet control's colour, not the gutter's.
+    // The bar's B is painted in the page's toolbar's colour for a tool not in use, not the
+    // gutter's grey, and inside the box's rows.
     let grid = screen(&app);
     let bold: Vec<_> = grid
         .paint
         .iter()
         .filter_map(|p| match p {
-            Paint::Text {
-                text, color, font, ..
-            } if text == "B" && font.size == 90 => Some(*color),
+            Paint::Text { text, color, y, .. } if text == "B" => Some((*color, *y)),
             _ => None,
         })
         .collect();
+    assert_ne!(app.theme.status.fg, app.theme.gutter.fg);
+    assert!(
+        bold.iter()
+            .all(|(_, y)| *y >= cellix_render::units(f32::from(description.y) - 1.0)),
+        "{bold:?}"
+    );
     assert_eq!(
-        bold.first().copied(),
-        Some(app.theme.tab.fg),
+        bold.first().map(|(colour, _)| *colour),
+        Some(app.theme.status.fg),
         "the marks are quiet controls, not disabled: {}",
         grid.text()
     );
@@ -1734,8 +1755,10 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
         grid.text()
     );
 
-    // By the keyboard: Tab to the row from the description, and the arrows step along it.
+    // By the keyboard: Tab to the row past the description and its toolbar, and the arrows
+    // step along it.
     click(&mut app, area.x + 8, row_of(&grid, "Low one"));
+    key(&mut app, Key::Tab);
     key(&mut app, Key::Tab);
     key(&mut app, Key::Tab);
     key(&mut app, Key::Right);
@@ -1751,6 +1774,7 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
     typed(&mut app, "Fix the leak");
     key(&mut app, Key::Tab);
     key(&mut app, Key::Tab);
+    key(&mut app, Key::Tab);
     key(&mut app, Key::End);
     ctrl_enter(&mut app);
     let items = todos::list(root);
@@ -1758,4 +1782,226 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
     assert_eq!(leak.priority, Priority::Urgent);
     let grid = screen(&app);
     assert!(row_of(&grid, "Fix the leak") < row_of(&grid, "High one"));
+}
+
+/// Presses Ctrl and a letter.
+fn ctrl(app: &mut App, letter: char) {
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Char(letter),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+}
+
+/// The description holds what's being written: the dialog's, or the one a tool's menu or
+/// picker stands over.
+fn description(app: &App) -> String {
+    match (&app.overlay, &app.todo_under) {
+        (Overlay::TodoForm(form), _) | (_, Some(form)) => form.description.text().to_string(),
+        _ => panic!("no dialog: {}", screen(app).text()),
+    }
+}
+
+/// Presses the toolbar's button for `tool` in the open dialog.
+fn press_tool(app: &mut App, tool: crate::toolbar::Tool) {
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog");
+    };
+    let row = app.todo_form_toolbar(form);
+    let button = crate::toolbar::layout(row, crate::toolbar::Bar::Description)
+        .into_iter()
+        .find(|button| button.tool == tool)
+        .unwrap_or_else(|| panic!("{tool:?} on the bar"));
+    click(app, button.x + 1, row.y);
+}
+
+/// Presses the words `words` on the screen, where a menu shows them.
+fn press_words(app: &mut App, words: &str) {
+    let grid = screen(app);
+    let y = row_of(&grid, words);
+    let x = words_column(&grid, y, words).expect("the words' column");
+    click(app, x + 1, y);
+}
+
+/// The description's box has the Markdown page's own toolbar along its top, inside its
+/// border, with the page's tools less the review's; each writes the description's Markdown as
+/// the page's writes a page's source, with undo, through the same menus and pickers, and the
+/// dialog comes back after them. Narrow, what doesn't fit is in the bar's own More. The row of
+/// letter chips that stood under the box is gone.
+#[test]
+fn the_description_box_has_the_pages_toolbar_along_its_top() {
+    use crate::toolbar::Tool;
+    use cellix_input::Format;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 40));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let add = row_of(&screen(&app), "+ Add a To-do");
+    click(&mut app, area.x + 5, add);
+    typed(&mut app, "Plan the release");
+    key(&mut app, Key::Tab);
+
+    // The bar stands inside the box, on its first row, every button within its sides.
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog");
+    };
+    let frame = app.todo_form_description(form);
+    let row = app.todo_form_toolbar(form);
+    assert_eq!((row.y, row.x, row.w), (frame.y, frame.x, frame.w));
+    let placed = crate::toolbar::layout(row, crate::toolbar::Bar::Description);
+    assert!(
+        placed
+            .iter()
+            .all(|b| b.x > frame.x && b.x + b.width < frame.right())
+    );
+    let tools: Vec<Tool> = placed.iter().map(|b| b.tool).collect();
+    for tool in [
+        Tool::Styles,
+        Tool::Format(Format::Bold),
+        Tool::Format(Format::Italic),
+        Tool::Format(Format::Strikethrough),
+        Tool::Format(Format::Code),
+        Tool::Format(Format::Link),
+        Tool::Format(Format::Bullet),
+        Tool::Format(Format::Numbered),
+        Tool::Format(Format::Task),
+        Tool::Format(Format::Quote),
+        Tool::Math,
+        Tool::Table,
+        Tool::Image,
+        Tool::Diagram,
+        Tool::Format(Format::Rule),
+    ] {
+        assert!(tools.contains(&tool), "{tool:?}: {tools:?}");
+    }
+    assert!(!tools.contains(&Tool::Comment) && !tools.contains(&Tool::Track));
+    // Under the box is the priority's row now, not a row of chips.
+    let grid = screen(&app);
+    let under = grid.row_text(frame.bottom());
+    assert!(under.contains("Priority"), "{under:?}");
+    assert!(
+        grid.row_text(row.y).contains("Text"),
+        "the paragraph's style on the bar: {}",
+        grid.row_text(row.y)
+    );
+
+    // Bold wraps the selection, and undo takes it back.
+    typed(&mut app, "fix the cache");
+    ctrl(&mut app, 'a');
+    press_tool(&mut app, Tool::Format(Format::Bold));
+    assert_eq!(description(&app), "**fix the cache**");
+    ctrl(&mut app, 'z');
+    assert_eq!(description(&app), "fix the cache");
+    // Ctrl+I, as on a page.
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'i');
+    assert_eq!(description(&app), "*fix the cache*");
+    ctrl(&mut app, 'z');
+
+    // A link asks for its address, over the dialog, which comes back with the link in.
+    ctrl(&mut app, 'a');
+    press_tool(&mut app, Tool::Format(Format::Link));
+    assert!(matches!(app.overlay, Overlay::Prompt(_)), "asks");
+    assert!(
+        screen(&app).text().contains("New To-do"),
+        "the dialog under it"
+    );
+    typed(&mut app, "https://example.test");
+    key(&mut app, Key::Enter);
+    assert!(matches!(app.overlay, Overlay::TodoForm(_)), "back");
+    assert_eq!(description(&app), "[fix the cache](https://example.test)");
+
+    // The heading menu makes the line a heading.
+    ctrl(&mut app, 'a');
+    key(&mut app, Key::Backspace);
+    typed(&mut app, "Notes");
+    press_tool(&mut app, Tool::Styles);
+    assert!(matches!(app.overlay, Overlay::Menu(_)), "the heading menu");
+    press_words(&mut app, "Heading 2");
+    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert_eq!(description(&app), "## Notes");
+    let grid = screen(&app);
+    assert!(grid.row_text(row.y).contains("Heading 2"));
+
+    // A table, from the page's picker, below the line, its first heading to type over.
+    press_tool(&mut app, Tool::Table);
+    assert!(matches!(app.overlay, Overlay::TablePicker(_)));
+    key(&mut app, Key::Enter);
+    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert!(
+        description(&app).starts_with("## Notes\n\n| Column 1"),
+        "{:?}",
+        description(&app)
+    );
+    typed(&mut app, "Step");
+    assert!(
+        description(&app).contains("| Step"),
+        "{:?}",
+        description(&app)
+    );
+    // A diagram, from its menu of templates, fenced.
+    press_tool(&mut app, Tool::Diagram);
+    assert!(matches!(app.overlay, Overlay::Menu(_)));
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Enter);
+    assert!(
+        description(&app).contains("```mermaid"),
+        "{:?}",
+        description(&app)
+    );
+    // Escape from a menu leaves the description as it was, and the dialog open.
+    let before = description(&app);
+    press_tool(&mut app, Tool::Image);
+    key(&mut app, Key::Esc);
+    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert_eq!(description(&app), before);
+
+    // By the keyboard: Tab from the box to its bar, End to its last tool, the divider, and
+    // Enter presses it, under the box's last line.
+    app.handle(Event::Key(KeyEvent {
+        key: Key::End,
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::End);
+    key(&mut app, Key::Enter);
+    assert!(
+        description(&app).ends_with("---"),
+        "{:?}",
+        description(&app)
+    );
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    let saved = todos::find(&items, "Plan the release").expect("saved");
+    assert!(saved.description.starts_with("## Notes"), "{saved:?}");
+    assert!(saved.description.contains("| Step"));
+    assert!(saved.description.ends_with("---"));
+
+    // Narrow, the tools that don't fit are in the bar's More, which uses them the same way.
+    let mut app = App::new(root.to_path_buf(), (60, 34));
+    app.run(Command::ShowTodos);
+    app.run(Command::OpenTodoList);
+    typed(&mut app, "Fix the sort");
+    key(&mut app, Key::Enter);
+    key(&mut app, Key::Tab);
+    typed(&mut app, "A line");
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog");
+    };
+    let row = app.todo_form_toolbar(form);
+    let hidden = crate::toolbar::overflow(row, crate::toolbar::Bar::Description);
+    assert!(
+        hidden.iter().any(|(name, _)| *name == "Divider"),
+        "{hidden:?}"
+    );
+    press_tool(&mut app, Tool::More);
+    press_words(&mut app, "Divider");
+    assert_eq!(description(&app), "A line\n\n---");
 }

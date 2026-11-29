@@ -28,6 +28,8 @@ const ACTIVE_SIZE: u8 = 80;
 const OWNER_SIZE: u8 = 73;
 /// A to-do's number, quiet before its title, set as the title's count is.
 const NUMBER_SIZE: u8 = 85;
+/// How far a number is lowered to stand on its title's baseline, in rows.
+const NUMBER_DROP: f32 = 2.0 / 37.0;
 /// The air between a number's column and the title, in columns.
 const NUMBER_GAP: f32 = 0.55;
 /// A priority's mark: a 16 px square, as a to-do's box is, and the air after it.
@@ -735,7 +737,11 @@ impl Todos {
             fg: theme.tab.fg,
             ..theme.sidebar
         };
+        let from = grid.painted_so_far();
         grid.label_at(x, cell, y, &number_label(number), style, right, NUMBER_SIZE);
+        // Smaller than the title, it stood 2 px over the title's baseline on the 37 px row
+        // (the ui-expert, 29 November): down onto it.
+        grid.lift_since(from, -NUMBER_DROP);
     }
 
     #[allow(clippy::too_many_arguments)]

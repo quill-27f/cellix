@@ -2821,19 +2821,36 @@ icon, so the title and section counts carry it there.
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
 under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
 narrow sidebar cuts the row short), the to-do's number at the right, `#12`, with who owns it
-beside it (it showed the id's first four letters until numbers came), what it's about in a
-Markdown box of six rows that scrolls under the
-caret, and a row of marks below the box's border with a row of air between — bold, italic,
-struck, code, quote, bullet, numbering, task — that write round what's selected in the
-description or the word at the caret, as the page's toolbar writes in a file. Under them, on a
-row of its own over the buttons, the priority is a segmented pick — None, Low, Medium, High,
-Urgent, each with its mark — the one picked filled as a pick is, and ringed while the keyboard
-is on it. Tab goes through the title, the description and the priority, Enter from the title to
-the description, the arrows (and Home and End) step along the priority, Ctrl+B, I and K are the
-marks' keys, Ctrl+Enter saves and Escape leaves it as it was; a press elsewhere in the window
-leaves the dialog open, so a slip loses nothing. The title is the row's words and the
-description is kept in the log as a `describe` event, so the CLI and every agent read it; a
-priority picked is written only when it differs from the one the dialog opened with.
+beside it (it showed the id's first four letters until numbers came), and what it's about in a
+Markdown box with the Markdown page's own toolbar along its top, inside its border, over five
+rows of words that scroll under the caret (the user, 29 November 2026: "toolbox should be within
+the text box on top similar to markdown editor with same features"). It is the same component
+(`toolbar::layout`, `hit`, `draw`, `overflow`) as a `Bar::Description`: the page's tools — the
+paragraph style's menu, bold, italic, struck, code, link, the three lists, quote, formula, table,
+picture, diagram and rule — less Comment and Track Changes, which are a page's review tools and
+mean nothing in a box of Markdown, and with no Export. Each writes the description's Markdown as
+the page's tool writes a page's source, each one step of undo: a mark round the selection or the
+word at the caret, a list or quote on its lines, a heading's level or a code block from the
+style's menu, a link round the words with the address it asks for, a table, a formula, a
+diagram, a picture or a rule on lines of their own under the caret's line, through the page's
+own pickers and menus. Those open over the dialog, which comes back when they close with what
+they wrote; a picture comes from the project or a typed path, since pasting one makes a file
+beside a document and a to-do has no folder of its own. Narrow, the tools that don't fit fold
+into the bar's More, as a page's do. The bar is lowered a little in its row so its icons keep
+8 px from the box's border; it shows the caret's paragraph and the marks round the caret lit, as
+on a page, while the box or its bar has the keyboard. The row of letter chips that stood under the box until then went into it. Under the
+box, labelled over it as the boxes are and starting on their left edge, the priority is a
+segmented pick over the buttons — None, Low, Medium, High, Urgent, one width each with its mark
+and word centred, lines between unpicked ones — the one picked a raised chip on the dialog's
+ground with an edge, the focus colour while the keyboard is on it (a pick's tint on the track
+was 1.05 to 1 in the light theme), and a pick's ground on cells. Tab goes through the title, the description, its toolbar and the priority;
+on the toolbar the arrows, Home and End move along it and Enter or Space uses a tool, and Down
+goes back to the words; Enter goes from the title to the description, the arrows (and Home
+and End) step along the priority, Ctrl+B, I and K are the marks' keys, as on a page, Ctrl+Enter
+saves and Escape leaves it as it was; a press elsewhere in the window leaves the dialog open, so
+a slip loses nothing. The title is the row's words and the description is kept in the log as a
+`describe` event, so the CLI and every agent read it; a priority picked is written only when it
+differs from the one the dialog opened with.
 
 A save writes only what the person changed, against the words the dialog opened with: an
 agent's rename made meanwhile stays when the person edits the description (product plan, 27
