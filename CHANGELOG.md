@@ -2,6 +2,18 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.20.0] - 2026-11-29
+
+To-dos with numbers and priorities, and a description written as a page is.
+
+### Added
+- **Numbers.** Every to-do has a number in its workspace, **#1**, **#2** and on, given when it's made and never changed or reused; a sub-task takes the next one too. It stands before the title in the list and in the dialog's header, and `cellix todo` takes `12` or `#12` wherever it took an id. A list from an earlier Cellix is numbered once, in the order its to-dos were made, and an earlier Cellix still reads a list written now.
+- **Priorities.** None, Low, Medium, High and Urgent, each with a mark of Cellix's own, by shape and colour, and a letter where the window is text. The list goes by priority within each state, highest first. The dialog has a priority pick; `cellix todo add|set … --priority high`, and agents are told how.
+- **The description's toolbar.** A to-do's description has the Markdown page's own toolbar inside its box, along the top: the heading menu, bold, italic, strike, code, link, bullets, numbers, tasks, quote, formula, table, picture, diagram and rule, with the page's keys, folding into More when narrow. It replaces the row of letters under the box.
+
+### Changed
+- `cellix todo add` prints the new to-do's number; `cellix todo list --json` has the id.
+
 ## [0.19.0] - 2026-11-29
 
 PDFs from the keyboard, Ask that shows what it sends, and a search of a whole chat.

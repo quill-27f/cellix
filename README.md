@@ -190,8 +190,11 @@ The To-dos view is one list per workspace, shared by you and every agent. The ch
 views row, or **View: Show To-dos**, shows what is under way first, then what is to do, and folds
 what is done under **Show 2 done**:
 
-- A row is its state's mark, its words, its progress while it has children, and its owner: the
-  agent's own mark, or a quiet **you**. A press on the box ticks it, a press on the words renames
+- A row is its state's mark, its number, its priority, its words, its progress while it has
+  children, and its owner: the agent's own mark, or a quiet **you**. Every to-do has a number in
+  its workspace, **#1**, **#2** and on, that never changes and is never reused, and a priority:
+  none, low, medium, high or urgent, each with a mark of its own. Within each state the list goes
+  by priority, highest first. A press on the box ticks it, a press on the words renames
   it in place, and the × at its end under the pointer removes it. **+ Add a To-do** ends the list.
 - One level of sub-tasks. The + on a top-level row adds a child under it; a parent's box ticks all
   of them, its chevron folds them away, and it is done only when all of them are. An item under
@@ -200,12 +203,17 @@ what is done under **Show 2 done**:
   list with `cellix todo`, which writes the same project log with no Cellix running:
 
 ```bash
-cellix todo add "Read the sort code" --active "Reading the sort code"
-cellix todo add "Swap the lists" --parent <id>
-cellix todo set <id|text> doing
-cellix todo set <id|text> done
+cellix todo add "Read the sort code" --active "Reading the sort code" --priority high
+cellix todo add "Swap the lists" --parent 1
+cellix todo set 2 doing
+cellix todo set "#2" done
 cellix todo list
 ```
+
+A to-do is named by its number (`12` or `#12`), its id, or its exact words. Opened, a to-do's
+dialog has its title, its priority, and its description as Markdown, with the page's own toolbar
+inside the box along its top: the heading menu, bold, italic, strike, code, link, the three kinds
+of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys.
 
 The list is per workspace, in `.cellix/todos.jsonl`, which git ignores. Beside an agent in a
 crowded window, To-dos opens as a drawer over the file, as every sidebar view does.

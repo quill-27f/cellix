@@ -165,6 +165,52 @@ kind here.
 
 A receive checks the terminal's listed size before asking for data and the destination's free space with `statvfs`, refuses more bytes than listed as they arrive, and leaves no temporary or target on a failure or cancel. A send stops if its file grows or ends at a size other than the one declared. Tests: `a_receive_checks_its_size_and_leaves_nothing_on_a_failure`, `a_file_that_changes_while_it_is_sent_is_stopped`, `only_a_kitty_takes_files_and_a_full_folder_is_said`.
 
+## On another machine
+
+The user can't offer an SSH host or a document tool's MCP server from the build machine (29 Nov
+2026): these checks are run on another machine that has them, with Cellix 0.19.0 or later
+(`cellix --version`), and recorded in the table at the end of this section. Each says what passes.
+
+**1. A live shared document** (the plan's section 5). On a machine where Claude Code has the doc
+tool's MCP server:
+1. In Cellix, Settings › Integrations › Remote docs › Pick Server, choose the doc tool's server.
+2. Run **Review Remote Doc…** with a test document's link. Pass: it opens as a page under a cloud
+   tab, others' comments under their names.
+3. In the remote document, make two identical sentences. Sync. Select the **second** one in
+   Cellix, write a comment, **Post to Doc**. Pass: in the doc tool, the comment is on the second
+   sentence, not the first.
+4. In the doc tool, move that paragraph elsewhere; Sync in Cellix. Pass: the comment's card still
+   points at its sentence, or says plainly that its passage can't be placed, never on the wrong one.
+5. Make a post whose answer is lost (cut the network as **Post to Doc** is pressed), then Retry.
+   Pass: exactly one comment in the doc tool, or a conflict the card explains.
+6. Reply to someone else's comment and press **Post Reply**. Pass: the reply reaches the doc tool
+   once, as written, under that comment. (Polish and Validate run on your machine and post nothing.)
+
+**2. Over SSH.** From a laptop with Ghostty or kitty, to a server with Cellix:
+1. Measure the round trip: `for i in 1 2 3 4 5; do /usr/bin/time -p ssh HOST true; done`, and
+   record the median `real`.
+2. Run `cellix` in a project there; type, select and scroll in a Markdown file and in the side
+   pane. Pass: it keeps up with typing at that round trip, with no stall over a second.
+3. Close the laptop, reconnect, run `cellix` again. Pass: the workspace and its agents are back.
+
+**3. kitty transfers, over SSH** (the steps in "File transfer" above, through the SSH session).
+Pass: a sent file arrives with the same `shasum`; a received one lands in the folder whole; a
+cancel at kitty's prompt leaves nothing behind.
+
+**4. The embedded browser's PDF toolbar.** In a live Ghostty, open a page linking a PDF in
+Cellix's Browser tab and use the viewer's zoom and page controls with the mouse. Pass: each press
+lands on the control under the pointer.
+
+**5. Microsoft Word**, if Word is the bar: the Word revision procedure above, in Word.
+
+| Check | Machine and versions | Date | Outcome |
+|---|---|---|---|
+| 1. Live shared document | | | |
+| 2. Over SSH (and RTT) | | | |
+| 3. kitty transfers over SSH | | | |
+| 4. Browser PDF toolbar | | | |
+| 5. Microsoft Word | | | |
+
 ## What these checks do not cover
 
 - A live document provider (a real shared document; duplicate quotes, version changes and
