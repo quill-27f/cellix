@@ -8393,6 +8393,27 @@
     "passes": true
   },
   {
+    "id": "transfer-capability",
+    "milestone": 14,
+    "title": "File transfer says exactly which terminals take it: kitty does, a multiplexer in front is named as the reason it doesn't, and other terminals are told to run in kitty or use scp",
+    "test": "only_a_kitty_takes_files_and_a_full_folder_is_said",
+    "passes": true
+  },
+  {
+    "id": "transfer-receive-size",
+    "milestone": 14,
+    "title": "A receive needs the terminal's listed size before any byte, checks the destination's free space before asking for data, refuses more bytes than listed as they arrive, and leaves no temporary or target on a failure; the same destination then takes the right bytes whole",
+    "test": "a_receive_checks_its_size_and_leaves_nothing_on_a_failure",
+    "passes": true
+  },
+  {
+    "id": "transfer-send-change",
+    "milestone": 14,
+    "title": "A sent file that grows or shrinks while it is open is stopped and never sent at a size other than the one the terminal agreed to",
+    "test": "a_file_that_changes_while_it_is_sent_is_stopped",
+    "passes": true
+  },
+  {
     "id": "pdf-keyboard-passage",
     "milestone": 14,
     "title": "A PDF page takes a word caret from the keyboard with Enter: arrows move it, Shift+arrows select by word or line, Home and End take a line's ends, Alt+C comments on the selection and Alt+A asks about it",

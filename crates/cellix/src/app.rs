@@ -20738,10 +20738,7 @@ impl App {
     /// writes it on their machine: kitty's own file transfer, the explicit way across SSH.
     fn save_to_local(&mut self) {
         if !crate::transfer::supported() {
-            self.say(
-                "This terminal can't take files: Save to Local needs kitty's transfer protocol \
-                 (Ghostty and multiplexers don't have it here)",
-            );
+            self.say(crate::transfer::missing());
             return;
         }
         let Some(path) = self.explorer_chosen() else {
@@ -20770,10 +20767,7 @@ impl App {
     /// Asks for a file on the local machine, to come into the folder chosen in the Explorer.
     fn receive_files(&mut self) {
         if !crate::transfer::supported() {
-            self.say(
-                "This terminal can't send files: Receive Files needs kitty's transfer protocol \
-                 (Ghostty and multiplexers don't have it here)",
-            );
+            self.say(crate::transfer::missing());
             return;
         }
         let Some(chosen) = self.explorer_chosen() else {

@@ -29,11 +29,87 @@ const ID: &str = "cellix";
 /// How long a terminal has to answer before it's taken for one without the protocol.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// What a terminal's `TERM` says about kitty's file transfer, OSC 5113.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    Kitty,
+    /// A multiplexer in front of a terminal: kitty's protocol doesn't pass through it whole,
+    /// so this is a known no, said as one.
+    Multiplexer,
+    Other,
+}
+
+pub fn support(term: &str) -> Support {
+    if term.starts_with("xterm-kitty") {
+        Support::Kitty
+    } else if term.starts_with("tmux") || term.starts_with("screen") || term.contains("zellij") {
+        Support::Multiplexer
+    } else {
+        Support::Other
+    }
+}
+
 /// Whether this terminal is one known to take OSC 5113: kitty's, whose `TERM` says so. The
 /// terminal asks the person before anything is read or written; nothing here assumes another
 /// terminal, a multiplexer or an SSH host has it.
 pub fn supported() -> bool {
-    std::env::var("TERM").is_ok_and(|term| term.starts_with("xterm-kitty"))
+    std::env::var("TERM").is_ok_and(|term| support(&term) == Support::Kitty)
+}
+
+/// Why this terminal can't take or send files, naming what does work instead. A kitty that
+/// somehow reached here still gets the honest words, not a promise.
+pub fn missing() -> String {
+    let term = std::env::var("TERM").unwrap_or_default();
+    match support(&term) {
+        Support::Kitty => "Kitty's file transfer didn't answer here: the terminal asked nothing,                            so nothing was sent. Try again, or use scp"
+            .to_string(),
+        Support::Multiplexer => "This terminal is behind tmux or Zellij, which don't pass kitty's                                  file transfer through: run Cellix outside the multiplexer, or                                  use scp"
+            .to_string(),
+        Support::Other => "This terminal doesn't offer kitty's file transfer (OSC 5113): run                            Cellix in kitty, or use scp"
+            .to_string(),
+    }
+}
+
+/// A number of bytes as a short size, for what a space check says.
+fn bytes_text(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
+    } else if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else if bytes >= 1_000 {
+        format!("{:.0} kB", bytes as f64 / 1_000.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Why `size` bytes can't go into `folder`, given how much room is free there. None when they
+/// fit. The check is made before the terminal sends a byte.
+fn space_problem(free: u64, size: u64, folder: &Path) -> Option<String> {
+    (free < size).then(|| {
+        format!(
+            "{} has {} free, and the file is {}, so nothing was written",
+            folder.display(),
+            bytes_text(free),
+            bytes_text(size)
+        )
+    })
+}
+
+/// The room free in `folder`, where the system can say: Unix's `statvfs`.
+#[cfg(unix)]
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a valid path and a zeroed statvfs; the call writes only into it.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let asked = unsafe { libc::statvfs(name.as_ptr(), &mut stat) };
+    (asked == 0).then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+fn free_space(_folder: &Path) -> Option<u64> {
+    None
 }
 
 /// What a transfer is doing, for the words the app says.
@@ -91,7 +167,9 @@ enum Active {
         files: Vec<PathBuf>,
         which: usize,
         reading: Option<File>,
+        /// Bytes sent of the file open now, and the size it declared to the terminal.
         at: u64,
+        declared: u64,
     },
     Receive {
         stage: Stage,
@@ -138,6 +216,7 @@ impl Transfer {
             which: 0,
             reading: None,
             at: 0,
+            declared: 0,
         });
         self.since = Some(Instant::now());
         Ok(())
@@ -262,6 +341,7 @@ impl Transfer {
                 stage,
                 reading,
                 at,
+                declared,
                 files,
                 which: current,
             }) = &mut self.active
@@ -279,12 +359,28 @@ impl Transfer {
                 let mut chunk = vec![0u8; CHUNK];
                 match file.read(&mut chunk) {
                     Ok(0) => {
-                        ended = true;
+                        // The size the terminal was promised is the size it gets: a file that
+                        // changed while it was open is stopped, not sent short or long.
+                        if *at != *declared {
+                            failed = Some(format!(
+                                "{} changed while it was being sent, so nothing was sent",
+                                files[*current].display()
+                            ));
+                        } else {
+                            ended = true;
+                        }
                         break;
                     }
                     Ok(read) => {
                         chunk.truncate(read);
                         *at += read as u64;
+                        if *at > *declared {
+                            failed = Some(format!(
+                                "{} grew while it was being sent, so nothing was sent",
+                                files[*current].display()
+                            ));
+                            break;
+                        }
                         self.outgoing.push(packet(&[
                             ("ac", "data".to_string()),
                             ("id", ID.to_string()),
@@ -368,9 +464,11 @@ impl Transfer {
                 self.since = Some(Instant::now());
             }
             (Stage::Listing, "OK") => {
-                let fid = match &self.active {
-                    Some(Active::Receive { fid, .. }) => fid.clone(),
-                    _ => None,
+                let (fid, target, size) = match &self.active {
+                    Some(Active::Receive {
+                        fid, target, size, ..
+                    }) => (fid.clone(), target.clone(), *size),
+                    _ => (None, PathBuf::new(), None),
                 };
                 let Some(fid) = fid else {
                     self.finish(Outcome::Failed(
@@ -378,6 +476,23 @@ impl Transfer {
                     ));
                     return;
                 };
+                // The size is known before a byte comes: say now when it can't fit, and
+                // refuse a listing that won't say how large the file is, since its bytes
+                // couldn't then be checked.
+                let Some(size) = size else {
+                    self.finish(Outcome::Failed(
+                        "The terminal didn't say how large the file is, so nothing was written"
+                            .to_string(),
+                    ));
+                    return;
+                };
+                if let Some(folder) = target.parent()
+                    && let Some(free) = free_space(folder)
+                    && let Some(why) = space_problem(free, size, folder)
+                {
+                    self.finish(Outcome::Failed(why));
+                    return;
+                }
                 self.outgoing.push(packet(&[
                     ("ac", "file".to_string()),
                     ("id", ID.to_string()),
@@ -424,15 +539,36 @@ impl Transfer {
         let Some(raw) = fields.get("d") else {
             return;
         };
-        let failure = match &mut self.active {
+        let failure = self.take_data(raw);
+        match failure {
+            Some(why) => self.finish(Outcome::Failed(why)),
+            None => self.since = Some(Instant::now()),
+        }
+    }
+
+    /// Writes one data packet, and says why if it can't be written or would take the file
+    /// past the size the terminal listed.
+    fn take_data(&mut self, raw: &str) -> Option<String> {
+        match &mut self.active {
             Some(Active::Receive {
-                stage, sink, got, ..
+                stage,
+                sink,
+                got,
+                size,
+                ..
             }) if *stage == Stage::Receiving => match STANDARD.decode(raw) {
                 Ok(bytes) => match sink.as_mut() {
                     Some(sink) => match sink.write_all(&bytes) {
                         Ok(()) => {
                             *got += bytes.len() as u64;
-                            None
+                            match *size {
+                                Some(limit) if *got > limit => Some(format!(
+                                    "The terminal sent more than the {} bytes it listed, so \
+                                     nothing was written",
+                                    limit
+                                )),
+                                _ => None,
+                            }
                         }
                         Err(e) => Some(format!("Couldn't write the received file: {e}")),
                     },
@@ -441,10 +577,6 @@ impl Transfer {
                 Err(e) => Some(format!("The terminal's data was cut: {e}")),
             },
             _ => None,
-        };
-        match failure {
-            Some(why) => self.finish(Outcome::Failed(why)),
-            None => self.since = Some(Instant::now()),
         }
     }
 
@@ -453,25 +585,7 @@ impl Transfer {
             self.finish_receive();
             return;
         };
-        let failure = match &mut self.active {
-            Some(Active::Receive {
-                stage, sink, got, ..
-            }) if *stage == Stage::Receiving => match STANDARD.decode(raw) {
-                Ok(bytes) => match sink.as_mut() {
-                    Some(sink) => match sink.write_all(&bytes) {
-                        Ok(()) => {
-                            *got += bytes.len() as u64;
-                            None
-                        }
-                        Err(e) => Some(format!("Couldn't write the received file: {e}")),
-                    },
-                    None => None,
-                },
-                Err(e) => Some(format!("The terminal's data was cut: {e}")),
-            },
-            _ => None,
-        };
-        match failure {
+        match self.take_data(raw) {
             Some(why) => self.finish(Outcome::Failed(why)),
             None => self.finish_receive(),
         }
@@ -528,12 +642,17 @@ impl Transfer {
         }
         self.outgoing.push(packet(&fields));
         if let Some(Active::Send {
-            stage, reading, at, ..
+            stage,
+            reading,
+            at,
+            declared,
+            ..
         }) = &mut self.active
         {
             *stage = Stage::Started;
             *reading = Some(file);
             *at = 0;
+            *declared = meta.len();
         }
         self.since = Some(Instant::now());
     }
@@ -761,5 +880,156 @@ mod tests {
         transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"EPERM")));
         assert_eq!(transfer.take_outcome(), Some(Outcome::Declined));
         assert!(!transfer.outgoing.iter().any(|p| parsed(p)["ac"] == "file"));
+    }
+
+    /// The terminals that can and can't take files are named, and a full folder is said before
+    /// a byte is asked for.
+    #[test]
+    fn only_a_kitty_takes_files_and_a_full_folder_is_said() {
+        assert_eq!(support("xterm-kitty"), Support::Kitty);
+        assert_eq!(support("tmux-256color"), Support::Multiplexer);
+        assert_eq!(support("screen-256color"), Support::Multiplexer);
+        assert_eq!(support("xterm-zellij"), Support::Multiplexer);
+        assert_eq!(support("xterm-ghostty"), Support::Other);
+        let full = space_problem(10, 11, Path::new("/work")).expect("too little room");
+        assert!(full.contains("nothing was written"), "{full}");
+        assert!(full.contains("free"), "{full}");
+        assert!(space_problem(11, 10, Path::new("/work")).is_none());
+    }
+
+    /// A receive needs the size it will check the bytes against before any comes; more than
+    /// that size fails as it arrives, and no temporary or target stays.
+    #[test]
+    fn a_receive_checks_its_size_and_leaves_nothing_on_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("taken.bin");
+        let listing = |size: Option<u64>| {
+            let mut body = format!(
+                "ac=file;id=cellix;fid=0;st=f1;n={};ft=regular",
+                b64(b"taken.bin")
+            );
+            if let Some(size) = size {
+                body.push_str(&format!(";sz={size}"));
+            }
+            body
+        };
+        let status_ok = format!("ac=status;id=cellix;st={}", b64(b"OK"));
+
+        // A listing that won't say the size is refused before any data.
+        let mut transfer = Transfer::default();
+        transfer
+            .receive("~/taken.bin".to_string(), target.clone(), false)
+            .unwrap();
+        transfer.message(&status_ok);
+        transfer.message(&listing(None));
+        transfer.message(&status_ok);
+        let why = match transfer.take_outcome() {
+            Some(Outcome::Failed(why)) => why,
+            other => panic!("not failed: {other:?}"),
+        };
+        assert!(why.contains("how large"), "{why}");
+        assert!(!target.exists(), "nothing written");
+        assert!(
+            !fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .any(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".cellix-receive-")),
+            "no temporary stays"
+        );
+
+        // A file that sends more than it listed fails while it arrives.
+        let mut transfer = Transfer::default();
+        transfer
+            .receive("~/taken.bin".to_string(), target.clone(), false)
+            .unwrap();
+        transfer.message(&status_ok);
+        transfer.message(&listing(Some(4)));
+        transfer.message(&status_ok);
+        assert!(
+            transfer
+                .outgoing
+                .iter()
+                .any(|packet| parsed(packet)["ac"] == "file" && parsed(packet).contains_key("tt")),
+            "the data was asked for"
+        );
+        transfer.message(&format!("ac=data;id=cellix;fid=f1;d={}", b64(b"abcde")));
+        let why = match transfer.take_outcome() {
+            Some(Outcome::Failed(why)) => why,
+            other => panic!("not failed: {other:?}"),
+        };
+        assert!(why.contains("more than the 4 bytes"), "{why}");
+        assert!(!target.exists(), "nothing written");
+
+        // The same destination then takes the right bytes whole.
+        let mut transfer = Transfer::default();
+        transfer
+            .receive("~/taken.bin".to_string(), target.clone(), false)
+            .unwrap();
+        transfer.message(&status_ok);
+        transfer.message(&listing(Some(4)));
+        transfer.message(&status_ok);
+        transfer.message(&format!("ac=data;id=cellix;fid=f1;d={}", b64(b"abcd")));
+        transfer.message("ac=end_data;id=cellix;fid=f1");
+        assert_eq!(
+            transfer.take_outcome(),
+            Some(Outcome::Received {
+                path: target.clone()
+            })
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"abcd");
+    }
+
+    /// A file that grows or shrinks while it's open is stopped, not sent at a size other than
+    /// the one the terminal agreed to.
+    #[test]
+    fn a_file_that_changes_while_it_is_sent_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("moving.bin");
+        fs::write(&path, b"abcd").unwrap();
+        let mut transfer = Transfer::default();
+        transfer.send(path.clone()).unwrap();
+        let ok = format!("ac=status;id=cellix;st={}", b64(b"OK"));
+        transfer.message(&ok);
+        // It grew after the size went to the terminal.
+        let mut grown = fs::read(&path).unwrap();
+        grown.extend_from_slice(b"efgh");
+        fs::write(&path, &grown).unwrap();
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"STARTED")));
+        let why = match transfer.take_outcome() {
+            Some(Outcome::Failed(why)) => why,
+            other => panic!("not failed: {other:?}"),
+        };
+        assert!(why.contains("grew"), "{why}");
+        assert!(
+            !transfer
+                .outgoing
+                .iter()
+                .any(|packet| parsed(packet)["ac"] == "data"),
+            "no bytes went"
+        );
+
+        // A file that shrank is caught at its end.
+        let path = dir.path().join("shrinking.bin");
+        fs::write(&path, b"abcdefgh").unwrap();
+        let mut transfer = Transfer::default();
+        transfer.send(path.clone()).unwrap();
+        transfer.message(&ok);
+        fs::write(&path, b"abcd").unwrap();
+        transfer.message(&format!("ac=status;id=cellix;st={}", b64(b"STARTED")));
+        let why = match transfer.take_outcome() {
+            Some(Outcome::Failed(why)) => why,
+            other => panic!("not failed: {other:?}"),
+        };
+        assert!(why.contains("changed"), "{why}");
+        assert!(
+            !transfer
+                .outgoing
+                .iter()
+                .any(|packet| parsed(packet)["ac"] == "end_data"),
+            "it never ended as sent"
+        );
     }
 }
