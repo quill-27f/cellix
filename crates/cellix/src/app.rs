@@ -12135,7 +12135,14 @@ impl App {
         let line = found.line;
         let stem = format!("{name}-at-{line}");
         let cancel = AtomicBool::new(false);
-        let page = match crate::transcript::write_around(&root, &stem, &source, found.at, &cancel) {
+        let page = match crate::transcript::write_around(
+            &root,
+            &stem,
+            &source,
+            found.at,
+            &found.snippet(),
+            &cancel,
+        ) {
             Ok(page) => page,
             Err(why) => {
                 self.say(why);

@@ -5212,3 +5212,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - **Tests.** `a_passage_selected_by_keyboard_is_commented_on_and_returns`, `the_cell_tier_selects_a_passage_by_keyboard`, `a_region_is_marked_by_keyboard_on_a_scan_and_its_comment_returns`, `the_cell_tier_marks_a_region_by_keyboard`, `ask_previews_exactly_what_it_will_send_before_anything_is_sent`, `a_regions_picture_is_previewed_and_sent_with_its_page_evidence`, `a_scans_region_goes_to_an_agent_that_reads_pictures`, `a_region_sent_to_a_words_only_agent_takes_the_text_path`.
 - **Evidence split.** Synthetic PDFs and a recorded stand-in for the agent; no live agent, terminal or provider. The targeted tour and independent ui-expert review for the new card and the cell bars, and the transcript edge fixes the user named, are next.
 - `harness/x check` passes; 1232 features.
+
+## Full-history Find on a giant line (2026-11-29)
+
+- **What was wrong.** `search_source` held a partial line until its newline and re-scanned it each read, so a tool output's multi-megabyte JSON line cost repeated whole-prefix work; a match's snippet called `side` on the entire prefix before it; and a bounded page around a match in such a line was dropped when the window held no newline.
+- **What changed.** The search now scans a bounded carry plus each 256 KiB read, keeps a match only when its after-context is in hand, cuts each snippet from the bounded bytes either side of it, and tracks line numbers as bytes leave the carry. `read_around` keeps a window that has no newline, and the found page names the actual words found (`> Found: …`) even when no whole turn parses out of the stretch. A stop after 512 KiB reads no more, on a giant line as on many.
+- **Tests.** `a_search_in_a_giant_line_is_bounded_and_finds_the_middle` (an 8 MB single line; one match, line 1, a bounded snippet; a stop at 512 KiB with the byte count short of the file), `a_found_page_in_a_giant_line_opens_on_its_words` (a 40 KB window of the line; the page names the words and stays under 500 KB), and the existing early-line, window and stopping tests.
+- **Evidence split.** Synthetic fixtures only; no live agent or terminal. This is on `implementation/document-release`; nothing pushed, tagged or published.
+- `harness/x check` and `harness/x verify` pass; 1234 features.

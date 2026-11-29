@@ -4879,6 +4879,20 @@
     "passes": true
   },
   {
+    "id": "transcript-giant-line-search",
+    "milestone": 14,
+    "title": "A tool output's multi-megabyte JSON line is searched as it streams, never held whole: a match in its middle is found with a bounded snippet, and Esc stops the read between takes",
+    "test": "a_search_in_a_giant_line_is_bounded_and_finds_the_middle",
+    "passes": true
+  },
+  {
+    "id": "transcript-giant-line-page",
+    "milestone": 14,
+    "title": "A match in a giant line opens a bounded page that names the actual words found, even when no whole turn parses out of the stretch",
+    "test": "a_found_page_in_a_giant_line_opens_on_its_words",
+    "passes": true
+  },
+  {
     "id": "transcript-search-window",
     "milestone": 14,
     "title": "A search keeps the earliest matches by line with a bounded snippet and stops at its window's end, saying more were there",
