@@ -5319,3 +5319,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - **Tests.** New `a_wrapper_of_a_known_agent_is_that_agent_once_its_hooks_say_so` (ledger `agent-wrapper-kind`), failing with `"kind": "command"` with the learning turned off. `agents_start_message_and_wait_for_each_other` changed with the design: a send while the agent asks was asserted refused at once; now one with a 1 s timeout is unanswered for 400 ms and then refused, and one sent meanwhile goes in once the agent is working again. The `agent-to-agent` ledger title says so.
 - **Unverified.** The whole round trip with real Codex and `claude-ds`, which needs the person to answer both agents' permission prompts (or to allow `cellix agent` in each). Whether DeepSeek's model follows the skill's report-back step as Claude's does.
 - Next: the user's run of the same on their machine.
+
+## Release 0.20.2 (2026-11-29)
+
+- On the user's word, "ok release it", after the replies between agents above (`89c94c51`): a message held while the agent asks the person, and a wrapper such as `claude-ds` taken for its agent by its hooks. README and CHANGELOG say so.
+- Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
+- **Unverified.** The round trip with real Codex and `claude-ds` on the user's machine.

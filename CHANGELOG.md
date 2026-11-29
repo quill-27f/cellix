@@ -2,6 +2,14 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.20.2] - 2026-11-29
+
+Agents that answer the agent that started them.
+
+### Fixed
+- **A reply to an agent that's asking you something waits.** A message to an agent waiting on your answer, such as Codex asking leave to run a command, was refused at once, so a helper's report that came then was lost. It now waits until you've answered and goes in, and is refused only if you haven't by the send's `--timeout` (180 seconds). It's still never typed into the question.
+- **A script that runs a known agent is that agent.** A wrapper such as `claude-ds`, running Claude Code on DeepSeek, counted as a plain command by its name, so what another agent sent it didn't say who sent it, and it had no one to report back to. Once its hooks say what it is, it's that agent: its task and messages are marked with their sender, it hears about its own helpers, and the Agents list shows it as such.
+
 ## [0.20.1] - 2026-11-29
 
 PDFs that open whatever their fonts say, text selected as a reader selects it, and a to-do's description that scrolls.

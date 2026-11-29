@@ -561,8 +561,10 @@ cellix agent stop reviewer
 
 `cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
 plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.
-A message waits while you're typing in the agent it's for, and is never typed into one that's
-asking you something. An agent started by another is its helper: the one that started it hears when
+A message waits while you're typing in the agent it's for, and while it's asking you something,
+until you've answered, so it's never typed into a question. A script that starts a known agent,
+such as one running Claude Code on another model, counts as that agent once its hooks report in,
+so what it's sent says who sent it and it can answer. An agent started by another is its helper: the one that started it hears when
 it needs you, fails or ends, and a helper ends with it. Helpers have no tabs: each stands under its
 agent in the Agents list, and a click opens it live over the pane, with Keep as Tab. Ctrl+click an
 agent's name in a terminal does the same.
