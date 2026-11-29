@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use cellix_agent::{AgentEvent, AgentState, Request};
 
 use super::App;
-use super::side::{DISMISS, FOLLOW_UP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT, Why};
+use super::side::{DISMISS, FOLLOW_UP, KEEP, MAKE_COMMENT, Phase, SET_UP, WITH_AGENT, Why};
 use crate::field::TextBox;
 
 /// How long a test waits for a stand-in, on a loaded machine.
@@ -1281,6 +1281,7 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
     // Asked about, the page has no words an agent could read: the card says so and no agent
     // runs.
     app.run(Command::AskPage);
+    // The card's purpose is the filled one, where it stands: Keep in Notes, not Dismiss.
     typed(&mut app, "What does this page say about the plots?");
     key(&mut app, Key::Enter);
     let grid = screen(&app);
@@ -1308,6 +1309,14 @@ fn a_scans_page_is_answered_honestly_without_an_agent() {
     assert_eq!(runs(dir.path(), "claude"), 0, "no agent was run");
     let side = app.side.as_ref().expect("the answer's card");
     assert_eq!(side.phase, Phase::Answered);
+    // The card's purpose is the filled one, wherever it stands in its row: Keep in Notes,
+    // not Dismiss, though Dismiss is last.
+    let card = app.side_card().expect("the answer's card");
+    assert_eq!(
+        card.filled(),
+        Some(KEEP),
+        "Keep in Notes is the primary action"
+    );
     // The marked region and its comment are untouched, still the place it was made on.
     let kept_anchors = crate::pdf_anchors::load(dir.path(), &path).unwrap();
     assert_eq!(kept_anchors, anchors, "the region is kept as it was");

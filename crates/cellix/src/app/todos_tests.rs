@@ -1174,6 +1174,13 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     let dialog = app.todo_form_area(form);
     let marks = app.todo_form_marks(form);
     let marks_row = marks.first().expect("the marks").0.y - dialog.y;
+    // The toolbar stands on the first row under the field's box, with no empty row between.
+    let description = app.todo_form_description(form);
+    assert_eq!(
+        marks.first().expect("the marks").0.y,
+        description.bottom(),
+        "the marks' row right under the description's border"
+    );
     let buttons_row = app.todo_form_button_row(form);
     assert_eq!(
         buttons_row,

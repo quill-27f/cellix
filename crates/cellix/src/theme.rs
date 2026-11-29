@@ -63,6 +63,9 @@ pub struct Theme {
     pub minimap_view: Rgb,
     /// Hairlines between regions.
     pub border: Rgb,
+    /// The line round a PDF's page, which must stand off the page's white: the border's
+    /// 1.35 to 1 on the light sheet read as no edge at all.
+    pub page_edge: Rgb,
     /// The border of a focused box.
     pub focus: Rgb,
     /// Floating panels such as the palette.
@@ -477,7 +480,6 @@ impl Theme {
         let crust = Rgb(0xDC, 0xE0, 0xE8);
         let surface0 = Rgb(0xCC, 0xD0, 0xDA);
         let surface1 = Rgb(0xBC, 0xC0, 0xCC);
-        let line = Rgb(0xAC, 0xB0, 0xBE);
         let overlay0 = Rgb(0x9C, 0xA0, 0xB0);
         let overlay2 = Rgb(0x7C, 0x7F, 0x93);
         let blue = Rgb(0x1A, 0x5A, 0xE0);
@@ -540,6 +542,9 @@ impl Theme {
             code_bg: mantle,
             minimap_view: crust,
             border: surface0,
+            // The page's edge on the light sheet: 2.6 to 1 on white, where the border was
+            // 1.35 and the page had no clear edge.
+            page_edge: overlay0,
             focus: blue,
             popup: white,
             popup_dim: second,
@@ -547,7 +552,9 @@ impl Theme {
             // The sidebar's ground is the frame's (see `on_frame`), and a gitignored name
             // has to be read.
             ignored: readable(overlay2, crust, 4.5),
-            popup_border: line,
+            // Raised cards and chips stand at 3.6 to 1 on white, where the line's 2.2 made
+            // them depend on their words to read as layers.
+            popup_border: overlay2,
             pick: mix(white, blue, 0.16),
             button: blue,
             button_text: white,
@@ -613,7 +620,9 @@ impl Theme {
         // button at all: Latte's base and a 14 step apart are 1.14:1, under the 1.3:1 a quiet
         // button needs.
         const WASH: i16 = 20;
-        const LIGHT_WASH: i16 = 24;
+        // 30 steps: 1.32 to 1 on white. At 24 it was 1.26, under the 1.3 a quiet button needs,
+        // and the light cards' buttons read as plain words.
+        const LIGHT_WASH: i16 = 30;
         let lighter = behind.0 < 128;
         let by = if lighter { WASH } else { -LIGHT_WASH };
         shifted(behind, (by, by, by))
@@ -729,6 +738,7 @@ impl Default for Theme {
             code_bg: frame,
             minimap_view: strong(sheet),
             border: hairline(sheet),
+            page_edge: strong(sheet),
             focus: ring,
             popup: raised,
             popup_dim: second,
@@ -990,6 +1000,27 @@ mod tests {
             let ratio = contrast(theme.ignored, ground);
             assert!(ratio >= 4.5, "{name}: ignored is {ratio:.2} to 1");
         }
+    }
+
+    /// A PDF's page stands off its white face in both themes: the light theme's border was
+    /// 1.35 to 1 on white, so a page had no edge where one began.
+    #[test]
+    fn a_pdfs_page_edge_reads_off_its_white() {
+        let white = Rgb(0xFF, 0xFF, 0xFF);
+        for (name, theme) in [
+            ("dark", Theme::default()),
+            ("light", Theme::named(Some("light"))),
+        ] {
+            let ratio = contrast(theme.page_edge, white);
+            assert!(ratio >= 2.5, "{name}: page edge is {ratio:.2} to 1");
+        }
+        // The light theme's raised cards and chips stand at 3 to 1, where its line's 2.2
+        // made them depend on their words to read as layers; its quiet buttons make 1.3.
+        let light = Theme::named(Some("light"));
+        let edge = contrast(light.popup_border, light.popup);
+        assert!(edge >= 3.0, "the light card's edge is {edge:.2} to 1");
+        let quiet = contrast(light.quiet_button(light.popup), light.popup);
+        assert!(quiet >= 1.3, "the light quiet button is {quiet:.2} to 1");
     }
 
     /// A done to-do's words stand well clear of the text's colour in both themes: the light

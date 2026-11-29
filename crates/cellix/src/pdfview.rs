@@ -24,6 +24,9 @@ const ZOOM_RANGE: (f32, f32) = (0.5, 3.0);
 /// Columns a notch of the wheel moves sideways. A column is about half as wide as a row is
 /// tall, so this keeps pace with the three rows a notch moves down.
 pub const SIDEWAYS: f32 = 6.0;
+/// How far a picked passage's ring stands over and under the words' own box, in rows: a
+/// little more under the words than over them. The chips beside it centre on the ring.
+pub(crate) const PICK_RING: (f32, f32) = (0.05, 0.33);
 /// The scrollbars' thumbs: as thick as the editor's, and as far from the edge.
 pub(crate) const THUMB: f32 = 0.5;
 const THUMB_INSET: f32 = 0.2;
@@ -1413,27 +1416,33 @@ impl PdfView {
             );
         }
         let fitting = (self.zoom - 1.0).abs() < 0.001;
-        grid.panel(
-            chip(fit, 3.5),
-            30,
-            Some(if fitting {
-                theme.tint
-            } else {
-                theme.tab_active.bg
-            }),
-            Some(if fitting { theme.accent } else { theme.border }),
-        );
+        let (fit_fill, fit_edge) = if fitting {
+            (theme.tint, theme.accent)
+        } else {
+            (theme.tab_active.bg, theme.border)
+        };
+        grid.panel(chip(fit, 3.5), 30, Some(fit_fill), Some(fit_edge));
         grid.label(minus, area.y, "−", quiet_bar, minus + 2);
-        let size = format!("{:.0}%", self.zoom * 100.0);
+        // While fit is on, the chip alone says Fit, filled and edged in the accent: a chip
+        // with its word hidden read as a blank button (the third look's a3-pdf-picked).
+        let size = if fitting {
+            String::new()
+        } else {
+            format!("{:.0}%", self.zoom * 100.0)
+        };
         grid.label(minus + 2, area.y, &size, quiet_bar, plus);
         grid.label(plus, area.y, "+", quiet_bar, plus + 1);
         let fit_style = if fitting {
             Style {
-                fg: theme.accent,
+                fg: theme.text.fg,
+                bg: fit_fill,
                 ..quiet_bar
             }
         } else {
-            quiet_bar
+            Style {
+                bg: fit_fill,
+                ..quiet_bar
+            }
         };
         grid.label(fit, area.y, "Fit", fit_style, area.right());
         let area = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(1));
@@ -1489,9 +1498,9 @@ impl PdfView {
             {
                 let ring = [
                     x + high.bounds[0] * width - 0.15,
-                    y + high.bounds[1] * height - 0.1,
+                    y + high.bounds[1] * height + PICK_RING.0,
                     x + high.bounds[2] * width + 0.15,
-                    y + high.bounds[3] * height + 0.18,
+                    y + high.bounds[3] * height + PICK_RING.1,
                 ];
                 let unit = cellix_render::UNIT as f32;
                 ring_rect(
@@ -1526,18 +1535,21 @@ impl PdfView {
             // Air round the words' own box, so no edge crosses a letter's descenders; and a
             // comment's mark in the margin, in the same colour as the ring.
             const ACROSS: f32 = 0.4;
-            const DOWN: f32 = 0.16;
+            // A little more under the words than over them: the ring was 14 px over the ink
+            // and 6 under it, inside the 8 px air floor at the bottom.
+            const OVER: f32 = 0.08;
+            const UNDER: f32 = 0.24;
             let ring = [
                 x + anchor.bounds[0].clamp(0.0, 1.0) * width - ACROSS,
-                y + anchor.bounds[1].clamp(0.0, 1.0) * height - DOWN,
+                y + anchor.bounds[1].clamp(0.0, 1.0) * height - OVER,
                 x + anchor.bounds[2].clamp(0.0, 1.0) * width + ACROSS,
-                y + anchor.bounds[3].clamp(0.0, 1.0) * height + DOWN,
+                y + anchor.bounds[3].clamp(0.0, 1.0) * height + UNDER,
             ];
             let colour = if anchor.uncertain {
                 theme.warning()
-            } else if self.lit.as_deref() == Some(anchor.id.as_str()) {
-                theme.attention
             } else {
+                // The lit one is the accent, as its card's edge is: one colour for the
+                // comment across the page, its margin mark and the pane.
                 theme.accent
             };
             ring_rect(grid, ring, view, colour);
@@ -1613,7 +1625,7 @@ fn draw_edge(
     if x1 <= x0 || y1 <= y0 {
         return;
     }
-    let colour = theme.border;
+    let colour = theme.page_edge;
     if y >= top {
         grid.hairline(Bounds::cells(x0, y, x1 - x0, 0.0), colour);
     }

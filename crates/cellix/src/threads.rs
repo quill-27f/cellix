@@ -4146,7 +4146,9 @@ pub fn draw(
                         // A remote draft is yours to post still: ringed in the accent.
                         (card, theme.accent)
                     } else {
-                        (card, theme.border)
+                        // An unlit card's edge is the raised surface's, as an Ask or scan
+                        // card's is: the sheet's own line was 1.16 to 1 on white.
+                        (card, theme.popup_border)
                     };
                     // Offered, not yet the reviewer's: a suggestion's edge is dashed until kept.
                     let offered = matches!(line, Line::Choices(_));
@@ -5286,7 +5288,9 @@ pub fn draw(
                     let fg = if main {
                         theme.button_text
                     } else if plain && !on_it {
-                        theme.secondary_words()
+                        // On a lit card's accent tint the plain words fell to 4.28 to 1;
+                        // they're lifted against the ground they actually stand on.
+                        crate::theme::readable(theme.secondary_words(), card, 4.5)
                     } else {
                         inner.fg
                     };

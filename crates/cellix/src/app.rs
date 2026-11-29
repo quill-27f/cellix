@@ -59,7 +59,7 @@ use crate::palette::{
     COMMANDS, Input, Item, Palette, SymbolRow, goes_by, input, input_press, popup,
 };
 use crate::panels::{MathPanel, SYMBOLS, TablePicker};
-use crate::pdfview::{Hit as PdfHit, PdfView};
+use crate::pdfview::{Hit as PdfHit, PICK_RING, PdfView};
 use crate::rendered::{self, Dialect, Target};
 use crate::review::{Hit, Review};
 use crate::search::{self, Field, Search};
@@ -3212,7 +3212,8 @@ impl App {
         let y = self.offer_button_row();
         // The last is the answer, unless all there is to do is put it off.
         let answer = labels.last() != Some(&OFFER_BUTTONS[1]);
-        self.draw_card_buttons(grid, (y, drop), &placed, (&labels, answer));
+        let filled = answer.then(|| labels.len().saturating_sub(1));
+        self.draw_card_buttons(grid, (y, drop), &placed, (&labels, filled));
         grid.lift_since(held, -drop);
     }
 
@@ -6799,6 +6800,7 @@ impl App {
             self.say("The comment is kept, but its place on the page could not be saved");
             return;
         }
+        self.lit_thread = Some(thread);
         if let Some((at, _)) = self.pdf_where_for(&pick.path) {
             let anchors = crate::pdf_anchors::load(&root, &pick.path).unwrap_or_default();
             let Some(view) = self.pdf_view_at_mut(at) else {
@@ -7818,10 +7820,18 @@ impl App {
         })
     }
 
-    /// Where Comment and Ask stand by a passage or region just picked in the Preview: on the
-    /// row over its top, or under its foot where there's no room over it. Comment keeps the
-    /// place with a comment; Ask puts the page's words to the chosen agent.
+    /// Where Comment and Ask stand by a passage or region just picked in the Preview: beside
+    /// its end, or in a clear row over its top or under its foot where there's no room there.
+    /// Comment keeps the place with a comment; Ask puts the page's words to the chosen agent.
+    #[cfg(test)]
     fn pdf_bar(&self) -> Option<(Rect, Rect)> {
+        self.pdf_bar_at().map(|(comment, ask, _)| (comment, ask))
+    }
+
+    /// The same, with how far the pair is lifted from its row's top in cells: beside what's
+    /// picked it centres on the ring, which stands a little under the words' box, so the
+    /// buttons stood 12 px over its middle on the picked page (the third look's 171).
+    fn pdf_bar_at(&self) -> Option<(Rect, Rect, f32)> {
         if !matches!(self.overlay, Overlay::None)
             || self.dock.draft.is_some()
             || self.side_field_open()
@@ -7853,21 +7863,28 @@ impl App {
         // in a clear row under it, over it, or, only where nothing is clear, at the top.
         let beside = clamped(end + 1.0);
         let under = clamped(start);
+        // The ring's middle, in rows: beside the words the pair centres on it, and stands in
+        // a row of its own anywhere else. Lifted by no more than a third of a row, so it
+        // never reaches the words under the picked line.
+        let middle = (top + foot) / 2.0 + (PICK_RING.0 + PICK_RING.1) / 2.0;
+        let lift = |row: u16| (f32::from(row) + 0.5 - middle).clamp(-0.3, 0.3);
+        let row = row_of(foot);
         let candidates = [
-            (beside, row_of(foot)),
-            (under, row_of(foot + 1.0)),
-            (under, row_of(top - 1.0)),
-            (under, low),
+            (beside, row, lift(row)),
+            (under, row_of(foot + 1.0), 0.0),
+            (under, row_of(top - 1.0), 0.0),
+            (under, low, 0.0),
         ];
-        let (left, row) = candidates
+        let (left, row, lift) = candidates
             .iter()
             .copied()
-            .find(|(left, row)| view.row_clear(page, screen_area, *row, *left, width_cells))
-            .unwrap_or((under, row_of(foot + 1.0)));
+            .find(|(left, row, _)| view.row_clear(page, screen_area, *row, *left, width_cells))
+            .unwrap_or((under, row_of(foot + 1.0), 0.0));
         let (comment_wide, ask_wide) = (self.chip_width(&comment), self.chip_width(&ask));
         Some((
             Rect::new(left, row, comment_wide, 1),
             Rect::new(left + comment_wide, row, ask_wide, 1),
+            lift,
         ))
     }
 
@@ -8137,11 +8154,11 @@ impl App {
         if let Some(chip) = self.view_comment() {
             self.draw_chip(grid, chip, "Comment");
         }
-        if let Some((comment, ask)) = self.pdf_bar() {
+        if let Some((comment, ask, lift)) = self.pdf_bar_at() {
             // The app's pair by a selection: edged and filled, no shadow, so the air
-            // between them stays air, and each naming its key.
+            // between them stays air, and each naming its key. Lifted as the ring is.
             let (comment_says, ask_says) = self.pdf_labels();
-            let lift = (0.0, 1.0);
+            let lift = (lift, SELECTION_CHIP.1);
             let quiet = (false, false);
             self.draw_chip_as(grid, comment, &comment_says, lift, quiet);
             self.draw_chip_as(grid, ask, &ask_says, lift, quiet);
@@ -8194,14 +8211,21 @@ impl App {
 
     /// Takes a click on those buttons.
     fn click_companion(&mut self, x: u16, y: u16, fine_y: f32) -> bool {
-        if let Some((comment, ask)) = self.pdf_bar() {
-            if comment.contains(x, y) {
-                self.pdf_comment_held();
-                return true;
-            }
-            if ask.contains(x, y) {
-                self.pdf_ask_held();
-                return true;
+        if let Some((comment, ask, lift)) = self.pdf_bar_at() {
+            // Lifted toward the ring, as it's painted: a click in its lifted box counts, and
+            // a terminal that says only the row counts anywhere in the pair's own row.
+            let middle = f32::from(comment.y) + 0.5 - lift;
+            let only_row = fine_y.fract() == 0.5 && fine_y.floor() == f32::from(comment.y);
+            if only_row || (fine_y - middle).abs() <= SELECTION_CHIP.1 / 2.0 {
+                let across = |chip: Rect| x >= chip.x && x < chip.right();
+                if across(comment) {
+                    self.pdf_comment_held();
+                    return true;
+                }
+                if across(ask) {
+                    self.pdf_ask_held();
+                    return true;
+                }
             }
         }
         if self.view_comment().is_some_and(|chip| chip.contains(x, y)) {
@@ -12412,14 +12436,21 @@ impl App {
     }
 
     /// A card's buttons as (cells, x), from `x` along, each padded alike, which only a
-    /// measured width gives proportional text.
+    /// measured width gives proportional text. Showing what'll be sent stands clear of the
+    /// quick questions by a wider gap, as the wrapping that fits them on a row counts.
     fn card_buttons(&self, mut x: u16, labels: &[&str]) -> Vec<(String, u16)> {
         labels
             .iter()
-            .map(|label| {
+            .enumerate()
+            .map(|(i, label)| {
                 let cells = measures::button_cells(label, &*self.measure);
                 let at = x;
-                x += cells.chars().count() as u16 + BUTTON_GAP;
+                let gap = match labels.get(i + 1) {
+                    None => 0,
+                    Some(next) if *next == side::PREVIEW => BUTTON_GAP * 3,
+                    Some(_) => BUTTON_GAP,
+                };
+                x += cells.chars().count() as u16 + gap;
                 (cells, at)
             })
             .collect()
@@ -12662,7 +12693,7 @@ impl App {
         grid: &mut Grid,
         (y, drop): (u16, f32),
         placed: &[(String, u16)],
-        (labels, filled): (&[&str], bool),
+        (labels, filled): (&[&str], Option<usize>),
     ) {
         let theme = &self.theme;
         let base = Style {
@@ -12675,9 +12706,9 @@ impl App {
         let nudge = self.card_button_nudge();
         let from = grid.painted_so_far();
         for (i, (cells, x)) in placed.iter().enumerate() {
-            // The last, rightmost, is the answer, filled, unless this row only leads to
-            // another.
-            let first = i + 1 == placed.len() && filled;
+            // The answer, filled wherever it stands in its row: a card's purpose isn't always
+            // its rightmost button.
+            let first = filled == Some(i);
             let width = cells.chars().count() as u16;
             let (px, py) = self.pointer;
             let at = (px - nudge, py - drop);
@@ -12785,7 +12816,8 @@ impl App {
         let y = self.linger_button_row();
         let drop = self.card_drop(area, measures::DialogLast::Control);
         let placed = self.linger_buttons();
-        self.draw_card_buttons(grid, (y, drop), &placed, (&LINGER_BUTTONS, true));
+        let filled = Some(LINGER_BUTTONS.len().saturating_sub(1));
+        self.draw_card_buttons(grid, (y, drop), &placed, (&LINGER_BUTTONS, filled));
         grid.lift_since(words, -drop);
     }
 
@@ -13054,7 +13086,8 @@ impl App {
                 .filter(|((_, _, row, _), _)| *row == y)
                 .map(|((cells, x, _, _), (label, _))| ((cells.clone(), *x), *label))
                 .unzip();
-            self.draw_card_buttons(grid, (y, drop), &spots, (&labels, index == last));
+            let filled = (index == last).then(|| labels.len().saturating_sub(1));
+            self.draw_card_buttons(grid, (y, drop), &spots, (&labels, filled));
         }
         grid.lift_since(words, -drop);
     }
@@ -21517,6 +21550,10 @@ impl App {
 
     /// Names what's under the pointer, for the buttons that are only an icon.
     fn draw_tooltip(&self, grid: &mut Grid) {
+        // A pointed problem says all it has to say, over everything, instead of a tip.
+        if self.problem_tip(grid) {
+            return;
+        }
         let Some((x, y)) = self.hover else {
             return;
         };
@@ -24399,6 +24436,113 @@ impl App {
             let from = grid.painted_so_far();
             grid.row_button((chip.x, chip.y), &cells, "Ask Agent", fill, style);
             grid.lift_since(from, measures::row_button_foot_lift(&*self.measure));
+        }
+    }
+
+    /// The full words of a pointed problem, in a card beside the Problems panel, drawn over
+    /// everything else as a tip is. Its row is cut short of the Ask button, so this is where
+    /// the whole message is read; the card never covers the pointed row or its button. True
+    /// when there was a pointed problem, so no other tip stands over it.
+    fn problem_tip(&self, grid: &mut Grid) -> bool {
+        if self.dock.front != Front::Problems || !self.dock.showing(Front::Problems) {
+            return false;
+        }
+        let Some(screen) = self.problems_screen() else {
+            return false;
+        };
+        let Some((chip, file, problem)) = self
+            .hover
+            .filter(|h| screen.contains(h.0, h.1))
+            .and_then(|h| self.problem_ask_at(h.1))
+        else {
+            return false;
+        };
+        self.draw_problem_tip(grid, screen, chip, &file, &problem);
+        true
+    }
+
+    fn draw_problem_tip(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        chip: Rect,
+        file: &Path,
+        problem: &Diagnostic,
+    ) {
+        let theme = &self.theme;
+        let measure = &*self.measure;
+        let window = self.size();
+        // As wide as the message needs, not a fixed 72 cells that left 300 px of empty card
+        // and covered the panel it was meant to stand beside.
+        let most = 72.min(window.0.saturating_sub(4));
+        let first = crate::threads::wrap(&problem.message, f32::from(most - 3), measure);
+        let longest = first
+            .iter()
+            .map(|line| measure.width(line, Font::default()))
+            .fold(0.0, f32::max);
+        let cells = if measure.in_cells() {
+            first.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 4
+        } else {
+            let cell = measure.cell_pixels().map_or(1, |(cell, _)| cell.max(1)) as f32;
+            (longest / cell).ceil() as u16 + 4
+        };
+        let wide = cells.clamp(18, most);
+        // Beside the panel: over the file where the panel is on the left, and to its left
+        // where it's on the right; inside only where neither has room.
+        let left = if screen.right() + 2 + wide <= window.0 {
+            screen.right() + 2
+        } else if screen.x > wide + 1 {
+            screen.x - wide - 1
+        } else {
+            (screen.x + 1).min(window.0.saturating_sub(wide + 1))
+        };
+        let mut body = Vec::new();
+        for line in crate::threads::wrap(&problem.message, f32::from(wide - 3), measure) {
+            body.push(line);
+        }
+        if body.is_empty() {
+            return;
+        }
+        let tall = (body.len() as u16 + 2).min(window.1);
+        // Under the row where it fits, else over it: never over the pointed row.
+        let mut top = chip.y + 1;
+        if top + tall > window.1 {
+            top = chip.y.saturating_sub(tall);
+        }
+        let area = Rect::new(left, top, wide, tall);
+        let bounds = Bounds::cells(
+            f32::from(area.x),
+            f32::from(area.y),
+            f32::from(area.w),
+            f32::from(area.h),
+        );
+        // On cells a panel is a ground, not a cover: the words under it are cleared first,
+        // or they stand between the message's.
+        let ground = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.sidebar
+        };
+        grid.fill(area, ground);
+        grid.popup(bounds, 22, theme.popup, theme.popup_border);
+        let dim = Style {
+            fg: theme.popup_dim,
+            bg: theme.popup,
+            ..theme.sidebar
+        };
+        let said = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.sidebar
+        };
+        let where_ = format!("{}:{}", self.relative(file), problem.line + 1);
+        grid.label(area.x + 1, area.y + 1, &where_, dim, area.right());
+        for (n, line) in body.iter().enumerate() {
+            let y = area.y + 2 + n as u16;
+            if y >= area.bottom() {
+                break;
+            }
+            grid.label(area.x + 2, y, line, said, area.right());
         }
     }
 
@@ -37855,6 +37999,35 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         ])
     }
 
+    /// The zoom bar says Fit once while the page is at its fit: the chip keeps its word and
+    /// is filled and edged for the state, and the readout stays quiet. A zoom step makes the
+    /// readout a percentage.
+    #[test]
+    fn the_zoom_bar_says_fit_once_and_a_percentage_when_zoomed() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let area = shown_pdf_area(&app);
+        let bar = screen(&app).row_text(area.y);
+        // Once, in the chip: the readout says nothing while fit is on.
+        assert_eq!(bar.matches("Fit").count(), 1, "one Fit: {bar}");
+        assert!(!bar.contains('%'), "no percentage while fit: {bar}");
+        let plus = (0..area.w)
+            .map(|dx| area.x + dx)
+            .find(|x| shown_pdf(&app).hit(area, *x, area.y) == Some(PdfHit::ZoomIn))
+            .unwrap();
+        app.handle(mouse(MouseKind::Left, plus, area.y));
+        app.handle(mouse(MouseKind::Up, plus, area.y));
+        preview_page(&mut app, 0);
+        let bar = screen(&app).row_text(area.y);
+        assert!(bar.contains('%'), "the readout: {bar}");
+        assert_eq!(bar.matches("Fit").count(), 1, "the button alone: {bar}");
+    }
+
     /// A standalone PDF opened on its own, with no TeX beside it, takes a region marked on
     /// a scanned page with a comment; the source's bytes never change; after a zoom and a
     /// restart the comment brings the reader back to the same region.
@@ -37915,7 +38088,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(shown_pdf(&app).lit, Some(anchor.id.clone()));
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.attention, corner),
+            ring_at(&app, app.theme.accent, corner),
             "the region is ringed"
         );
 
@@ -37930,7 +38103,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
         preview_page(&mut app, 0);
         shown_pdf_mut(&mut app).place(0.0, 10_000.0);
-        assert!(!ring_painted(&app, app.theme.attention), "out of view");
+        assert!(!ring_painted(&app, app.theme.accent), "out of view");
 
         // A restart: a new app reads the workspace's own files, then the comment is picked
         // from the list and the reader comes back to the same region, at the size it is now.
@@ -37952,7 +38125,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(view.page_in_view(), 1);
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.attention, corner),
+            ring_at(&app, app.theme.accent, corner),
             "the region is back at its place: {corner:?}"
         );
         assert_eq!(fs::read(&document).unwrap(), before, "still untouched");
@@ -38296,7 +38469,20 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         };
         // Across the sentence's line, from its first word to past its last.
         drag(&mut app, at(40.0, 125.0), at(285.0, 125.0), false);
-        let (comment, _) = app.pdf_bar().expect("the buttons by the passage");
+        // The pair beside the passage centres on its ring, which stands a little under the
+        // words' box: it once stood 12 px over the ring's middle (the third look's 171).
+        let ring = {
+            let (_, y, _, h) = shown_pdf(&app).page_rect_for_test(2, area).unwrap();
+            let held = app.pdf_selected.as_ref().expect("the picked passage");
+            y + (held.picked.bounds[1] + held.picked.bounds[3]) / 2.0 * h
+                + (crate::pdfview::PICK_RING.0 + crate::pdfview::PICK_RING.1) / 2.0
+        };
+        let (comment, _, lift) = app.pdf_bar_at().expect("the buttons by the passage");
+        let pair = f32::from(comment.y) + 0.5 - lift;
+        assert!(
+            (pair - ring).abs() < 0.15,
+            "the pair at {pair} rows, the ring's middle at {ring}"
+        );
         app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
         app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
         assert!(app.dock.draft.is_some(), "Comment opens the draft");
@@ -38352,7 +38538,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
         let corner = anchor_corner(&app, &anchor);
         assert!(
-            ring_at(&app, app.theme.attention, corner),
+            ring_at(&app, app.theme.accent, corner),
             "the passage's place at this zoom: {corner:?}"
         );
     }
@@ -38481,7 +38667,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             !ring_painted(&app, app.theme.accent),
             "no rings on the draft"
         );
-        assert!(!ring_painted(&app, app.theme.attention), "none lit");
+        assert!(!ring_painted(&app, app.theme.accent), "none lit");
 
         // The comment opens the paper it was made on, at its ring, even with the draft's
         // tab in front: the Inbox's jump, as a reply there takes it.
@@ -38493,7 +38679,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let view = shown_pdf(&app);
         assert_eq!(view.path, paper);
         assert_eq!(view.lit, Some(anchor.id.clone()));
-        assert!(ring_painted(&app, app.theme.attention), "the ring is back");
+        assert!(ring_painted(&app, app.theme.accent), "the ring is back");
     }
 
     /// On the cell tier a text-layer PDF is read as its words: a page at a time on screen,
@@ -38646,7 +38832,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "the place's comment is said: {}",
             screen(&app).text()
         );
-        assert!(ring_painted(&app, app.theme.attention), "its ring is drawn");
+        assert!(ring_painted(&app, app.theme.accent), "its ring is drawn");
     }
 
     #[test]
@@ -39742,10 +39928,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn a_problems_message_is_cut_with_an_ellipsis_short_of_its_button() {
         let (dir, mut app) = project();
         let file = dir.path().join("src/lib.rs");
+        let message = "cannot find value ".repeat(20);
         let problem = Diagnostic {
             line: 0,
             column: 0,
-            message: "cannot find value ".repeat(20),
+            message: message.clone(),
             severity: 1,
         };
         app.diagnostics.insert(file, vec![problem]);
@@ -39766,6 +39953,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             chip.x
         );
         assert!(row[cut + 1..usize::from(chip.x)].iter().all(|c| *c == ' '));
+        // The row is cut, but the whole message stands in a card beside it, and the button
+        // stays in reach.
+        // The row is cut to one line; the card's lines hold run after run of the message.
+        let shown = screen(&app).text();
+        assert!(
+            shown.contains("cannot find value cannot find value cannot find value"),
+            "more than the row's one line: {shown}"
+        );
+        assert!(shown.contains("Ask Agent"), "the button stays: {shown}");
         // One that fits is as it was.
         let short = Diagnostic {
             line: 1,

@@ -171,10 +171,11 @@ impl App {
         Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
     }
 
-    /// The row the marks stand on: a row under the description's box, so they have their own
-    /// space below its border rather than touching it.
+    /// The row the marks stand on: the first row under the description's box, so the chips'
+    /// own air below its border is half their row, not an empty row too. The empty row they
+    /// stood under left a band of nothing between the field and its toolbar.
     fn todo_form_marks_row(&self) -> u16 {
-        5 + DESCRIPTION_ROWS + 1
+        5 + DESCRIPTION_ROWS
     }
 
     /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks' own
@@ -194,7 +195,7 @@ impl App {
     }
 
     /// The description's box on the dialog, its outline's row span included in the height.
-    fn todo_form_description(&self, form: &TodoForm) -> Rect {
+    pub(super) fn todo_form_description(&self, form: &TodoForm) -> Rect {
         let area = self.todo_form_area(form);
         Rect::new(
             area.x + 2,
@@ -539,6 +540,7 @@ impl App {
         // read as disabled (the ui-expert, 28 November).
         let (px, py) = self.pointer;
         let hover = self.hover.map(|_| (px as u16, (py + lift) as u16));
+        let marks_from = grid.painted_so_far();
         for (rect, format) in self.todo_form_marks(form) {
             let over = hover.is_some_and(|h| rect.contains(h.0, h.1));
             let ground = Bounds::cells(rect.x as f32, rect.y as f32, rect.w as f32, 1.0);
@@ -561,6 +563,9 @@ impl App {
                 90,
             );
         }
+        // Centred between the field's border and the buttons: 9 px down their row, where the
+        // ink stood 19 px under the box and 38 over the buttons.
+        grid.lift_since(marks_from, -0.18);
         if let Some(error) = &form.error {
             let style = Style {
                 fg: theme.error,

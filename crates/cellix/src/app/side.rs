@@ -182,6 +182,13 @@ impl Card {
         &self.evidence
     }
 
+    /// Which button is the card's primary one, for a test: the filled one wherever it
+    /// stands.
+    #[cfg(test)]
+    pub(super) fn filled(&self) -> Option<&'static str> {
+        self.filled
+    }
+
     /// The row of the card's first button row.
     fn button_row(&self) -> u16 {
         self.area
@@ -1335,12 +1342,22 @@ impl App {
             let cells = measures::button_cells(label, &*self.measure)
                 .chars()
                 .count() as u16;
-            let more = if used == 0 { cells } else { cells + BUTTON_GAP };
+            // Showing what'll be sent and sending it stand clear of the quick questions by
+            // a wider gap, not a row of their own: a row grew the card into the words below
+            // a long question.
+            let gap = if label == PREVIEW && used > 0 {
+                BUTTON_GAP * 3
+            } else if used == 0 {
+                0
+            } else {
+                BUTTON_GAP
+            };
+            let more = if used == 0 { cells } else { cells + gap };
             if used > 0 && used + more > words {
                 lines.push(Vec::new());
                 used = 0;
             }
-            used += if used == 0 { cells } else { cells + BUTTON_GAP };
+            used += if used == 0 { cells } else { cells + gap };
             if let Some(line) = lines.last_mut() {
                 line.push(label);
             }
@@ -2007,8 +2024,9 @@ impl App {
                 .iter()
                 .map(|(_, cells, x)| (cells.clone(), *x))
                 .collect();
-            let last_row = n + 1 == card.buttons.len();
-            let filled = last_row && card.filled.is_some_and(|f| labels.last() == Some(&f));
+            let filled = card
+                .filled
+                .and_then(|label| labels.iter().position(|l| *l == label));
             self.draw_card_buttons(grid, (y, 0.0), &placed, (&labels, filled));
         }
     }

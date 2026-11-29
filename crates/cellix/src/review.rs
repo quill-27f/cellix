@@ -946,8 +946,17 @@ impl Review {
         if let Some(next) = self.changes.get(self.selected + 1) {
             return format!("End of this file. Next: {}", next.path.display());
         }
+        // A turn's review is a comparison of checkpoints: there's nothing on it to commit,
+        // and its page has no commit control to point at. The working tree's changes do
+        // commit, from the palette's own command, which the page names.
+        if self.base.is_some() || self.until.is_some() {
+            return "That's every change here.".to_string();
+        }
         match &self.fixed {
-            None => "That's every change. Accept what you want, then Commit in the panel.",
+            None => {
+                "That's every change. Accept what you want, then Git: Commit Staged Changes \
+                 in the palette."
+            }
             Some(Fixed::Commit(_)) => "That's every change in this commit.",
             Some(Fixed::Stash(..)) => "That's every change in this stash.",
             Some(Fixed::File { .. }) => "That's every difference.",

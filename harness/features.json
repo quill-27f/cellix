@@ -8414,6 +8414,48 @@
     "passes": true
   },
   {
+    "id": "pdf-page-edge",
+    "milestone": 14,
+    "title": "A PDF's page edge reads off its white face in both themes: the light theme's border was 1.35 to 1 and left the page without an edge",
+    "test": "a_pdfs_page_edge_reads_off_its_white",
+    "passes": true
+  },
+  {
+    "id": "pdf-fit-readout",
+    "milestone": 14,
+    "title": "The zoom bar says Fit once while Fit is on: the chip keeps its word, filled and edged for the state, while the readout stays quiet, never 100% for pages of very different widths; a zoom step shows a percentage",
+    "test": "the_zoom_bar_says_fit_once_and_a_percentage_when_zoomed",
+    "passes": true
+  },
+  {
+    "id": "card-primary-anywhere",
+    "milestone": 14,
+    "title": "A card's primary action is filled wherever it stands in its row, not only when it is the last button: a scan's answer fills Keep in Notes with Dismiss quiet",
+    "test": "a_scans_page_is_answered_honestly_without_an_agent",
+    "passes": true
+  },
+  {
+    "id": "problems-full-message",
+    "milestone": 14,
+    "title": "A pointed problem's full message stands in a card beside the panel, over the file, while its Ask Agent button stays in reach",
+    "test": "a_problems_message_is_cut_with_an_ellipsis_short_of_its_button",
+    "passes": true
+  },
+  {
+    "id": "todo-marks-under-field",
+    "milestone": 14,
+    "title": "The To-do dialog's marks stand on the first row under the description's box, with no empty row between the field and its toolbar",
+    "test": "the_to_do_dialogs_marks_read_as_controls_and_keep_their_air",
+    "passes": true
+  },
+  {
+    "id": "review-turn-no-commit",
+    "milestone": 14,
+    "title": "A turn's Review page ends without a commit instruction, since a checkpoint has nothing to commit; the working tree's review names the palette's Git: Commit Staged Changes",
+    "test": "a_turn_is_reviewed_alone_and_undone_from_the_task_page",
+    "passes": true
+  },
+  {
     "id": "pdf-keyboard-passage",
     "milestone": 14,
     "title": "A PDF page takes a word caret from the keyboard with Enter: arrows move it, Shift+arrows select by word or line, Home and End take a line's ends, Alt+C comments on the selection and Alt+A asks about it",

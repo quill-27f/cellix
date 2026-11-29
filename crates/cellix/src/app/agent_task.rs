@@ -1000,6 +1000,11 @@ mod tests {
         let text = screen(&app).text();
         assert!(text.contains("in the turn"), "{text}");
         assert!(text.contains("orders.rs"), "{text}");
+        // A past turn is a comparison: its end asks for no commit, and names none the page
+        // doesn't have.
+        assert!(text.contains("That's every change here."), "{text}");
+        assert!(!text.contains("Commit in the panel"), "{text}");
+        assert!(!text.contains("Git: Commit Staged Changes"), "{text}");
         assert!(
             !text.contains("unpaid.rs"),
             "only what that turn changed:\n{text}"
