@@ -8699,5 +8699,40 @@
     "title": "A session's ask for SGR-Pixels is read whole across reads, and its DECRQM question about the mode is answered with the mode's state, as a terminal answers it",
     "test": "a_pixel_mouse_ask_is_known_whole_and_answered",
     "passes": true
+  },
+  {
+    "id": "todo-numbers",
+    "milestone": 15,
+    "title": "Every to-do has a number in its workspace, #1, #2, …, given when it's made from one sequence for sub-tasks too and never reused; it stands quiet before the title on one column and in the dialog's header, and a log from before numbers is numbered in the order it was made and written back once",
+    "test": "a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-sequence",
+    "milestone": 15,
+    "title": "Two writers that give the same number get one each as the log is read, a removed one's number is retired, an agent's new item takes the next, and a whole read and a line-at-a-time read agree",
+    "test": "numbers_are_given_in_order_kept_once_and_never_given_twice",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-old-reader",
+    "milestone": 15,
+    "title": "A to-do log written now still reads in a Cellix from before numbers: unknown fields are passed over and the numbers' line is skipped",
+    "test": "a_log_written_now_reads_in_a_cellix_from_before_numbers",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-cli",
+    "milestone": 15,
+    "title": "cellix todo add prints the new to-do's number, every verb takes 12 or #12 as well as the old id, and list starts each line with the number",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-mirror",
+    "milestone": 15,
+    "title": "Claude Code's TodoWrite mirror numbers its items in the workspace's sequence, a kept item keeps its number and a new one takes the next",
+    "test": "claude_codes_to_dos_are_written_as_a_replace",
+    "passes": true
   }
 ]

@@ -26,6 +26,10 @@ const PROGRESS_SIZE: u8 = 80;
 const ACTIVE_SIZE: u8 = 80;
 /// The owner at a row's end: quiet, and smaller than the words.
 const OWNER_SIZE: u8 = 73;
+/// A to-do's number, quiet before its title, set as the title's count is.
+const NUMBER_SIZE: u8 = 85;
+/// The air between a number's column and the title, in columns.
+const NUMBER_GAP: f32 = 0.55;
 const WORD_SIZE: u8 = 100;
 /// A mark's box: 16 px on the canvas's 37 px row.
 const MARK: f32 = 16.0 / 37.0;
@@ -138,6 +142,8 @@ pub struct Todos {
     /// How many bytes of the log the items have read: the log only grows, a line an append,
     /// so a reload reads what came since rather than the whole of a long history.
     read: u64,
+    /// The number the next to-do the log gains gets, as the whole read would give it.
+    next: u64,
 }
 
 impl Todos {
@@ -152,12 +158,27 @@ impl Todos {
         self.seen = store::changed(root);
         match store::load_from(root, 0) {
             Some((events, read)) => {
-                self.items = store::list_from(&events);
+                (self.items, self.next) = store::replay(&events);
                 self.read = read;
             }
             None => {
                 self.items.clear();
                 self.read = 0;
+                self.next = 1;
+            }
+        }
+        self.keep_numbers(root);
+    }
+
+    /// Writes back the numbers a log from before them was given as it was read, once: its
+    /// next read finds them kept. A log that can't be written keeps them as it reads them.
+    fn keep_numbers(&mut self, root: &Path) {
+        if self.items.iter().all(|item| item.kept) {
+            return;
+        }
+        if store::keep_numbers(root, &self.items).unwrap_or(false) {
+            for item in &mut self.items {
+                item.kept = true;
             }
         }
     }
@@ -287,12 +308,16 @@ impl Todos {
         self.seen = seen;
         // The log only grows, a line an append, so a longer one is read from what was read:
         // reading its whole history for one agent edit is what made a long one's frames slow.
-        // One gone, or no longer than what was read, was rewritten, and is read whole.
-        if seen.is_some_and(|(_, len)| len > self.read)
+        // One gone, or no longer than what was read, was rewritten, and is read whole; so is
+        // one nothing was read of yet, which gives the numbers their start.
+        if self.read > 0
+            && seen.is_some_and(|(_, len)| len > self.read)
             && let Some((events, read)) = store::load_from(root, self.read)
         {
-            store::apply_to(&mut self.items, &events);
+            store::apply_to(&mut self.items, &mut self.next, &events);
             self.read = read;
+            // A Cellix from before numbers may have added one meanwhile.
+            self.keep_numbers(root);
             return true;
         }
         self.reload(root);
@@ -464,6 +489,7 @@ impl Todos {
         if visible == 0 {
             return;
         }
+        let numbers = self.number_room(measure);
         let top = self.top.min(lines.len().saturating_sub(1));
         for (row, line) in lines.iter().skip(top).take(visible).enumerate() {
             let y = area.y + 1 + row as u16;
@@ -480,7 +506,7 @@ impl Todos {
                     );
                 }
                 Line::Item(row) => {
-                    self.draw_item(grid, area, y, row, hover, (theme, measure));
+                    self.draw_item(grid, area, y, row, hover, (theme, measure), numbers);
                 }
                 Line::Active { at } => {
                     self.draw_active(grid, area, y, *at, (theme, measure));
@@ -644,6 +670,39 @@ impl Todos {
         (area.x as f32 + WORDS_LEFT, area.x + WORDS_CELL, wide, cells)
     }
 
+    /// The column a row's number stands in before its title, as wide as the list's widest
+    /// number and its air: in columns where there are pictures, and in cells. One width for
+    /// every row, so the titles start together.
+    fn number_room(&self, measure: &dyn Measure) -> (f32, u16) {
+        // The longest number is the widest: a font's figures are as wide as each other.
+        let most = self.items.iter().map(|item| item.number).max().unwrap_or(0);
+        let label = number_label(most);
+        let font = cellix_render::Font {
+            size: NUMBER_SIZE,
+            ..cellix_render::Font::default()
+        };
+        (
+            measure.width(&label, font) + NUMBER_GAP,
+            label.chars().count() as u16 + 1,
+        )
+    }
+
+    /// A row's number, quiet, at the start of its words.
+    fn draw_number(
+        &self,
+        grid: &mut Grid,
+        (x, cell, y): (f32, u16, u16),
+        number: u64,
+        (theme, right): (&Theme, u16),
+    ) {
+        let style = Style {
+            fg: theme.tab.fg,
+            ..theme.sidebar
+        };
+        grid.label_at(x, cell, y, &number_label(number), style, right, NUMBER_SIZE);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_item(
         &self,
         grid: &mut Grid,
@@ -652,6 +711,7 @@ impl Todos {
         row: &ItemRow,
         hover: Option<(u16, u16)>,
         (theme, measure): (&Theme, &dyn Measure),
+        (number_wide, number_cells): (f32, u16),
     ) {
         let (at, depth, last, progress, muted, active) = (
             row.at,
@@ -687,9 +747,16 @@ impl Todos {
             draw_elbow(grid, area, y, (mark_x, last), (theme, measure));
         }
         self.draw_mark(grid, (mark_x, mark_cell), y, at, progress, (theme, measure));
-        let (words_x, words_cell) = words_left(depth);
+        let (number_x, number_cell) = words_left(depth);
         let right = area.right().saturating_sub(RIGHT);
         let max_x = words_right(area, measure, progress);
+        self.draw_number(
+            grid,
+            (area.x as f32 + number_x, area.x + number_cell, y),
+            item.number,
+            (theme, max_x),
+        );
+        let (words_x, words_cell) = (number_x + number_wide, number_cell + number_cells);
         let space = words_room(measure, max_x, area.x + words_cell, area.x as f32 + words_x);
         let style = Style {
             fg: if muted {
@@ -826,7 +893,8 @@ impl Todos {
         (theme, measure): (&Theme, &dyn Measure),
     ) {
         // The wash belongs to the item's first line, which is the row above; the words here
-        // are quiet under it.
+        // are quiet under it, from the number's column: a sentence wants the room more than
+        // it needs to line up with the title.
         let item = &self.items[at];
         let depth = if item.parent.is_some() { 1 } else { 0 };
         let (words_x, words_cell) = words_left(depth);
@@ -1129,6 +1197,11 @@ impl Todos {
             );
         }
     }
+}
+
+/// A number as the list says it: `#12`.
+pub fn number_label(number: u64) -> String {
+    format!("#{number}")
 }
 
 /// A mark's left edge, in columns and in cells, for an item at `depth`.

@@ -1040,9 +1040,10 @@ fn a_comment_becomes_a_to_do_that_opens_it() {
         })
     );
 
-    // Its row's menu opens the discussion it came out of.
+    // Its row's menu opens the discussion it came out of. The row is found by its number,
+    // which its title follows: cut short by the sidebar, the title alone is the card's too.
     app.run(Command::ShowTodos);
-    let (x, y) = find(&screen(&app), "This should be 36");
+    let (x, y) = find(&screen(&app), "#1 This should");
     app.handle(mouse(MouseKind::Right, x + 1, y));
     app.handle(mouse(MouseKind::Up, x + 1, y));
     let labels = match &app.overlay {

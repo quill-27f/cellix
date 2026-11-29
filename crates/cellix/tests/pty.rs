@@ -3037,7 +3037,8 @@ fn cellix_todo_changes_the_list_a_running_cellix_shows() {
         );
     };
     run(&["todo", "add", "Write the notes"]);
-    screen.wait_for("Write the notes");
+    // Its number and the start of its title: the narrowest sidebar cuts the rest short.
+    screen.wait_for("#1 Write the");
     run(&["todo", "set", "Write the notes", "done"]);
     screen.wait_for("Show 1 done");
 

@@ -136,14 +136,14 @@ Usage: cellix [--wait] [files]
   cellix comments [--take]  Review comments, as JSON
   cellix comments --waiting Everything no agent has had yet, a document's comments too
   cellix open <file>        Opens a file in the running Cellix
-  cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--active TEXT]
-                            A to-do on the workspace's shared list, written with no Cellix
-  cellix todo set <id|text> <todo|doing|done>
+  cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
+                            A to-do on the workspace's shared list; prints its number
+  cellix todo set <N|id|text> <todo|doing|done>
                             Moves one; on a parent, all its children
-  cellix todo active|edit|rm <id|text> …
+  cellix todo active|edit|rm <N|id|text> …
                             Sets the form under way, renames, or removes one
-  cellix todo describe <id|text> <description…>
-                            What it's about, as Markdown; names take the id's first letters
+  cellix todo describe <N|id|text> <description…>
+                            What it's about, as Markdown; N is its number, 12 or #12
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix review <link>      Reviews a doc that lives elsewhere, read through Claude Code
@@ -404,14 +404,15 @@ fn checkpoint(label: &str) -> ExitCode {
 }
 
 const TODO_USAGE: &str = "\
-Usage: cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--active TEXT]
-                           [--comment FILE:ID]
-       cellix todo set <id|text> <todo|doing|done>
-       cellix todo active <id|text> <text>
-       cellix todo edit <id|text> <new text>
-       cellix todo describe <id|text> <description…>
-       cellix todo rm <id|text>
+Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
+                           [--comment FILE:ID]          prints the new to-do's number
+       cellix todo set <N|id|text> <todo|doing|done>
+       cellix todo active <N|id|text> <text>
+       cellix todo edit <N|id|text> <new text>
+       cellix todo describe <N|id|text> <description…>
+       cellix todo rm <N|id|text>
        cellix todo list [--json]
+A to-do is named by its number (12 or #12), its id, or its words exactly.
 ";
 
 /// The comment a to-do is made from, as `file:id`, once the workspace's threads hold it: a
@@ -501,7 +502,11 @@ fn todo(args: &[&str]) -> ExitCode {
             other => rest.push(other),
         }
     }
-    let items = todos::list(&root);
+    let mut items = todos::list(&root);
+    // A log from before numbers gets them as it's read, written back once.
+    if todos::keep_numbers(&root, &items).unwrap_or(false) {
+        items = todos::list(&root);
+    }
     let found = |key: &str| todos::find(&items, key).map(|item| item.id.clone());
     let owner = owner.map(str::to_string).unwrap_or_else(|| {
         std::env::var("CELLIX_AGENT")
@@ -555,7 +560,13 @@ fn todo(args: &[&str]) -> ExitCode {
                 comment,
             )
             .map(|id| {
-                println!("{id}");
+                // Its number, as the log reads it now: what the list and the person call it,
+                // and what every other verb takes. Another writer's add at the same moment
+                // may have taken the number this one asked for.
+                match todos::number_of(&root, &id) {
+                    Some(number) => println!("{number}"),
+                    None => println!("{id}"),
+                }
             })
         }
         ["set", key, name] => match (found(key), State::parse(name)) {
@@ -660,18 +671,18 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
             format!("  {done}/{}", children.len())
         };
         println!(
-            "{}  #{:<4}  {}{}{}",
+            "{}  #{:<4} {}{}{}",
             mark(todos::effective(top, items)),
-            todos::short(&top.id),
+            top.number,
             top.text,
             progress,
             tail(top)
         );
         for child in children {
             println!(
-                "   {}  #{:<4}  {}{}",
+                "   {}  #{:<4} {}{}",
                 mark(child.state),
-                todos::short(&child.id),
+                child.number,
                 child.text,
                 tail(child)
             );

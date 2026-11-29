@@ -70,23 +70,25 @@ agent. Claude Code's own `TodoWrite` appears there by itself; with any other age
 plan of your own, keep it with `cellix todo`:
 
 ```sh
-cellix todo add "Read the sort code" --active "Reading the sort code"   # prints its id
-cellix todo add "Swap the lists" --parent <id>
-cellix todo set <id|text> doing        # on a parent, all its children
-cellix todo active <id|text> "Swapping the lists"
-cellix todo set <id|text> done
-cellix todo edit <id|text> "New words"
-cellix todo describe <id|text> "What it's about, as Markdown"
+cellix todo add "Read the sort code" --active "Reading the sort code"   # prints its number: 12
+cellix todo add "Swap the lists" --parent 12
+cellix todo set 12 doing        # on a parent, all its children
+cellix todo active 13 "Swapping the lists"
+cellix todo set 13 done
+cellix todo edit 12 "New words"
+cellix todo describe 12 "What it's about, as Markdown"
 cellix todo add "Fix the sample size" --comment methods.md:3   # linked to that comment
-cellix todo rm <id|text>
-cellix todo list [--json]   # each line says its id's first four letters
+cellix todo rm 12
+cellix todo list [--json]   # each line starts with its number, #12
 ```
 
 - `--owner` names who owns a to-do: it defaults to `$CELLIX_AGENT`, or `you` for the person.
 - One level of sub-tasks only: `--parent` takes a top-level item, whose state follows its
   children's.
-- A to-do's id is its first four letters to the person: `list` shows them (`#59c1`), and
-  `set 59c1 done` takes them. Any prefix that names one to-do works.
+- Every to-do has a number in the workspace, `#12`, given when it's made and never reused; a
+  sub-task gets its own from the same sequence. Name a to-do by it, to the person and in
+  commands: `set 12 done` and `set '#12' done` both work. Its id (`--json` has it) and its
+  words exactly still name it too.
 - Keep it to a few items, with the step under way `doing` and its `--active` form in the
   present tense; update the list as you go, rather than writing it once and leaving it.
 - It's written to the project's log directly, so it works with no Cellix open; a running

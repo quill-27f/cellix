@@ -21624,7 +21624,7 @@ impl App {
                 let wide = |text: &str| self.measure.width(text, font);
                 let room = room.max(8.0);
                 let mut said = wrap_words(&item.text, room, &wide);
-                let meta = format!("#{} · {owner}", cellix_review::todos::short(&item.id));
+                let meta = format!("{} · {owner}", crate::todos::number_label(item.number));
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });

@@ -2770,6 +2770,19 @@ running Cellix read the log again — that, and a second such pass in the view, 
 item's shown state is one pass over the list (`effective_states`), with the rule the checkbox
 reads: a child under way makes its parent under way, not to do.
 
+Every to-do has a number in its workspace, `#1`, `#2`, …, given when it's made and never changed
+or given again: a sub-task takes the next from the same sequence, and a removed one's number is
+retired with it (the user, 29 November 2026: "there should be task numbers"). The number is kept
+in the log beside the id, on the `add` (or an agent's `replace`), and the id stays the stable key
+the log and old references use. A writer gives the number it read as next; two writers at once
+can both give it, so a reader takes a number only when no number at or past it was given
+before it in the log, and gives the next free one otherwise — every reader agrees, as they read
+the same lines, and `cellix todo add` prints the number the log gives after its write. A log
+from before numbers is numbered as it's read, in the order its items were made, and the first
+Cellix to read it writes the numbers back in one `number` line, so they're the log's own from
+then on; a Cellix from before numbers skips that line, as it skips any it can't read, and passes
+over the fields it doesn't know.
+
 One level of sub-tasks: a parent's state is its children's — done when all are, in progress when
 any is, to do when none is — and its own state is ignored while it has children. A press on its
 box groups them; a done child under an unfinished parent stays visible. Done top-level groups
@@ -2778,8 +2791,10 @@ fold under "Show N done", and Clear done takes only those.
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
 title's column, two columns in from the sidebar's edge, and the words at 59 px — 3.47 columns,
-the next cell on cells — with a parent's children two columns further under an elbow, as the
-Agents list draws one (the canvas had the marks a column further in; the user, 27 November
+the next cell on cells — the number first, quiet and a little smaller, in a column as wide as
+the list's widest number so every title starts together, with a parent's children two columns
+further under an elbow, as the Agents list draws one (the canvas had the marks a column further
+in; the user, 27 November
 2026: "we can move tasks to the left more and could aligned with TO-DO title"). A parent's
 progress and every row's owner — an agent's own mark, or a quiet "you" — end at the right; on
 cells a parent's progress takes the owner's place. A Doing row with an active form is two cells
@@ -2791,8 +2806,9 @@ icon, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
 under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
-narrow sidebar cuts the row short), the to-do's id at the right as its first four letters with
-who owns it beside them, what it's about in a Markdown box of six rows that scrolls under the
+narrow sidebar cuts the row short), the to-do's number at the right, `#12`, with who owns it
+beside it (it showed the id's first four letters until numbers came), what it's about in a
+Markdown box of six rows that scrolls under the
 caret, and a row of marks below the box's border with a row of air between — bold, italic,
 struck, code, quote, bullet, numbering, task — that write round what's selected in the
 description or the word at the caret, as the page's toolbar writes in a file. Tab goes between
@@ -2823,10 +2839,11 @@ to-do made from a comment, which opens the file at that comment and shows it —
 to-do's stable id
 and not its place in the list, so a menu open while an agent changes the list still acts on the
 row it was opened on. Copy Id copies the whole id, which can't be mistaken for another; the
-list shows its first four letters as `#59c1`, and a command takes that hash and all. The
-pointer over a row shows its whole title, its id and its owner in a tip, for a narrow sidebar
+list shows its number as `#12`, and a command takes that hash and all, as it still takes an
+id's first letters. The pointer over a row shows its whole title, its number and its owner in a
+tip, for a narrow sidebar
 that cuts the row short; the keyboard's way to the same is To-dos: Open a To-do… in the
-palette, which lists every to-do by id, title and owner, filters as words are typed, and opens
+palette, which lists every to-do by number, title and owner, filters as words are typed, and opens
 the one in front's dialog.
 
 Claude Code's `TodoWrite` is mirrored by the PostToolUse hook as a replace for its session. New
@@ -2842,9 +2859,9 @@ Other agents keep theirs with `cellix todo add|set|active|edit|describe|rm|list`
 the same log directly, so it works with no Cellix running and a running one reads it on its next
 tick. `--parent`, `--owner` (the agent's own name from `CELLIX_AGENT` when it runs it),
 `--source` and `--active`; a set on a parent moves its children, removing one takes its children
-with it, and `describe` keeps what one is about as Markdown. Every id is the first four letters
-to the person — `list` shows them as `#59c1`, and a key can be any prefix that names one, its
-hash taken or not.
+with it, and `describe` keeps what one is about as Markdown. `add` prints the new to-do's
+number, and every verb takes a number (`12` or `#12`) first, then an id or any prefix that names
+one, its hash taken or not, then the words exactly; `list` starts each line with the number.
 
 ### Agents starting agents
 

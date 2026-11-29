@@ -130,7 +130,7 @@ fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     // Done folds away: its rows are not in the list until the fold is pressed.
-    for words in ["Read old tests", "Ask about the sort"] {
+    for words in ["Read old tests", "Ask about the"] {
         assert!(
             !text.contains(words),
             "{words:?} shows though the fold is closed:\n{text}"
@@ -197,7 +197,7 @@ fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let fold = row_of(&grid, "Hide 2 done");
     let done = [
         row_of(&grid, "Read old tests"),
-        row_of(&grid, "Ask about the sort"),
+        row_of(&grid, "Ask about the"),
     ];
     assert!(done[0] > fold && done[1] > fold, "under the fold:\n{text}");
     for at in done {
@@ -498,8 +498,12 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
         text.contains("The state stays Paid"),
         "its description: {text}"
     );
-    let short = format!("#{}", todos::short(&id));
-    assert!(text.contains(&short), "its id: {text}");
+    // Its number, where the header showed its id's first letters until numbers came.
+    assert!(text.contains("you · #1"), "its number: {text}");
+    assert!(
+        !text.contains(&format!("#{}", todos::short(&id))),
+        "not its id: {text}"
+    );
     // Select the description's words and make them bold with the first mark.
     let marks = match &app.overlay {
         Overlay::TodoForm(form) => app.todo_form_marks(form),
@@ -697,7 +701,7 @@ fn a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes() {
         }
         let area = app.sidebar_area().unwrap();
         let grid = screen(&app);
-        let parent = row_of(&grid, "Ship the release");
+        let parent = row_of(&grid, "Ship the");
         let leaf = row_of(&grid, "Add export");
         // Top-level rows start on one column: the parent's box and a leaf's.
         let box_x = column_of(&grid, area, parent, "◐").expect("the group's box");
@@ -728,9 +732,7 @@ fn a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes() {
             folded.text()
         );
         assert!(
-            folded
-                .row_text(row_of(&folded, "Ship the release"))
-                .contains('▸'),
+            folded.row_text(row_of(&folded, "Ship the")).contains('▸'),
             "the mark turns right ({pixels:?})"
         );
     }
@@ -1475,4 +1477,113 @@ fn a_reload_reads_only_what_was_appended_and_a_shorter_log_whole() {
     assert!(app.poll());
     assert_eq!(app.todos.items, todos::list(root));
     assert_eq!(app.todos.items.len(), 1, "{:?}", app.todos.items);
+}
+
+/// The column on `y` where the cells spell `words`, read off the cells as `column_of` reads
+/// a glyph.
+fn words_column(grid: &Grid, y: u16, words: &str) -> Option<u16> {
+    let first = words.chars().next()?.to_string();
+    (0..grid.width()).find(|x| {
+        grid.cell(*x, y).symbol == first && {
+            let run: String = (*x..grid.width().min(x + words.chars().count() as u16))
+                .map(|x| grid.cell(x, y).symbol.clone())
+                .collect();
+            run == words
+        }
+    })
+}
+
+/// Every to-do has its number, quiet before its title, the titles starting together on one
+/// column; a log from before numbers is numbered in the order its items were made, a
+/// removed one's number retired, and the numbers written back once. The dialog's header
+/// says the number.
+#[test]
+fn a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".cellix")).unwrap();
+    // As 0.18 wrote it: no numbers at all.
+    let old = [
+        r#"{"kind":"add","at":1,"id":"a1","text":"Fix the sort","owner":"you","source":"you"}"#,
+        r#"{"kind":"add","at":2,"id":"b2","text":"Read the code","owner":"you","source":"you","parent":"a1"}"#,
+        r#"{"kind":"add","at":3,"id":"c3","text":"Gone again","owner":"you","source":"you"}"#,
+        r#"{"kind":"remove","at":4,"id":"c3"}"#,
+    ];
+    let path = root.join(".cellix").join("todos.jsonl");
+    fs::write(&path, old.join("\n") + "\n").unwrap();
+    for n in 0..9 {
+        todos::add(root, &format!("Later {n}"), "you", "you", None, "").unwrap();
+    }
+    let mut app = App::new(root.to_path_buf(), (160, 40));
+    app.run(Command::ShowTodos);
+    let grid = screen(&app);
+    let area = app.sidebar_area().unwrap();
+    let fix = grid.row_text(row_of(&grid, "Fix the sort"));
+    assert!(fix.contains("#1 ") && !fix.contains("#3"), "{fix:?}");
+    let read = grid.row_text(row_of(&grid, "Read the code"));
+    assert!(
+        read.contains("#2 "),
+        "a sub-task from the same sequence: {read:?}"
+    );
+    let later = grid.row_text(row_of(&grid, "Later 0"));
+    assert!(
+        later.contains("#4 "),
+        "the removed third's number retired: {later:?}"
+    );
+    assert!(
+        grid.row_text(row_of(&grid, "Later 8")).contains("#12 "),
+        "{}",
+        grid.text()
+    );
+    // One column for the numbers, as wide as the widest: every title starts on it.
+    let title = |words: &str| words_column(&grid, row_of(&grid, words), words);
+    assert_eq!(title("Fix the sort"), title("Later 8"), "#1 and #12 alike");
+    // Written back once: the log holds one line of numbers, and a second Cellix reading it
+    // writes none.
+    let numbered = |path: &std::path::Path| {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("\"kind\":\"number\""))
+            .count()
+    };
+    assert_eq!(numbered(&path), 1);
+    app.poll();
+    let mut again = App::new(root.to_path_buf(), (160, 40));
+    again.run(Command::ShowTodos);
+    assert_eq!(numbered(&path), 1, "nothing written twice");
+    assert_eq!(app.todos.items, todos::list(root));
+    assert_eq!(again.todos.items, todos::list(root));
+    // The dialog's header says the number, not the id's letters.
+    let y = row_of(&grid, "Later 8");
+    click(&mut app, area.x + 6, y);
+    let text = screen(&app).text();
+    assert!(text.contains("you · #12"), "{text}");
+
+    // Where there are pictures, the number is painted quiet, smaller than the words, and the
+    // titles still start together.
+    key(&mut app, Key::Esc);
+    app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+    let grid = screen(&app);
+    let painted = |words: &str| {
+        grid.paint.iter().find_map(|paint| match paint {
+            Paint::Text {
+                text,
+                x,
+                color,
+                font,
+                ..
+            } if text == words => Some((*x, *color, font.size)),
+            _ => None,
+        })
+    };
+    let (one, colour, size) = painted("#1").expect("the number painted");
+    assert_eq!(colour, app.theme.tab.fg, "quiet");
+    assert!(size < 100, "smaller than the words: {size}");
+    let (twelve, ..) = painted("#12").expect("#12 painted");
+    assert_eq!(one, twelve, "the numbers start together");
+    let (fix, ..) = painted("Fix the sort").expect("its title");
+    let (last, ..) = painted("Later 8").expect("its title");
+    assert_eq!(fix, last, "and so do the titles");
+    assert!(fix > one, "the title after its number");
 }

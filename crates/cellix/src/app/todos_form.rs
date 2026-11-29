@@ -36,6 +36,8 @@ fn mark_of(format: Format) -> &'static str {
 #[derive(Default)]
 pub struct TodoForm {
     pub id: Option<String>,
+    /// Its number, `#12`, which the header shows: what the list and every agent call it.
+    pub number: Option<u64>,
     pub parent: Option<String>,
     pub title: TextBox,
     pub description: TextBox,
@@ -69,6 +71,7 @@ impl App {
         title.set_caret(0);
         self.overlay = Overlay::TodoForm(TodoForm {
             id: Some(item.id.clone()),
+            number: Some(item.number),
             parent: None,
             title,
             description: TextBox::new(&item.description),
@@ -101,7 +104,11 @@ impl App {
                 } else {
                     item.owner.clone()
                 };
-                let label = format!("#{} · {}", store::short(&item.id), item.text);
+                let label = format!(
+                    "{} · {}",
+                    crate::todos::number_label(item.number),
+                    item.text
+                );
                 Item::Todo(label, item.id.clone(), owner)
             })
             .collect();
@@ -504,8 +511,11 @@ impl App {
             "New To-do"
         };
         grid.label(left, area.y + 1, title, strong, right);
-        if let Some(id) = &form.id {
-            let id = format!("#{}", cellix_review::todos::short(id));
+        if form.id.is_some() {
+            let id = form
+                .number
+                .map(crate::todos::number_label)
+                .unwrap_or_default();
             let owner = if form.owner.is_empty() || form.owner == cellix_review::todos::YOU {
                 "you"
             } else {
