@@ -32,6 +32,17 @@ pub(crate) const BOTTOM_GAP: f32 = 0.25;
 /// Columns kept clear at either end of a scrollbar's track.
 pub(crate) const END_GAP: f32 = 0.6;
 
+/// A step the keyboard's word caret takes on a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaretMove {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
 /// What a click in the view lands on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
@@ -120,6 +131,12 @@ pub struct PdfView {
     /// The passage or region picked in the view, ringed as a selection while its buttons
     /// stand by it.
     pub highlight: Option<Picked>,
+    /// The word the keyboard is on, by page and place in the page's text layer, and where a
+    /// keyboard selection started.
+    pub caret: Option<(usize, usize)>,
+    pub caret_anchor: Option<(usize, usize)>,
+    /// Whether the rectangle being marked was started from the keyboard, so Enter marks it.
+    pub region_keys: bool,
     /// The page in front where pages themselves are drawn as words, as on the cell tier.
     pub page: usize,
     /// How many of the page's rows the cell tier has scrolled past.
@@ -182,6 +199,9 @@ impl PdfView {
             text_asked: Vec::new(),
             text_read: Vec::new(),
             highlight: None,
+            caret: None,
+            caret_anchor: None,
+            region_keys: false,
             page: 0,
             text_top: 0,
             text_loaded: false,
@@ -751,6 +771,187 @@ impl PdfView {
         })
     }
 
+    /// Puts the keyboard's word caret on a page, at the word it last stood on or the page's
+    /// first. False on a page with no text layer, where only a region can be marked.
+    pub fn start_caret(&mut self, page: usize) -> bool {
+        let Some(words) = self.words.get(page) else {
+            return false;
+        };
+        if words.is_empty() {
+            return false;
+        }
+        let index = self
+            .caret
+            .filter(|(was, index)| *was == page && *index < words.len())
+            .map_or(0, |(_, index)| index);
+        self.caret = Some((page, index));
+        self.caret_anchor = None;
+        self.region_keys = false;
+        self.marking = None;
+        self.highlight = self.words_picked(page, index, index);
+        true
+    }
+
+    /// Moves the caret one word, line end or line, extending a selection from where it
+    /// started when `extend`. The picked passage when one is selected; None for a bare caret.
+    pub fn caret_move(&mut self, by: CaretMove, extend: bool) -> Option<Picked> {
+        let (page, index) = self.caret?;
+        let words = self.words.get(page)?;
+        if words.is_empty() {
+            return None;
+        }
+        let index = index.min(words.len() - 1);
+        let next = match by {
+            CaretMove::Left => index.saturating_sub(1),
+            CaretMove::Right => (index + 1).min(words.len() - 1),
+            CaretMove::Home => line_ends(words, index).0,
+            CaretMove::End => line_ends(words, index).1,
+            CaretMove::Up => nearest_line(words, index, true).unwrap_or(index),
+            CaretMove::Down => nearest_line(words, index, false).unwrap_or(index),
+        };
+        if extend {
+            self.caret_anchor.get_or_insert((page, index));
+        }
+        self.caret = Some((page, next));
+        if !extend {
+            self.caret_anchor = None;
+            self.highlight = self.words_picked(page, next, next);
+            return None;
+        }
+        let anchor = self.caret_anchor.unwrap_or((page, index));
+        let picked = self.words_picked(page, anchor.1.min(next), anchor.1.max(next));
+        self.highlight = picked.clone();
+        picked
+    }
+
+    /// Starts marking a region from the keyboard: a rectangle in the middle of the page, for
+    /// a figure or a scan with no words to select.
+    pub fn start_region(&mut self, page: usize) -> bool {
+        let Some((wide, high)) = self.sizes.get(page).copied() else {
+            return false;
+        };
+        if wide <= 0.0 || high <= 0.0 {
+            return false;
+        }
+        let (across, down) = (wide * 0.3, high * 0.2);
+        let (left, top) = ((wide - across) / 2.0, (high - down) / 2.0);
+        self.marking = Some((page, left, top, left + across, top + down));
+        self.region_keys = true;
+        self.caret = None;
+        self.caret_anchor = None;
+        self.highlight = None;
+        true
+    }
+
+    /// Moves or resizes the keyboard's region by a fortieth of the page. Moving shifts it;
+    /// resizing moves its right and bottom edges.
+    pub fn region_step(&mut self, across: f32, down: f32, resize: bool) {
+        let Some((page, a, b, c, d)) = self.marking else {
+            return;
+        };
+        let Some((wide, high)) = self.sizes.get(page).copied() else {
+            return;
+        };
+        let (dx, dy) = (wide / 40.0 * across, high / 40.0 * down);
+        self.marking = Some(if resize {
+            (
+                page,
+                a,
+                b,
+                (c + dx).clamp(a + 2.0, wide),
+                (d + dy).clamp(b + 2.0, high),
+            )
+        } else {
+            let (width, height) = (c - a, d - b);
+            let left = (a + dx).clamp(0.0, (wide - width).max(0.0));
+            let top = (b + dy).clamp(0.0, (high - height).max(0.0));
+            (page, left, top, left + width, top + height)
+        });
+    }
+
+    /// Marks the keyboard's region as the selection, as a drag's release does.
+    pub fn confirm_region(&mut self) -> Option<Picked> {
+        let (page, a, b, c, d) = self.marking?;
+        self.marking = None;
+        self.region_keys = false;
+        let picked = self.region(page, (a, b), (c, d))?;
+        self.highlight = Some(picked.clone());
+        Some(picked)
+    }
+
+    /// Lets go of the keyboard's caret and region, and the ring with them.
+    pub fn cancel_keys(&mut self) {
+        self.caret = None;
+        self.caret_anchor = None;
+        self.highlight = None;
+        if self.region_keys {
+            self.marking = None;
+            self.region_keys = false;
+        }
+    }
+
+    /// The words from one place in a page's text layer to another, as one passage: the union
+    /// of their boxes, and their words in reading order.
+    fn words_picked(&self, page: usize, from: usize, to: usize) -> Option<Picked> {
+        let (wide, high) = self.sizes.get(page).copied()?;
+        let words = self.words.get(page)?;
+        let words = words.get(from..=to)?;
+        if words.is_empty() {
+            return None;
+        }
+        let quote = words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let bounds = words
+            .iter()
+            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |bounds, word| {
+                [
+                    bounds[0].min(word.bounds[0]),
+                    bounds[1].min(word.bounds[1]),
+                    bounds[2].max(word.bounds[2]),
+                    bounds[3].max(word.bounds[3]),
+                ]
+            });
+        Some(Picked {
+            page: page + 1,
+            bounds: fraction(bounds, wide, high),
+            quote,
+        })
+    }
+
+    /// The rendered page's pixels inside `bounds` (fractions of the page), as a PNG: the
+    /// picture of a region, for an agent that reads pictures. None when the page isn't drawn
+    /// or the box is too small.
+    pub fn crop_png(&self, page: usize, bounds: [f32; 4]) -> Option<Vec<u8>> {
+        let (bitmap, _, _) = self.pages.get(page)?.as_ref()?;
+        if !matches!(bitmap.kind, Pixels::Rgba) {
+            return None;
+        }
+        let (width, height) = (bitmap.width, bitmap.height);
+        let clamp =
+            |fraction: f32, most: u32| (fraction.clamp(0.0, 1.0) * most as f32).round() as u32;
+        let left = clamp(bounds[0], width).min(width.saturating_sub(1));
+        let top = clamp(bounds[1], height).min(height.saturating_sub(1));
+        let right = clamp(bounds[2], width).max(left + 1).min(width);
+        let bottom = clamp(bounds[3], height).max(top + 1).min(height);
+        let (wide, high) = (right - left, bottom - top);
+        if wide < 2 || high < 2 {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity((wide * high * 4) as usize);
+        for y in top..bottom {
+            let start = ((y * width + left) * 4) as usize;
+            let end = start + (wide * 4) as usize;
+            pixels.extend_from_slice(&bitmap.pixels[start..end]);
+        }
+        let image = image::RgbaImage::from_raw(wide, high, pixels)?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+        Some(png.into_inner())
+    }
+
     /// A page's words as the text layer holds them, in reading order.
     pub fn text(&self, page: usize) -> String {
         let words = self.words.get(page).map(Vec::as_slice).unwrap_or_default();
@@ -899,6 +1100,16 @@ impl PdfView {
         };
         self.top = (above + within - 6.0).max(0.0);
         true
+    }
+
+    /// The page the keyboard acts on: the one showing where pages are words, else the one at
+    /// the top of the view. Counting from zero.
+    pub fn page_shown(&self, cells: bool) -> usize {
+        if cells {
+            self.page.min(self.page_count().saturating_sub(1))
+        } else {
+            self.page_in_view().saturating_sub(1)
+        }
     }
 
     /// The page at the top of the view, counting from one.
@@ -1097,6 +1308,47 @@ impl PdfView {
                     format!("▸ {said}")
                 };
                 grid.label(left, y, &said, theme.text, area.right());
+                y += 1;
+            }
+            if self.region_keys {
+                if let Some((_, a, b, c, d)) = self.marking.filter(|(p, ..)| *p == page)
+                    && let Some((wide, high)) = self.sizes.get(page).copied()
+                {
+                    let said = format!(
+                        "◆ Marking a region: {:.0}% × {:.0}% · arrows move, Shift+arrows resize, Enter marks it, Esc cancels",
+                        (c - a) / wide.max(1.0) * 100.0,
+                        (d - b) / high.max(1.0) * 100.0
+                    );
+                    let marked = Style {
+                        fg: theme.attention,
+                        ..theme.text
+                    };
+                    grid.label(left, y, &said, marked, area.right());
+                    y += 1;
+                }
+            } else if let Some(high) = self.highlight.as_ref().filter(|high| high.page == page + 1)
+            {
+                let words = if high.quote.chars().count() > 60 {
+                    let cut: String = high.quote.chars().take(60).collect();
+                    format!("{cut}…")
+                } else {
+                    high.quote.clone()
+                };
+                let said = if high.quote.is_empty() {
+                    format!(
+                        "◆ A region on page {} · Alt+C comments · Alt+A asks",
+                        high.page
+                    )
+                } else if self.caret.is_some() && self.caret_anchor.is_none() {
+                    format!("◆ {words} · Shift+arrows select, Alt+R marks a region, Esc leaves")
+                } else {
+                    format!("◆ Selected: {words} · Alt+C comments · Alt+A asks")
+                };
+                let marked = Style {
+                    fg: theme.attention,
+                    ..theme.text
+                };
+                grid.label(left, y, &said, marked, area.right());
                 y += 1;
             }
             let width = area.w.saturating_sub(4) as usize;
@@ -1377,6 +1629,47 @@ fn draw_edge(
 }
 
 /// A rectangle's four edges, each only as far as the view has it.
+/// The first and last word on the line `index` stands on, as places in reading order.
+fn line_ends(words: &[Word], index: usize) -> (usize, usize) {
+    let base = words[index].bounds[3];
+    let same = |word: &Word| (word.bounds[3] - base).abs() <= 2.0;
+    let mut first = index;
+    while first > 0 && same(&words[first - 1]) {
+        first -= 1;
+    }
+    let mut last = index;
+    while last + 1 < words.len() && same(&words[last + 1]) {
+        last += 1;
+    }
+    (first, last)
+}
+
+/// The word nearest `index` on the closest line above or below it, and nearest its column
+/// where a line has several.
+fn nearest_line(words: &[Word], index: usize, up: bool) -> Option<usize> {
+    let current = &words[index];
+    let middle = |word: &Word| (word.bounds[1] + word.bounds[3]) / 2.0;
+    let centre_x = (current.bounds[0] + current.bounds[2]) / 2.0;
+    let centre_y = middle(current);
+    let mut best: Option<(f32, f32, usize)> = None;
+    for (at, word) in words.iter().enumerate() {
+        let y = middle(word);
+        if (up && y >= centre_y - 1.0) || (!up && y <= centre_y + 1.0) {
+            continue;
+        }
+        let x = (word.bounds[0] + word.bounds[2]) / 2.0;
+        let (dy, dx) = ((y - centre_y).abs(), (x - centre_x).abs());
+        let better = match best {
+            None => true,
+            Some((best_y, best_x, _)) => dy < best_y || (dy == best_y && dx < best_x),
+        };
+        if better {
+            best = Some((dy, dx, at));
+        }
+    }
+    best.map(|(_, _, at)| at)
+}
+
 fn ring_rect(
     grid: &mut Grid,
     [x0, y0, x1, y1]: [f32; 4],

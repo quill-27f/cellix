@@ -8379,6 +8379,62 @@
     "passes": true
   },
   {
+    "id": "pdf-keyboard-passage",
+    "milestone": 14,
+    "title": "A PDF page takes a word caret from the keyboard with Enter: arrows move it, Shift+arrows select by word or line, Home and End take a line's ends, Alt+C comments on the selection and Alt+A asks about it",
+    "test": "a_passage_selected_by_keyboard_is_commented_on_and_returns",
+    "passes": true
+  },
+  {
+    "id": "pdf-keyboard-passage-cell",
+    "milestone": 14,
+    "title": "The cell tier selects a PDF passage by keyboard too, its words said under the page with the keys that act on them",
+    "test": "the_cell_tier_selects_a_passage_by_keyboard",
+    "passes": true
+  },
+  {
+    "id": "pdf-keyboard-region",
+    "milestone": 14,
+    "title": "Alt+R marks a figure or scan's region from the keyboard: arrows move the rectangle, Shift+arrows resize it, Enter marks it, Esc cancels, and Alt+C comments on the box",
+    "test": "a_region_is_marked_by_keyboard_on_a_scan_and_its_comment_returns",
+    "passes": true
+  },
+  {
+    "id": "pdf-keyboard-region-cell",
+    "milestone": 14,
+    "title": "The cell tier marks a region on a page with no words from the keyboard too",
+    "test": "the_cell_tier_marks_a_region_by_keyboard",
+    "passes": true
+  },
+  {
+    "id": "ask-preview",
+    "milestone": 14,
+    "title": "Before anything is sent, Ask's Preview shows exactly what it will send, the file, page, quote and the whole page's words; previewing runs no agent, and the prompt carries every word shown",
+    "test": "ask_previews_exactly_what_it_will_send_before_anything_is_sent",
+    "passes": true
+  },
+  {
+    "id": "ask-region-picture",
+    "milestone": 14,
+    "title": "A region asked about is cropped from the rendered page for an agent that reads pictures, the exact crop opens in the side pane before sending, and the prompt names it with the region's page as evidence",
+    "test": "a_regions_picture_is_previewed_and_sent_with_its_page_evidence",
+    "passes": true
+  },
+  {
+    "id": "ask-scan-picture",
+    "milestone": 14,
+    "title": "A scan with no text layer is answered by an agent that reads pictures from the marked region's crop, with its page evidence",
+    "test": "a_scans_region_goes_to_an_agent_that_reads_pictures",
+    "passes": true
+  },
+  {
+    "id": "ask-region-words-only",
+    "milestone": 14,
+    "title": "An agent that takes words only is told the region's picture isn't sent and is sent the page's words with the region's page; no crop is made",
+    "test": "a_region_sent_to_a_words_only_agent_takes_the_text_path",
+    "passes": true
+  },
+  {
     "id": "pdf-ask-citations-bounded",
     "milestone": 17,
     "title": "A page answer's citations are evidence only when the page was sent: other pages are said not to have been sent and aren't links, and an answer citing nothing leaves the sent page as context alone",

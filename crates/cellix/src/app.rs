@@ -562,6 +562,10 @@ enum PreviewGrab {
     Region,
 }
 
+/// An Ask waiting for its page's words: the file, the page, the words asked about, and a
+/// region's box where one was marked rather than a passage.
+type PendingPageAsk = (PathBuf, usize, Option<String>, Option<[f32; 4]>);
+
 /// A passage or region picked in the Preview, with the comment being written on it.
 struct PickedAt {
     path: PathBuf,
@@ -1748,7 +1752,7 @@ pub struct App {
     pdf_pick: Option<PickedAt>,
     /// A page an Ask waits for: its words were being read when the question was asked, and
     /// the card opens once they're in rather than answering a page not read yet.
-    pending_page_ask: Option<(PathBuf, usize, Option<String>)>,
+    pending_page_ask: Option<PendingPageAsk>,
     /// The uncertain anchor already told of, so its warning is said once.
     told_uncertain: Option<String>,
     /// The last press in text, with where it was and how many it made in a row.
@@ -4037,15 +4041,15 @@ impl App {
             }
         }
         // An Ask waiting for a page's words opens once they've been read.
-        if let Some((path, page, words)) = self.pending_page_ask.take() {
+        if let Some((path, page, words, region)) = self.pending_page_ask.take() {
             let ready = self
                 .pdf_where_for(&path)
                 .and_then(|(at, _)| self.pdf_view_at(at))
                 .is_some_and(|view| view.text_ready(page.saturating_sub(1)));
             if ready {
-                self.ask_about_pdf(Some(&path), Some(page), words);
+                self.ask_about_pdf(Some(&path), Some(page), words, region);
             } else if self.pdf_where_for(&path).is_some() {
-                self.pending_page_ask = Some((path, page, words));
+                self.pending_page_ask = Some((path, page, words, region));
             }
         }
         let terminal = polled.shown | self.hear_programs();
@@ -7901,10 +7905,17 @@ impl App {
     /// only material.
     fn pdf_ask_held(&mut self) {
         if let Some(held) = self.pdf_selected.take() {
+            let region = held
+                .picked
+                .quote
+                .trim()
+                .is_empty()
+                .then_some(held.picked.bounds);
             self.ask_about_pdf(
                 Some(&held.path),
                 Some(held.picked.page),
                 Some(held.picked.quote.clone()),
+                region,
             );
         }
     }
@@ -11001,7 +11012,7 @@ impl App {
             Command::TryReview => self.try_review(),
             Command::DocumentNotes => self.open_document_notes(None),
             Command::CommentPage => self.comment_on_page(),
-            Command::AskPage => self.ask_about_pdf(None, None, None),
+            Command::AskPage => self.ask_about_pdf(None, None, None, None),
             Command::AnchorNext => self.step_anchor(true),
             Command::AnchorPrevious => self.step_anchor(false),
             Command::NewDocument => {
@@ -14035,9 +14046,140 @@ impl App {
     /// work anywhere.
     fn pdf_key(&mut self, key: KeyEvent, at: PdfWhere) -> bool {
         let dock = matches!(at, PdfWhere::Dock);
+        let cells = self.measure.in_cells();
+        // The keyboard's word caret and region: arrows move, Shift extends or resizes, and
+        // Enter marks a region. They come before the cell tier's arrows, which turn and
+        // scroll only while no caret or region is in hand.
+        let modes = self
+            .pdf_view_at(at)
+            .map(|view| (view.caret.is_some(), view.region_keys));
+        if let Some((caret, marking)) = modes {
+            if marking {
+                match key.key {
+                    Key::Esc => {
+                        if let Some(view) = self.pdf_view_at_mut(at) {
+                            view.cancel_keys();
+                        }
+                        self.pdf_selected = None;
+                        return true;
+                    }
+                    Key::Enter => {
+                        let path = self.pdf_view_at(at).map(|view| view.path.clone());
+                        let picked = self
+                            .pdf_view_at_mut(at)
+                            .and_then(|view| view.confirm_region());
+                        if let (Some(path), Some(picked)) = (path, picked) {
+                            self.pdf_selected = Some(PickedAt {
+                                path,
+                                picked: picked.clone(),
+                            });
+                            self.say(format!(
+                                "Region marked on page {}. Alt+C comments, Alt+A asks",
+                                picked.page
+                            ));
+                        }
+                        return true;
+                    }
+                    Key::Left | Key::Right | Key::Up | Key::Down => {
+                        let (across, down) = match key.key {
+                            Key::Left => (-1.0, 0.0),
+                            Key::Right => (1.0, 0.0),
+                            Key::Up => (0.0, -1.0),
+                            _ => (0.0, 1.0),
+                        };
+                        if let Some(view) = self.pdf_view_at_mut(at) {
+                            view.region_step(across, down, key.mods.shift);
+                        }
+                        return true;
+                    }
+                    _ => {}
+                }
+            } else if caret {
+                match key.key {
+                    Key::Esc => {
+                        if let Some(view) = self.pdf_view_at_mut(at) {
+                            view.cancel_keys();
+                        }
+                        self.pdf_selected = None;
+                        return true;
+                    }
+                    Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
+                        let by = match key.key {
+                            Key::Left => crate::pdfview::CaretMove::Left,
+                            Key::Right => crate::pdfview::CaretMove::Right,
+                            Key::Up => crate::pdfview::CaretMove::Up,
+                            Key::Down => crate::pdfview::CaretMove::Down,
+                            Key::Home => crate::pdfview::CaretMove::Home,
+                            _ => crate::pdfview::CaretMove::End,
+                        };
+                        let path = self.pdf_view_at(at).map(|view| view.path.clone());
+                        let picked = self
+                            .pdf_view_at_mut(at)
+                            .and_then(|view| view.caret_move(by, key.mods.shift));
+                        self.pdf_selected = match (key.mods.shift, path, picked) {
+                            (true, Some(path), Some(picked)) => Some(PickedAt { path, picked }),
+                            _ => None,
+                        };
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Enter puts a word caret on the page in front, for a passage by keyboard; Alt+R marks
+        // a region for a figure or a scan, where there are no words to select.
+        if key.key == Key::Enter && !key.mods.ctrl && !key.mods.alt && !key.mods.shift {
+            let page = self.pdf_view_at(at).map(|view| view.page_shown(cells));
+            let Some(page) = page else {
+                return true;
+            };
+            let started = self
+                .pdf_view_at_mut(at)
+                .is_some_and(|view| view.start_caret(page));
+            if started {
+                let count = self.pdf_view_at(at).map_or(0, |view| view.page_count());
+                self.say(format!(
+                    "Word caret on page {} of {}: arrows move, Shift+arrows select, Alt+R marks a region, Esc leaves",
+                    page + 1,
+                    count
+                ));
+            } else if self
+                .pdf_view_at(at)
+                .is_some_and(|view| !view.text_ready(page))
+            {
+                if let Some(view) = self.pdf_view_at_mut(at) {
+                    view.want_text(page);
+                }
+                self.say("Reading this page's words…");
+            } else {
+                self.say("This page has no text layer. Alt+R marks a region");
+            }
+            return true;
+        }
+        if key.mods.alt
+            && !key.mods.ctrl
+            && !key.mods.shift
+            && matches!(key.key, Key::Char('r' | 'R'))
+        {
+            let page = self.pdf_view_at(at).map(|view| view.page_shown(cells));
+            let Some(page) = page else {
+                return true;
+            };
+            let started = self
+                .pdf_view_at_mut(at)
+                .is_some_and(|view| view.start_region(page));
+            if started {
+                self.pdf_selected = None;
+                self.say(format!(
+                    "Marking a region on page {}: arrows move it, Shift+arrows resize, Enter marks it, Esc cancels",
+                    page + 1
+                ));
+            }
+            return true;
+        }
         // Where pages are words, as on the cell tier, the arrows read them: left and right
         // turn the page, up and down scroll it.
-        if self.measure.in_cells() && !key.mods.ctrl && !key.mods.alt {
+        if cells && !key.mods.ctrl && !key.mods.alt {
             let step = match key.key {
                 Key::Left => Some(-1),
                 Key::Right => Some(1),
@@ -37852,6 +37994,243 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         drag(&mut app, at(0.2, 0.3), at(0.6, 0.45), true);
         app.handle(alt('a'));
         assert!(app.side.is_some(), "Alt+A opens Ask's card");
+    }
+
+    /// The keyboard selects a passage word by word and line by line on a PDF's page, Alt+C
+    /// comments on exactly those words, and a restart comes back to them. Ask opens with the
+    /// same words as its quote, and no agent runs until the question is sent.
+    #[test]
+    fn a_passage_selected_by_keyboard_is_commented_on_and_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        let before = fs::read(&document).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let shift = |key: Key| {
+            Event::Key(KeyEvent {
+                key,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            })
+        };
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        assert!(shown_pdf(&app).caret.is_some(), "the word caret");
+        assert!(
+            screen(&app).text().contains("Word caret on page 1"),
+            "{}",
+            screen(&app).text()
+        );
+        for _ in 0..2 {
+            app.handle(shift(Key::Right));
+        }
+        let held = app.pdf_selected.as_ref().expect("a selected passage");
+        assert_eq!(held.picked.quote, "A synthetic paper");
+        assert_eq!(held.picked.page, 1);
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(app.dock.draft.is_some(), "Alt+C opens the comment");
+        typed(&mut app, "The title needs a capital.");
+        enter(&mut app);
+        let thread = app.threads.last().expect("a comment").clone();
+        assert_eq!(thread.quote, "A synthetic paper");
+        assert_eq!(thread.line, 1);
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0].quote, "A synthetic paper");
+        assert_eq!(anchors[0].page, 1);
+        assert_eq!(fs::read(&document).unwrap(), before, "the PDF untouched");
+
+        // Ask opens about the same words, with nothing sent until the question is. Esc puts
+        // the caret down first, so the next one starts at the page's first word again.
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        for _ in 0..2 {
+            app.handle(shift(Key::Right));
+        }
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('a'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        let side = app.side.as_ref().expect("Ask's card");
+        assert_eq!(side.quote, "A synthetic paper");
+        assert!(matches!(
+            &side.about,
+            super::side::About::Pdf { page: 1, .. }
+        ));
+        assert!(side.running.is_none(), "nothing sent until asked");
+
+        // A restart finds the comment's words again.
+        drop(app);
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        app.run(Command::AnchorNext);
+        assert_eq!(shown_pdf(&app).lit, Some(anchors[0].id.clone()));
+    }
+
+    /// The cell tier has the keyboard's word caret and selection too, with the words it
+    /// selected said under the page and Alt+C opening the comment on them.
+    #[test]
+    fn the_cell_tier_selects_a_passage_by_keyboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(&document, synthetic_paper()).unwrap();
+        let mut app = App::new(root.to_path_buf(), (130, 44));
+        app.open(&document).unwrap();
+        cell_read(&mut app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        let text = screen(&app).text();
+        assert!(text.contains("◆ A · Shift+arrows select"), "{text}");
+        let shift = |key: Key| {
+            Event::Key(KeyEvent {
+                key,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            })
+        };
+        for _ in 0..2 {
+            app.handle(shift(Key::Right));
+        }
+        let text = screen(&app).text();
+        assert!(
+            text.contains("◆ Selected: A synthetic paper · Alt+C comments · Alt+A asks"),
+            "{text}"
+        );
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(app.dock.draft.is_some(), "Alt+C opens the comment");
+    }
+
+    /// A scan has no words, so the keyboard marks a region on it instead: Alt+R starts one,
+    /// arrows move it, Shift+arrows resize it, Enter marks it, and Alt+C comments on that box.
+    #[test]
+    fn a_region_is_marked_by_keyboard_on_a_scan_and_its_comment_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("scanned.pdf");
+        fs::write(&document, cellix_doc::pdf::scan_pages(1)).unwrap();
+        let before = fs::read(&document).unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let shift = |key: Key| {
+            Event::Key(KeyEvent {
+                key,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            })
+        };
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('r'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(shown_pdf(&app).region_keys, "a region being marked");
+        assert!(
+            screen(&app).text().contains("Marking a region on page 1"),
+            "{}",
+            screen(&app).text()
+        );
+        let start = shown_pdf(&app).marking.expect("a rectangle");
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        let moved = shown_pdf(&app).marking.expect("a rectangle");
+        assert!(moved.1 > start.1, "the rectangle moved right");
+        let width = moved.3 - moved.1;
+        app.handle(shift(Key::Right));
+        let resized = shown_pdf(&app).marking.expect("a rectangle");
+        assert!(resized.3 - resized.1 > width, "it grew to the right");
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        let held = app
+            .pdf_selected
+            .as_ref()
+            .expect("the region")
+            .picked
+            .clone();
+        assert!(held.quote.is_empty(), "a region has no words");
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(app.dock.draft.is_some(), "Alt+C opens the comment");
+        typed(&mut app, "This figure is too faint.");
+        enter(&mut app);
+        let anchors = crate::pdf_anchors::load(root, &document).unwrap();
+        assert_eq!(anchors.len(), 1);
+        for (got, want) in anchors[0].bounds.iter().zip(held.bounds) {
+            assert!(
+                (got - want).abs() < 0.01,
+                "{:?} is not {want}",
+                anchors[0].bounds
+            );
+        }
+        assert_eq!(fs::read(&document).unwrap(), before, "the PDF untouched");
+    }
+
+    /// The cell tier marks a region by keyboard too, on a page with no words at all.
+    #[test]
+    fn the_cell_tier_marks_a_region_by_keyboard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("scanned.pdf");
+        fs::write(&document, cellix_doc::pdf::scan_pages(1)).unwrap();
+        let mut app = App::new(root.to_path_buf(), (130, 44));
+        app.open(&document).unwrap();
+        cell_read(&mut app);
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('r'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(
+            screen(&app).text().contains("Marking a region"),
+            "{}",
+            screen(&app).text()
+        );
+        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        let text = screen(&app).text();
+        assert!(text.contains("◆ A region on page 1"), "{text}");
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        }));
+        assert!(app.dock.draft.is_some(), "Alt+C opens the comment");
     }
 
     /// The keyboard's way to a page comment: the page in view, its place kept whole, so a

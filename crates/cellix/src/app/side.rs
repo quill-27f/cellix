@@ -35,6 +35,9 @@ pub(super) const CANCEL: &str = "Cancel";
 pub(super) const KEEP: &str = "Keep in Notes";
 /// The choice that asks in a copy of the working agent's conversation.
 pub(super) const WITH_AGENT: &str = "With the agent's conversation";
+/// The button that shows exactly what Ask will send before it sends it.
+pub(super) const PREVIEW: &str = "Preview";
+pub(super) const BACK: &str = "Back";
 
 /// What a question is about.
 #[derive(Clone, Debug)]
@@ -63,6 +66,10 @@ pub(super) enum About {
         file: String,
         page: usize,
         text: String,
+        /// The box of the region asked about, as fractions of the page, when the question is
+        /// about a figure or a scanned place rather than words. An agent that reads pictures
+        /// is sent its crop; the others, the page's words.
+        region: Option<[f32; 4]>,
     },
 }
 
@@ -105,6 +112,11 @@ pub(super) struct Side {
     pub running: Option<ask::Running>,
     /// How many rows of the answer are scrolled past.
     pub top: usize,
+    /// Whether the card shows what the question sends, exactly, before it's sent.
+    pub preview: bool,
+    /// The picture of the region asked about, cropped from the rendered page and kept in the
+    /// project, for an agent that reads pictures.
+    pub crop: Option<PathBuf>,
     /// A resumed conversation that failed before saying anything is tried once afresh.
     pub fresh: Option<ask::Question>,
     /// The document's version this question sent, kept with its conversation.
@@ -396,6 +408,7 @@ impl App {
         of: Option<&Path>,
         page: Option<usize>,
         about_words: Option<String>,
+        region: Option<[f32; 4]>,
     ) {
         let at = match of {
             Some(path) => self.pdf_where_for(path).map(|(at, _)| at),
@@ -420,7 +433,7 @@ impl App {
             if let Some(view) = self.pdf_view_at_mut(at) {
                 view.want_text(page.saturating_sub(1));
             }
-            self.pending_page_ask = Some((path, page, about_words));
+            self.pending_page_ask = Some((path, page, about_words, region));
             return;
         }
         let words = view.text(page.saturating_sub(1));
@@ -433,19 +446,24 @@ impl App {
             .take(6)
             .collect::<Vec<_>>()
             .join(" ");
-        let quote = about_words
-            .filter(|quote| !quote.trim().is_empty())
-            .unwrap_or_else(|| {
-                if short.is_empty() {
-                    format!("Page {page} of {name}")
-                } else {
-                    format!("{short}…")
-                }
-            });
+        let quote = if region.is_some() {
+            format!("a region on page {page}")
+        } else {
+            about_words
+                .filter(|quote| !quote.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if short.is_empty() {
+                        format!("Page {page} of {name}")
+                    } else {
+                        format!("{short}…")
+                    }
+                })
+        };
         let about = About::Pdf {
             file: self.relative(&path),
             page,
             text: words,
+            region,
         };
         self.open_side(about, quote);
     }
@@ -474,6 +492,8 @@ impl App {
             main,
             running: None,
             top: 0,
+            preview: false,
+            crop: None,
             fresh: None,
             version: 0,
         });
@@ -482,6 +502,9 @@ impl App {
 
     /// Asks the card's question: what was typed, or a quick one by its label.
     fn side_ask(&mut self, typed: &str) {
+        // A region an agent can see is cropped from the rendered page before the question
+        // goes, so the prompt carries the picture's path.
+        self.ensure_crop(false);
         let Some(side) = self.side.as_ref() else {
             return;
         };
@@ -497,7 +520,8 @@ impl App {
         let question_words = question.clone();
         // A page with no text layer has nothing an agent could read. The answer says what's
         // missing, and nothing on the page is moved or dropped.
-        let scanned = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+        let scanned = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty())
+            && side.crop.is_none();
         if scanned {
             if let Some(side) = self.side.as_mut() {
                 side.asked = label;
@@ -574,6 +598,76 @@ impl App {
         }
     }
 
+    /// Crops the region a question is about from the rendered page, for an agent that reads
+    /// pictures, and keeps it in the project. `show` opens the exact crop in the side pane so
+    /// the person sees what will be sent, before anything is. Nothing is sent here.
+    fn ensure_crop(&mut self, show: bool) {
+        let Some(side) = self.side.as_ref() else {
+            return;
+        };
+        let About::Pdf {
+            file,
+            page,
+            region: Some(bounds),
+            ..
+        } = &side.about
+        else {
+            return;
+        };
+        if !side.cli.is_some_and(Cli::accepts_images) {
+            return;
+        }
+        if let Some(crop) = side.crop.clone() {
+            if show {
+                self.show_pdf(&crop);
+            }
+            return;
+        }
+        let (file, page, bounds) = (file.clone(), *page, *bounds);
+        let root = self.workspace.root().to_path_buf();
+        let path = root.join(&file);
+        let png = {
+            let view = self
+                .editors
+                .iter()
+                .find_map(|editor| editor.pdf.as_deref())
+                .filter(|view| view.path == path)
+                .or_else(|| self.dock.pdf.as_ref().filter(|view| view.path == path));
+            let Some(view) = view else {
+                self.say("The page isn't in front to crop; the page's words are sent instead");
+                return;
+            };
+            match view.crop_png(page.saturating_sub(1), bounds) {
+                Some(png) => png,
+                None => {
+                    self.say("This page can't be cropped yet; the page's words are sent instead");
+                    return;
+                }
+            }
+        };
+        let folder = root.join(".cellix/ask");
+        if std::fs::create_dir_all(&folder).is_err() {
+            self.say("The region's picture couldn't be saved; the page's words are sent");
+            return;
+        }
+        let _ = std::fs::write(folder.join(".gitignore"), "*\n");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document");
+        let crop = folder.join(format!("{stem}-p{page}.png"));
+        if std::fs::write(&crop, png).is_err() {
+            self.say("The region's picture couldn't be saved; the page's words are sent");
+            return;
+        }
+        if let Some(side) = self.side.as_mut() {
+            side.crop = Some(crop.clone());
+        }
+        if show {
+            self.show_pdf(&crop);
+        }
+    }
+
     /// The question a quick one's label stands for, or the label itself.
     fn side_question_words(&self, label: &str) -> String {
         ask::QUICK
@@ -614,8 +708,14 @@ impl App {
                 text,
                 ..
             } => (ask::output_prompt(tab, command, places, text, question), 0),
-            About::Pdf { file, page, text } => {
-                (ask::pdf_prompt(file, *page, &side.quote, text, question), 0)
+            About::Pdf {
+                file, page, text, ..
+            } => {
+                let picture = side.crop.as_ref().map(|crop| self.relative(crop));
+                (
+                    ask::pdf_prompt(file, *page, &side.quote, text, picture.as_deref(), question),
+                    0,
+                )
             }
         }
     }
@@ -838,6 +938,19 @@ impl App {
         let Some(side) = self.side.as_mut() else {
             return false;
         };
+        // What will be sent, exactly, before anything is: the arrows and page keys read it,
+        // and Esc or Enter puts the question back.
+        if side.preview {
+            match key.key {
+                Key::Esc | Key::Enter => side.preview = false,
+                Key::Up => side.top = side.top.saturating_sub(1),
+                Key::Down => side.top = side.top.saturating_add(1),
+                Key::PageUp => side.top = side.top.saturating_sub(ANSWER_ROWS),
+                Key::PageDown => side.top = side.top.saturating_add(ANSWER_ROWS),
+                _ => {}
+            }
+            return true;
+        }
         if side.field.is_some() {
             match key.key {
                 Key::Enter => {
@@ -958,6 +1071,18 @@ impl App {
                     .map(|field| field.text().to_string())
                     .unwrap_or_default();
                 self.side_ask(&typed);
+            }
+            PREVIEW => {
+                self.ensure_crop(true);
+                if let Some(side) = self.side.as_mut() {
+                    side.preview = true;
+                    side.top = 0;
+                }
+            }
+            BACK => {
+                if let Some(side) = self.side.as_mut() {
+                    side.preview = false;
+                }
             }
             COPY => {
                 if let Some(side) = self.side.as_ref() {
@@ -1342,14 +1467,19 @@ impl App {
 
     /// The card's buttons, in order, the one to press last.
     fn side_labels(&self, side: &Side) -> Vec<&'static str> {
+        if side.preview {
+            return vec![BACK, ASK];
+        }
         let quick = ask::QUICK.iter().map(|(label, _)| *label);
         match &side.phase {
-            Phase::Asking => quick.chain([ASK]).collect(),
+            Phase::Asking => quick.chain([PREVIEW, ASK]).collect(),
             _ if side.field.is_some() => vec![CANCEL, ASK],
             Phase::Waiting => vec![DISMISS],
             Phase::Answered => {
-                let local =
-                    matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+                // Cellix answered here only when no agent was run: a scan answered from its
+                // picture still has the agent that saw it.
+                let local = side.cli.is_none()
+                    && matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
                 let mut labels = vec![COPY];
                 // A local answer has no conversation to follow up in.
                 if !local {
@@ -1366,6 +1496,95 @@ impl App {
             Phase::Failed(_) => vec![DISMISS, TRY_AGAIN],
             Phase::Missing(_) => vec![DISMISS, SET_UP],
         }
+    }
+
+    /// What the question will send, exactly: the file, page, quote and the whole material
+    /// the prompt carries, read from the same `About` the prompt is built from. Shown before
+    /// anything is sent; the arrows scroll it.
+    fn preview_rows(&self, side: &Side, width: f32) -> Vec<Row> {
+        let measure = &*self.measure;
+        let mut rows = vec![Row::Head("What Ask will send".to_string(), String::new())];
+        match &side.about {
+            About::Pdf {
+                file,
+                page,
+                text,
+                region,
+            } => {
+                rows.push(Row::Words(format!("{file}, page {page}")));
+                if region.is_some() {
+                    if let Some(crop) = &side.crop {
+                        let where_ = self.relative(crop);
+                        for line in threads::wrap(
+                            &format!(
+                                "A region on the page, not a passage. Its picture, cropped from \
+                                 the rendered page, is at {where_} and will be sent."
+                            ),
+                            width,
+                            measure,
+                        ) {
+                            rows.push(Row::Words(line));
+                        }
+                    } else if side.cli.is_some_and(Cli::accepts_images) {
+                        rows.push(Row::Words(
+                            "A region on the page. Its picture will be sent.".to_string(),
+                        ));
+                    } else {
+                        rows.push(Row::Words(
+                            "Words only: the region's picture isn't sent.".to_string(),
+                        ));
+                    }
+                } else if !side.quote.trim().is_empty() {
+                    for line in
+                        threads::wrap(&format!("Quoted words: {}", side.quote), width, measure)
+                    {
+                        rows.push(Row::Words(line));
+                    }
+                }
+                if text.trim().is_empty() {
+                    if side.crop.is_some() {
+                        rows.push(Row::Words(
+                            "This page has no text layer; its picture is sent.".to_string(),
+                        ));
+                    } else {
+                        rows.push(Row::Words(
+                            "This page has no text layer, so no words of it are sent; the answer \
+                             says what's missing."
+                                .to_string(),
+                        ));
+                    }
+                } else {
+                    rows.push(Row::Words(
+                        "The whole page, as the agent gets it:".to_string(),
+                    ));
+                    for line in threads::wrap(text.trim(), width, measure) {
+                        rows.push(Row::Words(line));
+                    }
+                }
+            }
+            About::Page { file, .. } => {
+                rows.push(Row::Words(file.to_string()));
+                if !side.quote.trim().is_empty() {
+                    for line in threads::wrap(
+                        &format!("The words the question is on: {}", side.quote),
+                        width,
+                        measure,
+                    ) {
+                        rows.push(Row::Words(line));
+                    }
+                }
+                rows.push(Row::Words(
+                    "The whole document is sent with the question.".to_string(),
+                ));
+            }
+            About::Output { tab, text, .. } => {
+                rows.push(Row::Words(format!("{tab}'s output")));
+                for line in threads::wrap(text.trim(), width, measure) {
+                    rows.push(Row::Words(line));
+                }
+            }
+        }
+        rows
     }
 
     /// A field's rows: its words wrapped to its box, as a comment's are in theirs, at most
@@ -1411,7 +1630,8 @@ impl App {
     /// What the card says, row by row, its words set to `width` columns.
     fn side_rows(&self, side: &Side, width: f32) -> Vec<Row> {
         let measure = &*self.measure;
-        let local = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
+        let local = side.cli.is_none()
+            && matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
         let who = if local && matches!(side.phase, Phase::Answered) {
             // Cellix answered here; no agent saw the question.
             "Cellix".to_string()
@@ -1426,6 +1646,9 @@ impl App {
             }
             shown
         };
+        if side.preview {
+            return self.preview_rows(side, width);
+        }
         let mut rows = Vec::new();
         // A PDF's question names the file and page it is about, which may not be the tab in
         // front: the document's Notes can stand there while the page is read.

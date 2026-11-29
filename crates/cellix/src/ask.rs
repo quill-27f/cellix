@@ -102,6 +102,13 @@ impl Cli {
     pub fn copies(self) -> bool {
         self == Cli::Claude
     }
+
+    /// Whether the agent can be given a picture to look at. Claude Code's Read tool reads an
+    /// image file; Codex and Gemini CLI are given words only, so a PDF region goes to them as
+    /// the page's words, or not at all on a scan.
+    pub fn accepts_images(self) -> bool {
+        self == Cli::Claude
+    }
 }
 
 /// Which command line answers: the one the `ask_agent` setting names; else the kind of agent
@@ -1010,10 +1017,24 @@ pub fn output_prompt(
 /// What Ask about a PDF's page tells the agent: the document, the page, that page's words
 /// from its text layer, and what the question is about, with the rule that the answer cites
 /// the pages it rests on and uses nothing beyond the file.
-pub fn pdf_prompt(file: &str, page: usize, quote: &str, words: &str, question: &str) -> String {
+pub fn pdf_prompt(
+    file: &str,
+    page: usize,
+    quote: &str,
+    words: &str,
+    picture: Option<&str>,
+    question: &str,
+) -> String {
+    let picture = picture.map_or(String::new(), |picture| {
+        format!(
+            "\nA picture of the region asked about, cropped from the rendered page {page}, is at \
+             {picture} in the project. Read it and answer about what it shows, as well as the \
+             page's words.\n"
+        )
+    });
     format!(
         "{RULES}\n\nA PDF is open in Cellix at {file}, in the project you're in, and the reader \
-         is on page {page}. Here are that page's words from its text layer:\n\n{words}\n\nThe \
+         is on page {page}. Here are that page's words from its text layer:\n\n{words}\n{picture}\nThe \
          question, about {OPEN_MARK}{quote}{CLOSE_MARK}: {question}\n\nAnswer from the page's \
          words above, and the rest of the file if you read it with your tools. Cite the page \
          each point rests on as \"p. \" and its number, as \"p. {page}\". If the words don't \

@@ -1316,13 +1316,26 @@ rather than dropped. The text layer comes from `pdf-extract`, off the input thre
 and nothing ever writes the PDF. `Comment: The Page in View` is the keyboard's way to the same
 thing, the page whole as its region.
 
+A PDF is selectable by keyboard as well as by mouse. Enter puts a word caret on the page in front;
+arrows move it by word or line, Home and End take a line's ends, Shift+arrows select from the
+anchor, and Alt+C or Alt+A act on the selection as the buttons do; Esc lets go. Alt+R marks a
+rectangle for a figure or a scan: arrows move it a fortieth of the page, Shift+arrows resize it,
+Enter marks it. Both tiers do this: the pixel tier rings the selection or rectangle, and the cell
+tier says the selected words or the rectangle's measure under the page with the keys that act on
+them.
+
 Ask is the reader's other button, distinct from Comment: with a passage or region picked, Ask
-stands by Comment, and the page in front can be asked about from the palette. What the agent is
-given is that page's words from the text layer — nothing is uploaded, and the PDF is never sent —
-and its answer is asked to cite the page each point rests on as "p. N"; the card draws each cited
-page as a press that opens the reader there. A question and its answer can be kept in the
-document's Notes entry, outside the document. On a scan, whose page has no words, the card answers
-honestly without running an agent at all.
+stands by Comment, and the page in front can be asked about from the palette. Before anything is
+sent, Preview shows exactly what will be sent — the file, page, quoted words and the whole page's
+words from the text layer, read from the same material the prompt is built from — and previewing
+runs no agent. A region asked about is sent to an agent that reads pictures as the actual crop of
+the rendered page, kept under `.cellix/ask` and shown in the side pane before it goes, with its
+page named as its evidence; an agent that takes words only is told the picture isn't sent and is
+given the page's words. Nothing is uploaded, and the PDF is never sent or written; its answer is
+asked to cite the page each point rests on as "p. N", and the card draws each cited page as a press
+that opens the reader there. A question and its answer can be kept in the document's Notes entry,
+outside the document. On a scan, whose page has no words, an agent that reads pictures answers from
+the marked region's crop; one that doesn't is answered honestly without running an agent at all.
 
 A comment on a document is a thread kept in `.cellix/threads.json`. Comments on plans and `--wait`
 files also go back as the answer the agent is waiting for. A plan's threads move onto its next

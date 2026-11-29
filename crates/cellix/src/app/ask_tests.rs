@@ -1044,6 +1044,212 @@ fn ask_about_a_passage_cites_its_page_and_keeps_the_answer_in_notes() {
     assert_eq!(fs::read(&path).unwrap(), before, "still untouched");
 }
 
+/// Before anything is sent, Ask shows exactly what it will send: the file, the page, the
+/// quoted words and the whole page's words. Previewing runs no agent; the prompt that follows
+/// carries every word the preview showed.
+#[test]
+fn ask_previews_exactly_what_it_will_send_before_anything_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Table 1's baseline is 0.71 (p. 3)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    app.pdf_in_front_mut().unwrap().show_page(3);
+    draw_page(&mut app, 2);
+    pick_sentence(&mut app);
+    let (_, ask) = app.pdf_bar().expect("the buttons by the picked words");
+    click(&mut app, ask.x + 1, ask.y);
+    typed(&mut app, "What baseline does Table 1 report?");
+
+    // The preview shows the material and sends nothing.
+    press(&mut app, "Preview");
+    let side = app.side.as_ref().expect("the card");
+    assert!(side.preview, "the preview is up");
+    let text = screen(&app).text();
+    assert!(text.contains("What Ask will send"), "{text}");
+    assert!(text.contains("paper.pdf, page 3"), "{text}");
+    assert!(text.contains("Quoted words:"), "{text}");
+    assert!(
+        text.contains("The whole page, as the agent gets it:"),
+        "{text}"
+    );
+    assert_eq!(runs(dir.path(), "claude"), 0, "previewing sends nothing");
+
+    // Esc puts the question back; Ask sends, and the prompt carries the same page's words.
+    let page_words = app.pdf_in_front().unwrap().text(2);
+    key(&mut app, Key::Esc);
+    assert!(!app.side.as_ref().expect("the card").preview);
+    assert_eq!(runs(dir.path(), "claude"), 0, "still nothing sent");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    let (_, prompt) = given(dir.path(), "claude", 1);
+    assert!(prompt.contains(&page_words), "the whole page: {prompt}");
+    assert!(prompt.contains("paper.pdf"), "{prompt}");
+    assert!(prompt.contains("page 3"), "{prompt}");
+    assert!(prompt.contains(SENTENCE), "{prompt}");
+}
+
+/// A region on a page is sent to an agent that reads pictures as the actual crop of the
+/// rendered page, with its page evidence; Preview shows the exact crop before anything is
+/// sent, and the prompt carries the same picture and the page's words.
+#[test]
+fn a_regions_picture_is_previewed_and_sent_with_its_page_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"The figure shows the counts (p. 1)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    mark_region(&mut app);
+    let (_, ask) = app.pdf_bar().expect("the buttons by the region");
+    click(&mut app, ask.x + 1, ask.y);
+    typed(&mut app, "What does this figure show?");
+    press(&mut app, "Preview");
+    assert_eq!(runs(dir.path(), "claude"), 0, "previewing sends nothing");
+    let crop = dir.path().join(".cellix/ask/paper-p1.png");
+    assert!(crop.is_file(), "the crop was made");
+    assert!(
+        fs::read(&crop).unwrap().starts_with(b"\x89PNG"),
+        "a real PNG"
+    );
+    let shown = app.dock.pdf.as_ref().expect("the crop in the pane");
+    assert_eq!(shown.path, crop, "the pane shows the exact crop");
+    let text = screen(&app).text();
+    assert!(text.contains("What Ask will send"), "{text}");
+    assert!(text.contains("A region on the page"), "{text}");
+
+    // Back to the question, and sent: the prompt carries the crop and the page's words.
+    press(&mut app, "Back");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    let (_, prompt) = given(dir.path(), "claude", 1);
+    assert!(prompt.contains(".cellix/ask/paper-p1.png"), "{prompt}");
+    assert!(
+        prompt.contains("cropped from the rendered page 1"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("page 1"), "{prompt}");
+    assert!(prompt.contains("A synthetic paper."), "{prompt}");
+    let text = screen(&app).text();
+    assert!(text.contains("The figure shows the counts"), "{text}");
+    assert!(
+        text.contains("Claude Code"),
+        "the agent that saw it: {text}"
+    );
+}
+
+/// A scan has no words, so an agent that reads pictures is sent the crop of the marked region
+/// and answers from it; one that doesn't is answered honestly with no agent.
+#[test]
+fn a_scans_region_goes_to_an_agent_that_reads_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scanned.pdf");
+    fs::write(&path, cellix_doc::pdf::scan_pages(1)).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "claude",
+        &[
+            r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"The scanned figure plots the counts (p. 1)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    mark_region(&mut app);
+    let (_, ask) = app.pdf_bar().expect("the buttons by the region");
+    click(&mut app, ask.x + 1, ask.y);
+    typed(&mut app, "What does this figure show?");
+    press(&mut app, "Preview");
+    let crop = dir.path().join(".cellix/ask/scanned-p1.png");
+    assert!(crop.is_file(), "the crop was made");
+    let text = screen(&app).text();
+    assert!(text.contains("This page has no text layer"), "{text}");
+    press(&mut app, "Back");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    assert_eq!(runs(dir.path(), "claude"), 1, "the agent saw the picture");
+    let (_, prompt) = given(dir.path(), "claude", 1);
+    assert!(prompt.contains(".cellix/ask/scanned-p1.png"), "{prompt}");
+    assert!(prompt.contains("page 1"), "{prompt}");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("The scanned figure plots the counts"),
+        "{text}"
+    );
+    assert!(text.contains("Claude Code"), "{text}");
+}
+
+/// An agent that is given words only is told the region's picture isn't sent, and is sent the
+/// page's words with the region's page; no crop is made.
+#[test]
+fn a_region_sent_to_a_words_only_agent_takes_the_text_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.pdf");
+    fs::write(&path, paper()).unwrap();
+    fs::create_dir(dir.path().join("bin")).unwrap();
+    stand_in(
+        dir.path(),
+        "gemini",
+        &[
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"The page's words name the table (p. 1)."}"#,
+        ],
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.settings.ask_agent = Some("gemini".to_string());
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    app.side_path = Some(dir.path().join("bin").into_os_string());
+    app.open(&path).unwrap();
+    read_pdf(&mut app);
+    mark_region(&mut app);
+    let (_, ask) = app.pdf_bar().expect("the buttons by the region");
+    click(&mut app, ask.x + 1, ask.y);
+    typed(&mut app, "What does this figure show?");
+    press(&mut app, "Preview");
+    assert!(
+        !dir.path().join(".cellix/ask").exists(),
+        "no picture for a words-only agent"
+    );
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Words only: the region's picture isn't sent."),
+        "{text}"
+    );
+    press(&mut app, "Back");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    let (_, prompt) = given(dir.path(), "gemini", 1);
+    assert!(!prompt.contains(".cellix/ask/"), "{prompt}");
+    assert!(prompt.contains("A synthetic paper."), "{prompt}");
+    assert!(prompt.contains("page 1"), "{prompt}");
+}
+
 /// A scan's page has no text layer: the answer says what's missing, no agent is run, and the
 /// honest answer can be kept in the document's Notes as anything else is.
 #[test]
