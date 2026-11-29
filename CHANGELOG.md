@@ -2,6 +2,15 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.20.1] - 2026-11-29
+
+PDFs that open whatever their fonts say, text selected as a reader selects it, and a to-do's description that scrolls.
+
+### Fixed
+- **A PDF whose font table ends early opens.** The text layer's reader panicked on such a font, on the worker that also draws the pages: the page stayed blank and the library's message was printed over the screen. Both PDF libraries now run contained; that page draws, without words to select, and nothing is printed.
+- **Selecting a PDF's words.** A drag picked only the words inside the box it spanned and ringed them as one box. It now selects as a reader does, in reading order from the word it started on to the word under the pointer, the rest of the first line and the lines between whole, while the pointer moves, outlined the shape selected text takes. Alt with the drag still marks a rectangle. A keyboard selection is outlined the same way.
+- **A to-do's description scrolls.** It opened scrolled to its end, and the wheel did nothing. It opens at its start; the wheel over the box scrolls it, with a thumb saying where it stands; a press on a row leaves the rows still, and a key that moves the caret brings its row back.
+
 ## [0.20.0] - 2026-11-29
 
 To-dos with numbers and priorities, and a description written as a page is.

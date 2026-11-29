@@ -61,7 +61,7 @@ pub enum Hit {
 }
 
 /// What a drag on a page picked out: a passage's words, or a region marked as a rectangle.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Picked {
     /// Counting from one.
     pub page: usize,
@@ -70,6 +70,11 @@ pub struct Picked {
     pub bounds: [f32; 4],
     /// The words it was made on; empty for a region.
     pub quote: String,
+    /// A passage's lines, each the box its picked words stand in, as fractions of the page in
+    /// reading order: the selection is drawn the shape text is selected in, from its first
+    /// word to its line's end, the lines between whole, and its last line to its last word.
+    /// Empty for a region, which is its rectangle.
+    pub lines: Vec<[f32; 4]>,
 }
 
 enum Update {
@@ -613,6 +618,12 @@ impl PdfView {
         None
     }
 
+    /// A page's words as read, for tests that aim at one.
+    #[cfg(test)]
+    pub fn words_for_test(&self, page: usize) -> &[Word] {
+        self.words.get(page).map_or(&[], Vec::as_slice)
+    }
+
     /// The same, for tests outside this module.
     #[cfg(test)]
     pub fn page_rect_for_test(&self, page: usize, area: Rect) -> Option<(f32, f32, f32, f32)> {
@@ -686,53 +697,43 @@ impl PdfView {
         (wide / width.max(1.0), high / height.max(1.0))
     }
 
-    /// The words a passage drag covers, and the box they stand in as fractions of the page.
-    /// None when the drag covers no words, as on a page with no text layer.
+    /// The words a passage drag runs over, in reading order as text is selected: from the
+    /// word nearest where it started to the word nearest where it is, every word between
+    /// them, whole lines included, however the drag goes sideways. None on a page with no
+    /// text layer.
     pub fn passage(&self, page: usize, from: (f32, f32), to: (f32, f32)) -> Option<Picked> {
-        let (wide, high) = self.sizes.get(page).copied()?;
-        if wide <= 0.0 || high <= 0.0 {
-            return None;
-        }
-        // The drag's own rectangle, with half a cell of air: a drag along one line is only
-        // a few points tall, and the row a person aimed at must still be covered.
-        let (across, down) = self.cell_points(page);
-        let (air_x, air_y) = ((across * 0.5).max(3.0), (down * 0.5).max(3.0));
-        let (left, right) = (from.0.min(to.0) - air_x, from.0.max(to.0) + air_x);
-        let (top, bottom) = (from.1.min(to.1) - air_y, from.1.max(to.1) + air_y);
-        let words: Vec<&Word> = self
-            .words
-            .get(page)?
+        let first = self.word_near(page, from)?;
+        let last = self.word_near(page, to)?;
+        self.words_picked(page, first.min(last), first.max(last))
+    }
+
+    /// The word of a page nearest a point, by its line first and then along it: a point in
+    /// a line's margin or past its end is that line's first or last word, as a press there
+    /// is in a reader. A row is taller than a line of small print, so half a cell of air
+    /// counts as on the line.
+    fn word_near(&self, page: usize, (x, y): (f32, f32)) -> Option<usize> {
+        let (_, down) = self.cell_points(page);
+        let air = (down * 0.5).max(2.0);
+        let words = self.words.get(page)?;
+        let apart = |low: f32, high: f32, at: f32| {
+            if at < low {
+                low - at
+            } else if at > high {
+                at - high
+            } else {
+                0.0
+            }
+        };
+        words
             .iter()
-            .filter(|word| {
-                word.bounds[0] < right
-                    && word.bounds[2] > left
-                    && word.bounds[1] < bottom
-                    && word.bounds[3] > top
+            .enumerate()
+            .map(|(index, word)| {
+                let off_line = apart(word.bounds[1] - air, word.bounds[3] + air, y);
+                let along = apart(word.bounds[0], word.bounds[2], x);
+                (index, off_line, along)
             })
-            .collect();
-        if words.is_empty() {
-            return None;
-        }
-        let quote = words
-            .iter()
-            .map(|word| word.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let bounds = words
-            .iter()
-            .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |bounds, word| {
-                [
-                    bounds[0].min(word.bounds[0]),
-                    bounds[1].min(word.bounds[1]),
-                    bounds[2].max(word.bounds[2]),
-                    bounds[3].max(word.bounds[3]),
-                ]
-            });
-        Some(Picked {
-            page: page + 1,
-            bounds: fraction(bounds, wide, high),
-            quote,
-        })
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+            .map(|(index, _, _)| index)
     }
 
     /// A rectangle marked on a page, as fractions of it. A scan has no words to select, so
@@ -752,6 +753,7 @@ impl PdfView {
             page: page + 1,
             bounds: fraction(rectangle, wide, high),
             quote: String::new(),
+            lines: Vec::new(),
         })
     }
 
@@ -771,6 +773,7 @@ impl PdfView {
             page: page + 1,
             bounds: fraction(rectangle, wide, high),
             quote: String::new(),
+            lines: Vec::new(),
         })
     }
 
@@ -921,6 +924,10 @@ impl PdfView {
             page: page + 1,
             bounds: fraction(bounds, wide, high),
             quote,
+            lines: text_lines(words)
+                .into_iter()
+                .map(|line| fraction(line, wide, high))
+                .collect(),
         })
     }
 
@@ -1496,24 +1503,27 @@ impl PdfView {
                 .as_ref()
                 .filter(|high| high.page == index + 1)
             {
-                let ring = [
-                    x + high.bounds[0] * width - 0.15,
-                    y + high.bounds[1] * height + PICK_RING.0,
-                    x + high.bounds[2] * width + 0.15,
-                    y + high.bounds[3] * height + PICK_RING.1,
-                ];
+                let on_screen = |b: &[f32; 4]| {
+                    [
+                        x + b[0] * width - 0.15,
+                        y + b[1] * height + PICK_RING.0,
+                        x + b[2] * width + 0.15,
+                        y + b[3] * height + PICK_RING.1,
+                    ]
+                };
                 let unit = cellix_render::UNIT as f32;
-                ring_rect(
-                    grid,
-                    ring,
-                    (
-                        clip.x as f32 / unit,
-                        clip.y as f32 / unit,
-                        (clip.x + clip.w) as f32 / unit,
-                        (clip.y + clip.h) as f32 / unit,
-                    ),
-                    theme.accent,
+                let clip = (
+                    clip.x as f32 / unit,
+                    clip.y as f32 / unit,
+                    (clip.x + clip.w) as f32 / unit,
+                    (clip.y + clip.h) as f32 / unit,
                 );
+                if high.lines.is_empty() {
+                    ring_rect(grid, on_screen(&high.bounds), clip, theme.accent);
+                } else {
+                    let lines: Vec<[f32; 4]> = high.lines.iter().map(on_screen).collect();
+                    ring_flow(grid, &lines, clip, theme.accent);
+                }
             }
             self.draw_marks(grid, index, (x, y, width, height), edges, theme);
             y += height + GAP;
@@ -1704,6 +1714,119 @@ fn ring_rect(
     }
     if x1 <= right {
         grid.hairline(Bounds::cells(x1, ya, 0.0, yb - ya), colour);
+    }
+}
+
+/// The lines a run of words in reading order stands on, each the box of its words: a word
+/// starts a new line when its foot isn't its neighbour's, as `page_rows` reads them.
+fn text_lines(words: &[Word]) -> Vec<[f32; 4]> {
+    let mut lines: Vec<[f32; 4]> = Vec::new();
+    let mut foot: Option<f32> = None;
+    for word in words {
+        let same = foot.is_some_and(|foot| (word.bounds[3] - foot).abs() <= 2.0);
+        match lines.last_mut() {
+            Some(line) if same => {
+                line[0] = line[0].min(word.bounds[0]);
+                line[1] = line[1].min(word.bounds[1]);
+                line[2] = line[2].max(word.bounds[2]);
+                line[3] = line[3].max(word.bounds[3]);
+            }
+            _ => lines.push(word.bounds),
+        }
+        foot = Some(word.bounds[3]);
+    }
+    lines
+}
+
+/// The shape a passage is selected in, from its lines' boxes on the screen, outlined: its
+/// first line from its first word to the column's right edge, the lines between whole, and
+/// its last line from the column's left edge to its last word, with no seams between the
+/// lines. A passage that goes on at the top of the next column is drawn a shape a column.
+fn ring_flow(
+    grid: &mut Grid,
+    lines: &[[f32; 4]],
+    clip: (f32, f32, f32, f32),
+    colour: cellix_render::Rgb,
+) {
+    // A line above the one before it starts the next column's part.
+    let mut parts: Vec<&[[f32; 4]]> = Vec::new();
+    let mut from = 0;
+    for at in 1..lines.len() {
+        if lines[at][1] < lines[at - 1][1] {
+            parts.push(&lines[from..at]);
+            from = at;
+        }
+    }
+    if from < lines.len() {
+        parts.push(&lines[from..]);
+    }
+    for part in parts {
+        let left = part.iter().map(|l| l[0]).fold(f32::MAX, f32::min);
+        let right = part.iter().map(|l| l[2]).fold(f32::MIN, f32::max);
+        let last = part.len() - 1;
+        let mut shape: Vec<[f32; 4]> = part
+            .iter()
+            .enumerate()
+            .map(|(at, line)| {
+                let x0 = if at == 0 { line[0] } else { left };
+                let x1 = if at == last { line[2] } else { right };
+                [x0, line[1], x1, line[3]]
+            })
+            .collect();
+        // Seamless: each line meets the next halfway between them.
+        for at in 1..shape.len() {
+            let meet = (shape[at - 1][3] + shape[at][1]) / 2.0;
+            shape[at - 1][3] = meet;
+            shape[at][1] = meet;
+        }
+        outline(grid, &shape, clip, colour);
+    }
+}
+
+/// The outline of boxes stacked edge to edge: each one's sides, and the parts of its top and
+/// foot the box over or under it doesn't share.
+fn outline(
+    grid: &mut Grid,
+    shape: &[[f32; 4]],
+    (left, top, right, bottom): (f32, f32, f32, f32),
+    colour: cellix_render::Rgb,
+) {
+    let across = |grid: &mut Grid, x0: f32, x1: f32, y: f32| {
+        let (xa, xb) = (x0.max(left), x1.min(right));
+        if xb > xa && y >= top && y <= bottom {
+            grid.hairline(Bounds::cells(xa, y, xb - xa, 0.0), colour);
+        }
+    };
+    let upright = |grid: &mut Grid, x: f32, y0: f32, y1: f32| {
+        let (ya, yb) = (y0.max(top), y1.min(bottom));
+        if yb > ya && x >= left && x <= right {
+            grid.hairline(Bounds::cells(x, ya, 0.0, yb - ya), colour);
+        }
+    };
+    // The parts of `[x0, x1]` outside `[o0, o1]`.
+    let unshared = |x0: f32, x1: f32, other: Option<&[f32; 4]>| -> Vec<(f32, f32)> {
+        let Some(o) = other else {
+            return vec![(x0, x1)];
+        };
+        let mut out = Vec::new();
+        if x0 < o[0] {
+            out.push((x0, x1.min(o[0])));
+        }
+        if x1 > o[2] {
+            out.push((x0.max(o[2]), x1));
+        }
+        out
+    };
+    for (at, b) in shape.iter().enumerate() {
+        upright(grid, b[0], b[1], b[3]);
+        upright(grid, b[2], b[1], b[3]);
+        let over = at.checked_sub(1).and_then(|i| shape.get(i));
+        for (x0, x1) in unshared(b[0], b[2], over) {
+            across(grid, x0, x1, b[1]);
+        }
+        for (x0, x1) in unshared(b[0], b[2], shape.get(at + 1)) {
+            across(grid, x0, x1, b[3]);
+        }
     }
 }
 

@@ -8771,6 +8771,27 @@
     "passes": true
   },
   {
+    "id": "todo-description-scroll",
+    "milestone": 15,
+    "title": "A to-do's long description opens at its start, not its end; the wheel over its box scrolls its rows within their ends with a thumb showing where it stands, the caret left where it was; a press on a row in view leaves the rows still, and a key that moves the caret brings its row back with the least scroll",
+    "test": "a_long_description_opens_at_its_start_and_scrolls_under_the_wheel",
+    "passes": true
+  },
+  {
+    "id": "pdf-select-reading-order",
+    "milestone": 15,
+    "title": "A drag over a PDF's words selects them as a reader does: from the word it started on to the word under the pointer in reading order, whole lines between, live as the pointer moves, drawn a box a line in the shape selected text takes; Alt still marks a rectangle",
+    "test": "a_drag_over_a_papers_words_selects_them_in_reading_order",
+    "passes": true
+  },
+  {
+    "id": "pdf-text-contained",
+    "milestone": 15,
+    "title": "A PDF whose font table the text layer's reader trips on still opens and draws its pages, with no words on that page, and no library message printed over the screen",
+    "test": "a_font_table_the_reader_trips_on_leaves_the_page_drawn_without_words",
+    "passes": true
+  },
+  {
     "id": "box-markdown-tools",
     "milestone": 15,
     "title": "A text box writes the page's Markdown tools in its own words: a heading's level, a code block, a link, a block on lines of its own and a formula, and says the caret's paragraph style and marks",

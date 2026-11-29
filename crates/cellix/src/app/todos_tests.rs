@@ -2005,3 +2005,117 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     press_words(&mut app, "Divider");
     assert_eq!(description(&app), "A line\n\n---");
 }
+
+/// A long description opens at its start, not scrolled to its end, and the wheel over its box
+/// scrolls its rows, a row a notch, within its ends, with a thumb saying where it stands; the
+/// caret stays where it was, and a key that moves it brings its row back into view.
+#[test]
+fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Go live", "you", "you", None, "").unwrap();
+    let lines: Vec<String> = (1..=12)
+        .map(|n| format!("Paragraph {n:02} of it"))
+        .collect();
+    todos::describe(root, &id, &lines.join("\n")).unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 40));
+    app.run(Command::ShowTodos);
+    app.open_todo_form_id(&id);
+    let frame = |app: &App| {
+        let Overlay::TodoForm(form) = &app.overlay else {
+            panic!("the dialog: {}", screen(app).text());
+        };
+        app.todo_form_description(form)
+    };
+    let box_rect = frame(&app);
+    // The rows of words shown in the box, under its toolbar.
+    let shown = |app: &App| -> Vec<String> {
+        let grid = screen(app);
+        (box_rect.y + 1..box_rect.bottom())
+            .map(|y| {
+                (box_rect.x + 1..box_rect.right().saturating_sub(1))
+                    .map(|x| grid.cell(x, y).symbol.clone())
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .collect()
+    };
+    let caret = |app: &App| match &app.overlay {
+        Overlay::TodoForm(form) => form.description.caret(),
+        _ => panic!("the dialog"),
+    };
+    let thumb_rows = |app: &App| -> Vec<u16> {
+        let grid = screen(app);
+        let x = box_rect.right() - 1;
+        (box_rect.y + 1..box_rect.bottom())
+            .filter(|y| grid.cell(x, *y).symbol == "▐")
+            .collect()
+    };
+
+    let first = shown(&app);
+    assert_eq!(first[0], "Paragraph 01 of it", "from its start: {first:?}");
+    assert!(
+        !first.iter().any(|row| row.contains("Paragraph 12")),
+        "{first:?}"
+    );
+    assert_eq!(caret(&app), 0, "the caret at its start too");
+    let at_top = thumb_rows(&app);
+    assert!(!at_top.is_empty(), "a thumb says there's more");
+    assert_eq!(at_top[0], box_rect.y + 1, "at the top: {at_top:?}");
+
+    // The wheel over the box scrolls it, a row a notch, and leaves the caret.
+    let over = (box_rect.x + 10, box_rect.y + 3);
+    for _ in 0..3 {
+        app.handle(mouse(cellix_input::MouseKind::ScrollDown, over.0, over.1));
+    }
+    let scrolled = shown(&app);
+    assert_eq!(scrolled[0], "Paragraph 04 of it", "{scrolled:?}");
+    assert_eq!(caret(&app), 0, "the wheel moves no caret");
+    assert!(thumb_rows(&app)[0] > at_top[0], "the thumb went down");
+    // It stops at the end, the last row in the box's last row, and at the start.
+    for _ in 0..20 {
+        app.handle(mouse(cellix_input::MouseKind::ScrollDown, over.0, over.1));
+    }
+    let end = shown(&app);
+    assert_eq!(end.last().unwrap(), "Paragraph 12 of it", "{end:?}");
+    for _ in 0..20 {
+        app.handle(mouse(cellix_input::MouseKind::ScrollUp, over.0, over.1));
+    }
+    assert_eq!(shown(&app)[0], "Paragraph 01 of it");
+
+    // Scrolled away from the caret, a press on a row in view puts the caret there and the
+    // rows stay put under the pointer.
+    for _ in 0..5 {
+        app.handle(mouse(cellix_input::MouseKind::ScrollDown, over.0, over.1));
+    }
+    let before = shown(&app);
+    click(&mut app, box_rect.x + 3, box_rect.y + 2);
+    assert_eq!(shown(&app), before, "the rows didn't move under the press");
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog");
+    };
+    // On the line pressed, the second in view.
+    let text = form.description.text();
+    let caret = form.description.caret();
+    let line_start = text[..caret].rfind('\n').map_or(0, |at| at + 1);
+    let line = text[line_start..].lines().next().unwrap_or_default();
+    assert_eq!(line, "Paragraph 07 of it", "the caret at {caret}");
+
+    // The wheel takes it away again, and a key that moves the caret brings its row back.
+    for _ in 0..20 {
+        app.handle(mouse(cellix_input::MouseKind::ScrollDown, over.0, over.1));
+    }
+    assert!(
+        !shown(&app)
+            .iter()
+            .any(|row| row.starts_with("Paragraph 07"))
+    );
+    key(&mut app, Key::Up);
+    let back = shown(&app);
+    assert_eq!(
+        back[0], "Paragraph 06 of it",
+        "the least scroll that shows it: {back:?}"
+    );
+    drop(dir);
+}

@@ -5844,6 +5844,14 @@ impl App {
         {
             self.overlay = Overlay::TodoForm(form);
         }
+        // A key, a press or a tool that moved a to-do description's caret brings its row
+        // into the box's view; the wheel, which moves no caret, scrolls it freely.
+        if matches!(self.overlay, Overlay::TodoForm(_))
+            && let Overlay::TodoForm(mut form) = std::mem::replace(&mut self.overlay, Overlay::None)
+        {
+            self.follow_todo_description(&mut form);
+            self.overlay = Overlay::TodoForm(form);
+        }
         // A menu open takes the pointer from what's under it, from the moment it opens.
         if matches!(self.overlay, Overlay::Menu(_)) {
             self.hover = None;
@@ -7988,7 +7996,7 @@ impl App {
                     .unwrap_or(crate::pdfview::Picked {
                         page: spot.0 + 1,
                         bounds: [0.0, 0.0, 1.0, 1.0],
-                        quote: String::new(),
+                        ..Default::default()
                     }),
             });
             (name, is_pdf, source, picked)
@@ -8076,7 +8084,7 @@ impl App {
         let picked = crate::pdfview::Picked {
             page,
             bounds: [0.0, 0.0, 1.0, 1.0],
-            quote: String::new(),
+            ..Default::default()
         };
         self.comment_on_picked(path, picked);
     }
@@ -14030,9 +14038,9 @@ impl App {
                     }
                 }
             }
-            // A passage or a region draws its rectangle as the pointer moves, and stays on
-            // the page it started on.
-            (_, Some((page, _, _))) => {
+            // A passage is selected as the pointer moves, word by word in reading order, as
+            // text is; a region draws its rectangle. Either stays on the page it started on.
+            (grab, Some((page, _, _))) => {
                 if press.panning
                     && let Some((to_x, to_y)) = self
                         .pdf_view_at(at)
@@ -14040,7 +14048,12 @@ impl App {
                 {
                     let (_, from_x, from_y) = press.page.unwrap_or((page, 0.0, 0.0));
                     if let Some(view) = self.pdf_view_at_mut(at) {
-                        view.marking = Some((page, from_x, from_y, to_x, to_y));
+                        if grab == PreviewGrab::Passage {
+                            view.marking = None;
+                            view.highlight = view.passage(page, (from_x, from_y), (to_x, to_y));
+                        } else {
+                            view.marking = Some((page, from_x, from_y, to_x, to_y));
+                        }
                     }
                 }
             }
@@ -19369,6 +19382,12 @@ impl App {
                 MouseKind::ScrollDown => palette.wheel(1),
                 _ => {}
             }
+        }
+        // A to-do's description scrolls under the wheel, its caret left where it is.
+        if matches!(mouse.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && self.todo_form_wheel(mouse)
+        {
+            return;
         }
         if mouse.kind != MouseKind::Left {
             return;
@@ -39091,6 +39110,113 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             ring_painted(&app, app.theme.accent),
             "the picked region is ringed"
         );
+    }
+
+    /// A drag over a paper's words selects them as text is selected in a reader: from the
+    /// word it started on to the word under the pointer in reading order, the rest of the
+    /// first line and the start of the next included, not only the words inside the box the
+    /// drag spans. It's selected while the pointer moves, and drawn the shape text is
+    /// selected in, a box a line.
+    #[test]
+    fn a_drag_over_a_papers_words_selects_them_in_reading_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(
+            &document,
+            cellix_doc::pdf::text_pages(&[vec![
+                (40.0, 100.0, 12.0, "Alpha beta gamma delta epsilon"),
+                (40.0, 118.0, 12.0, "Zeta eta theta iota kappa"),
+                (40.0, 136.0, 12.0, "Lambda mu nu"),
+            ]]),
+        )
+        .unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let area = shown_pdf_area(&app);
+        let (x, y, w, h) = shown_pdf(&app).page_rect_for_test(0, area).unwrap();
+        let middle = |app: &App, text: &str| {
+            let word = shown_pdf(app)
+                .words_for_test(0)
+                .iter()
+                .find(|word| word.text == text)
+                .unwrap_or_else(|| panic!("{text}"))
+                .clone();
+            let (px, py) = (
+                (word.bounds[0] + word.bounds[2]) / 2.0,
+                (word.bounds[1] + word.bounds[3]) / 2.0,
+            );
+            (
+                (x + px / 612.0 * w).floor() as u16,
+                (y + py / 792.0 * h).floor() as u16,
+            )
+        };
+        // From "gamma" on the first line to "eta" on the second, which stands left of it:
+        // the box between them holds "beta", "gamma", "eta" and "theta"'s start, and none of
+        // "delta" or "Zeta".
+        let (from, to) = (middle(&app, "gamma"), middle(&app, "eta"));
+        assert!(to.0 < from.0 && to.1 > from.1, "{from:?} {to:?}");
+        let event = |kind, (x, y): (u16, u16)| {
+            Event::Mouse(MouseEvent {
+                kind,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            })
+        };
+        app.handle(event(MouseKind::Left, from));
+        app.handle(event(MouseKind::Drag, to));
+        // Selected as the pointer moves, before it lets go, and no rectangle is marked.
+        let live = shown_pdf(&app)
+            .highlight
+            .clone()
+            .expect("selected while dragging");
+        assert_eq!(live.quote, "gamma delta epsilon Zeta eta");
+        assert!(shown_pdf(&app).marking.is_none(), "no rectangle");
+        app.handle(event(MouseKind::Up, to));
+        let held = app.pdf_selected.as_ref().expect("the picked passage");
+        assert_eq!(held.picked.quote, "gamma delta epsilon Zeta eta");
+        // Drawn a line at a time: the first from "gamma" on, the second up to "eta".
+        let lines = &held.picked.lines;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let word = |app: &App, text: &str| {
+            shown_pdf(app)
+                .words_for_test(0)
+                .iter()
+                .find(|word| word.text == text)
+                .unwrap()
+                .bounds
+        };
+        assert!(
+            (lines[0][0] * 612.0 - word(&app, "gamma")[0]).abs() < 1.0,
+            "{lines:?}"
+        );
+        assert!(
+            (lines[1][2] * 612.0 - word(&app, "eta")[2]).abs() < 1.0,
+            "{lines:?}"
+        );
+        assert!(
+            ring_painted(&app, app.theme.accent),
+            "the selection is drawn"
+        );
+
+        // Back up the page, the other way, it's the same words; and a drag from a word to
+        // past a line's end takes the line to its last word.
+        let (eta, gamma) = (middle(&app, "eta"), middle(&app, "gamma"));
+        drag(&mut app, eta, gamma, false);
+        let held = app.pdf_selected.as_ref().expect("the picked passage");
+        assert_eq!(held.picked.quote, "gamma delta epsilon Zeta eta");
+        let kappa = middle(&app, "kappa");
+        let past = (kappa.0 + 12, kappa.1);
+        let theta = middle(&app, "theta");
+        drag(&mut app, theta, past, false);
+        let held = app.pdf_selected.as_ref().expect("the picked passage");
+        assert_eq!(held.picked.quote, "theta iota kappa");
+        drop(dir);
     }
 
     /// Saving a PDF's tab never writes the PDF: its buffer is a stand-in.

@@ -2657,6 +2657,20 @@ with tempfile.TemporaryDirectory() as made:
     picked = [["until", "Page 1 of 2"], ["wait", 1.0], ["drag", 38, 10, 83, 10], ["wait", 0.8]]
     shoot("171-pdf-picked", picked, REVIEW_PDF, size="150x44", background="eff1f5",
           expect="Comment")
+    # A drag from the middle of a paragraph's first line to the middle of its third selects
+    # as a reader does: the rest of the first line, the second whole, the third to the word
+    # under the pointer, outlined in that shape, not the box the drag spans.
+    FLOW_PDF = "papers/flow.pdf"
+    text_pdf(f"{ROOT}/{FLOW_PDF}", [
+        [(40, 60, 18, "Methods"),
+         (40, 110, 12, "We sampled each plot twice, once before the tide and once after it,"),
+         (40, 128, 12, "and recounted the plots where the two counts disagreed by more"),
+         (40, 146, 12, "than a tenth. The recount used the same transects and observers,"),
+         (40, 164, 12, "so the totals in Table 1 are the recounted ones.")],
+    ])
+    shoot("171-pdf-flow-select", [["until", "Page 1 of 1"], ["wait", 1.0],
+                                  ["drag", 60, 10, 50, 13], ["wait", 0.8]],
+          FLOW_PDF, size="150x44", background="eff1f5", expect="Comment")
     # Comment opens the draft by the words; sent, the reader comes back to the place ringed.
     comment = [*picked, ["until", "Comment"], ["click", *ON("Comment", 0)], ["wait", 0.6],
                ["keys", "This count needs its source."], ["keys", "\r"], ["wait", 1.0]]
@@ -3004,6 +3018,23 @@ with tempfile.TemporaryDirectory() as made:
           [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
            ["until", "Description"], ["wait", 0.4]],
           CODE_FILE, cellix=True)
+    # A long description opens at its start; the wheel over its box scrolls it, with a thumb
+    # at its right saying where it stands.
+    seed_todos()
+    long = "\n".join(f"Step {n}: check the region filter." for n in range(1, 13))
+    with open(f"{ROOT}/.cellix/todos.jsonl", "a") as f:
+        f.write(json.dumps({"kind": "describe", "at": 14, "id": "t1", "text": long}) + "\n")
+    shoot("164-todo-dialog-long",
+          [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
+           ["until", "Step 1:"], ["wait", 0.4]],
+          CODE_FILE, cellix=True, expect="Step 1:")
+    seed_todos()
+    with open(f"{ROOT}/.cellix/todos.jsonl", "a") as f:
+        f.write(json.dumps({"kind": "describe", "at": 14, "id": "t1", "text": long}) + "\n")
+    shoot("164-todo-dialog-scrolled",
+          [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
+           ["until", "Step 1:"], ["wait", 0.4], ["wheel", *ON("Step 2:", 10), 4], ["wait", 0.4]],
+          CODE_FILE, cellix=True, expect="Step 9:")
     # A narrow sidebar cuts the row short; the pointer over it shows the whole title, its id
     # and its owner.
     seed_todos()

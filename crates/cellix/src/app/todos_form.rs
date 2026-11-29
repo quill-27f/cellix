@@ -18,8 +18,8 @@ const PRIORITY_LABEL: &str = "Priority";
 
 /// Columns the dialog takes, up to the window's.
 const FORM_WIDTH: u16 = 76;
-/// Rows of words the description's box shows under its toolbar; it scrolls under the caret
-/// for the rest.
+/// Rows of words the description's box shows under its toolbar; it scrolls, by the wheel or
+/// with the caret, for the rest.
 const DESCRIPTION_ROWS: u16 = 5;
 /// The description's box, from the dialog's top: its toolbar's row, then its words.
 const DESCRIPTION_TOP: u16 = 5;
@@ -56,6 +56,13 @@ pub struct TodoForm {
     /// The toolbar's button the keyboard is on, by its place on the bar, while it's there.
     pub tool: usize,
     pub error: Option<String>,
+    /// How many of the description's rows are scrolled out of sight over its box. The wheel
+    /// moves it alone; a key or a press that moves the caret brings the caret's row back
+    /// into view, as an editor does.
+    pub description_top: usize,
+    /// The caret and the length of the description when the box last followed the caret,
+    /// to tell a caret that moved from a wheel that only scrolled.
+    pub description_seen: (usize, usize),
     /// For each field — the title, then the description — the value it had elsewhere when
     /// the person was told of a change made meanwhile and pressed Save to keep theirs over:
     /// only that exact value is confirmed. A field changed again since is told of again, and
@@ -78,7 +85,13 @@ impl App {
             number: Some(item.number),
             parent: None,
             title,
-            description: TextBox::new(&item.description),
+            description: {
+                // From the top, as the title is: a description is read from its start, and
+                // the caret at its end showed only its last rows.
+                let mut description = TextBox::new(&item.description);
+                description.set_caret(0);
+                description
+            },
             opened_title: item.text.clone(),
             opened_description: item.description.clone(),
             priority: item.priority,
@@ -89,6 +102,9 @@ impl App {
             error: None,
             confirmed: [None, None],
             tool: 0,
+            // Seen at its start, where it opens: the box follows the caret only once it moves.
+            description_seen: (0, item.description.len()),
+            ..TodoForm::default()
         });
     }
 
@@ -662,7 +678,7 @@ impl App {
     }
 
     /// The description as it wraps in its box, the row the caret is on, and how many rows are
-    /// out of sight over it: the box shows the rows up to the caret's.
+    /// out of sight over it, as scrolled.
     fn description_rows(
         &self,
         form: &TodoForm,
@@ -676,8 +692,55 @@ impl App {
             .iter()
             .rposition(|(start, _)| *start <= caret)
             .unwrap_or(0);
-        let top = (on + 1).saturating_sub(DESCRIPTION_ROWS as usize);
-        (rows, on, top)
+        let most = rows.len().saturating_sub(DESCRIPTION_ROWS as usize);
+        (rows, on, form.description_top.min(most))
+    }
+
+    /// Brings the caret's row into the description's view when the caret or the words have
+    /// moved since it last looked: the least scroll that shows it, so a press on a row in
+    /// view never moves the rows under the pointer.
+    pub(super) fn follow_todo_description(&self, form: &mut TodoForm) {
+        let now = (form.description.caret(), form.description.text().len());
+        if now == form.description_seen {
+            return;
+        }
+        form.description_seen = now;
+        let text = self.todo_form_text(form);
+        let (_, on, top) = self.description_rows(form, text, &*self.measure);
+        let shown = DESCRIPTION_ROWS as usize;
+        form.description_top = if on < top {
+            on
+        } else if on >= top + shown {
+            on + 1 - shown
+        } else {
+            top
+        };
+    }
+
+    /// The wheel over the description's box scrolls its rows, a row a notch, and leaves the
+    /// caret where it is. True when the pointer was over the box.
+    pub(super) fn todo_form_wheel(&mut self, mouse: MouseEvent) -> bool {
+        let Overlay::TodoForm(form) = &self.overlay else {
+            return false;
+        };
+        let (fine_x, fine_y) = mouse.at();
+        let (lift, _) = self.todo_form_lifts();
+        let (x, y) = (fine_x as u16, (fine_y + lift) as u16);
+        if !self.todo_form_description(form).contains(x, y) {
+            return false;
+        }
+        let text = self.todo_form_text(form);
+        let (rows, _, top) = self.description_rows(form, text, &*self.measure);
+        let most = rows.len().saturating_sub(DESCRIPTION_ROWS as usize);
+        let top = match mouse.kind {
+            MouseKind::ScrollUp => top.saturating_sub(1),
+            MouseKind::ScrollDown => (top + 1).min(most),
+            _ => return false,
+        };
+        if let Overlay::TodoForm(form) = &mut self.overlay {
+            form.description_top = top;
+        }
+        true
     }
 
     pub(super) fn draw_todo_form(&self, grid: &mut Grid, form: &TodoForm) {
@@ -986,8 +1049,44 @@ impl App {
                 Some(nudge) if !measure.in_cells() => (edge + nudge).max(f32::from(frame.x + 1)),
                 _ => edge,
             };
-            let row = (on.saturating_sub(top)) as u16;
-            grid.set_caret(x, frame.y + row, 0.62);
+            // A caret scrolled out of sight by the wheel isn't drawn on another row.
+            if (top..top + DESCRIPTION_ROWS as usize).contains(&on) {
+                let row = (on - top) as u16;
+                grid.set_caret(x, frame.y + row, 0.62);
+            }
         }
+        self.draw_description_thumb(grid, frame, (rows.len(), top));
+    }
+
+    /// A thumb in the box's last column, which the words wrap short of, when there's more
+    /// than the box shows: as much of its height as the rows in view are of all of them, and
+    /// as far down it as they are.
+    fn draw_description_thumb(&self, grid: &mut Grid, frame: Rect, (all, top): (usize, usize)) {
+        let shown = f32::from(DESCRIPTION_ROWS);
+        let all = all as f32;
+        if all <= shown {
+            return;
+        }
+        let theme = &self.theme;
+        let tall = (shown * shown / all).max(1.2);
+        let down = (shown - tall) * top as f32 / (all - shown);
+        let top = f32::from(frame.y) + down;
+        let x = frame.right().saturating_sub(1);
+        if self.measure.in_cells() {
+            let style = Style {
+                fg: theme.popup_thumb(),
+                bg: theme.text.bg,
+                painted: true,
+                ..theme.bar
+            };
+            let cells = top.round() as u16..(top + tall).round().max(top.round() + 1.0) as u16;
+            for y in cells {
+                grid.put_str(x, y, "▐", style, frame.right());
+            }
+            return;
+        }
+        let left = f32::from(x) + 0.5 - 0.25 / 2.0;
+        let thumb = Bounds::cells(left, top + 0.1, 0.25, tall - 0.2);
+        grid.panel(thumb, 12, Some(theme.popup_thumb()), None);
     }
 }

@@ -1,9 +1,7 @@
 //! Diagrams written as text, drawn by pure Rust so a page needs no browser or Node. Each kind
 //! comes out as SVG, which a web page keeps and a page in the editor turns into pixels.
 
-use std::cell::Cell;
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use layout::backends::svg::SVGWriter;
 use layout::gv::{DotParser, GraphBuilder};
@@ -115,27 +113,11 @@ pub const PAPER_TEMPLATES: [(&str, &str); 4] = [
     ),
 ];
 
-thread_local! {
-    /// Set while a diagram is being drawn, when a half-typed one may panic the library.
-    static DRAWING: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Runs `draw`, turning a panic into an error. Text being typed is often not a diagram yet,
 /// and a message printed over the screen is as bad as a crash.
 fn guarded<T>(draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    static QUIET: Once = Once::new();
-    QUIET.call_once(|| {
-        let shown = panic::take_hook();
-        panic::set_hook(Box::new(move |info| {
-            if !DRAWING.with(Cell::get) {
-                shown(info);
-            }
-        }));
-    });
-    DRAWING.with(|d| d.set(true));
-    let result = panic::catch_unwind(AssertUnwindSafe(draw));
-    DRAWING.with(|d| d.set(false));
-    result.unwrap_or_else(|_| Err("This diagram can't be drawn yet".to_string()))
+    crate::contain::contained(draw)
+        .unwrap_or_else(|| Err("This diagram can't be drawn yet".to_string()))
 }
 
 /// A pie's slices, and their swatches, in colours that stand 3:1 or more from the page and

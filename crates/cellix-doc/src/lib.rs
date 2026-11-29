@@ -1,6 +1,7 @@
 //! Documents: what makes a page more than text. Nothing here knows about the screen.
 
 pub mod changes;
+pub mod contain;
 pub mod diagram;
 pub mod docx;
 pub mod fence;

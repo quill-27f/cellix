@@ -2,6 +2,10 @@
 //! any host. The pixels come from hayro; the text layer, with where each word stands, from
 //! pdf-extract, so a passage can be selected on a paper and a comment can say what it was
 //! made on.
+//!
+//! Both libraries run inside `contained`: a PDF from another program can hold what a library
+//! trips on, as a font's character table that ends early, and that page then shows as much
+//! as can be read rather than stopping the reader.
 
 use std::sync::Arc;
 
@@ -10,6 +14,8 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use pdf_extract::{MediaBox, OutputDev, OutputError, Transform};
+
+use crate::contain::contained;
 
 /// One page, as straight RGBA.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +44,9 @@ pub struct Document {
 impl Document {
     pub fn open(bytes: Vec<u8>) -> Result<Self, String> {
         let data = Arc::new(bytes);
-        let pdf = Pdf::new(data.clone()).map_err(|e| format!("{e:?}"))?;
+        let pdf = contained(|| Pdf::new(data.clone()))
+            .ok_or_else(|| "This PDF can't be read".to_string())?
+            .map_err(|e| format!("{e:?}"))?;
         Ok(Self { pdf, data })
     }
 
@@ -64,17 +72,19 @@ impl Document {
         let page = pages.get(page)?;
         let (natural, _) = page.render_dimensions();
         let scale = width as f32 / natural.max(1.0);
-        let pixmap = render(
-            page,
-            &RenderCache::new(),
-            &InterpreterSettings::default(),
-            &RenderSettings::default(),
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                bg_color: WHITE,
-            },
-        );
+        let pixmap = contained(|| {
+            render(
+                page,
+                &RenderCache::new(),
+                &InterpreterSettings::default(),
+                &RenderSettings::default(),
+                &PixmapSettings {
+                    x_scale: scale,
+                    y_scale: scale,
+                    bg_color: WHITE,
+                },
+            )
+        })?;
         let (width, height) = (pixmap.width() as u32, pixmap.height() as u32);
         // A white background leaves nothing see-through, so premultiplying changed nothing.
         let rgba = pixmap.data_as_u8_slice().to_vec();
@@ -89,24 +99,10 @@ impl Document {
     /// text layer, as a scan is, has none. A document whose text can't be read has none
     /// either, and says so with the empty lists rather than failing the page's picture.
     pub fn text_layer(&self) -> Vec<Vec<Word>> {
-        let mut pages = vec![Vec::new(); self.pages()];
-        let Ok(document) = pdf_extract::Document::load_mem(self.data.as_slice()) else {
-            return pages;
+        let Some(reader) = self.text_reader() else {
+            return vec![Vec::new(); self.pages()];
         };
-        if document.is_encrypted() {
-            return pages;
-        }
-        let mut reader = PageWords::default();
-        for (index, page) in pages.iter_mut().enumerate() {
-            reader.page = Vec::new();
-            reader.word = None;
-            let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            if pdf_extract::output_doc_page(&document, &mut reader, number).is_err() {
-                reader.flush();
-            }
-            *page = std::mem::take(&mut reader.page);
-        }
-        pages
+        (0..self.pages()).map(|page| reader.page(page)).collect()
     }
 }
 
@@ -122,7 +118,8 @@ impl Document {
     /// Opens the text layer for reading page by page, once. None when the file's text
     /// can't be read at all.
     pub fn text_reader(&self) -> Option<TextReader> {
-        let document = pdf_extract::Document::load_mem(self.data.as_slice()).ok()?;
+        let document = contained(|| pdf_extract::Document::load_mem(self.data.as_slice()))
+            .and_then(Result::ok)?;
         let encrypted = document.is_encrypted();
         Some(TextReader {
             document,
@@ -132,17 +129,21 @@ impl Document {
 }
 
 impl TextReader {
-    /// A page's words, counting from zero; empty for a page with no text layer, as a scan's.
+    /// A page's words, counting from zero; empty for a page with no text layer, as a scan's,
+    /// and for one whose text the reader trips on, whose picture still shows.
     pub fn page(&self, page: usize) -> Vec<Word> {
         if self.encrypted {
             return Vec::new();
         }
-        let mut reader = PageWords::default();
         let number = u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX);
-        if pdf_extract::output_doc_page(&self.document, &mut reader, number).is_err() {
-            reader.flush();
-        }
-        reader.page
+        contained(|| {
+            let mut reader = PageWords::default();
+            if pdf_extract::output_doc_page(&self.document, &mut reader, number).is_err() {
+                reader.flush();
+            }
+            reader.page
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -258,25 +259,7 @@ impl OutputDev for PageWords {
 /// words is a page with no text layer, as a scan's is.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn text_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
-    let streams: Vec<Vec<u8>> = pages
-        .iter()
-        .map(|page| {
-            page.iter()
-                .fold(String::new(), |mut out, (x, y, size, words)| {
-                    let escaped = words
-                        .replace('\\', "\\\\")
-                        .replace('(', "\\(")
-                        .replace(')', "\\)");
-                    out.push_str(&format!(
-                        "BT /F1 {size} Tf {x} {} Td ({escaped}) Tj ET\n",
-                        792.0 - y
-                    ));
-                    out
-                })
-                .into_bytes()
-        })
-        .collect();
-    assemble(&streams)
+    assemble(&page_streams(pages))
 }
 
 /// A PDF of pages that are only a picture, as a scan is: a grey sheet with ruled lines and
@@ -294,6 +277,55 @@ pub fn scan_pages(count: usize) -> Vec<u8> {
 /// Helvetica as `/F1` for those that set text.
 #[cfg(any(test, feature = "fixtures"))]
 fn assemble(streams: &[Vec<u8>]) -> Vec<u8> {
+    assemble_with(streams, "", &[])
+}
+
+/// A PDF whose text is set in a font whose character table, which maps its codes to letters,
+/// ends in the middle of a range, as some programs write it: the text layer's reader
+/// indexes past the table's end on it. Each page says what's given, as `text_pages` does.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn broken_font_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
+    let streams = page_streams(pages);
+    let table = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                 1 begincodespacerange <00> <FF> endcodespacerange\n\
+                 1 beginbfrange <41> <5A>";
+    let table_object = 4 + 2 * streams.len();
+    assemble_with(
+        &streams,
+        &format!(" /ToUnicode {table_object} 0 R"),
+        &[format!(
+            "<< /Length {} >>\nstream\n{table}\nendstream",
+            table.len()
+        )],
+    )
+}
+
+/// Each page's content stream, for `text_pages`'s lists.
+#[cfg(any(test, feature = "fixtures"))]
+fn page_streams(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<Vec<u8>> {
+    pages
+        .iter()
+        .map(|page| {
+            page.iter()
+                .fold(String::new(), |mut out, (x, y, size, words)| {
+                    let escaped = words
+                        .replace('\\', "\\\\")
+                        .replace('(', "\\(")
+                        .replace(')', "\\)");
+                    out.push_str(&format!(
+                        "BT /F1 {size} Tf {x} {} Td ({escaped}) Tj ET\n",
+                        792.0 - y
+                    ));
+                    out
+                })
+                .into_bytes()
+        })
+        .collect()
+}
+
+/// `assemble`, with more of the font's dictionary and objects written after the pages.
+#[cfg(any(test, feature = "fixtures"))]
+fn assemble_with(streams: &[Vec<u8>], font: &str, extra: &[String]) -> Vec<u8> {
     const WIDTH: f32 = 612.0;
     const HEIGHT: f32 = 792.0;
     let mut kids = String::new();
@@ -304,8 +336,9 @@ fn assemble(streams: &[Vec<u8>]) -> Vec<u8> {
     let mut bodies: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", streams.len()),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-            .to_string(),
+        format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding{font} >>"
+        ),
     ];
     for (index, stream) in streams.iter().enumerate() {
         bodies.push(format!(
@@ -319,6 +352,7 @@ fn assemble(streams: &[Vec<u8>]) -> Vec<u8> {
             std::str::from_utf8(stream).unwrap_or_default()
         ));
     }
+    bodies.extend(extra.iter().cloned());
     let mut pdf = String::from("%PDF-1.4\n");
     let mut offsets = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -460,6 +494,27 @@ mod tests {
         let third: Vec<String> = reader.page(2).into_iter().map(|word| word.text).collect();
         assert_eq!(third, ["The", "third", "page."]);
         assert_eq!(document.text_layer().len(), 3);
+    }
+
+    /// A font whose character table ends early panicked the text layer's reader, on the
+    /// worker that also draws the pages: the page stayed blank and the library's message was
+    /// printed over the screen. Now its words are only missing, and the page still draws.
+    #[test]
+    fn a_font_table_the_reader_trips_on_leaves_the_page_drawn_without_words() {
+        let bytes = broken_font_pages(&[vec![(40.0, 72.0, 12.0, "ABC methods")]]);
+        // The library itself still trips on it, so this test proves the guard, not a fix
+        // upstream that took the panic away.
+        let raw = std::panic::catch_unwind(|| {
+            let document = pdf_extract::Document::load_mem(&bytes).unwrap();
+            let mut reader = PageWords::default();
+            let _ = pdf_extract::output_doc_page(&document, &mut reader, 1);
+        });
+        assert!(raw.is_err(), "the fixture no longer trips the reader");
+        let document = Document::open(bytes).unwrap();
+        let reader = document.text_reader().expect("the file itself opens");
+        assert!(reader.page(0).is_empty());
+        assert_eq!(document.text_layer(), vec![Vec::<Word>::new()]);
+        assert!(document.render(0, 200).is_some(), "the page is still drawn");
     }
 
     /// A scan is drawn as a picture and says nothing: no words at all, on any page.

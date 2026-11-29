@@ -213,7 +213,8 @@ cellix todo list
 A to-do is named by its number (`12` or `#12`), its id, or its exact words. Opened, a to-do's
 dialog has its title, its priority, and its description as Markdown, with the page's own toolbar
 inside the box along its top: the heading menu, bold, italic, strike, code, link, the three kinds
-of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys.
+of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys. A long
+description opens at its start and scrolls under the wheel.
 
 The list is per workspace, in `.cellix/todos.jsonl`, which git ignores. Beside an agent in a
 crowded window, To-dos opens as a drawer over the file, as every sidebar view does.
@@ -388,8 +389,10 @@ for Markdown, through LaTeX, with diagrams, footnotes and links, and **Export to
 as an editable `.docx` with your tracked changes as Word's own revisions.
 
 **PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
-scroll belong to that tab, and two papers keep independent places. Select a passage, or mark a
-region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
+scroll belong to that tab, and two papers keep independent places. A drag over the words selects
+them as a reader does, from the word you started on to the word under the pointer, whole lines
+between; Alt with the drag marks a rectangle instead, for a figure or a scan. Select a passage, or
+mark a region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
 the document's Notes. It all works from the keyboard as well: Enter puts a word caret on the page,
 Shift with the arrows selects, Alt+R marks a region, and Alt+C or Alt+A comments or asks. **Preview**
 on Ask's card shows exactly what will be sent, a region's picture included, before anything is. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
