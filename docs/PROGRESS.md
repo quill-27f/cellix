@@ -5242,3 +5242,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - **Still open, with reasons.** A comment card that wraps its buttons on two rows has 12 px between them on 50 px rows: the 24 px the reviewer asks for needs sub-row button pitch, a card-layout design change. The same comment action is "Comment (Alt+C)" by a page and "Make a Comment" in the Ask card; the labels keep their own contexts. The light unlit comment card now shares the raised edge; no other unlit surface is left below 3:1 in these pictures.
 - **Evidence split.** No live agent, terminal or person; synthetic scenes and tests. This is on `implementation/document-release`; nothing pushed, tagged or published.
 - `harness/x check` and `harness/x verify` pass; 1243 features.
+
+## A test's double click no longer waits on the clock (2026-11-29)
+
+- **What happened.** `harness/x verify` failed once in `a_comment_becomes_a_to_do_that_opens_it` on a loaded machine: the helper's second click on the word landed outside `MULTI_CLICK` (400 ms), the press counted as a single click, and the comment quoted the whole line instead of the word. The test passed alone and in the next full runs, but the flake could block a gate at random.
+- **What changed.** `select_word` in `docflow_tests` now sets the word's selection directly, as `ask_tests`' `select` does. Every assertion the test makes about the comment, its quote and the to-do it becomes stays; the click path that selects a word is exercised in the editor's own tests, by a person's timing rather than the suite's.
+- **Why it was the test, not the app.** A person's double click lands well inside 400 ms; the failure came from the suite's threads on a shared machine, not from how the app counts presses.
+- `harness/x check` passes; 1243 features.

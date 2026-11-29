@@ -68,12 +68,21 @@ fn find(grid: &Grid, text: &str) -> (u16, u16) {
     panic!("{text:?} not on screen:\n{}", grid.text());
 }
 
-/// Selects a word on the page with a double click, as a person picks one to comment on.
+/// Selects a word on the page, as a double click picks one to comment on. The selection is
+/// set rather than clicked: a second press counts as a double click only inside
+/// `MULTI_CLICK`, and under the whole suite on a loaded machine the gap once stretched past
+/// it, so the comment quoted the line instead of the word.
 fn select_word(app: &mut App, word: &str) {
-    let grid = screen(app);
-    let (x, y) = on_page(app, &grid, word);
-    click(app, x + 1, y);
-    click(app, x + 1, y);
+    let editor = app.editor_mut().expect("a file in front");
+    let text = editor.buffer.text();
+    let start = text[..text.find(word).expect("the word in the file")]
+        .chars()
+        .count();
+    editor.selections.set_single(cellix_core::Selection {
+        anchor: start,
+        head: start + word.chars().count(),
+        goal: None,
+    });
 }
 
 /// Comments on the word, as Alt+C and typing do.
