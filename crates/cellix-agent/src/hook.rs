@@ -793,6 +793,7 @@ fn mirror_todos(roots: &[PathBuf], input: &Value) {
         };
         items.push(cellix_review::todos::Mirrored {
             id: None,
+            number: None,
             text: clip(text),
             state: cellix_review::todos::State::from_tool(state),
             active: clip(todo["activeForm"].as_str().unwrap_or("")),
@@ -1771,6 +1772,13 @@ mod tests {
         assert_eq!(items[1].state, State::Doing);
         assert_eq!(items[1].active, "Swapping the lists");
         assert_eq!(items[2].state, State::Todo);
+        // Each is numbered in the workspace's one sequence, as the log writes it.
+        let numbers: Vec<u64> = items.iter().map(|item| item.number).collect();
+        assert_eq!(numbers, [1, 2, 3]);
+        assert!(
+            items.iter().all(|item| item.kept),
+            "the numbers are written"
+        );
 
         // The next list keeps the item it still has, with its id; the one gone goes; a new
         // one arrives.
@@ -1784,6 +1792,19 @@ mod tests {
         assert_eq!(items[0].id, first);
         assert_eq!(items[0].state, State::Todo);
         assert_eq!(items[1].text, "Write the notes");
+        // The kept item keeps its number, and so does the second, matched by its place in the
+        // list as a rename is: the merge keeps its id, and the number goes with the id.
+        assert_eq!((items[0].number, items[1].number), (1, 2));
+        // A third, new, takes the next number: the third's 3 is retired with it.
+        write(json!([
+            {"content": "Read the sort", "status": "pending", "activeForm": "Reading the sort"},
+            {"content": "Write the notes", "status": "pending", "activeForm": "Writing the notes"},
+            {"content": "Tag the release", "status": "pending", "activeForm": "Tagging it"},
+        ]));
+        let items = todos::list(&root);
+        assert_eq!(items.len(), 3, "{items:?}");
+        assert_eq!(items[2].number, 4, "{items:?}");
+        assert_eq!(items[0].id, first, "{items:?}");
 
         // A call that failed, and one whose list isn't what it should be, write nothing.
         let log = root.join(".cellix/todos.jsonl");

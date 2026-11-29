@@ -149,6 +149,12 @@ EXPECT = {
     "163-todos-light": "IN PROGRESS",
     "164-todo-dialog": "Description",
     "165-todo-title-tip": "TO-DOS",
+    "166-todo-priorities": "IN PROGRESS",
+    "167-todo-priorities-light": "IN PROGRESS",
+    "168-todo-dialog-light": "Description",
+    "169-todo-dialog-narrow": "Description",
+    "170-todo-dialog-narrow-light": "Description",
+    "171-todo-dialog-heading-menu": "Heading 2",
     "166-program-monograms": "C  I  J  W",
     "167-task-decision": "Accepted the rewrite",
     "35-hover-review": "Accept",
@@ -244,7 +250,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 359
+SCENES_IN_ALL = 365
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2995,7 +3001,7 @@ with tempfile.TemporaryDirectory() as made:
     # A to-do's dialog: its title, its owner and id, and what it's about, with the marks in
     # their own row over its buttons.
     shoot("164-todo-dialog",
-          [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the comment")],
+          [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
            ["until", "Description"], ["wait", 0.4]],
           CODE_FILE, cellix=True)
     # A narrow sidebar cuts the row short; the pointer over it shows the whole title, its id
@@ -3009,6 +3015,41 @@ with tempfile.TemporaryDirectory() as made:
           [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Fix the")],
            ["wait", 0.8]],
           CODE_FILE, size="100x30", cellix=True)
+
+    # Every priority's mark, on rows sorted by it within their state, and the numbers before
+    # the titles: the list's look in both themes.
+    def seed_priorities():
+        seed_todos()
+        picks = [("t1", "high"), ("t3", "urgent"), ("t4", "low"), ("t5", "medium"),
+                 ("t6", "urgent"), ("t7", "low")]
+        with open(f"{ROOT}/.cellix/todos.jsonl", "a") as f:
+            for at, (id, priority) in enumerate(picks):
+                event = {"kind": "priority", "at": 20 + at, "id": id, "priority": priority}
+                f.write(json.dumps(event) + "\n")
+    seed_priorities()
+    shoot("166-todo-priorities", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True)
+    seed_priorities()
+    shoot("167-todo-priorities-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
+          cellix=True, background="eff1f5")
+    # The dialog with the page's toolbar inside its description's box, its priority picked:
+    # light, narrow (the bar folding into its More), and narrow light; then its heading menu
+    # open over it.
+    open_dialog = [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
+                   ["until", "Description"], ["wait", 0.4]]
+    seed_priorities()
+    shoot("168-todo-dialog-light", open_dialog, CODE_FILE, cellix=True, background="eff1f5")
+    # Narrow, the sidebar gives way, so the keyboard's list opens the first to-do.
+    by_list = [*command("Open a To-do"), ["until", "Run the tour"], ["keys", "\r"],
+               ["until", "Description"], ["wait", 0.4]]
+    seed_priorities()
+    shoot("169-todo-dialog-narrow", by_list, CODE_FILE, size="58x34", cellix=True)
+    seed_priorities()
+    shoot("170-todo-dialog-narrow-light", by_list, CODE_FILE, size="58x34", cellix=True,
+          background="eff1f5")
+    # Tab to the description, Tab to its toolbar, whose first tool is the heading menu.
+    seed_priorities()
+    shoot("171-todo-dialog-heading-menu", [*open_dialog, ["keys", "\t\t\r"], ["wait", 0.5]],
+          CODE_FILE, cellix=True)
 
     # Programs with no built-in mark show these four initials in their tabs; the Agents view
     # lists work elsewhere, so the tabs are where they're seen.

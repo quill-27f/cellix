@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use cellix_render::{Bounds, Grid, Icon, Measure, Paint, Rect, Rgb, Style};
 use cellix_review::todos as store;
-use cellix_review::todos::{Item, State};
+use cellix_review::todos::{Item, Priority, State};
 
 use crate::theme::Theme;
 
@@ -26,6 +26,21 @@ const PROGRESS_SIZE: u8 = 80;
 const ACTIVE_SIZE: u8 = 80;
 /// The owner at a row's end: quiet, and smaller than the words.
 const OWNER_SIZE: u8 = 73;
+/// A to-do's number, quiet before its title, set as the title's count is.
+const NUMBER_SIZE: u8 = 85;
+/// How far a number is lowered to stand on its title's baseline, in rows.
+const NUMBER_DROP: f32 = 2.0 / 37.0;
+/// The air between a number's column and the title, in columns.
+const NUMBER_GAP: f32 = 0.55;
+/// A priority's mark: a 16 px square, as a to-do's box is, and the air after it.
+const PRIORITY_MARK: f32 = 16.0 / CELL;
+const PRIORITY_GAP: f32 = 0.5;
+/// A priority bar's width, and the air between two, in columns: three of them and their two
+/// gaps fill the mark's square.
+const BAR_WIDE: f32 = 0.2;
+const BAR_GAP: f32 = (PRIORITY_MARK - 3.0 * BAR_WIDE) / 2.0;
+/// How strong an unlit bar is toward its lit colour.
+const BAR_UNLIT: f32 = 0.32;
 const WORD_SIZE: u8 = 100;
 /// A mark's box: 16 px on the canvas's 37 px row.
 const MARK: f32 = 16.0 / 37.0;
@@ -138,6 +153,8 @@ pub struct Todos {
     /// How many bytes of the log the items have read: the log only grows, a line an append,
     /// so a reload reads what came since rather than the whole of a long history.
     read: u64,
+    /// The number the next to-do the log gains gets, as the whole read would give it.
+    next: u64,
 }
 
 impl Todos {
@@ -152,12 +169,27 @@ impl Todos {
         self.seen = store::changed(root);
         match store::load_from(root, 0) {
             Some((events, read)) => {
-                self.items = store::list_from(&events);
+                (self.items, self.next) = store::replay(&events);
                 self.read = read;
             }
             None => {
                 self.items.clear();
                 self.read = 0;
+                self.next = 1;
+            }
+        }
+        self.keep_numbers(root);
+    }
+
+    /// Writes back the numbers a log from before them was given as it was read, once: its
+    /// next read finds them kept. A log that can't be written keeps them as it reads them.
+    fn keep_numbers(&mut self, root: &Path) {
+        if self.items.iter().all(|item| item.kept) {
+            return;
+        }
+        if store::keep_numbers(root, &self.items).unwrap_or(false) {
+            for item in &mut self.items {
+                item.kept = true;
             }
         }
     }
@@ -175,10 +207,12 @@ impl Todos {
         let empty: &[usize] = &[];
         let mut out = Vec::new();
         for state in [State::Doing, State::Todo, State::Done] {
-            for (at, item) in self.items.iter().enumerate() {
-                if item.parent.is_some() || shown[at] != state {
-                    continue;
-                }
+            let mut tops: Vec<usize> = (0..self.items.len())
+                .filter(|at| self.items[*at].parent.is_none() && shown[*at] == state)
+                .collect();
+            self.by_priority(&mut tops);
+            for at in tops {
+                let item = &self.items[at];
                 out.push(at);
                 out.extend(
                     kids.get(item.id.as_str())
@@ -287,12 +321,16 @@ impl Todos {
         self.seen = seen;
         // The log only grows, a line an append, so a longer one is read from what was read:
         // reading its whole history for one agent edit is what made a long one's frames slow.
-        // One gone, or no longer than what was read, was rewritten, and is read whole.
-        if seen.is_some_and(|(_, len)| len > self.read)
+        // One gone, or no longer than what was read, was rewritten, and is read whole; so is
+        // one nothing was read of yet, which gives the numbers their start.
+        if self.read > 0
+            && seen.is_some_and(|(_, len)| len > self.read)
             && let Some((events, read)) = store::load_from(root, self.read)
         {
-            store::apply_to(&mut self.items, &events);
+            store::apply_to(&mut self.items, &mut self.next, &events);
             self.read = read;
+            // A Cellix from before numbers may have added one meanwhile.
+            self.keep_numbers(root);
             return true;
         }
         self.reload(root);
@@ -351,6 +389,10 @@ impl Todos {
                 State::Done => done.push(at),
             }
         }
+        // Within each state the list goes by priority, highest first, and as it was made.
+        for bucket in [&mut doing, &mut todo, &mut done] {
+            self.by_priority(bucket);
+        }
         let mut lines = Vec::new();
         for (name, bucket) in [("IN PROGRESS", &doing), ("TO DO", &todo)] {
             if bucket.is_empty() {
@@ -378,7 +420,8 @@ impl Todos {
         lines
     }
 
-    /// The children of every item, by its id, once for a whole draw.
+    /// The children of every item, by its id, once for a whole draw: highest priority first
+    /// under their parent, and as they were made.
     fn child_index(&self) -> HashMap<&str, Vec<usize>> {
         let mut kids: HashMap<&str, Vec<usize>> = HashMap::new();
         for (at, item) in self.items.iter().enumerate() {
@@ -386,7 +429,16 @@ impl Todos {
                 kids.entry(parent).or_default().push(at);
             }
         }
+        for children in kids.values_mut() {
+            self.by_priority(children);
+        }
         kids
+    }
+
+    /// Puts items in priority order, highest first, keeping the order they were in among
+    /// those of one priority.
+    fn by_priority(&self, places: &mut [usize]) {
+        places.sort_by_key(|at| std::cmp::Reverse(self.items[*at].priority));
     }
 
     /// One item's lines: its own, then its children's under it unless it is folded.
@@ -464,6 +516,8 @@ impl Todos {
         if visible == 0 {
             return;
         }
+        let numbers = self.number_room(measure);
+        let priorities = self.priority_room();
         let top = self.top.min(lines.len().saturating_sub(1));
         for (row, line) in lines.iter().skip(top).take(visible).enumerate() {
             let y = area.y + 1 + row as u16;
@@ -480,7 +534,8 @@ impl Todos {
                     );
                 }
                 Line::Item(row) => {
-                    self.draw_item(grid, area, y, row, hover, (theme, measure));
+                    let room = (numbers, priorities);
+                    self.draw_item(grid, area, y, row, hover, (theme, measure), room);
                 }
                 Line::Active { at } => {
                     self.draw_active(grid, area, y, *at, (theme, measure));
@@ -644,6 +699,52 @@ impl Todos {
         (area.x as f32 + WORDS_LEFT, area.x + WORDS_CELL, wide, cells)
     }
 
+    /// The column a row's number stands in before its title, as wide as the list's widest
+    /// number and its air: in columns where there are pictures, and in cells. One width for
+    /// every row, so the titles start together.
+    fn number_room(&self, measure: &dyn Measure) -> (f32, u16) {
+        // The longest number is the widest: a font's figures are as wide as each other.
+        let most = self.items.iter().map(|item| item.number).max().unwrap_or(0);
+        let label = number_label(most);
+        let font = cellix_render::Font {
+            size: NUMBER_SIZE,
+            ..cellix_render::Font::default()
+        };
+        (
+            measure.width(&label, font) + NUMBER_GAP,
+            label.chars().count() as u16 + 1,
+        )
+    }
+
+    /// The column a priority's mark takes after the number, when any to-do in the list has
+    /// one: then every title starts after it, marked or not, so they still start together.
+    fn priority_room(&self) -> (f32, u16) {
+        if self.items.iter().all(|item| item.priority.is_none()) {
+            return (0.0, 0);
+        }
+        (PRIORITY_MARK + PRIORITY_GAP, 2)
+    }
+
+    /// A row's number, quiet, at the start of its words.
+    fn draw_number(
+        &self,
+        grid: &mut Grid,
+        (x, cell, y): (f32, u16, u16),
+        number: u64,
+        (theme, right): (&Theme, u16),
+    ) {
+        let style = Style {
+            fg: theme.tab.fg,
+            ..theme.sidebar
+        };
+        let from = grid.painted_so_far();
+        grid.label_at(x, cell, y, &number_label(number), style, right, NUMBER_SIZE);
+        // Smaller than the title, it stood 2 px over the title's baseline on the 37 px row
+        // (the ui-expert, 29 November): down onto it.
+        grid.lift_since(from, -NUMBER_DROP);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn draw_item(
         &self,
         grid: &mut Grid,
@@ -652,6 +753,7 @@ impl Todos {
         row: &ItemRow,
         hover: Option<(u16, u16)>,
         (theme, measure): (&Theme, &dyn Measure),
+        ((number_wide, number_cells), (priority_wide, priority_cells)): ((f32, u16), (f32, u16)),
     ) {
         let (at, depth, last, progress, muted, active) = (
             row.at,
@@ -687,9 +789,21 @@ impl Todos {
             draw_elbow(grid, area, y, (mark_x, last), (theme, measure));
         }
         self.draw_mark(grid, (mark_x, mark_cell), y, at, progress, (theme, measure));
-        let (words_x, words_cell) = words_left(depth);
+        let (number_x, number_cell) = words_left(depth);
         let right = area.right().saturating_sub(RIGHT);
         let max_x = words_right(area, measure, progress);
+        self.draw_number(
+            grid,
+            (area.x as f32 + number_x, area.x + number_cell, y),
+            item.number,
+            (theme, max_x),
+        );
+        let (mark_x, mark_cell) = (number_x + number_wide, number_cell + number_cells);
+        if priority_cells > 0 {
+            let place = (area.x as f32 + mark_x, area.x + mark_cell, y);
+            priority_mark(grid, place, item.priority, (theme, measure), theme.sidebar);
+        }
+        let (words_x, words_cell) = (mark_x + priority_wide, mark_cell + priority_cells);
         let space = words_room(measure, max_x, area.x + words_cell, area.x as f32 + words_x);
         let style = Style {
             fg: if muted {
@@ -826,7 +940,8 @@ impl Todos {
         (theme, measure): (&Theme, &dyn Measure),
     ) {
         // The wash belongs to the item's first line, which is the row above; the words here
-        // are quiet under it.
+        // are quiet under it, from the number's column: a sentence wants the room more than
+        // it needs to line up with the title.
         let item = &self.items[at];
         let depth = if item.parent.is_some() { 1 } else { 0 };
         let (words_x, words_cell) = words_left(depth);
@@ -1128,6 +1243,87 @@ impl Todos {
                 theme.sidebar.bg,
             );
         }
+    }
+}
+
+/// A number as the list says it: `#12`.
+pub fn number_label(number: u64) -> String {
+    format!("#{number}")
+}
+
+/// A priority's colour: urgent the error's red and high the warning's amber, which say it
+/// clearly, medium and low the quiet words' grey; none has no mark.
+pub fn priority_colour(priority: Priority, theme: &Theme) -> Rgb {
+    match priority {
+        Priority::Urgent => theme.error,
+        Priority::High => theme.warning(),
+        Priority::Medium | Priority::Low | Priority::None => theme.tab.fg,
+    }
+}
+
+/// A priority's glyph on cells: urgent's `!`, and a block as tall as the bars lit for the
+/// rest.
+fn priority_glyph(priority: Priority) -> &'static str {
+    match priority {
+        Priority::Urgent => "!",
+        Priority::High => "▆",
+        Priority::Medium => "▄",
+        Priority::Low => "▂",
+        Priority::None => " ",
+    }
+}
+
+/// A priority's mark, Cellix's own in the line icons' style, its shape and its colour both
+/// saying it: for urgent a filled square with an `!` cut out, for the rest three bars
+/// rising, as many lit as the priority is high, the others faint. `(x, cell, y)` is its
+/// left edge where there are pictures, its cell, and its row; `ground` the row's colours.
+pub fn priority_mark(
+    grid: &mut Grid,
+    (x, cell, y): (f32, u16, u16),
+    priority: Priority,
+    (theme, measure): (&Theme, &dyn Measure),
+    ground: Style,
+) {
+    if priority.is_none() {
+        return;
+    }
+    let colour = priority_colour(priority, theme);
+    let shown = Style {
+        fg: colour,
+        bold: priority == Priority::Urgent,
+        painted: true,
+        ..ground
+    };
+    grid.put_str(cell, y, priority_glyph(priority), shown, cell + 1);
+    if measure.in_cells() {
+        return;
+    }
+    let top = y as f32 + (1.0 - MARK) / 2.0;
+    if priority == Priority::Urgent {
+        let square = Bounds::cells(x, top, PRIORITY_MARK, MARK);
+        grid.panel(square, 8, Some(colour), None);
+        // The `!`, cut out of it in the row's own colour: a stroke and a dot.
+        let middle = x + PRIORITY_MARK / 2.0;
+        let stroke = 0.13;
+        let line = Bounds::cells(middle - stroke / 2.0, top + MARK * 0.2, stroke, MARK * 0.42);
+        grid.panel(line, 3, Some(ground.bg), None);
+        let dot = Bounds::cells(middle - stroke / 2.0, top + MARK * 0.7, stroke, MARK * 0.12);
+        grid.panel(dot, 3, Some(ground.bg), None);
+        return;
+    }
+    let lit = match priority {
+        Priority::High => 3,
+        Priority::Medium => 2,
+        _ => 1,
+    };
+    let faint = crate::theme::mix(ground.bg, colour, BAR_UNLIT);
+    for bar in 0..3u8 {
+        // Bottoms together, each a third taller than the one before it.
+        let tall = MARK * (0.45 + 0.275 * f32::from(bar));
+        let left = x + f32::from(bar) * (BAR_WIDE + BAR_GAP);
+        let bounds = Bounds::cells(left, top + MARK - tall, BAR_WIDE, tall);
+        let fill = if bar < lit { colour } else { faint };
+        grid.panel(bounds, 3, Some(fill), None);
     }
 }
 

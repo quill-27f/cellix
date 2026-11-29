@@ -8129,7 +8129,7 @@
   {
     "id": "todos-dialog",
     "milestone": 16,
-    "title": "A to-do's dialog shows the whole title the sidebar's row cuts short, its id (the first four letters, which cellix todo takes as a key), and its description; a press on the description puts the caret where it lands, Ctrl+A and the marks write Markdown, and the dialog's Save keeps it; a right click on a row has Open To-do, Copy Id and Remove",
+    "title": "A to-do's dialog shows the whole title the sidebar's row cuts short, its number (which cellix todo takes as a key), and its description; a press on the description puts the caret where it lands, Ctrl+A and the toolbar in its box write Markdown, and the dialog's Save keeps it; a right click on a row has Open To-do, Copy Id and Remove",
     "test": "a_to_do_dialog_shows_its_long_title_its_id_and_its_marks",
     "passes": true
   },
@@ -8185,7 +8185,7 @@
   {
     "id": "todo-form-marks-air",
     "milestone": 16,
-    "title": "The to-do dialog's formatting marks stand in the quiet control's colour, not the gutter's grey that read as disabled on the raised popup, and the buttons keep a row of air under the toolbar's own row rather than crowding it",
+    "title": "The to-do dialog's formatting marks, now the page's toolbar inside the description's box, stand in the page's colour for a tool, not the gutter's grey that read as disabled on the raised popup, and the buttons keep their row under the priority's rather than crowding it",
     "test": "the_to_do_dialogs_marks_read_as_controls_and_keep_their_air",
     "passes": true
   },
@@ -8444,7 +8444,7 @@
   {
     "id": "todo-marks-under-field",
     "milestone": 14,
-    "title": "The To-do dialog's marks stand on the first row under the description's box, with no empty row between the field and its toolbar",
+    "title": "The To-do dialog's marks stand inside the description's box, as its first row: the page's toolbar along its top, with no empty row between the field and its toolbar",
     "test": "the_to_do_dialogs_marks_read_as_controls_and_keep_their_air",
     "passes": true
   },
@@ -8698,6 +8698,90 @@
     "milestone": 18,
     "title": "A session's ask for SGR-Pixels is read whole across reads, and its DECRQM question about the mode is answered with the mode's state, as a terminal answers it",
     "test": "a_pixel_mouse_ask_is_known_whole_and_answered",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers",
+    "milestone": 15,
+    "title": "Every to-do has a number in its workspace, #1, #2, …, given when it's made from one sequence for sub-tasks too and never reused; it stands quiet before the title on one column and in the dialog's header, and a log from before numbers is numbered in the order it was made and written back once",
+    "test": "a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-sequence",
+    "milestone": 15,
+    "title": "Two writers that give the same number get one each as the log is read, a removed one's number is retired, an agent's new item takes the next, and a whole read and a line-at-a-time read agree",
+    "test": "numbers_are_given_in_order_kept_once_and_never_given_twice",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-old-reader",
+    "milestone": 15,
+    "title": "A to-do log written now still reads in a Cellix from before numbers: unknown fields are passed over and the numbers' line is skipped",
+    "test": "a_log_written_now_reads_in_a_cellix_from_before_numbers",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-cli",
+    "milestone": 15,
+    "title": "cellix todo add prints the new to-do's number, every verb takes 12 or #12 as well as the old id, and list starts each line with the number",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
+  },
+  {
+    "id": "todo-numbers-mirror",
+    "milestone": 15,
+    "title": "Claude Code's TodoWrite mirror numbers its items in the workspace's sequence, a kept item keeps its number and a new one takes the next",
+    "test": "claude_codes_to_dos_are_written_as_a_replace",
+    "passes": true
+  },
+  {
+    "id": "todo-priority",
+    "milestone": 15,
+    "title": "A to-do has a priority, none to urgent as Linear has them: a mark of Cellix's own on its row, shape and colour both, on cells too; the list sorts by it within each state, highest first; the dialog picks it on a segmented row by pointer and keyboard",
+    "test": "a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog",
+    "passes": true
+  },
+  {
+    "id": "todo-priority-log",
+    "milestone": 15,
+    "title": "A priority is kept in the log on the add and as a priority event, which a Cellix from before priorities skips while still reading the rest",
+    "test": "a_log_written_now_reads_in_a_cellix_from_before_numbers",
+    "passes": true
+  },
+  {
+    "id": "todo-priority-cli",
+    "milestone": 15,
+    "title": "cellix todo add and set take --priority, set changes it alone or with a state, list shows [urgent] first, and a word that isn't a priority is refused",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
+  },
+  {
+    "id": "todo-description-toolbar",
+    "milestone": 15,
+    "title": "The to-do description's box has the Markdown page's own toolbar along its top, inside its border, with the page's tools less Comment and Track Changes; each writes the description's Markdown as on a page, with undo, through the page's menus and pickers, the dialog coming back after them; narrow, the tools fold into the bar's More; the row of letter chips under the box is gone",
+    "test": "the_description_box_has_the_pages_toolbar_along_its_top",
+    "passes": true
+  },
+  {
+    "id": "todo-description-toolbar-keys",
+    "milestone": 15,
+    "title": "The description's toolbar works by keyboard: Tab reaches it after the words, the arrows and Home and End move along it, Enter uses a tool, and Ctrl+B and Ctrl+I mark the words as on a page",
+    "test": "the_description_box_has_the_pages_toolbar_along_its_top",
+    "passes": true
+  },
+  {
+    "id": "box-markdown-tools",
+    "milestone": 15,
+    "title": "A text box writes the page's Markdown tools in its own words: a heading's level, a code block, a link, a block on lines of its own and a formula, and says the caret's paragraph style and marks",
+    "test": "a_boxs_markdown_tools_write_what_the_pages_do",
+    "passes": true
+  },
+  {
+    "id": "toolbar-description-bar",
+    "milestone": 15,
+    "title": "The toolbar's bar for a box of Markdown has the writing tools and not the review's or Export, and folds into More when narrow",
+    "test": "a_boxs_bar_has_the_writing_tools_and_folds_when_narrow",
     "passes": true
   }
 ]

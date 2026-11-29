@@ -2770,6 +2770,26 @@ running Cellix read the log again — that, and a second such pass in the view, 
 item's shown state is one pass over the list (`effective_states`), with the rule the checkbox
 reads: a child under way makes its parent under way, not to do.
 
+Every to-do has a number in its workspace, `#1`, `#2`, …, given when it's made and never changed
+or given again: a sub-task takes the next from the same sequence, and a removed one's number is
+retired with it (the user, 29 November 2026: "there should be task numbers"). The number is kept
+in the log beside the id, on the `add` (or an agent's `replace`), and the id stays the stable key
+the log and old references use. A writer gives the number it read as next; two writers at once
+can both give it, so a reader takes a number only when no number at or past it was given
+before it in the log, and gives the next free one otherwise — every reader agrees, as they read
+the same lines, and `cellix todo add` prints the number the log gives after its write. A log
+from before numbers is numbered as it's read, in the order its items were made, and the first
+Cellix to read it writes the numbers back in one `number` line, so they're the log's own from
+then on; a Cellix from before numbers skips that line, as it skips any it can't read, and passes
+over the fields it doesn't know.
+
+A to-do has a priority, as Linear has them: none (the default), low, medium, high or urgent
+(the user, 29 November 2026: "there should be task numbers and task priorities"). It is kept
+in the log on the `add` and as a `priority` event after, which a Cellix from before priorities
+skips; an agent's next whole list leaves a matched item's priority alone, as it leaves its
+description. Within each state the list goes by priority, highest first, then as it was made;
+a parent's children go the same way under it, and `cellix todo list` lists them so too.
+
 One level of sub-tasks: a parent's state is its children's — done when all are, in progress when
 any is, to do when none is — and its own state is ignored while it has children. A press on its
 box groups them; a done child under an unfinished parent stays visible. Done top-level groups
@@ -2778,9 +2798,18 @@ fold under "Show N done", and Clear done takes only those.
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
 title's column, two columns in from the sidebar's edge, and the words at 59 px — 3.47 columns,
-the next cell on cells — with a parent's children two columns further under an elbow, as the
-Agents list draws one (the canvas had the marks a column further in; the user, 27 November
-2026: "we can move tasks to the left more and could aligned with TO-DO title"). A parent's
+the next cell on cells — the number first, quiet and a little smaller, in a column as wide as
+the list's widest number so every title starts together, then a priority's mark when any to-do
+in the list has one — a column every title then starts after, so a row with no priority keeps
+the others' edge. The marks are Cellix's own, drawn in the line icons' 16 px square: urgent a
+filled square in the error's red with an `!` cut out of it, and high, medium and low three bars
+rising from one foot, three, two or one of them lit, high's in the warning's amber and medium's
+and low's in the quiet words' grey, the others faint; none has no mark. Shape and colour both
+say it, so it reads in either theme, and on cells it is `!`, `▆`, `▄` or `▂` in the same
+colours. The row's tip names the priority with the number and the owner. A parent's children
+stand two columns further under an elbow, as the Agents list draws one (the canvas had the marks
+a column further in; the user, 27 November 2026: "we can move tasks to the left more and could
+aligned with TO-DO title"). A parent's
 progress and every row's owner — an agent's own mark, or a quiet "you" — end at the right; on
 cells a parent's progress takes the owner's place. A Doing row with an active form is two cells
 tall, the form quiet under it. A list ends with a quiet "Add a To-do" and an empty one offers it
@@ -2791,15 +2820,37 @@ icon, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
 under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
-narrow sidebar cuts the row short), the to-do's id at the right as its first four letters with
-who owns it beside them, what it's about in a Markdown box of six rows that scrolls under the
-caret, and a row of marks below the box's border with a row of air between — bold, italic,
-struck, code, quote, bullet, numbering, task — that write round what's selected in the
-description or the word at the caret, as the page's toolbar writes in a file. Tab goes between
-the two boxes, Enter from the title to the description, Ctrl+B, I and K are the marks' keys,
-Ctrl+Enter saves and Escape leaves it as it was; a press elsewhere in the window leaves the
-dialog open, so a slip loses nothing. The title is the row's words and the description is kept
-in the log as a `describe` event, so the CLI and every agent read it.
+narrow sidebar cuts the row short), the to-do's number at the right, `#12`, with who owns it
+beside it (it showed the id's first four letters until numbers came), and what it's about in a
+Markdown box with the Markdown page's own toolbar along its top, inside its border, over five
+rows of words that scroll under the caret (the user, 29 November 2026: "toolbox should be within
+the text box on top similar to markdown editor with same features"). It is the same component
+(`toolbar::layout`, `hit`, `draw`, `overflow`) as a `Bar::Description`: the page's tools — the
+paragraph style's menu, bold, italic, struck, code, link, the three lists, quote, formula, table,
+picture, diagram and rule — less Comment and Track Changes, which are a page's review tools and
+mean nothing in a box of Markdown, and with no Export. Each writes the description's Markdown as
+the page's tool writes a page's source, each one step of undo: a mark round the selection or the
+word at the caret, a list or quote on its lines, a heading's level or a code block from the
+style's menu, a link round the words with the address it asks for, a table, a formula, a
+diagram, a picture or a rule on lines of their own under the caret's line, through the page's
+own pickers and menus. Those open over the dialog, which comes back when they close with what
+they wrote; a picture comes from the project or a typed path, since pasting one makes a file
+beside a document and a to-do has no folder of its own. Narrow, the tools that don't fit fold
+into the bar's More, as a page's do. The bar is lowered a little in its row so its icons keep
+8 px from the box's border; it shows the caret's paragraph and the marks round the caret lit, as
+on a page, while the box or its bar has the keyboard. The row of letter chips that stood under the box until then went into it. Under the
+box, labelled over it as the boxes are and starting on their left edge, the priority is a
+segmented pick over the buttons — None, Low, Medium, High, Urgent, one width each with its mark
+and word centred, lines between unpicked ones — the one picked a raised chip on the dialog's
+ground with an edge, the focus colour while the keyboard is on it (a pick's tint on the track
+was 1.05 to 1 in the light theme), and a pick's ground on cells. Tab goes through the title, the description, its toolbar and the priority;
+on the toolbar the arrows, Home and End move along it and Enter or Space uses a tool, and Down
+goes back to the words; Enter goes from the title to the description, the arrows (and Home
+and End) step along the priority, Ctrl+B, I and K are the marks' keys, as on a page, Ctrl+Enter
+saves and Escape leaves it as it was; a press elsewhere in the window leaves the dialog open, so
+a slip loses nothing. The title is the row's words and the description is kept in the log as a
+`describe` event, so the CLI and every agent read it; a priority picked is written only when it
+differs from the one the dialog opened with.
 
 A save writes only what the person changed, against the words the dialog opened with: an
 agent's rename made meanwhile stays when the person edits the description (product plan, 27
@@ -2823,10 +2874,11 @@ to-do made from a comment, which opens the file at that comment and shows it —
 to-do's stable id
 and not its place in the list, so a menu open while an agent changes the list still acts on the
 row it was opened on. Copy Id copies the whole id, which can't be mistaken for another; the
-list shows its first four letters as `#59c1`, and a command takes that hash and all. The
-pointer over a row shows its whole title, its id and its owner in a tip, for a narrow sidebar
+list shows its number as `#12`, and a command takes that hash and all, as it still takes an
+id's first letters. The pointer over a row shows its whole title, its number and its owner in a
+tip, for a narrow sidebar
 that cuts the row short; the keyboard's way to the same is To-dos: Open a To-do… in the
-palette, which lists every to-do by id, title and owner, filters as words are typed, and opens
+palette, which lists every to-do by number, title and owner, filters as words are typed, and opens
 the one in front's dialog.
 
 Claude Code's `TodoWrite` is mirrored by the PostToolUse hook as a replace for its session. New
@@ -2842,9 +2894,11 @@ Other agents keep theirs with `cellix todo add|set|active|edit|describe|rm|list`
 the same log directly, so it works with no Cellix running and a running one reads it on its next
 tick. `--parent`, `--owner` (the agent's own name from `CELLIX_AGENT` when it runs it),
 `--source` and `--active`; a set on a parent moves its children, removing one takes its children
-with it, and `describe` keeps what one is about as Markdown. Every id is the first four letters
-to the person — `list` shows them as `#59c1`, and a key can be any prefix that names one, its
-hash taken or not.
+with it, and `describe` keeps what one is about as Markdown. `add` prints the new to-do's
+number, and every verb takes a number (`12` or `#12`) first, then an id or any prefix that names
+one, its hash taken or not, then the words exactly; `list` starts each line with the number.
+`add` and `set` take `--priority none|low|medium|high|urgent` (`set N --priority high` alone
+changes only that), and `list` puts a priority before the words, `[high]`, highest first.
 
 ### Agents starting agents
 

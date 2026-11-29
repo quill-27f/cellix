@@ -179,6 +179,14 @@ fn placed(button: &Button, x: u16) -> Placed {
 pub enum Bar {
     Page(Dialect),
     Notebook,
+    /// The one inside a Markdown box, as a to-do's description has: a note's tools, less
+    /// the review's own (Comment and Track Changes), and nothing to export.
+    Description,
+}
+
+/// A page's review tools, which a box of Markdown has no use for.
+fn reviews(tool: Tool) -> bool {
+    matches!(tool, Tool::Comment | Tool::Track)
 }
 
 /// The tools for a kind of document. A paper cites where a note has tasks.
@@ -188,13 +196,15 @@ fn buttons(bar: Bar) -> impl Iterator<Item = &'static Button> {
     } else {
         &BUTTONS
     };
-    list.iter().map(move |button| {
-        if bar == Bar::Page(Dialect::Latex) && button.tool == Tool::Format(Format::Task) {
-            &CITE
-        } else {
-            button
-        }
-    })
+    list.iter()
+        .filter(move |button| bar != Bar::Description || !reviews(button.tool))
+        .map(move |button| {
+            if bar == Bar::Page(Dialect::Latex) && button.tool == Tool::Format(Format::Task) {
+                &CITE
+            } else {
+                button
+            }
+        })
 }
 
 /// The buttons that fit in `row`, styles first and Export at the far end.
@@ -205,7 +215,11 @@ pub fn layout(row: Rect, bar: Bar) -> Vec<Placed> {
         x: row.x + 1,
         width: STYLES_WIDTH,
     }];
-    let export = row.right().saturating_sub(WIDTH + 1);
+    // A box has no Export: its last column is the box's own air.
+    let exports = bar != Bar::Description;
+    let export = row
+        .right()
+        .saturating_sub(if exports { WIDTH + 1 } else { 1 });
     let build = bar == Bar::Page(Dialect::Latex);
     let edge = export.saturating_sub(if build { WIDTH } else { 0 });
     let mut end = row.x + 1 + STYLES_WIDTH + GAP;
@@ -232,7 +246,9 @@ pub fn layout(row: Rect, bar: Bar) -> Vec<Placed> {
     if build {
         out.push(placed(&BUILD, edge));
     }
-    out.push(placed(&EXPORT, export));
+    if exports {
+        out.push(placed(&EXPORT, export));
+    }
     out
 }
 
@@ -417,7 +433,27 @@ pub fn draw(
     hover: Option<(u16, u16)>,
     theme: &Theme,
 ) {
-    let base = theme.breadcrumb;
+    let state = (paragraph, active, tracking);
+    draw_on(
+        grid,
+        row,
+        state,
+        bar,
+        (hover, None),
+        (theme, theme.breadcrumb),
+    );
+}
+
+/// `draw`, on the ground `base` gives its cells — a box's, inside one — with the button the
+/// keyboard is on, `focus`, ringed as a focused control is.
+pub fn draw_on(
+    grid: &mut Grid,
+    row: Rect,
+    (paragraph, active, tracking): (&str, &[Format], bool),
+    bar: Bar,
+    (hover, focus): (Option<(u16, u16)>, Option<Tool>),
+    (theme, base): (&Theme, Style),
+) {
     let all = layout(row, bar);
     for button in &all {
         let cell = Rect::new(button.x, row.y, button.width, 1);
@@ -427,11 +463,13 @@ pub fn draw(
             Tool::Track => tracking,
             _ => false,
         };
-        if on_it || on {
+        let focused = focus == Some(button.tool);
+        if on_it || on || focused {
             let fill = if on { theme.pick } else { theme.popup_hover };
-            grid.panel(Bounds::inset(cell, 0.12, 0.1), 16, Some(fill), None);
+            let edge = focused.then_some(theme.focus);
+            grid.panel(Bounds::inset(cell, 0.12, 0.1), 16, Some(fill), edge);
         }
-        let color = if on || on_it {
+        let color = if on || on_it || focused {
             theme.text.fg
         } else {
             theme.status.fg
@@ -533,6 +571,45 @@ mod tests {
         let found = hit(row, bold.x + 1, Bar::Page(Dialect::Markdown));
         assert_eq!(found.map(|p| p.name), Some("Bold"));
         assert_eq!(hit(row, 70, Bar::Page(Dialect::Markdown)), None);
+    }
+
+    /// A box's bar has a note's tools less the review's, and no Export: its tools fold into
+    /// More where the box is narrow, as a page's do.
+    #[test]
+    fn a_boxs_bar_has_the_writing_tools_and_folds_when_narrow() {
+        let row = Rect::new(4, 1, 72, 1);
+        let tools: Vec<Tool> = layout(row, Bar::Description)
+            .iter()
+            .map(|b| b.tool)
+            .collect();
+        for tool in [
+            Tool::Styles,
+            Tool::Format(Format::Bold),
+            Tool::Format(Format::Link),
+            Tool::Format(Format::Task),
+            Tool::Math,
+            Tool::Table,
+            Tool::Image,
+            Tool::Diagram,
+            Tool::Format(Format::Rule),
+        ] {
+            assert!(tools.contains(&tool), "{tool:?} in {tools:?}");
+        }
+        for tool in [Tool::Comment, Tool::Track, Tool::Export, Tool::More] {
+            assert!(!tools.contains(&tool), "{tool:?} in {tools:?}");
+        }
+        let last = layout(row, Bar::Description).last().copied().unwrap();
+        assert!(last.x + last.width < row.right(), "inside the box");
+        let narrow = Rect::new(4, 1, 36, 1);
+        let shown = layout(narrow, Bar::Description);
+        assert!(shown.iter().any(|b| b.tool == Tool::More));
+        let hidden = overflow(narrow, Bar::Description);
+        assert!(
+            hidden.iter().any(|(name, _)| *name == "Divider"),
+            "{hidden:?}"
+        );
+        assert!(!hidden.iter().any(|(name, _)| *name == "Comment"));
+        assert_eq!(shown.len() - 2 + hidden.len(), BUTTONS.len() - 2);
     }
 
     #[test]

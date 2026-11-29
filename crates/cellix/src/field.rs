@@ -288,6 +288,203 @@ impl TextBox {
         (start, end)
     }
 
+    /// The paragraph style the caret's line is in, as the page's toolbar names it, and the
+    /// marks round the caret: the line's list or quote, and bold, italic, struck or code
+    /// where the caret stands inside a pair of them on its line.
+    pub fn caret_formats(&self) -> (&'static str, Vec<Format>) {
+        let text = self.text.as_str();
+        let caret = self.caret();
+        let start = text[..caret].rfind('\n').map_or(0, |at| at + 1);
+        let end = text[caret..].find('\n').map_or(text.len(), |at| caret + at);
+        let line = &text[start..end];
+        let before = &text[start..caret];
+        let mut active = Vec::new();
+        let trimmed = line.trim_start();
+        let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+        if trimmed.starts_with("- [") {
+            active.push(Format::Task);
+        } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            active.push(Format::Bullet);
+        } else if digits > 0 && trimmed[digits..].starts_with(". ") {
+            active.push(Format::Numbered);
+        } else if trimmed.starts_with("> ") {
+            active.push(Format::Quote);
+        }
+        // Inside a pair: an odd count of the mark before the caret on its line, and one
+        // after it to close it.
+        let inside = |mark: &str| {
+            let after = &text[caret..end];
+            before.matches(mark).count() % 2 == 1 && after.contains(mark)
+        };
+        let bold = inside("**");
+        if bold {
+            active.push(Format::Bold);
+        }
+        let singles = before.replace("**", "").matches('*').count();
+        if singles % 2 == 1 {
+            active.push(Format::Italic);
+        }
+        if inside("~~") {
+            active.push(Format::Strikethrough);
+        }
+        if inside("`") {
+            active.push(Format::Code);
+        }
+        let fences = text[..start]
+            .lines()
+            .filter(|line| line.trim_start().starts_with("```"))
+            .count();
+        let hashes = line.chars().take_while(|c| *c == '#').count();
+        let heading = hashes > 0 && line[hashes..].starts_with(' ');
+        let style = if fences % 2 == 1 {
+            "Code Block"
+        } else {
+            match hashes {
+                1 if heading => "Heading 1",
+                2 if heading => "Heading 2",
+                3 if heading => "Heading 3",
+                _ if heading => "Heading",
+                _ => "Text",
+            }
+        };
+        (style, active)
+    }
+
+    /// The caret's lines, or the selection's, from the start of the first to the end of the
+    /// last, in bytes.
+    fn lines_span(&self) -> (usize, usize) {
+        let text = self.text.as_str();
+        let (a, b) = self.selection().unwrap_or((self.caret(), self.caret()));
+        let first = text[..a].rfind('\n').map_or(0, |at| at + 1);
+        let last = text[b..].find('\n').map_or(text.len(), |at| b + at);
+        (first, last)
+    }
+
+    /// Makes the caret's lines, or the selection's, a heading of `level`, or plain text at
+    /// zero, taking off a heading they had: the page's paragraph style, in its source.
+    pub fn set_level(&mut self, level: u8) {
+        let (first, last) = self.lines_span();
+        let block = self.text[first..last].to_string();
+        let prefix = if level == 0 {
+            String::new()
+        } else {
+            format!("{} ", "#".repeat(level as usize))
+        };
+        let changed: Vec<String> = block
+            .split('\n')
+            .map(|line| {
+                let hashes = line.chars().take_while(|c| *c == '#').count();
+                let bare = if hashes > 0 && line[hashes..].starts_with(' ') {
+                    &line[hashes + 1..]
+                } else {
+                    line
+                };
+                if bare.trim().is_empty() && level > 0 {
+                    bare.to_string()
+                } else {
+                    format!("{prefix}{bare}")
+                }
+            })
+            .collect();
+        let changed = changed.join("\n");
+        let caret_back = last.saturating_sub(self.caret());
+        self.replace(first, last, &changed);
+        let end = first + changed.len();
+        self.set_caret(end.saturating_sub(caret_back).max(first));
+    }
+
+    /// Puts the caret's lines, or the selection's, in a code block, its caret on the first
+    /// line inside: the page's Code Block.
+    pub fn fence(&mut self) {
+        let (first, last) = self.lines_span();
+        let inner = self.text[first..last].to_string();
+        let block = format!("```\n{inner}\n```");
+        self.replace(first, last, &block);
+        self.set_caret(first + 4);
+    }
+
+    /// Makes the selection, or the word at the caret, a link to `address`, the caret after
+    /// it; with no words there, the link's words are left to write, the caret between its
+    /// brackets.
+    pub fn make_link(&mut self, address: &str) {
+        let (start, end) = self.marked_span();
+        let words = self.text[start..end].to_string();
+        let link = format!("[{words}]({address})");
+        self.replace(start, end, &link);
+        if words.is_empty() {
+            self.set_caret(start + 1);
+        }
+    }
+
+    /// Puts `block` on lines of its own after the caret's line, a blank line before it where
+    /// that line has words, with the caret `caret` characters into it: how the page adds a
+    /// table, a picture, a diagram or a rule.
+    pub fn insert_block(&mut self, block: &str, caret: usize) {
+        let text = self.text.clone();
+        let at = text[self.caret()..]
+            .find('\n')
+            .map_or(text.len(), |at| self.caret() + at);
+        let line_start = text[..at].rfind('\n').map_or(0, |at| at + 1);
+        let gap = if text[line_start..at].trim().is_empty() {
+            ""
+        } else {
+            "\n\n"
+        };
+        let tail = if at < text.len() { "\n" } else { "" };
+        let insert = format!("{gap}{block}{tail}");
+        self.replace(at, at, &insert);
+        let spot: usize = block
+            .char_indices()
+            .nth(caret)
+            .map_or(block.len(), |(at, _)| at);
+        self.set_caret(at + gap.len() + spot);
+    }
+
+    /// Selects `len` bytes from the caret, as a new table's first heading is, to type over.
+    pub fn select_ahead(&mut self, len: usize) {
+        let at = self.caret();
+        let end = (at + len).min(self.text.len());
+        self.select(at, end);
+    }
+
+    /// Writes a formula's symbol or template at the caret: in the formula the caret is in,
+    /// as it is, and anywhere else as a new one, `$…$` in the line or `$$` on lines of its
+    /// own for a display. What's selected goes in the template's first slot.
+    pub fn insert_formula(&mut self, (text, slot, display): (&str, usize, bool)) {
+        let caret = self.caret();
+        let line_start = self.text[..caret].rfind('\n').map_or(0, |at| at + 1);
+        let before = &self.text[line_start..caret];
+        let in_formula = before.replace("$$", "").matches('$').count() % 2 == 1;
+        let (open, close, block) = match (in_formula, display) {
+            (true, _) => ("", "", false),
+            (false, true) => ("$$\n", "\n$$", true),
+            (false, false) => ("$", "$", false),
+        };
+        let chars = text.chars().count();
+        let selected = self.selected().unwrap_or_default().to_string();
+        let filled = slot < chars && !selected.is_empty();
+        let body = if filled {
+            let at: String = text.chars().take(slot).collect();
+            let rest: String = text.chars().skip(slot).collect();
+            format!("{at}{selected}{rest}")
+        } else {
+            text.to_string()
+        };
+        let whole = format!("{open}{body}{close}");
+        let place = slot.min(chars) + open.chars().count();
+        if block {
+            self.insert_block(&whole, place);
+            return;
+        }
+        let (start, end) = self.selection().unwrap_or((caret, caret));
+        self.replace(start, end, &whole);
+        let spot: usize = whole
+            .char_indices()
+            .nth(place)
+            .map_or(whole.len(), |(at, _)| at);
+        self.set_caret(start + spot);
+    }
+
     fn toggle_lines(&mut self, marker: &str) {
         let text = self.text.clone();
         let (a, b) = self.marked_span();
@@ -647,6 +844,60 @@ mod tests {
         field.set_caret(5);
         press(&mut field, Key::Backspace, Mods::default());
         assert_eq!(field, "caf");
+    }
+
+    /// The page's tools, in a box's Markdown: a heading's level, a code block, a link, a
+    /// block on lines of its own and a formula, each one step of undo.
+    #[test]
+    fn a_boxs_markdown_tools_write_what_the_pages_do() {
+        let mut field = TextBox::new("Notes\nmore");
+        field.set_caret(2);
+        field.set_level(2);
+        assert_eq!(field, "## Notes\nmore");
+        assert_eq!(field.caret_formats().0, "Heading 2");
+        field.set_level(1);
+        assert_eq!(field, "# Notes\nmore", "the level replaced, not added to");
+        field.set_level(0);
+        assert_eq!(field, "Notes\nmore");
+        field.run(Command::Undo);
+        assert_eq!(field, "# Notes\nmore");
+
+        let mut field = TextBox::new("fix the cache");
+        field.set_caret(9);
+        field.make_link("https://example.test");
+        assert_eq!(field, "fix the [cache](https://example.test)");
+        let mut field = TextBox::new("");
+        field.make_link("https://example.test");
+        assert_eq!(field, "[](https://example.test)");
+        assert_eq!(field.caret(), 1, "between the brackets, to write its words");
+
+        let mut field = TextBox::new("one\ntwo");
+        field.select(0, 7);
+        field.fence();
+        assert_eq!(field, "```\none\ntwo\n```");
+        assert_eq!(field.caret_formats().0, "Code Block");
+
+        let mut field = TextBox::new("Before\nafter");
+        field.set_caret(3);
+        field.insert_block("---", 3);
+        assert_eq!(field, "Before\n\n---\n\nafter", "a blank line either side");
+        assert_eq!(&field[field.caret()..], "\n\nafter");
+
+        let mut field = TextBox::new("speed ");
+        field.insert_formula(("\\frac{}{}", 6, false));
+        assert_eq!(field, "speed $\\frac{}{}$");
+        assert_eq!(&field[..field.caret()], "speed $\\frac{");
+        field.insert_formula(("\\pi", 3, false));
+        assert!(
+            field.contains("\\frac{\\pi}{}"),
+            "inside its formula: {field}"
+        );
+
+        let mut field = TextBox::new("- a **bold** word");
+        field.set_caret(8);
+        let (style, active) = field.caret_formats();
+        assert_eq!(style, "Text");
+        assert!(active.contains(&Format::Bullet) && active.contains(&Format::Bold));
     }
 
     /// The box selects as the file does: Shift with a move, Ctrl+A for all of it; what's

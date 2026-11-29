@@ -501,15 +501,32 @@ fn todo_verbs_write_the_workspace_list() {
         String::from_utf8(output.stdout).unwrap()
     };
 
-    let parent = done(&["todo", "add", "Ship", "the", "release"])
+    // An add prints the new to-do's number, the workspace's next: a sub-task's comes from the
+    // same sequence, and a number names its parent.
+    let number = done(&["todo", "add", "Ship", "the", "release"])
         .trim()
         .to_string();
     let child = done(&[
-        "todo", "add", "Write", "the", "notes", "--parent", &parent, "--owner", "Codex",
+        "todo", "add", "Write", "the", "notes", "--parent", &number, "--owner", "Codex",
     ])
     .trim()
     .to_string();
-    assert!(!parent.is_empty() && !child.is_empty());
+    assert_eq!((number.as_str(), child.as_str()), ("1", "2"));
+    // The id stays the to-do's stable key, and names it as it always did.
+    let json = done(&["todo", "list", "--json"]);
+    let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    let parent = items
+        .iter()
+        .find(|item| item["number"] == 1)
+        .and_then(|item| item["id"].as_str())
+        .unwrap_or_else(|| panic!("the first, by its number: {json}"))
+        .to_string();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["number"] == 2 && item["parent"] == parent.as_str()),
+        "the child under it: {json}"
+    );
 
     // A parent's set is its group's, and the words under way are its own.
     done(&["todo", "set", &parent, "doing"]);
@@ -529,17 +546,33 @@ fn todo_verbs_write_the_workspace_list() {
         "the group under way:\n{listed}"
     );
 
-    // Its id's first letters stand in the list, and name it in commands; what it's about is
-    // written as Markdown, and taken away by describ­ing it with nothing.
+    // Its number stands in the list, and names it in commands, as its id's first letters
+    // still do; what it's about is written as Markdown, and taken away by describ­ing it with
+    // nothing.
+    assert!(
+        listed.contains("#1    Ship the release") && listed.contains("#2    Write the notes"),
+        "the numbers:\n{listed}"
+    );
     let short = &parent[..4];
-    assert!(listed.contains(&format!("#{short}")), "the ids:\n{listed}");
-    // The displayed id, hash and all, names it in a command.
+    // The displayed number, hash and all, names it in a command, and so does an old id's.
+    done(&["todo", "set", "#1", "todo"]);
+    assert!(
+        done(&["todo", "list", "--json"]).contains("\"state\": \"todo\""),
+        "the number taken"
+    );
     done(&["todo", "set", &format!("#{short}"), "doing"]);
     assert!(
         done(&["todo", "list", "--json"]).contains("\"state\": \"doing\""),
         "the hash taken"
     );
-    done(&["todo", "edit", &child, "Write", "the", "changelog"]);
+    done(&[
+        "todo",
+        "edit",
+        &format!("#{child}"),
+        "Write",
+        "the",
+        "changelog",
+    ]);
     done(&["todo", "describe", short, "The", "first", "pass."]);
     let json = done(&["todo", "list", "--json"]);
     let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
@@ -629,13 +662,15 @@ fn todo_verbs_write_the_workspace_list() {
     ])
     .trim()
     .to_string();
+    // The removed two's numbers stay retired: the agent's was 3, so this is 4.
+    assert_eq!(linked, "4");
     let listed = done(&["todo", "list", "--json"]);
     let items: serde_json::Value = serde_json::from_str(&listed).unwrap();
     let item = items
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["id"] == linked.as_str())
+        .find(|item| item["number"] == 4)
         .unwrap();
     assert_eq!(item["comment"]["file"], "note.md", "{item}");
     assert_eq!(item["comment"]["comment"], 3, "{item}");
@@ -643,6 +678,48 @@ fn todo_verbs_write_the_workspace_list() {
     assert!(!refused.status.success(), "a link to nothing is refused");
     assert!(
         String::from_utf8_lossy(&refused.stderr).contains("no comment 9"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+
+    // How much one matters is said with it, changed by itself, and goes first in the list;
+    // a priority that isn't one is refused.
+    let leak = done(&["todo", "add", "Fix", "the", "leak", "--priority", "urgent"])
+        .trim()
+        .to_string();
+    let listed = done(&["todo", "list"]);
+    let first = listed.lines().next().unwrap_or_default();
+    assert!(first.contains("[urgent] Fix the leak"), "first:\n{listed}");
+    done(&["todo", "set", &leak, "--priority", "low"]);
+    done(&[
+        "todo",
+        "set",
+        &format!("#{leak}"),
+        "doing",
+        "--priority",
+        "high",
+    ]);
+    let json = done(&["todo", "list", "--json"]);
+    let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    let item = items
+        .iter()
+        .find(|item| item["text"] == "Fix the leak")
+        .unwrap_or_else(|| panic!("{json}"));
+    assert_eq!(
+        (&item["priority"], &item["state"]),
+        (&serde_json::json!("high"), &serde_json::json!("doing")),
+        "{json}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["text"] == "From the agent" && item["priority"] == "none"),
+        "the rest none: {json}"
+    );
+    let refused = run(&["todo", "add", "Later", "--priority", "soon"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("isn't none, low"),
         "{}",
         String::from_utf8_lossy(&refused.stderr)
     );

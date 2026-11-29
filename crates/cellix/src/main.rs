@@ -136,14 +136,14 @@ Usage: cellix [--wait] [files]
   cellix comments [--take]  Review comments, as JSON
   cellix comments --waiting Everything no agent has had yet, a document's comments too
   cellix open <file>        Opens a file in the running Cellix
-  cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--active TEXT]
-                            A to-do on the workspace's shared list, written with no Cellix
-  cellix todo set <id|text> <todo|doing|done>
+  cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
+                            A to-do on the workspace's shared list; prints its number
+  cellix todo set <N|id|text> <todo|doing|done>
                             Moves one; on a parent, all its children
-  cellix todo active|edit|rm <id|text> …
+  cellix todo active|edit|rm <N|id|text> …
                             Sets the form under way, renames, or removes one
-  cellix todo describe <id|text> <description…>
-                            What it's about, as Markdown; names take the id's first letters
+  cellix todo describe <N|id|text> <description…>
+                            What it's about, as Markdown; N is its number, 12 or #12
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix review <link>      Reviews a doc that lives elsewhere, read through Claude Code
@@ -404,14 +404,17 @@ fn checkpoint(label: &str) -> ExitCode {
 }
 
 const TODO_USAGE: &str = "\
-Usage: cellix todo add <text> [--parent ID] [--owner NAME] [--source S] [--active TEXT]
-                           [--comment FILE:ID]
-       cellix todo set <id|text> <todo|doing|done>
-       cellix todo active <id|text> <text>
-       cellix todo edit <id|text> <new text>
-       cellix todo describe <id|text> <description…>
-       cellix todo rm <id|text>
+Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
+                           [--comment FILE:ID] [--priority P]
+                                                        prints the new to-do's number
+       cellix todo set <N|id|text> [todo|doing|done] [--priority P]
+       cellix todo active <N|id|text> <text>
+       cellix todo edit <N|id|text> <new text>
+       cellix todo describe <N|id|text> <description…>
+       cellix todo rm <N|id|text>
        cellix todo list [--json]
+A to-do is named by its number (12 or #12), its id, or its words exactly.
+P is none, low, medium, high or urgent; the list goes by it, highest first.
 ";
 
 /// The comment a to-do is made from, as `file:id`, once the workspace's threads hold it: a
@@ -466,6 +469,7 @@ fn todo(args: &[&str]) -> ExitCode {
     // Flags stand among the words, each with its value; `--json` takes none.
     let (mut owner, mut source, mut active, mut parent, mut comment, mut json) =
         (None, None, None, None, None, false);
+    let mut priority = None;
     let mut rest = Vec::new();
     let mut words = args.iter().copied();
     while let Some(word) = words.next() {
@@ -498,10 +502,24 @@ fn todo(args: &[&str]) -> ExitCode {
                 Some(v) => comment = Some(v),
                 None => return ExitCode::FAILURE,
             },
+            "--priority" => match value() {
+                Some(v) => match todos::Priority::parse(v) {
+                    Some(p) => priority = Some(p),
+                    None => {
+                        eprintln!("cellix todo: {v:?} isn't none, low, medium, high or urgent");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => return ExitCode::FAILURE,
+            },
             other => rest.push(other),
         }
     }
-    let items = todos::list(&root);
+    let mut items = todos::list(&root);
+    // A log from before numbers gets them as it's read, written back once.
+    if todos::keep_numbers(&root, &items).unwrap_or(false) {
+        items = todos::list(&root);
+    }
     let found = |key: &str| todos::find(&items, key).map(|item| item.id.clone());
     let owner = owner.map(str::to_string).unwrap_or_else(|| {
         std::env::var("CELLIX_AGENT")
@@ -544,22 +562,44 @@ fn todo(args: &[&str]) -> ExitCode {
             };
             let text = text.join(" ");
             let active = active.unwrap_or("");
-            todos::add_linked(
+            todos::add_new(
                 &root,
-                &text,
-                &owner,
-                &source,
-                parent.as_deref(),
-                active,
-                "",
-                comment,
+                todos::New {
+                    text: &text,
+                    owner: &owner,
+                    source: &source,
+                    parent: parent.as_deref(),
+                    active,
+                    description: "",
+                    comment,
+                    priority: priority.unwrap_or_default(),
+                },
             )
             .map(|id| {
-                println!("{id}");
+                // Its number, as the log reads it now: what the list and the person call it,
+                // and what every other verb takes. Another writer's add at the same moment
+                // may have taken the number this one asked for.
+                match todos::number_of(&root, &id) {
+                    Some(number) => println!("{number}"),
+                    None => println!("{id}"),
+                }
             })
         }
+        // A priority by itself, or with a state.
+        ["set", key] if priority.is_some() => match found(key) {
+            Some(id) => todos::prioritize(&root, &id, priority.unwrap_or_default()),
+            None => {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            }
+        },
         ["set", key, name] => match (found(key), State::parse(name)) {
-            (Some(id), Some(state)) => todos::set(&root, &id, state),
+            (Some(id), Some(state)) => {
+                todos::set(&root, &id, state).and_then(|()| match priority {
+                    Some(p) => todos::prioritize(&root, &id, p),
+                    None => Ok(()),
+                })
+            }
             (None, _) => {
                 eprintln!("cellix todo: no to-do matches {key:?}");
                 return ExitCode::FAILURE;
@@ -635,6 +675,14 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
         State::Doing => "\u{25d0}",
         State::Done => "\u{2611}",
     };
+    // How much it matters, before its words, where it was said.
+    let rank = |item: &cellix_review::todos::Item| {
+        if item.priority.is_none() {
+            String::new()
+        } else {
+            format!("[{}] ", item.priority.name())
+        }
+    };
     let tail = |item: &cellix_review::todos::Item| {
         let owner = if item.owner.is_empty() || item.owner == todos::YOU {
             String::new()
@@ -648,8 +696,13 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
         };
         format!("{owner}{active}")
     };
-    for top in todos::top_level(items) {
-        let children: Vec<&cellix_review::todos::Item> = todos::children(items, &top.id).collect();
+    // Highest priority first, as the view lists them, and as they were made among equals.
+    let mut tops: Vec<&cellix_review::todos::Item> = todos::top_level(items).collect();
+    tops.sort_by_key(|item| std::cmp::Reverse(item.priority));
+    for top in tops {
+        let mut children: Vec<&cellix_review::todos::Item> =
+            todos::children(items, &top.id).collect();
+        children.sort_by_key(|item| std::cmp::Reverse(item.priority));
         let progress = if children.is_empty() {
             String::new()
         } else {
@@ -660,18 +713,20 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
             format!("  {done}/{}", children.len())
         };
         println!(
-            "{}  #{:<4}  {}{}{}",
+            "{}  #{:<4} {}{}{}{}",
             mark(todos::effective(top, items)),
-            todos::short(&top.id),
+            top.number,
+            rank(top),
             top.text,
             progress,
             tail(top)
         );
         for child in children {
             println!(
-                "   {}  #{:<4}  {}{}",
+                "   {}  #{:<4} {}{}{}",
                 mark(child.state),
-                todos::short(&child.id),
+                child.number,
+                rank(child),
                 child.text,
                 tail(child)
             );

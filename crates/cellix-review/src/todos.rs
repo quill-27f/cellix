@@ -62,6 +62,64 @@ impl State {
     }
 }
 
+/// How much a to-do matters, as Linear has it: none, the default, then low to urgent. The
+/// list sorts by it within each state, highest first.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    #[default]
+    None,
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+impl Priority {
+    /// Every priority, from none to urgent: the dialog's segments in order.
+    pub const ALL: [Priority; 5] = [
+        Priority::None,
+        Priority::Low,
+        Priority::Medium,
+        Priority::High,
+        Priority::Urgent,
+    ];
+
+    /// The priority the CLI writes: none, low, medium, high or urgent.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|priority| priority.name() == name.to_ascii_lowercase())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
+
+    /// Its word, as the dialog and the tip say it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Urgent => "Urgent",
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
 /// The comment a to-do was made from, so it can open the discussion it came out of: the file
 /// it's on and the comment's id in `.cellix/threads.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +132,15 @@ pub struct CommentLink {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Item {
     pub id: String,
+    /// Its number in the workspace, `#12`: given when it's made, from one sequence for
+    /// to-dos and sub-tasks alike, never changed and never given again, a removed one's
+    /// retired with it. The id stays the stable key the log and old references use.
+    pub number: u64,
+    /// Whether the log itself holds the number. One written by a Cellix before numbers is
+    /// numbered as it's read, in the order its items were made, and the number is written
+    /// back once (`keep_numbers`).
+    #[serde(skip)]
+    pub kept: bool,
     pub text: String,
     /// The agent's active form while doing ("Running the tests").
     pub active: String,
@@ -94,6 +161,8 @@ pub struct Item {
     /// The comment it was made from, when it was made from one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<CommentLink>,
+    /// How much it matters: none until someone says.
+    pub priority: Priority,
     /// When it first appeared.
     pub at: u64,
 }
@@ -104,10 +173,20 @@ pub struct Item {
 pub struct Mirrored {
     #[serde(default)]
     pub id: Option<String>,
+    /// The number the mirror gave a new item, as every writer gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
     pub text: String,
     pub state: State,
     #[serde(default)]
     pub active: String,
+}
+
+/// A to-do's id and the number it was given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Numbered {
+    pub id: String,
+    pub number: u64,
 }
 
 /// One thing that happened.
@@ -134,7 +213,25 @@ pub enum Event {
         /// The comment it's made from, when it's made from one.
         #[serde(default)]
         comment: Option<CommentLink>,
+        /// Its number, as the writer saw the sequence. A number another writer gave first
+        /// is given the next one free as the log is read, so two adds at once never share
+        /// one; a log from before numbers has none, and is numbered as it's read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
+        /// How much it matters, written with it when it's made with one.
+        #[serde(default, skip_serializing_if = "Priority::is_none")]
+        priority: Priority,
     },
+    /// How much an item matters changed. A Cellix from before priorities skips the line.
+    Priority {
+        at: u64,
+        id: String,
+        priority: Priority,
+    },
+    /// The numbers a log from before them was given as it was read, written back once so
+    /// they're the log's own. A Cellix from before numbers skips the line, as it skips any
+    /// it can't read.
+    Number { at: u64, numbers: Vec<Numbered> },
     /// One item changed state.
     Set { at: u64, id: String, state: State },
     /// A parent and every child of it changed state at once: the parent's box.
@@ -173,6 +270,8 @@ impl Event {
             | Event::Describe { at, .. }
             | Event::Remove { at, .. }
             | Event::Clear { at }
+            | Event::Number { at, .. }
+            | Event::Priority { at, .. }
             | Event::Replace { at, .. } => *at,
         }
     }
@@ -257,16 +356,31 @@ pub fn list(root: &Path) -> Vec<Item> {
 
 /// The list a run of events makes.
 pub fn list_from(events: &[Event]) -> Vec<Item> {
+    replay(events).0
+}
+
+/// The list a run of events makes, and the number the next to-do gets: one past every
+/// number given, a removed item's included, so none is given twice.
+pub fn replay(events: &[Event]) -> (Vec<Item>, u64) {
     let mut items = Vec::new();
-    apply_to(&mut items, events);
-    items
+    let mut next = 1;
+    apply_to(&mut items, &mut next, events);
+    (items, next)
+}
+
+/// The number `wanted` stands for once the sequence has reached `next`: itself when no
+/// number at or past it was given yet, the next free one when another writer took it first.
+fn take_number(next: &mut u64, wanted: Option<u64>) -> u64 {
+    let number = wanted.filter(|n| *n >= *next).unwrap_or(*next);
+    *next = number + 1;
+    number
 }
 
 /// Applies the log's new events to a list already made, as a view does each time a writer
 /// appends: reading a long log whole for one line made every agent's edit read all of it. The
 /// ids are found again in one pass first, and each item's shown state follows its children's,
 /// as after a whole read.
-pub fn apply_to(items: &mut Vec<Item>, events: &[Event]) {
+pub fn apply_to(items: &mut Vec<Item>, next: &mut u64, events: &[Event]) {
     // Where each id is, once, so an event about it doesn't look through the list: five
     // thousand adds looked through five thousand items each, on every read of the log, and
     // every agent's edit makes a running Cellix read it again.
@@ -275,7 +389,7 @@ pub fn apply_to(items: &mut Vec<Item>, events: &[Event]) {
         ids.insert(item.id.clone(), at);
     }
     for event in events {
-        apply(items, &mut ids, event);
+        apply(items, &mut ids, next, event);
     }
     let shown = effective_states(items);
     for (item, state) in items.iter_mut().zip(shown) {
@@ -353,7 +467,7 @@ fn reindex(items: &[Item], ids: &mut HashMap<String, usize>) {
     );
 }
 
-fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event) {
+fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, next: &mut u64, event: &Event) {
     match event {
         Event::Add {
             at,
@@ -365,10 +479,14 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
             active,
             description,
             comment,
+            number,
+            priority,
         } => {
             if ids.contains_key(id.as_str()) {
                 return;
             }
+            let kept = number.is_some();
+            let number = take_number(next, *number);
             // One level: a parent has to be a top-level item itself.
             let parent = parent.as_ref().and_then(|wanted| {
                 let at = *ids.get(wanted.as_str())?;
@@ -377,6 +495,8 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
             });
             items.push(Item {
                 id: id.clone(),
+                number,
+                kept,
                 text: clip(text),
                 active: clip(active),
                 state: State::Todo,
@@ -386,9 +506,24 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
                 parent,
                 description: clip_to(description, DESCRIPTION_LENGTH),
                 comment: comment.clone(),
+                priority: *priority,
                 at: *at,
             });
             ids.insert(id.clone(), items.len() - 1);
+        }
+        Event::Priority { id, priority, .. } => {
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].priority = *priority;
+            }
+        }
+        Event::Number { numbers, .. } => {
+            for given in numbers {
+                if let Some(&at) = ids.get(given.id.as_str()) {
+                    items[at].number = given.number;
+                    items[at].kept = true;
+                }
+                *next = (*next).max(given.number + 1);
+            }
         }
         Event::Set { id, state, .. } => {
             if let Some(&at) = ids.get(id.as_str()) {
@@ -442,7 +577,7 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, event: &Event)
             items: new,
             at,
         } => {
-            apply_replace(items, source, owner, new, *at);
+            apply_replace(items, source, owner, new, (*at, next));
             reindex(items, ids);
         }
     }
@@ -483,7 +618,13 @@ fn drop_item(items: &mut Vec<Item>, id: &str) {
     items.retain(|item| item.id != id && item.parent.as_deref() != Some(id));
 }
 
-fn apply_replace(items: &mut Vec<Item>, source: &str, owner: &str, new: &[Mirrored], at: u64) {
+fn apply_replace(
+    items: &mut Vec<Item>,
+    source: &str,
+    owner: &str,
+    new: &[Mirrored],
+    (at, next): (u64, &mut u64),
+) {
     let old: Vec<Item> = items
         .iter()
         .filter(|item| item.source == source && item.parent.is_none())
@@ -491,13 +632,13 @@ fn apply_replace(items: &mut Vec<Item>, source: &str, owner: &str, new: &[Mirror
         .collect();
     let old_ids: Vec<String> = old.iter().map(|item| item.id.clone()).collect();
     let merged = if new.iter().any(|item| item.id.is_some()) {
-        merge_with_ids(&old, new, source, owner, at)
+        merge_with_ids(&old, new, source, owner, (at, next))
     } else {
         let fresh: Vec<(String, State, String)> = new
             .iter()
             .map(|item| (item.text.clone(), item.state, item.active.clone()))
             .collect();
-        merge(&old, &fresh, source, owner, at)
+        merge(&old, &fresh, source, owner, (at, next))
     };
     for id in old_ids {
         if !merged.iter().any(|item| item.id == id) {
@@ -521,7 +662,7 @@ fn merge(
     new: &[(String, State, String)],
     source: &str,
     owner: &str,
-    at: u64,
+    (at, next): (u64, &mut u64),
 ) -> Vec<Item> {
     let mut taken = vec![false; old.len()];
     let mut matched: Vec<Option<usize>> = vec![None; new.len()];
@@ -543,6 +684,8 @@ fn merge(
             let (text, state, active) = &new[ni];
             out.push(Item {
                 id: item.id.clone(),
+                number: item.number,
+                kept: item.kept,
                 text: clip(text),
                 active: clip(active),
                 state: *state,
@@ -552,14 +695,19 @@ fn merge(
                 parent: None,
                 description: item.description.clone(),
                 comment: item.comment.clone(),
+                priority: item.priority,
                 at: item.at,
             });
         }
     }
     for (ni, (text, state, active)) in new.iter().enumerate() {
         if matched[ni].is_none() {
+            // Minted on this read, the id is this read's own, and no number written back
+            // could name it again: there's nothing to keep, the log's order numbers it.
             out.push(Item {
                 id: mint_id(),
+                number: take_number(next, None),
+                kept: true,
                 text: clip(text),
                 active: clip(active),
                 state: *state,
@@ -569,6 +717,7 @@ fn merge(
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at,
             });
         }
@@ -578,7 +727,13 @@ fn merge(
 
 /// The merge when the event carries Cellix's ids, which every mirror writes: a matched id
 /// keeps its place and children, an id not there is new, and the rest of the old goes.
-fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at: u64) -> Vec<Item> {
+fn merge_with_ids(
+    old: &[Item],
+    new: &[Mirrored],
+    source: &str,
+    owner: &str,
+    (at, next): (u64, &mut u64),
+) -> Vec<Item> {
     let mut out = Vec::new();
     for item in old {
         if let Some(given) = new
@@ -587,6 +742,8 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
         {
             out.push(Item {
                 id: item.id.clone(),
+                number: item.number,
+                kept: item.kept,
                 text: clip(&given.text),
                 active: clip(&given.active),
                 state: given.state,
@@ -596,6 +753,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 parent: None,
                 description: item.description.clone(),
                 comment: item.comment.clone(),
+                priority: item.priority,
                 at: item.at,
             });
         }
@@ -608,6 +766,8 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
         if !matched {
             out.push(Item {
                 id: given.id.clone().unwrap_or_else(mint_id),
+                number: take_number(next, given.number),
+                kept: given.number.is_some() || given.id.is_none(),
                 text: clip(&given.text),
                 active: clip(&given.active),
                 state: given.state,
@@ -617,6 +777,7 @@ fn merge_with_ids(old: &[Item], new: &[Mirrored], source: &str, owner: &str, at:
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at,
             });
         }
@@ -634,7 +795,7 @@ pub fn mirror(
     new: &[Mirrored],
     at: u64,
 ) -> io::Result<bool> {
-    let items = list(root);
+    let (items, mut next) = replay(&load(root));
     let old: Vec<Item> = items
         .into_iter()
         .filter(|item| item.source == source && item.parent.is_none())
@@ -643,7 +804,7 @@ pub fn mirror(
         .iter()
         .map(|item| (item.text.clone(), item.state, item.active.clone()))
         .collect();
-    let merged = merge(&old, &fresh, source, owner, at);
+    let merged = merge(&old, &fresh, source, owner, (at, &mut next));
     let same = merged.len() == old.len()
         && merged.iter().zip(&old).all(|(now, before)| {
             now.text == before.text
@@ -658,6 +819,7 @@ pub fn mirror(
         .into_iter()
         .map(|item| Mirrored {
             id: Some(item.id),
+            number: Some(item.number),
             text: item.text,
             state: item.state,
             active: item.active,
@@ -714,12 +876,55 @@ pub fn add_linked(
     description: &str,
     comment: Option<CommentLink>,
 ) -> io::Result<String> {
+    add_new(
+        root,
+        New {
+            text,
+            owner,
+            source,
+            parent,
+            active,
+            description,
+            comment,
+            priority: Priority::None,
+        },
+    )
+}
+
+/// What a new to-do is made with, all of it written in its one line of the log.
+#[derive(Clone, Debug, Default)]
+pub struct New<'a> {
+    pub text: &'a str,
+    pub owner: &'a str,
+    pub source: &'a str,
+    pub parent: Option<&'a str>,
+    pub active: &'a str,
+    pub description: &'a str,
+    pub comment: Option<CommentLink>,
+    pub priority: Priority,
+}
+
+/// Adds a to-do with all it's made with, in one line of the log, and returns its id.
+pub fn add_new(root: &Path, new: New) -> io::Result<String> {
+    let New {
+        text,
+        owner,
+        source,
+        parent,
+        active,
+        description,
+        comment,
+        priority,
+    } = new;
     // A child written under a parent that's gone would come back as a top-level row when the
     // log is read, so the write is refused instead. The read and the append aren't one step:
     // a parent removed between them is still missed, and the next read shows the child at the
-    // top unless a reader treats a missing parent as a child gone too.
+    // top unless a reader treats a missing parent as a child gone too. The same read gives
+    // the next number; another writer's add between them takes it first, and this one is
+    // read as the next free number after it.
+    let (items, next) = replay(&load(root));
     if let Some(parent) = parent {
-        match list(root).into_iter().find(|item| item.id == parent) {
+        match items.into_iter().find(|item| item.id == parent) {
             Some(item) if item.parent.is_none() => {}
             Some(_) => {
                 return Err(io::Error::new(
@@ -746,9 +951,38 @@ pub fn add_linked(
         active: clip(active),
         description: clip_to(description, DESCRIPTION_LENGTH),
         comment,
+        number: Some(next),
+        priority,
     };
     record(root, &event)?;
     Ok(id)
+}
+
+/// The number the log gives the to-do `id`, as it reads now: what `add` says it made.
+pub fn number_of(root: &Path, id: &str) -> Option<u64> {
+    list(root)
+        .into_iter()
+        .find(|item| item.id == id)
+        .map(|item| item.number)
+}
+
+/// Writes back, in one line, the numbers a log from before them was given as it was read,
+/// so they're the log's own from then on. Nothing is written when every number is already
+/// kept; returns whether a line was written.
+pub fn keep_numbers(root: &Path, items: &[Item]) -> io::Result<bool> {
+    let numbers: Vec<Numbered> = items
+        .iter()
+        .filter(|item| !item.kept)
+        .map(|item| Numbered {
+            id: item.id.clone(),
+            number: item.number,
+        })
+        .collect();
+    if numbers.is_empty() {
+        return Ok(false);
+    }
+    record(root, &Event::Number { at: now(), numbers })?;
+    Ok(true)
 }
 
 /// Sets a to-do's state. A parent with children sets its whole group, as its box does.
@@ -774,6 +1008,18 @@ pub fn set(root: &Path, id: &str, state: State) -> io::Result<()> {
             },
         )
     }
+}
+
+/// Says how much a to-do matters.
+pub fn prioritize(root: &Path, id: &str, priority: Priority) -> io::Result<()> {
+    record(
+        root,
+        &Event::Priority {
+            at: now(),
+            id: id.to_string(),
+            priority,
+        },
+    )
 }
 
 pub fn edit(root: &Path, id: &str, text: &str) -> io::Result<()> {
@@ -830,11 +1076,21 @@ pub fn short(id: &str) -> &str {
     id.get(..4).unwrap_or(id)
 }
 
-/// The item `key` names: its id, a unique prefix of one, or its words exactly. A key that
-/// matches more than one thing names none.
+/// The item `key` names: its number (`12` or `#12`), its id, a unique prefix of one, or its
+/// words exactly. A key that matches more than one thing names none.
 pub fn find<'a>(items: &'a [Item], key: &str) -> Option<&'a Item> {
-    // The list shows an id as `#59c1`; pasted into a command, that's what names it.
+    // The list shows a number as `#12`, and once showed an id as `#59c1`; pasted into a
+    // command, that's what names it.
     let key = key.strip_prefix('#').unwrap_or(key);
+    // A number first: it's what the list, the dialog and an agent say. An id written in
+    // digits alone is still found by the rest when no number is that.
+    if !key.is_empty()
+        && key.bytes().all(|byte| byte.is_ascii_digit())
+        && let Ok(number) = key.parse::<u64>()
+        && let Some(item) = items.iter().find(|item| item.number == number)
+    {
+        return Some(item);
+    }
     if let Some(item) = items.iter().find(|item| item.id == key) {
         return Some(item);
     }
@@ -868,6 +1124,8 @@ mod tests {
             active: String::new(),
             description: String::new(),
             comment: None,
+            number: None,
+            priority: Priority::None,
         }
     }
 
@@ -928,6 +1186,7 @@ mod tests {
         let source = "claude:s";
         let mirrored = |text: &str, state: State| Mirrored {
             id: None,
+            number: None,
             text: text.to_string(),
             state,
             active: String::new(),
@@ -1070,6 +1329,7 @@ mod tests {
         // description stay.
         let mirrored = [Mirrored {
             id: Some(id.clone()),
+            number: None,
             text: "Fix the sort".into(),
             state: State::Doing,
             active: "Fixing".into(),
@@ -1100,6 +1360,8 @@ mod tests {
             active: String::new(),
             description: String::new(),
             comment: None,
+            number: None,
+            priority: Priority::None,
         };
         let items = list_from(&[
             add(1, "a", "First"),
@@ -1149,6 +1411,7 @@ mod tests {
                 owner: "Claude".into(),
                 items: vec![Mirrored {
                     id: None,
+                    number: None,
                     text: "Mine".into(),
                     state: State::Todo,
                     active: String::new(),
@@ -1246,6 +1509,8 @@ mod tests {
         let items = vec![
             Item {
                 id: "ab12".into(),
+                number: 1,
+                kept: true,
                 text: "One".into(),
                 active: String::new(),
                 state: State::Todo,
@@ -1255,10 +1520,13 @@ mod tests {
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at: 1,
             },
             Item {
                 id: "ab34".into(),
+                number: 2,
+                kept: true,
                 text: "Two".into(),
                 active: String::new(),
                 state: State::Todo,
@@ -1268,6 +1536,7 @@ mod tests {
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at: 2,
             },
         ];
@@ -1278,5 +1547,275 @@ mod tests {
         assert_eq!(find(&items, "#ab12").unwrap().text, "One");
         assert_eq!(find(&items, "#ab3").unwrap().text, "Two");
         assert!(find(&items, "three").is_none());
+        // A number names its to-do, with its hash or without, before an id's letters.
+        assert_eq!(find(&items, "2").unwrap().text, "Two");
+        assert_eq!(find(&items, "#1").unwrap().text, "One");
+        assert!(find(&items, "#3").is_none(), "no third number");
+    }
+
+    /// The events a Cellix from before numbers knew, as 0.18 and 0.19 wrote and read them,
+    /// to read today's log the way one of them would.
+    mod before_numbers {
+        use serde::Deserialize;
+
+        #[derive(Debug, Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        #[allow(dead_code)]
+        pub enum Event {
+            Add {
+                at: u64,
+                id: String,
+                text: String,
+                #[serde(default)]
+                owner: String,
+                #[serde(default)]
+                source: String,
+                #[serde(default)]
+                parent: Option<String>,
+                #[serde(default)]
+                active: String,
+                #[serde(default)]
+                description: String,
+            },
+            Set {
+                at: u64,
+                id: String,
+                state: String,
+            },
+            Group {
+                at: u64,
+                parent: String,
+                state: String,
+            },
+            Edit {
+                at: u64,
+                id: String,
+                text: String,
+            },
+            Active {
+                at: u64,
+                id: String,
+                text: String,
+            },
+            Describe {
+                at: u64,
+                id: String,
+                text: String,
+            },
+            Remove {
+                at: u64,
+                id: String,
+            },
+            Clear {
+                at: u64,
+            },
+            Replace {
+                at: u64,
+                source: String,
+                owner: String,
+                items: Vec<Mirrored>,
+            },
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        pub struct Mirrored {
+            #[serde(default)]
+            pub id: Option<String>,
+            pub text: String,
+            pub state: String,
+            #[serde(default)]
+            pub active: String,
+        }
+    }
+
+    /// A log from before numbers is numbered as it's read, in the order its items were made,
+    /// sub-tasks from the same sequence, and the numbers are written back once. A removed
+    /// one's number is retired, and a number another writer took first is given the next.
+    #[test]
+    fn numbers_are_given_in_order_kept_once_and_never_given_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = root.join(".cellix");
+        fs::create_dir_all(&folder).unwrap();
+        // The lines as 0.18 wrote them: no numbers, an agent's whole list among them.
+        let old = [
+            r#"{"kind":"add","at":1,"id":"a1","text":"Fix the sort","owner":"you","source":"you"}"#,
+            r#"{"kind":"add","at":2,"id":"b2","text":"Read the code","owner":"you","source":"you","parent":"a1"}"#,
+            r#"{"kind":"replace","at":3,"source":"claude:s","owner":"Claude Code","items":[{"id":"c3","text":"Run the tests","state":"todo"}]}"#,
+            r#"{"kind":"add","at":4,"id":"d4","text":"Write the notes","owner":"you","source":"you"}"#,
+            r#"{"kind":"remove","at":5,"id":"d4"}"#,
+        ];
+        fs::write(folder.join("todos.jsonl"), old.join("\n") + "\n").unwrap();
+        let items = list(root);
+        let numbers: Vec<(&str, u64, bool)> = items
+            .iter()
+            .map(|item| (item.id.as_str(), item.number, item.kept))
+            .collect();
+        assert_eq!(
+            numbers,
+            [("a1", 1, false), ("b2", 2, false), ("c3", 3, false)],
+            "numbered in the order they were made, the removed fourth gone"
+        );
+        // Written back once: a second read has nothing to write.
+        assert!(keep_numbers(root, &items).unwrap());
+        let items = list(root);
+        assert!(items.iter().all(|item| item.kept), "{items:#?}");
+        assert!(
+            !keep_numbers(root, &items).unwrap(),
+            "nothing written twice"
+        );
+        let lines = fs::read_to_string(folder.join("todos.jsonl")).unwrap();
+        assert_eq!(
+            lines.lines().count(),
+            old.len() + 1,
+            "one line written back"
+        );
+        // The removed one's 4 stays retired: the next is 5, and a sub-task takes 6.
+        let next = add(root, "Plan the release", YOU, YOU, None, "").unwrap();
+        assert_eq!(number_of(root, &next), Some(5));
+        let child = add(root, "Ask the team", YOU, YOU, Some(&next), "").unwrap();
+        assert_eq!(number_of(root, &child), Some(6));
+        // Two writers at once each saw 7 as next: the one read second gets the next free.
+        let same = |id: &str| Event::Add {
+            at: 9,
+            id: id.into(),
+            text: id.into(),
+            owner: YOU.into(),
+            source: YOU.into(),
+            parent: None,
+            active: String::new(),
+            description: String::new(),
+            comment: None,
+            number: Some(7),
+            priority: Priority::None,
+        };
+        record(root, &same("first")).unwrap();
+        record(root, &same("second")).unwrap();
+        let items = list(root);
+        let number = |id: &str| find(&items, id).map(|item| item.number);
+        assert_eq!((number("first"), number("second")), (Some(7), Some(8)));
+        // An agent's new item takes the next number, and keeps it through its next list.
+        let mirrored = |text: &str| Mirrored {
+            id: None,
+            number: None,
+            text: text.into(),
+            state: State::Todo,
+            active: String::new(),
+        };
+        mirror(root, "codex:t", "Codex", &[mirrored("Check the build")], 10).unwrap();
+        let built = |root: &Path| {
+            list(root)
+                .into_iter()
+                .find(|item| item.text == "Check the build")
+                .map(|item| (item.number, item.kept))
+        };
+        assert_eq!(built(root), Some((9, true)));
+        mirror(
+            root,
+            "codex:t",
+            "Codex",
+            &[mirrored("Check the build"), mirrored("Tag it")],
+            11,
+        )
+        .unwrap();
+        assert_eq!(built(root), Some((9, true)));
+        let items = list(root);
+        assert_eq!(find(&items, "Tag it").map(|item| item.number), Some(10));
+        // Read whole or a line at a time, the numbers agree.
+        let events = load(root);
+        let (whole, next) = replay(&events);
+        let mut parts = Vec::new();
+        let mut counter = 1;
+        for event in &events {
+            apply_to(&mut parts, &mut counter, std::slice::from_ref(event));
+        }
+        assert_eq!(parts, whole);
+        assert_eq!((counter, next), (11, 11));
+    }
+
+    /// Today's log still loads in a Cellix from before numbers: the fields it doesn't know
+    /// are passed over, and a line it doesn't know is skipped as any it can't read is.
+    #[test]
+    fn a_log_written_now_reads_in_a_cellix_from_before_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let parent = add(root, "Fix the sort", YOU, YOU, None, "").unwrap();
+        add(root, "Read the code", YOU, YOU, Some(&parent), "").unwrap();
+        let mirrored = Mirrored {
+            id: None,
+            number: None,
+            text: "Run the tests".into(),
+            state: State::Doing,
+            active: "Running the tests".into(),
+        };
+        mirror(root, "claude:s", "Claude Code", &[mirrored], 3).unwrap();
+        // A priority said with a new one, and one changed after: a Cellix from before passes
+        // over the field and skips the line.
+        let leak = New {
+            text: "Fix the leak",
+            owner: YOU,
+            source: YOU,
+            priority: Priority::Urgent,
+            ..New::default()
+        };
+        add_new(root, leak).unwrap();
+        prioritize(root, &parent, Priority::High).unwrap();
+        // A line written back for an old item, as a read of an old log writes one.
+        let old =
+            r#"{"kind":"add","at":4,"id":"o4","text":"From before","owner":"you","source":"you"}"#;
+        let path = root.join(".cellix").join("todos.jsonl");
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str(old);
+        text.push('\n');
+        fs::write(&path, &text).unwrap();
+        assert!(keep_numbers(root, &list(root)).unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("\"number\":1"), "{}", lines[0]);
+        let read: Vec<Option<before_numbers::Event>> = lines
+            .iter()
+            .map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let known = read.iter().filter(|event| event.is_some()).count();
+        assert_eq!(
+            known,
+            lines.len() - 2,
+            "all but the priority's and the numbers' lines: {text}"
+        );
+        assert!(read.last().unwrap().is_none(), "the numbers' line skipped");
+        let texts: Vec<&str> = read
+            .iter()
+            .flatten()
+            .filter_map(|event| match event {
+                before_numbers::Event::Add { text, .. } => Some(text.as_str()),
+                before_numbers::Event::Replace { items, .. } => {
+                    items.first().map(|item| item.text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Fix the sort",
+                "Read the code",
+                "Run the tests",
+                "Fix the leak",
+                "From before"
+            ]
+        );
+        // And today's reader, of the same lines, has every number once, and the priorities.
+        let items = list(root);
+        let mut numbers: Vec<u64> = items.iter().map(|item| item.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+        let priority = |words: &str| find(&items, words).map(|item| item.priority);
+        assert_eq!(priority("Fix the sort"), Some(Priority::High));
+        assert_eq!(priority("Fix the leak"), Some(Priority::Urgent));
+        assert_eq!(priority("Read the code"), Some(Priority::None));
+        assert_eq!(Priority::parse("High"), Some(Priority::High));
+        assert_eq!(Priority::parse("soon"), None);
+        assert!(items.iter().all(|item| item.kept));
     }
 }
