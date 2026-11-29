@@ -50,9 +50,10 @@ cellix agent send review - < notes.md    # the text from stdin
 ```
 
 - A message waits while the person is typing in that agent.
-- It's refused with exit 4 when the agent is asking the person something, such as leave to run
-  a command, since typing would answer it. Never answer another agent's question yourself, and
-  never use `--force` to get past one: tell your user.
+- While the agent is asking the person something, such as leave to run a command, a message
+  waits, since typing would answer it, and is refused with exit 4 if they haven't answered by
+  `--timeout` (180 seconds). Then send again later. Never answer another agent's question
+  yourself, and never use `--force` to get past one: tell your user.
 - After a send that failed or timed out, read the agent before sending again: it may have
   arrived.
 

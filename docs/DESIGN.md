@@ -2911,7 +2911,10 @@ With no Cellix there the command says so and how to open one.
 
 Every session Cellix starts for an agent or a command has a name, unique in the workspace,
 `[a-z][a-z0-9_-]{0,31}`, the kind and a number unless `--name` gives one (`claude-1`), and is
-told it in `CELLIX_NAME` beside `CELLIX_HELD`. Shells and the browser have none: they're nobody's
+told it in `CELLIX_NAME` beside `CELLIX_HELD`. Its kind is the agent its program is, by name, or
+`command`; a command whose hooks then say they're an agent's is that agent from then on, as
+`claude-ds`, a script that runs Claude Code on DeepSeek, is Claude Code. Taken as a command,
+what other agents sent it came without who sent it, and it had no name to report back to. Shells and the browser have none: they're nobody's
 to message. The name goes into the host's job, so the next Cellix knows it again. A hook's report
 carries the name from its environment, and Cellix takes it for that session only from the
 session's own program (its process), not from another agent that program ran. So what each
@@ -2945,9 +2948,12 @@ own hooks; a program with none is working until it ends.
   said "working" (0.11.0's release review, 170).
 - `send` pastes, bracketed where the program asked for that, and enters 200 ms later. It waits
   while the person types in that agent: 3 s after their last key, and with a prompt they've
-  begun, until they send or clear it, at most 60 s after their last key. It refuses, typing
-  nothing (exit 4), while the agent is asking the person something, since the text would answer
-  it; `--force` types anyway. From one agent to another the text arrives as
+  begun, until they send or clear it, at most 60 s after their last key. While the agent is
+  asking the person something it's held too, typing nothing, since the text would answer it,
+  and refused (exit 4) if they still haven't answered by the send's `--timeout`; `--force`
+  types anyway. It was refused at once at first, and a lead on Codex asks the person each
+  time its sandbox keeps a `cellix agent` call from the socket, so a helper's report that came
+  while it asked was lost: the helper had been told not to force it. From one agent to another the text arrives as
   `<cellix from="NAME">…</cellix>`, which can't be closed early by what's inside it; from a person
   or a shell it's as typed.
 - `read` gives the agent's last reply from its transcript, or the end of its screen; an agent

@@ -444,10 +444,25 @@ impl App {
         {
             return;
         }
+        self.learn_kind(index, &event.agent);
         self.team
             .heard
             .insert(event.name.clone(), (event.clone(), Instant::now()));
         self.look_at(index);
+    }
+
+    /// Takes a member started as a command for the agent its own hooks say it is: a wrapper
+    /// such as `claude-ds`, a script that runs Claude Code on another model, is Claude Code to
+    /// the agents it works with, so what they send it says who sent it.
+    fn learn_kind(&mut self, index: usize, agent: &str) {
+        let Some(kind) = crate::agents::program_of(crate::agents::tab_name(agent)) else {
+            return;
+        };
+        if let Some(member) = self.dock.sessions[index].member.as_mut()
+            && member.kind == "command"
+        {
+            member.kind = kind.to_string();
+        }
     }
 
     /// What names a member's row in the Agents list: its agent's own session, once its hooks
@@ -519,6 +534,7 @@ impl App {
             self.team.heard.remove(&name);
             return;
         }
+        self.learn_kind(index, &event.agent);
         let said = AgentEvent {
             name: name.clone(),
             ..event.clone()
@@ -633,9 +649,6 @@ impl App {
                 if caller.as_deref() == Some(name.as_str()) {
                     let error = "an agent can't send to itself";
                     return answer(&reply, Answer::fail(code::USAGE, error));
-                }
-                if let Some(refused) = self.refuse_asking(index, &name, force) {
-                    return answer(&reply, refused);
                 }
                 let text = self.as_sent(&caller, index, &text);
                 let then = if wait {
@@ -771,8 +784,9 @@ impl App {
             what
         };
         let error = format!(
-            "{name} is asking the person: {what}. Nothing was typed, since it would answer \
-             that. Leave the answer to them; read it with cellix agent read {name}"
+            "{name} is still asking the person: {what}. Nothing was typed, since it would \
+             answer that. Leave the answer to them; send again once they have, or read it \
+             with cellix agent read {name}"
         );
         let out = json!({"name": name, "state": "asking", "detail": what});
         Some(Answer::fail(code::ASKING, error).with(out))
@@ -979,7 +993,20 @@ impl App {
         };
         let (quiet, draft) = (self.team.quiet, self.team.draft);
         let Some(at) = typed else {
+            // Held while the agent asks the person something, since what's typed would answer
+            // it: a helper's report to a lead waiting on leave to run a command arrives once
+            // they've answered. Refused if they haven't by the send's deadline.
             if let Some(refused) = self.refuse_asking(index, &name, force) {
+                if Instant::now() < pending.until {
+                    let step = Step::Message {
+                        name,
+                        text,
+                        force,
+                        typed,
+                        then,
+                    };
+                    return Some(step);
+                }
                 answer(&pending.reply, refused);
                 return None;
             }
@@ -1051,6 +1078,11 @@ impl App {
             let error = format!("{name} closed as it started");
             answer(&pending.reply, Answer::fail(code::FAILED, error));
             return None;
+        };
+        // What its hooks have said it is by now, as a wrapper of a known agent is.
+        let kind = match &self.dock.sessions[index].member {
+            Some(member) => member.kind.clone(),
+            None => kind,
         };
         let started = json!({"name": name, "kind": kind, "started": true});
         let not_sent = || {
@@ -1997,10 +2029,18 @@ mod tests {
         let again = call(&mut app, &lead, wait.clone());
         assert!(again.try_recv().is_ok(), "already done: no wait");
 
-        // While it asks the person something, a message would answer it, so it's refused and
-        // nothing is typed.
+        // While it asks the person something, a message would answer it, so it's held with
+        // nothing typed, and refused if they haven't answered by the send's deadline.
         says(&mut app, "reviewer", AgentState::NeedsYou, "Allow Bash?");
-        let refusing = call(&mut app, &lead, send("reviewer", "carry on"));
+        let hasty = Call::Send {
+            name: "reviewer".into(),
+            text: "carry on".into(),
+            wait: false,
+            force: false,
+            timeout: 1,
+        };
+        let refusing = call(&mut app, &lead, hasty);
+        unanswered(&mut app, &refusing, Duration::from_millis(400));
         let refused = answered(&mut app, &refusing);
         assert_eq!(refused.code, code::ASKING, "{refused:?}");
         assert!(refused.error.contains("Allow Bash?"), "{refused:?}");
@@ -2010,6 +2050,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         app.poll();
         assert!(!lines_of(&app, "reviewer").contains("carry on"));
+        // One that comes meanwhile goes in once they've answered: as a helper's report to a
+        // lead that's waiting on leave to run a command of its own.
+        let holding = call(&mut app, &lead, send("reviewer", "the report"));
+        unanswered(&mut app, &holding, Duration::from_millis(400));
+        assert!(!lines_of(&app, "reviewer").contains("the report"));
+        says(&mut app, "reviewer", AgentState::Working, "Working");
+        let held = answered(&mut app, &holding);
+        assert_eq!(held.out["sent"], "reviewer", "{held:?}");
+        shows_in(&mut app, "reviewer", "the report");
 
         // The person has begun a prompt in it: the next message waits until they clear it.
         says(&mut app, "reviewer", AgentState::Working, "Working");
@@ -2460,6 +2509,55 @@ mod tests {
             (left - right).abs() <= 2.0,
             "{left} px before the mark, {right} after the ×"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_wrapper_of_a_known_agent_is_that_agent_once_its_hooks_say_so() {
+        let (dir, mut app, fake) = project();
+        app.team.always = true;
+        let lead = lead(&mut app, &fake);
+        // A script that runs Claude Code on another model, as `claude-ds` does: by its name,
+        // a command.
+        let wrapper = dir.path().join("claude-ds");
+        std::fs::copy(&fake, &wrapper).unwrap();
+        let wrapper = wrapper.display().to_string();
+        let task = Some("Send pong to the lead");
+        let started = call(&mut app, &lead, run(dir.path(), "ds", &wrapper, task));
+        shows_in(&mut app, "ds", "fake agent up");
+        // Its hooks are Claude Code's, and say so.
+        app.serve(Request::Agent(AgentEvent {
+            session: "s-ds".into(),
+            agent: "Claude Code".into(),
+            state: AgentState::Idle,
+            detail: "Ready".into(),
+            folder: String::new(),
+            pid: None,
+            transcript: String::new(),
+            name: "ds".into(),
+            prompt: String::new(),
+        }));
+        let answer = answered(&mut app, &started);
+        assert_eq!(answer.out["kind"], "claude", "{answer:?}");
+        assert_eq!(answer.out["task_sent"], true, "{answer:?}");
+        // So what an agent sends it says who sent it, and it knows whom to answer: untagged,
+        // a helper on DeepSeek had no name to send its result back to.
+        shows_in(
+            &mut app,
+            "ds",
+            "got: <cellix from=\"claude-1\">Send pong to the lead</cellix>",
+        );
+        let sent = call(&mut app, &lead, send("ds", "and then stop"));
+        assert_eq!(answered(&mut app, &sent).code, code::OK);
+        shows_in(
+            &mut app,
+            "ds",
+            "got: <cellix from=\"claude-1\">and then stop</cellix>",
+        );
+        let listed = call(&mut app, &lead, Call::Ls);
+        let list = answered(&mut app, &listed).out;
+        let ds = list.as_array().unwrap().iter().find(|a| a["name"] == "ds");
+        assert_eq!(ds.expect("listed")["kind"], "claude");
     }
 
     #[test]
