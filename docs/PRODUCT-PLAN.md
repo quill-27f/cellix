@@ -151,3 +151,26 @@ then nothing is published. Before publishing:
 3. Push `main`, monitor CI and the release workflow through completion, confirm the published
    version, tag and expected artifacts, and send the user the release URL, commit and verification
    result. No second confirmation is needed once all conditions are met.
+
+## Release checklist, candidate 2026-11-29
+
+No publication is made from this branch until every line below is reconciled. The previous release, v0.18.0, is public and is left exactly as it is; the main worktree's earlier edits stay in its stash. This table is the running view; `docs/ACCEPTANCE.md` maps each line to its exact evidence and its owner or required access.
+
+| Item | Evidence on this branch | Owner or required access | State |
+|---|---|---|---|
+| Full-history Find before the 16 MB tail, cancellable | `68d68037`, `13c89c59`; the App test on the 17 MB chat, the giant-line unit tests | none | closed by tests; no live provider involved |
+| PDF passages and figure/region rectangles by keyboard, both tiers | `de8ab3ad`; four App tests, cell tier included | none | closed by tests |
+| Ask's before-send preview, the real region crop and the text-only path | `de8ab3ad`; four Ask tests, a recorded stand-in; the PDF untouched, comments and notes offline | none | closed internally; live agent not used |
+| Hovered diagnostic's full message with Ask present | the problem-tip card and its test; `cf679261` | none | closed by test and picture |
+| Light PDF page separation and light raised surfaces | the page-edge token and its contrast test; the light popup edge and button wash; `cf679261` | none | closed by test and picture |
+| Ask card's field and button spacing/hierarchy; comment card spacing; To-do toolbar spacing | card layout changes and tests; retaken scenes; `cf679261` | none | closed except the comment card's two-row 24 px gap, which needs a sub-row button pitch, a design call |
+| Review Turn page's commit instruction and control | turn reviews end "That's every change here."; the working tree's names the palette's commit command; test | none | closed |
+| SSH transfer: space, size, cancellation, capability | `4e8db9b3`; unit tests and the simulated-kitty PTY tests | a live kitty terminal and an authorized SSH host, to run the same cases for real | supported combinations recorded; live open |
+| Native file-object paste | none: no verified transport supplies transferable bytes | a terminal and transport that verifiably supply OS file objects | unsupported, recorded |
+| Loaded input latency against section 2 | three rounds today: typing p95 25–31 ms, selection 46–51, scroll 42–52, 5,000-item open 53–59, history open 54–61; p99/worst recorded | an agreed reference machine, and an SSH host for RTT | measured; 50 ms p95 missed in several loaded rounds; reference pass open |
+| A live shared document provider | the deterministic shared-doc fixture and its tests | a real doc tool behind the person's MCP server | open |
+| Word accept/reject/save/reopen | `docs/acceptance/word-revisions.docx`, read by `textutil`; the exporter's tests | Microsoft Word on a real installation | open |
+| Five first-time author and reviewer sessions | the exercise and recording table in `docs/ACCEPTANCE.md` | five people | open |
+| Embedded browser PDF toolbar end to end | Cellix's pixel-mouse protocol tests; the live run stopped at terminal-browser's missing `pixel.node` | a working terminal-browser install and a live terminal | open |
+| Targeted tour and independent ui-expert review | scenes q1-ask-*, 171–173, 164, 153, 132 retaken in three rounds, all passing at the third; `cf679261` | none | closed for these scenes |
+| Publication | v0.18.0 public; this branch's commits are local | the person's reconciliation | held |
