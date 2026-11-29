@@ -334,6 +334,8 @@ pub enum Command {
     /// Reads every turn of a chat whose page holds only its last bytes, so Find can look
     /// through the turns before them.
     ShowAllTurns,
+    /// Finds words in every turn of a chat's own file, in bounded reads that Esc can stop.
+    FindAllTurns,
     /// Names the side pane's tab in front, over what its program calls it.
     RenamePaneTab,
     OpenSettings,

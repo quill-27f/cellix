@@ -132,6 +132,9 @@ pub struct Transcript {
     /// How big the transcript is when only its last `TAIL_BYTES` were read: the whole chat,
     /// which the page says isn't all shown here. None when it was read whole.
     pub whole: Option<u64>,
+    /// A bounded stretch of a longer chat, read around words someone searched for: its page
+    /// says so instead of saying the chat is cut short.
+    pub window: bool,
 }
 
 impl Transcript {
@@ -803,7 +806,13 @@ pub fn page(transcript: &Transcript) -> (String, Vec<Anchor>) {
     page.push(&format!("*{}*", about.join(" · ")));
     // A chat too big to read whole says so here, where reading starts: what's missing is
     // everything before the tail this page was made from.
-    if let Some(whole) = transcript.whole {
+    if transcript.window {
+        page.push(
+            "> [!NOTE] A stretch of a longer chat\n\
+             > This page holds the turns around the words you found. Show All Turns reads \
+             every turn.",
+        );
+    } else if let Some(whole) = transcript.whole {
         let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);
         page.push(&format!(
             "> [!NOTE] Earlier turns aren't shown\n\
@@ -1018,6 +1027,8 @@ pub fn page_title(page: &Path) -> String {
     };
     if stem.ends_with("-all") {
         format!("Transcript · {agent} · All")
+    } else if stem.contains("-at-") {
+        format!("Transcript · {agent} · Found")
     } else {
         format!("Transcript · {agent}")
     }
@@ -1035,10 +1046,10 @@ pub fn write_all(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<PathBuf, String> {
     use std::sync::atomic::Ordering;
-    let transcript = read(source).map_err(|e| format!("Could not read the chat: {e}"))?;
-    if cancel.load(Ordering::SeqCst) {
-        return Err(STOPPED.to_string());
-    }
+    let mut ask = |_: u64| !cancel.load(Ordering::SeqCst);
+    let transcript = read_whole(source, &mut ask)
+        .map_err(|e| format!("Could not read the chat: {e}"))?
+        .ok_or_else(|| STOPPED.to_string())?;
     let page = write_page(root, name, &transcript)
         .map_err(|e| format!("Could not write all of the chat: {e}"))?;
     if cancel.load(Ordering::SeqCst) {
@@ -1046,6 +1057,244 @@ pub fn write_all(
         return Err(STOPPED.to_string());
     }
     Ok(page)
+}
+
+/// Reads a chat's whole file in bounded takes, `ask` being given the bytes read so far before
+/// each and stopping it by returning false. None means it was stopped before the end.
+pub fn read_whole(
+    path: &Path,
+    ask: &mut dyn FnMut(u64) -> bool,
+) -> std::io::Result<Option<Transcript>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; SEARCH_CHUNK];
+    let mut text = String::new();
+    let mut read = 0u64;
+    loop {
+        if !ask(read) {
+            return Ok(None);
+        }
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        text.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    Ok(Some(parse(&text)))
+}
+
+/// Most matches a search of a whole chat keeps: a bounded window of what it found, earliest
+/// first, rather than every hit in a chat that says a word a thousand times.
+pub const MAX_SOURCE_MATCHES: usize = 50;
+/// Bytes a match's snippet shows before and after its words.
+const SNIPPET: usize = 80;
+/// Bytes read at a time by a search of a chat's own file, and so how often it can be stopped.
+const SEARCH_CHUNK: usize = 256 * 1024;
+/// Bytes of source a found page holds either side of its match: a bounded page, never the
+/// whole chat.
+pub const AROUND_BYTES: u64 = 256 * 1024;
+
+/// One hit in a chat's own file: where it is, its line counting from one, and a bounded window
+/// of the source around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceMatch {
+    pub at: u64,
+    pub line: usize,
+    pub before: String,
+    pub found: String,
+    pub after: String,
+}
+
+impl SourceMatch {
+    /// The words with their bounded window around them on one line, for a list.
+    pub fn snippet(&self) -> String {
+        let mut out = String::new();
+        if !self.before.is_empty() {
+            out.push('…');
+            out.push_str(&self.before);
+            out.push(' ');
+        }
+        out.push_str(&self.found);
+        if !self.after.is_empty() {
+            out.push(' ');
+            out.push_str(&self.after);
+            out.push('…');
+        }
+        out
+    }
+}
+
+/// What a search of a chat's own file found, and whether it stopped at its window's end with
+/// more still there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub matches: Vec<SourceMatch>,
+    pub more: bool,
+}
+
+/// Searches every line of a chat's own file for `query`, in bounded reads: `ask` is given the
+/// bytes read so far before each read and stops it by returning false. At most `most` matches
+/// are kept, earliest first, each with at most `SNIPPET` bytes of its line either side. None
+/// means it was stopped.
+pub fn search_source(
+    path: &Path,
+    query: &str,
+    most: usize,
+    ask: &mut dyn FnMut(u64) -> bool,
+) -> std::io::Result<Option<Found>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Some(Found::default()));
+    }
+    let needle = query.as_bytes();
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; SEARCH_CHUNK];
+    // The end of the last read that isn't a whole line yet, and where it starts in the file.
+    let mut pending: Vec<u8> = Vec::new();
+    let mut line_at = 0u64;
+    let mut number = 0usize;
+    let mut read = 0u64;
+    let mut found = Found::default();
+    loop {
+        if !ask(read) {
+            return Ok(None);
+        }
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        pending.extend_from_slice(&buf[..n]);
+        let mut done = 0;
+        while let Some(end) = pending[done..].iter().position(|b| *b == b'\n') {
+            let end = done + end;
+            number += 1;
+            if !scan_line(
+                &pending[done..=end],
+                line_at + done as u64,
+                number,
+                needle,
+                &mut found,
+                most,
+            ) {
+                return Ok(Some(found));
+            }
+            done = end + 1;
+        }
+        if done > 0 {
+            pending.drain(..done);
+            line_at += done as u64;
+        }
+    }
+    if !pending.is_empty() {
+        number += 1;
+        let _ = scan_line(&pending, line_at, number, needle, &mut found, most);
+    }
+    Ok(Some(found))
+}
+
+/// Scans one line, with its newline if it has one, for every match in order. False when the
+/// window is full and another match was there.
+fn scan_line(
+    line: &[u8],
+    at: u64,
+    number: usize,
+    needle: &[u8],
+    found: &mut Found,
+    most: usize,
+) -> bool {
+    let mut from = 0;
+    while let Some(seen) = find_bytes(&line[from..], needle) {
+        let start = from + seen;
+        if found.matches.len() >= most {
+            found.more = true;
+            return false;
+        }
+        let end = start + needle.len();
+        found.matches.push(SourceMatch {
+            at: at + start as u64,
+            line: number,
+            before: side(&line[..start], false),
+            found: String::from_utf8_lossy(&line[start..end]).into_owned(),
+            after: side(&line[end..], true),
+        });
+        from = end.max(start + 1);
+    }
+    true
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// Up to `SNIPPET` bytes of a line from its end (the words before a match) or its start (the
+/// words after), whitespace as one space.
+fn side(bytes: &[u8], from_start: bool) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = if from_start {
+        text.chars().take(SNIPPET).collect::<String>()
+    } else {
+        let chars: Vec<char> = text.chars().collect();
+        chars[chars.len().saturating_sub(SNIPPET)..]
+            .iter()
+            .collect()
+    };
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A bounded stretch of a chat's own file around byte `at`, as the turns it holds: from the
+/// line after `at - span`, to the line before `at + span`. A `window` transcript says so on
+/// its page, and its turns are numbered from one within the stretch.
+pub fn read_around(path: &Path, at: u64, span: u64) -> std::io::Result<Transcript> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let start = at.saturating_sub(span);
+    let end = at.saturating_add(span).min(length);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::with_capacity((end - start) as usize);
+    file.take(end - start).read_to_end(&mut bytes)?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if start > 0 {
+        match text.split_once('\n') {
+            Some((_, rest)) => text = rest.to_string(),
+            None => text.clear(),
+        }
+    }
+    if end < length
+        && let Some((rest, _)) = text.rsplit_once('\n')
+    {
+        text = rest.to_string();
+    }
+    let mut transcript = parse(&text);
+    transcript.window = true;
+    Ok(transcript)
+}
+
+/// Writes the bounded page of turns around a found line, unless it's stopped before or after
+/// the read. The page holds `AROUND_BYTES` of source either side, never the whole chat.
+pub fn write_around(
+    root: &Path,
+    name: &str,
+    source: &Path,
+    at: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PathBuf, String> {
+    use std::sync::atomic::Ordering;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(STOPPED.to_string());
+    }
+    let transcript = read_around(source, at, AROUND_BYTES)
+        .map_err(|e| format!("Could not read the chat around that line: {e}"))?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(STOPPED.to_string());
+    }
+    write_page(root, name, &transcript)
+        .map_err(|e| format!("Could not write the page around that line: {e}"))
 }
 
 /// Next to a page made from a chat's last bytes, the chat's own file: kept so every turn can
@@ -1589,6 +1838,129 @@ pub mod tests {
         assert!(page.exists());
         let text = std::fs::read_to_string(&page).unwrap();
         assert!(text.contains("Add a refund route"), "every turn: {text}");
+    }
+
+    /// Reading every turn is done in bounded takes too, stopped between them before the whole
+    /// file is read: what Esc does to Show All Turns' I/O.
+    #[test]
+    fn reading_every_turn_stops_mid_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("big.jsonl");
+        let line = format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{}\"}}}}\n",
+            "words ".repeat(40)
+        );
+        let mut text = String::new();
+        while (text.len() as u64) < 4_000_000 {
+            text.push_str(&line);
+        }
+        std::fs::write(&log, &text).unwrap();
+        let length = std::fs::metadata(&log).unwrap().len();
+        let mut stopped_at = None;
+        let answer = read_whole(&log, &mut |bytes| {
+            if bytes >= 512 * 1024 {
+                stopped_at = Some(bytes);
+                false
+            } else {
+                true
+            }
+        })
+        .unwrap();
+        assert!(answer.is_none(), "it was stopped");
+        let at = stopped_at.expect("it asked");
+        assert!(at < length, "stopped at {at} of {length}");
+        assert!(at >= 512 * 1024);
+    }
+
+    /// A search reads in bounded takes and is stopped between them, before the whole file is
+    /// read: what Esc does to the I/O.
+    #[test]
+    fn a_search_of_every_turn_stops_mid_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("big.jsonl");
+        let line = format!(
+            "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{}\"}}}}\n",
+            "words ".repeat(40)
+        );
+        let mut text = String::new();
+        while (text.len() as u64) < 4_000_000 {
+            text.push_str(&line);
+        }
+        std::fs::write(&log, &text).unwrap();
+        let length = std::fs::metadata(&log).unwrap().len();
+        let mut stopped_at = None;
+        let answer = search_source(&log, "absent words", 50, &mut |bytes| {
+            if bytes >= 512 * 1024 {
+                stopped_at = Some(bytes);
+                false
+            } else {
+                true
+            }
+        })
+        .unwrap();
+        assert_eq!(answer, None, "it was stopped");
+        let at = stopped_at.expect("it asked");
+        assert!(at < length, "stopped at {at} of {length}");
+        assert!(at >= 512 * 1024);
+    }
+
+    /// A search keeps the earliest matches with a bounded snippet, and stops at its window's
+    /// end with more still there.
+    #[test]
+    fn a_search_finds_early_lines_in_a_bounded_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("chat.jsonl");
+        let text = "first line\nrefund path here\nlast line\nrefund path again\n";
+        std::fs::write(&log, text).unwrap();
+        let all = search_source(&log, "refund path", 10, &mut |_| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(all.matches.len(), 2);
+        assert!(!all.more);
+        assert_eq!(all.matches[0].line, 2);
+        assert_eq!(all.matches[1].line, 4);
+        let at = all.matches[0].at as usize;
+        assert_eq!(&text[at..at + "refund path".len()], "refund path");
+        let snippet = all.matches[0].snippet();
+        assert!(snippet.contains("refund path"), "{snippet}");
+        assert!(!snippet.contains("last line"), "{snippet}");
+        let one = search_source(&log, "refund path", 1, &mut |_| true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(one.matches.len(), 1);
+        assert!(one.more, "more were there");
+    }
+
+    /// A bounded page around a found line holds the turns near it, and says it's a stretch of
+    /// a longer chat, not the whole of it.
+    #[test]
+    fn a_found_page_holds_the_turns_around_its_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("chat.jsonl");
+        let mut text = String::new();
+        for n in 0..40 {
+            text.push_str(&format!(
+                "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"turn {n} {}\"}}}}\n",
+                "filler ".repeat(200)
+            ));
+            text.push_str(&format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"id\":\"m{n}\",\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"answer {n} {}\"}}]}}}}\n",
+                "words ".repeat(200)
+            ));
+        }
+        std::fs::write(&log, &text).unwrap();
+        let found = search_source(&log, "turn 20 ", 5, &mut |_| true)
+            .unwrap()
+            .unwrap();
+        let transcript = read_around(&log, found.matches[0].at, 2_000).unwrap();
+        assert!(transcript.window);
+        let (text, _) = page(&transcript);
+        assert!(text.contains("A stretch of a longer chat"), "{text}");
+        assert!(text.contains("turn 20 "), "{text}");
+        assert!(
+            !text.contains("turn 0 "),
+            "far turns are outside it: {text}"
+        );
     }
 
     #[test]

@@ -594,6 +594,8 @@ enum PromptAction {
     NewBranch,
     Image,
     Link,
+    /// Finds words in every turn of the big chat whose page is in front.
+    FindInTurns,
     /// Puts changes aside, with the message typed.
     Stash(cellix_review::Keep),
     /// Writes the review as Markdown to the file named, in the project.
@@ -1391,6 +1393,17 @@ fn ran_well(command: &[String], arg: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Searching every turn of a chat's own file, on a thread of its own: `ask` reads `cancel`
+/// before each bounded read, so Esc stops the file's I/O where it is.
+struct SourceSearch {
+    cancel: Arc<AtomicBool>,
+    /// Bytes it has read so far, kept to say where a stopped search stopped.
+    read: Arc<std::sync::atomic::AtomicU64>,
+    /// How big the chat's file is.
+    length: u64,
+    done: std::sync::mpsc::Receiver<Result<Option<crate::transcript::Found>, String>>,
+}
+
 /// Reading every turn of a chat whose page holds only its last bytes, on a thread of its own.
 struct AllTurns {
     /// Set by Esc: the page isn't written, or is taken away if it just was.
@@ -1971,6 +1984,12 @@ pub struct App {
     transcript_pages: crate::transcript::Sources,
     /// A chat being read whole, when the person asked for every turn.
     all_turns: Option<AllTurns>,
+    /// A chat's own file being searched, when the person asked for words in every turn.
+    source_search: Option<SourceSearch>,
+    /// What the last search of every turn found, by place in its list.
+    source_matches: Vec<crate::transcript::SourceMatch>,
+    /// The words it was asked for, to place in the page a match opens.
+    source_query: String,
     /// Stands in for an agent's program in tests, so none really starts.
     #[cfg(test)]
     agent_program: Option<String>,
@@ -2147,6 +2166,9 @@ impl App {
             claude_home: crate::transcript::claude_home().filter(|_| !cfg!(test)),
             transcript_pages: HashMap::new(),
             all_turns: None,
+            source_search: None,
+            source_matches: Vec::new(),
+            source_query: String::new(),
             #[cfg(test)]
             agent_program: None,
             #[cfg(test)]
@@ -3935,7 +3957,7 @@ impl App {
 
     pub fn poll(&mut self) -> bool {
         self.poll_transfer();
-        let turns = self.poll_all_turns();
+        let turns = self.poll_all_turns() | self.poll_source_search();
         self.fit_pdf_tabs();
         let mut pdf = false;
         for editor in &mut self.editors {
@@ -8289,6 +8311,10 @@ impl App {
             self.cancel_all_turns();
             return;
         }
+        if self.source_search.is_some() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
+            self.cancel_source_search();
+            return;
+        }
         if key.key == Key::Esc && self.cancel_drag() {
             return;
         }
@@ -10149,6 +10175,7 @@ impl App {
             Some(Item::Symbol(symbol)) => self.go_to_symbol_place(&symbol),
             Some(Item::Task(task)) => self.run_task(task),
             Some(Item::Todo(_, id, _)) => self.open_todo_form_id(&id),
+            Some(Item::SourceMatch(_, _, index)) => self.open_source_match(index),
 
             Some(Item::Recent(path, _, true)) => {
                 let path = dunce::canonicalize(&path).unwrap_or(path);
@@ -10675,6 +10702,10 @@ impl App {
                 }
                 Ok(())
             }
+            PromptAction::FindInTurns => {
+                self.start_source_find(name);
+                Ok(())
+            }
             PromptAction::GoToLine => {
                 self.mark_jump();
                 let area = self.focused_area();
@@ -11111,6 +11142,7 @@ impl App {
             Command::NewWorktree => self.ask_new_worktree(),
             Command::OpenTranscript => self.open_transcript(None),
             Command::ShowAllTurns => self.show_all_turns(),
+            Command::FindAllTurns => self.ask("Find in every turn", PromptAction::FindInTurns),
             Command::RenamePaneTab => match self.dock.active {
                 Some(index) => self.rename_session(index),
                 None => self.say("Start an agent or a terminal in the side pane first"),
@@ -11869,7 +11901,7 @@ impl App {
                 let mb = |bytes: u64| format!("{:.0} MB", bytes as f64 / 1_000_000.0);
                 self.say(format!(
                     "{} is {}, so its transcript shows its last {} as text. Show All Turns reads \
-                     every turn for Find",
+                     every turn; Find in All Turns searches them",
                     name,
                     mb(whole),
                     mb(crate::transcript::TAIL_BYTES)
@@ -11967,6 +11999,156 @@ impl App {
             Err(why) => self.say(why),
         }
         true
+    }
+
+    /// Searches every turn of the big chat whose page is in front for `query`, on a thread in
+    /// bounded reads. Esc stops it where it is, and says how far it read.
+    fn start_source_find(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty() {
+            self.say("Type the words to find");
+            return;
+        }
+        if self.source_search.is_some() {
+            self.say("Still searching the chat's turns");
+            return;
+        }
+        let Some((_, source, _)) = self.all_turns_page() else {
+            self.say("Find in All Turns searches a big chat's transcript. Open one first");
+            return;
+        };
+        let length = std::fs::metadata(&source).map_or(0, |m| m.len());
+        let (send, done) = crate::wake::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let read = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (stopping, counted) = (cancel.clone(), read.clone());
+        let chat = source.clone();
+        let words = query.to_string();
+        std::thread::spawn(move || {
+            let mut ask = |bytes: u64| {
+                counted.store(bytes, Ordering::SeqCst);
+                !stopping.load(Ordering::SeqCst)
+            };
+            let result = crate::transcript::search_source(
+                &chat,
+                &words,
+                crate::transcript::MAX_SOURCE_MATCHES,
+                &mut ask,
+            )
+            .map_err(|e| format!("Could not search the chat: {e}"));
+            let _ = send.send(result);
+        });
+        self.source_query = query.to_string();
+        self.source_search = Some(SourceSearch {
+            cancel,
+            read,
+            length,
+            done,
+        });
+        self.say("Searching every turn of the chat… Esc stops");
+    }
+
+    /// Stops searching a chat's own file: the read in hand finishes, and no more begins.
+    fn cancel_source_search(&mut self) {
+        if let Some(job) = &self.source_search {
+            job.cancel.store(true, Ordering::SeqCst);
+            self.say("Stopping the chat's search");
+        }
+    }
+
+    /// Takes in a search of every turn when the thread has it. True when anything changed.
+    fn poll_source_search(&mut self) -> bool {
+        let Some(job) = &self.source_search else {
+            return false;
+        };
+        let answer = match job.done.try_recv() {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("Searching the chat stopped".to_string())
+            }
+        };
+        let read = job.read.load(Ordering::SeqCst);
+        let length = job.length;
+        self.source_search = None;
+        match answer {
+            Ok(Some(found)) => {
+                if found.matches.is_empty() {
+                    self.say("No turn of the chat has those words");
+                } else {
+                    let shown = found.matches.len();
+                    self.source_matches = found.matches;
+                    let items = self
+                        .source_matches
+                        .iter()
+                        .enumerate()
+                        .map(|(index, found)| {
+                            Item::SourceMatch(found.snippet(), format!("Ln {}", found.line), index)
+                        })
+                        .collect();
+                    self.say(if found.more {
+                        format!("{shown} matches, the first shown here; Enter opens one")
+                    } else {
+                        format!("{shown} matches; Enter opens one")
+                    });
+                    self.overlay = Overlay::Palette(Palette::asking(
+                        items,
+                        "Find in every turn · Enter opens one",
+                    ));
+                }
+            }
+            Ok(None) => {
+                let mb = |bytes: u64| format!("{:.1} MB", bytes as f64 / 1_000_000.0);
+                self.say(format!(
+                    "Searching the chat stopped after {} of {}",
+                    mb(read),
+                    mb(length)
+                ));
+            }
+            Err(why) => self.say(why),
+        }
+        true
+    }
+
+    /// Opens a bounded page of the turns around a search's match, and puts the caret on the
+    /// words found there when the page holds them.
+    fn open_source_match(&mut self, index: usize) {
+        let Some(found) = self.source_matches.get(index).cloned() else {
+            return;
+        };
+        let Some((_, source, name)) = self.all_turns_page() else {
+            self.say("Open the big chat's transcript again, then find in its turns");
+            return;
+        };
+        let root = self.workspace.root().to_path_buf();
+        let line = found.line;
+        let stem = format!("{name}-at-{line}");
+        let cancel = AtomicBool::new(false);
+        let page = match crate::transcript::write_around(&root, &stem, &source, found.at, &cancel) {
+            Ok(page) => page,
+            Err(why) => {
+                self.say(why);
+                return;
+            }
+        };
+        if let Err(e) = self.open(&page) {
+            self.say(format!("Could not open the turns around that line: {e}"));
+            return;
+        }
+        let area = self.focused_area();
+        let query = self.source_query.clone();
+        if let Some(editor) = self.editor_mut() {
+            editor.rendered = true;
+            editor.top = 0;
+            let text = editor.buffer.text();
+            if let Some(byte) = text.find(&query) {
+                let at = text[..byte].chars().count();
+                editor.selections.set_single(Selection::cursor(at));
+                editor.reveal(area);
+            }
+        }
+        self.dock.focused = false;
+        self.say(format!("The turns around line {line} are here"));
     }
 
     /// On a transcript's page, the step a line is in, as a comment names it to the agent.
@@ -47046,6 +47228,64 @@ while True:
             "the first turn: {found}"
         );
         assert!(!found.contains("No results"), "what it found: {found}");
+
+        // Back to the tail's page, a search of every turn stops where Esc finds it: the read
+        // is bounded and checked, so the message says how far it got, short of the file.
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        app.run(Command::CloseTab);
+        assert_eq!(
+            app.editors[app.active()].buffer.path(),
+            Some(page_path.as_path()),
+            "the tail's page is in front"
+        );
+        app.run(Command::FindAllTurns);
+        typed(&mut app, "zzzznotinthechat");
+        enter(&mut app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        ticks_until(&mut app, "Searching the chat stopped after");
+        let stopped = screen(&app).text();
+        let at = stopped
+            .find("Searching the chat stopped after ")
+            .expect("the search's stop");
+        let said = &stopped[at + "Searching the chat stopped after ".len()..];
+        let read: f64 = said
+            .split(" MB of")
+            .next()
+            .and_then(|mb| mb.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no megabytes in {said:?}"));
+        assert!(read < 17.0, "stopped mid-scan: {stopped}");
+        assert!(
+            !screen(&app).text().contains("Find in every turn ·"),
+            "no results from a stopped search"
+        );
+
+        // Searched for in the source, the first turn is found before the tail, and opens as a
+        // bounded page of the turns around it.
+        app.run(Command::FindAllTurns);
+        typed(&mut app, "question 0 about");
+        enter(&mut app);
+        ticks_until(&mut app, "Enter opens one");
+        enter(&mut app);
+        ticks_until(&mut app, "The turns around line");
+        let editor = &app.editors[app.active()];
+        let path = editor.buffer.path().expect("a page").to_path_buf();
+        assert!(
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.contains("-at-")),
+            "a found page: {path:?}"
+        );
+        let page = editor.buffer.text();
+        assert!(page.contains("question 0 about"), "the first turn");
+        assert!(
+            page.contains("A stretch of a longer chat"),
+            "the page says it's a stretch: {page}"
+        );
+        assert!(
+            screen(&app).text().contains("question 0 about"),
+            "the words found: {}",
+            screen(&app).text()
+        );
     }
 
     #[test]

@@ -2660,10 +2660,14 @@ on (`turn 1, step 3 (Bash cargo test orders)`), which is what the agent is told 
 of Cellix's copy. The page is rewritten while it's open, as the transcript grows.
 
 A chat bigger than 16 MB is read by its last bytes and shown as text, where laying it all out froze
-the window; its page says what it leaves out and names Show All Turns. That command reads every
-turn on a thread, writes `<page>-all.md` as text and opens it, so Find reaches the turns before
-the tail; Esc stops the read and leaves no page. The chat's own file is kept beside the page as
-`.source`, so the command works after a restart too.
+the window; its page says what it leaves out and names Show All Turns and Find in All Turns. Show
+All Turns reads every turn on a thread in bounded takes, writes `<page>-all.md` as text and opens
+it; Find in All Turns searches the chat's own JSONL file directly, in bounded reads that ask before
+each whether Esc has stopped them, and keeps a bounded window of at most 50 matches with a bounded
+snippet each. A stopped search says how far it read and opens nothing. Picking a match writes a
+bounded page of the turns from 256 KiB of source either side, noted as a stretch of a longer chat,
+so a hit before the tail can be read without loading the whole file. The chat's own file is kept
+beside the page as `.source`, so both work after a restart too.
 
 The same lines say how many tokens each reply took in, so each agent's tab shows how full its
 context is, as a percent after its name: grey, orange from 80%, red from 95%, with the numbers and

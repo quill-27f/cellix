@@ -97,6 +97,8 @@ pub enum Item {
     Line(String, Place),
     /// A to-do to open: its line as the list writes it, its id, and who owns it.
     Todo(String, String, String),
+    /// A match in a chat's own file: its bounded snippet, its line, and its place in the list.
+    SourceMatch(String, String, usize),
 }
 
 /// A place in a file, as a compiler, a search or a chat names one after its path. Both
@@ -202,7 +204,8 @@ impl Item {
             | Self::Citation(name, _)
             | Self::Git(name, _, _)
             | Self::Line(name, _)
-            | Self::Todo(name, _, _) => name,
+            | Self::Todo(name, _, _)
+            | Self::SourceMatch(name, _, _) => name,
             Self::Symbol(symbol) => &symbol.name,
             Self::NewBranch => "New branch…",
             Self::Gap => "",
@@ -238,6 +241,7 @@ impl Item {
             Self::Command(_, command) => keys_of(*command),
             Self::Branch(_, when) | Self::Citation(_, when) | Self::Git(_, when, _) => Some(when),
             Self::Todo(_, _, owner) => Some(owner),
+            Self::SourceMatch(_, line, _) => Some(line),
             Self::Folder(_, _, note) => (!note.is_empty()).then_some(note),
             Self::Symbol(symbol) => (!symbol.place.is_empty()).then_some(&symbol.place),
             Self::Task(task) => task.default_build.then_some("default build · Ctrl+Shift+B"),
@@ -320,7 +324,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 145] = [
+pub const COMMANDS: [(&str, Command); 146] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -455,6 +459,7 @@ pub const COMMANDS: [(&str, Command); 145] = [
     ("Agent: Open Gemini CLI", Command::OpenGemini),
     ("Agent: Open Agent Transcript", Command::OpenTranscript),
     ("Transcript: Show All Turns", Command::ShowAllTurns),
+    ("Transcript: Find in All Turns…", Command::FindAllTurns),
     ("Agent: Rename Pane Tab", Command::RenamePaneTab),
     ("Navigate: Go to Definition", Command::GoToDefinition),
     ("Navigate: Go to Symbol in Editor", Command::GoToSymbol),

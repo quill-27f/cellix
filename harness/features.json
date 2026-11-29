@@ -4858,6 +4858,41 @@
     "passes": true
   },
   {
+    "id": "transcript-find-all-turns",
+    "milestone": 14,
+    "title": "Transcript: Find in All Turns searches a big chat's own file for words before the tail, keeps a bounded window of at most 50 matches with bounded snippets, and opens a bounded page of the turns around the one picked",
+    "test": "a_big_chats_page_is_its_last_turns_as_text",
+    "passes": true
+  },
+  {
+    "id": "transcript-search-stops-mid-read",
+    "milestone": 14,
+    "title": "A search of every turn reads in bounded takes and stops between them, before the whole file is read: what Esc does to its I/O",
+    "test": "a_search_of_every_turn_stops_mid_read",
+    "passes": true
+  },
+  {
+    "id": "transcript-read-stops-mid-read",
+    "milestone": 14,
+    "title": "Show All Turns reads every turn in bounded takes too, stopped between them before the whole file is read",
+    "test": "reading_every_turn_stops_mid_read",
+    "passes": true
+  },
+  {
+    "id": "transcript-search-window",
+    "milestone": 14,
+    "title": "A search keeps the earliest matches by line with a bounded snippet and stops at its window's end, saying more were there",
+    "test": "a_search_finds_early_lines_in_a_bounded_window",
+    "passes": true
+  },
+  {
+    "id": "transcript-found-page",
+    "milestone": 14,
+    "title": "A match opens a bounded page of the turns around it, which says it's a stretch of a longer chat rather than the whole of it",
+    "test": "a_found_page_holds_the_turns_around_its_match",
+    "passes": true
+  },
+  {
     "id": "transcript-all-turns-stopped",
     "milestone": 14,
     "title": "Esc stops a read of every turn before its page is written, and no half page is left behind",
