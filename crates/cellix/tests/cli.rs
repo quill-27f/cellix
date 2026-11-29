@@ -682,6 +682,48 @@ fn todo_verbs_write_the_workspace_list() {
         String::from_utf8_lossy(&refused.stderr)
     );
 
+    // How much one matters is said with it, changed by itself, and goes first in the list;
+    // a priority that isn't one is refused.
+    let leak = done(&["todo", "add", "Fix", "the", "leak", "--priority", "urgent"])
+        .trim()
+        .to_string();
+    let listed = done(&["todo", "list"]);
+    let first = listed.lines().next().unwrap_or_default();
+    assert!(first.contains("[urgent] Fix the leak"), "first:\n{listed}");
+    done(&["todo", "set", &leak, "--priority", "low"]);
+    done(&[
+        "todo",
+        "set",
+        &format!("#{leak}"),
+        "doing",
+        "--priority",
+        "high",
+    ]);
+    let json = done(&["todo", "list", "--json"]);
+    let items: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    let item = items
+        .iter()
+        .find(|item| item["text"] == "Fix the leak")
+        .unwrap_or_else(|| panic!("{json}"));
+    assert_eq!(
+        (&item["priority"], &item["state"]),
+        (&serde_json::json!("high"), &serde_json::json!("doing")),
+        "{json}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["text"] == "From the agent" && item["priority"] == "none"),
+        "the rest none: {json}"
+    );
+    let refused = run(&["todo", "add", "Later", "--priority", "soon"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("isn't none, low"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+
     // A key nothing matches is an error, said in words.
     let missing = run(&["todo", "set", "nothing", "done"]);
     assert!(!missing.status.success());

@@ -1183,11 +1183,14 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
         description.bottom(),
         "the marks' row right under the description's border"
     );
+    // The priority's row stands between them and the buttons, the row the buttons stood on
+    // until priorities came.
     let buttons_row = app.todo_form_button_row(form);
+    let priority_row = app.todo_form_priority_row();
     assert_eq!(
-        buttons_row,
-        marks_row + 1,
-        "one row between the toolbar and the buttons: rows {marks_row} and {buttons_row}"
+        (priority_row, buttons_row),
+        (marks_row + 1, marks_row + 2),
+        "the priority's row between the toolbar and the buttons"
     );
     assert!(
         dialog.h > buttons_row,
@@ -1586,4 +1589,173 @@ fn a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once() {
     let (last, ..) = painted("Later 8").expect("its title");
     assert_eq!(fix, last, "and so do the titles");
     assert!(fix > one, "the title after its number");
+}
+
+/// A to-do's priority has a mark of its own on its row, its shape and its colour both saying
+/// it, and the list goes by it within each state, highest first; the dialog picks it on a row
+/// of its own, by the pointer and by the keyboard, and a new to-do is made with one.
+#[test]
+fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
+    use todos::Priority;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let add = |text: &str, priority| {
+        todos::add_new(
+            root,
+            todos::New {
+                text,
+                owner: "you",
+                source: "you",
+                priority,
+                ..todos::New::default()
+            },
+        )
+        .unwrap()
+    };
+    add("Plain one", Priority::None);
+    add("Low one", Priority::Low);
+    add("Urgent one", Priority::Urgent);
+    add("Medium one", Priority::Medium);
+    add("High one", Priority::High);
+    let mut app = App::new(root.to_path_buf(), (160, 40));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let grid = screen(&app);
+    let order = [
+        "Urgent one",
+        "High one",
+        "Medium one",
+        "Low one",
+        "Plain one",
+    ];
+    let rows: Vec<u16> = order.iter().map(|words| row_of(&grid, words)).collect();
+    assert!(
+        rows.windows(2).all(|pair| pair[0] < pair[1]),
+        "highest first: {rows:?}\n{}",
+        grid.text()
+    );
+    // On cells each has its glyph in its colour: urgent's `!` and high's bars clearly, in
+    // the error's and the warning's colours, medium's and low's quietly.
+    let marks = [
+        ("Urgent one", "!", app.theme.error),
+        ("High one", "▆", app.theme.warning()),
+        ("Medium one", "▄", app.theme.tab.fg),
+        ("Low one", "▂", app.theme.tab.fg),
+    ];
+    for (words, glyph, colour) in marks {
+        let y = row_of(&grid, words);
+        let x = column_of(&grid, area, y, glyph)
+            .unwrap_or_else(|| panic!("{words:?}'s mark {glyph:?}: {}", grid.row_text(y)));
+        assert_eq!(grid.cell(x, y).style.fg, colour, "{words:?}'s colour");
+        assert!(
+            x < words_column(&grid, y, words).unwrap(),
+            "before the title"
+        );
+    }
+    let plain = grid.row_text(row_of(&grid, "Plain one"));
+    assert!(
+        !["!", "▆", "▄", "▂"]
+            .iter()
+            .any(|glyph| plain.contains(glyph)),
+        "none has no mark: {plain:?}"
+    );
+    // Marked or not, the titles start together.
+    let title = |words: &str| words_column(&grid, row_of(&grid, words), words);
+    assert_eq!(title("Plain one"), title("Urgent one"));
+    assert_eq!(title("Low one"), title("High one"));
+
+    // Where there are pictures, the marks are drawn: urgent a filled square in the error's
+    // red, high three bars lit in the warning's amber, medium two of three and low one.
+    app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+    let grid = screen(&app);
+    let fills = |colour: cellix_render::Rgb| {
+        grid.paint
+            .iter()
+            .filter(
+                |paint| matches!(paint, Paint::Panel { fill: Some(fill), .. } if *fill == colour),
+            )
+            .count()
+    };
+    let panels: Vec<Option<cellix_render::Rgb>> = grid
+        .paint
+        .iter()
+        .filter_map(|paint| match paint {
+            Paint::Panel { fill, .. } => Some(*fill),
+            _ => None,
+        })
+        .collect();
+    let square = panels
+        .iter()
+        .position(|fill| *fill == Some(app.theme.error))
+        .expect("urgent's square");
+    // Its `!` is cut out of it in the row's own ground, a stroke and a dot.
+    let ground = panels[square + 1].expect("the `!`");
+    assert_eq!(panels[square + 2], Some(ground));
+    assert_ne!(ground, app.theme.error);
+    assert_eq!(fills(app.theme.warning()), 3, "high's three bars lit");
+    assert_eq!(fills(app.theme.tab.fg), 3, "medium's two lit and low's one");
+    let faint = crate::theme::mix(ground, app.theme.tab.fg, 0.32);
+    assert_eq!(fills(faint), 3, "medium's one unlit bar and low's two");
+    app.set_measure(Rc::new(cellix_render::CellMeasure));
+
+    // The dialog's row picks it: Plain one made High by the pointer, and saved.
+    let grid = screen(&app);
+    click(&mut app, area.x + 8, row_of(&grid, "Plain one"));
+    let segments = match &app.overlay {
+        Overlay::TodoForm(form) => {
+            assert_eq!(form.priority, Priority::None);
+            app.todo_form_priorities(form)
+        }
+        _ => panic!("the dialog: {}", screen(&app).text()),
+    };
+    let text = screen(&app).text();
+    for word in ["Priority", "None", "Low", "Medium", "High", "Urgent"] {
+        assert!(text.contains(word), "{word:?} in the dialog:\n{text}");
+    }
+    let (high, _) = *segments
+        .iter()
+        .find(|(_, priority)| *priority == Priority::High)
+        .expect("a segment for high");
+    // The picked one is filled as a pick is, on the cell tier too.
+    let none = segments[0].0;
+    assert_eq!(screen(&app).cell(none.x, none.y).style.bg, app.theme.pick);
+    click(&mut app, high.x + 1, high.y);
+    assert_eq!(screen(&app).cell(high.x, high.y).style.bg, app.theme.pick);
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    assert_eq!(
+        todos::find(&items, "Plain one").map(|item| item.priority),
+        Some(Priority::High)
+    );
+    let grid = screen(&app);
+    assert!(
+        row_of(&grid, "Plain one") < row_of(&grid, "Medium one"),
+        "it moved up with its priority:\n{}",
+        grid.text()
+    );
+
+    // By the keyboard: Tab to the row from the description, and the arrows step along it.
+    click(&mut app, area.x + 8, row_of(&grid, "Low one"));
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Right);
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    assert_eq!(
+        todos::find(&items, "Low one").map(|item| item.priority),
+        Some(Priority::Medium)
+    );
+    // A new one is made with the priority picked: End takes the row's last, urgent.
+    let grid = screen(&app);
+    click(&mut app, area.x + 5, row_of(&grid, "+ Add a To-do"));
+    typed(&mut app, "Fix the leak");
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::Tab);
+    key(&mut app, Key::End);
+    ctrl_enter(&mut app);
+    let items = todos::list(root);
+    let leak = todos::find(&items, "Fix the leak").expect("it was made");
+    assert_eq!(leak.priority, Priority::Urgent);
+    let grid = screen(&app);
+    assert!(row_of(&grid, "Fix the leak") < row_of(&grid, "High one"));
 }

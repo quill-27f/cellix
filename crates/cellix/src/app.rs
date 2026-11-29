@@ -5881,10 +5881,13 @@ impl App {
             Overlay::TodoForm(form) => {
                 // The title is one line; the description takes what's pasted whole, its
                 // lines and all, as a box written in does.
-                if form.field == 0 {
-                    form.title.insert(text.lines().next().unwrap_or_default());
-                } else {
-                    form.description.insert(text);
+                match form.field {
+                    todos_form::TITLE => {
+                        form.title.insert(text.lines().next().unwrap_or_default());
+                    }
+                    todos_form::DESCRIPTION => form.description.insert(text),
+                    // The priority's row takes nothing pasted.
+                    _ => {}
                 }
                 return;
             }
@@ -21624,7 +21627,12 @@ impl App {
                 let wide = |text: &str| self.measure.width(text, font);
                 let room = room.max(8.0);
                 let mut said = wrap_words(&item.text, room, &wide);
-                let meta = format!("{} · {owner}", crate::todos::number_label(item.number));
+                let number = crate::todos::number_label(item.number);
+                let meta = if item.priority.is_none() {
+                    format!("{number} · {owner}")
+                } else {
+                    format!("{number} · {} · {owner}", item.priority.label())
+                };
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });

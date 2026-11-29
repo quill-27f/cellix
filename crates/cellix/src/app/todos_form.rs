@@ -1,8 +1,18 @@
-//! The dialog a to-do opens in: its title, its id, and what it's about as Markdown, with the
-//! marks a to-do needs in a tool row above the buttons. The same dialog adds one, at the
-//! list's end or under the parent whose + was pressed.
+//! The dialog a to-do opens in: its title, its number, what it's about as Markdown with the
+//! marks a to-do needs in a tool row under it, and how much it matters, picked on a row of
+//! its own above the buttons. The same dialog adds one, at the list's end or under the parent
+//! whose + was pressed.
 
 use super::*;
+use cellix_review::todos::Priority;
+
+/// The keyboard's places in the dialog, in the order Tab goes through them.
+pub const TITLE: u8 = 0;
+pub const DESCRIPTION: u8 = 1;
+pub const PRIORITY: u8 = 2;
+const FIELDS: [u8; 3] = [TITLE, DESCRIPTION, PRIORITY];
+/// The priority row's label, and the columns it takes with its air before the segments.
+const PRIORITY_LABEL: &str = "Priority";
 
 /// Columns the dialog takes, up to the window's.
 const FORM_WIDTH: u16 = 76;
@@ -44,12 +54,15 @@ pub struct TodoForm {
     /// The title and description as the dialog opened, to know what was edited.
     pub opened_title: String,
     pub opened_description: String,
+    /// How much it matters, as picked, and as it was when the dialog opened.
+    pub priority: Priority,
+    pub opened_priority: Priority,
     /// Who owns it, to show: "you", or the agent's name.
     pub owner: String,
     /// The comment it's made from, when it's made from one: kept through the save so the
     /// to-do can open the discussion it came out of.
     pub comment: Option<cellix_review::todos::CommentLink>,
-    /// 0 while the title has the keyboard, 1 for the description.
+    /// Which of `TITLE`, `DESCRIPTION` and `PRIORITY` has the keyboard.
     pub field: u8,
     pub error: Option<String>,
     /// For each field — the title, then the description — the value it had elsewhere when
@@ -77,6 +90,8 @@ impl App {
             description: TextBox::new(&item.description),
             opened_title: item.text.clone(),
             opened_description: item.description.clone(),
+            priority: item.priority,
+            opened_priority: item.priority,
             owner: item.owner.clone(),
             comment: item.comment.clone(),
             field: 0,
@@ -185,14 +200,38 @@ impl App {
         5 + DESCRIPTION_ROWS
     }
 
+    /// The priority's row: under the marks, the last control over the buttons.
+    pub(super) fn todo_form_priority_row(&self) -> u16 {
+        self.todo_form_marks_row() + 1
+    }
+
     /// The buttons' row, from the dialog's top: its title, two labelled boxes, the marks' own
-    /// row, a row of air under it, and then the buttons, a row lower where what went wrong is
-    /// said. The air is there where a row has room too, as the buttons are raised into it:
-    /// without it the raised buttons stood right under the marks, which read as one block with
-    /// the toolbar (the ui-expert, 28 November). On cells it is the row `card_gap` gave.
+    /// row, the priority's, and then the buttons, a row lower where what went wrong is said.
+    /// The buttons are raised into their row where a row has room, so the priority's chips
+    /// and the buttons keep their air.
     pub(super) fn todo_form_button_row(&self, form: &TodoForm) -> u16 {
         let error = u16::from(form.error.is_some());
-        self.todo_form_marks_row() + 1 + error
+        self.todo_form_priority_row() + 1 + error
+    }
+
+    /// Where each priority's segment stands, after the row's label: none to urgent, each as
+    /// wide as its word, its mark and the air either side.
+    pub(super) fn todo_form_priorities(&self, form: &TodoForm) -> Vec<(Rect, Priority)> {
+        let area = self.todo_form_area(form);
+        let y = area.y + self.todo_form_priority_row();
+        let mut x = area.x + 2 + PRIORITY_LABEL.chars().count() as u16 + 2;
+        let right = area.right().saturating_sub(2);
+        let mut out = Vec::new();
+        for priority in Priority::ALL {
+            let mark = if priority.is_none() { 0 } else { 2 };
+            let wide = priority.label().chars().count() as u16 + 2 + mark;
+            if x + wide > right {
+                break;
+            }
+            out.push((Rect::new(x, y, wide, 1), priority));
+            x += wide;
+        }
+        out
     }
 
     /// The title's box: its line, and the box itself.
@@ -264,15 +303,18 @@ impl App {
         let Some(id) = form.id.clone() else {
             // A new one, in a line of the log: a create that fails leaves nothing, so a
             // press again writes one and not two.
-            let result = store::add_linked(
+            let result = store::add_new(
                 &root,
-                &title,
-                store::YOU,
-                store::YOU,
-                form.parent.as_deref(),
-                "",
-                &description,
-                form.comment.clone(),
+                store::New {
+                    text: &title,
+                    owner: store::YOU,
+                    source: store::YOU,
+                    parent: form.parent.as_deref(),
+                    active: "",
+                    description: &description,
+                    comment: form.comment.clone(),
+                    priority: form.priority,
+                },
             );
             match result {
                 Ok(_) => {
@@ -328,6 +370,11 @@ impl App {
         if result.is_ok() && edited_description {
             result = store::describe(&root, &id, &description);
         }
+        // Its priority, when the person picked another: one picked elsewhere meanwhile stays
+        // unless this dialog changed it too, as its words do.
+        if result.is_ok() && form.priority != form.opened_priority {
+            result = store::prioritize(&root, &id, form.priority);
+        }
         if let Err(e) = result {
             form.error = Some(format!("Could not save the to-do: {e}"));
             self.overlay = Overlay::TodoForm(form);
@@ -346,10 +393,36 @@ impl App {
             self.overlay = Overlay::None;
             return;
         }
-        if key.key == Key::Tab {
-            form.field = 1 - form.field.min(1);
+        if matches!(key.key, Key::Tab | Key::BackTab) {
+            let at = FIELDS.iter().position(|f| *f == form.field).unwrap_or(0);
+            let back = key.key == Key::BackTab || key.mods.shift;
+            let next = if back { at + FIELDS.len() - 1 } else { at + 1 };
+            form.field = FIELDS[next % FIELDS.len()];
             self.overlay = Overlay::TodoForm(form);
             return;
+        }
+        if form.field == PRIORITY {
+            // The segments by the arrows, as a segmented control's are; Home and End go to
+            // either end.
+            let at = Priority::ALL
+                .iter()
+                .position(|p| *p == form.priority)
+                .unwrap_or(0);
+            let last = Priority::ALL.len() - 1;
+            let to = match key.key {
+                Key::Left | Key::Up => Some(at.saturating_sub(1)),
+                Key::Right | Key::Down => Some((at + 1).min(last)),
+                Key::Home => Some(0),
+                Key::End => Some(last),
+                _ => None,
+            };
+            if let Some(to) = to {
+                form.priority = Priority::ALL[to];
+            }
+            if key.key == Key::Enter && !key.mods.ctrl && !key.mods.alt {
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
         }
         if key.key == Key::Enter && (key.mods.ctrl || key.mods.alt) {
             self.save_todo_form(form);
@@ -379,10 +452,13 @@ impl App {
             return;
         }
         let command = self.workflow.keys.command(key);
-        let field = if form.field == 0 {
-            &mut form.title
-        } else {
-            &mut form.description
+        let field = match form.field {
+            TITLE => &mut form.title,
+            DESCRIPTION => &mut form.description,
+            _ => {
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
         };
         field.key_as(key, command);
         self.overlay = Overlay::TodoForm(form);
@@ -418,6 +494,14 @@ impl App {
             if rect.contains(x, y) {
                 form.field = 1;
                 form.description.format(format);
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
+        }
+        for (rect, priority) in self.todo_form_priorities(&form) {
+            if rect.contains(x, y) {
+                form.field = PRIORITY;
+                form.priority = priority;
                 self.overlay = Overlay::TodoForm(form);
                 return;
             }
@@ -576,12 +660,13 @@ impl App {
         // Centred between the field's border and the buttons: 9 px down their row, where the
         // ink stood 19 px under the box and 38 over the buttons.
         grid.lift_since(marks_from, -0.18);
+        self.draw_priorities(grid, form, hover, base);
         if let Some(error) = &form.error {
             let style = Style {
                 fg: theme.error,
                 ..base
             };
-            let row = self.todo_form_marks_row() + 1;
+            let row = self.todo_form_priority_row() + 1;
             grid.label(left, area.y + row, error, style, right);
         }
         grid.lift_since(words, lift);
@@ -614,6 +699,88 @@ impl App {
             grid.large_button(*x, y, cells, labels[index], fill, style);
         }
         grid.lift_since(buttons, raise);
+    }
+
+    /// The priority's row: its label, and a segmented pick of none to urgent, each segment
+    /// its mark and its word, the one picked filled as a pick is, ringed while the keyboard
+    /// is on it.
+    fn draw_priorities(
+        &self,
+        grid: &mut Grid,
+        form: &TodoForm,
+        hover: Option<(u16, u16)>,
+        base: Style,
+    ) {
+        let theme = &self.theme;
+        let measure = &*self.measure;
+        let area = self.todo_form_area(form);
+        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
+        let y = area.y + self.todo_form_priority_row();
+        let dim = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
+        grid.label(left, y, PRIORITY_LABEL, dim, right);
+        let segments = self.todo_form_priorities(form);
+        let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
+            return;
+        };
+        // The track the segments stand in, quiet, as one control.
+        let track = Bounds::cells(
+            f32::from(first.0.x),
+            y as f32 + 0.08,
+            f32::from(last.0.right() - first.0.x),
+            0.84,
+        );
+        grid.panel(track, 14, Some(theme.quiet_button(theme.popup)), None);
+        for (rect, priority) in segments {
+            let picked = priority == form.priority;
+            let over = hover.is_some_and(|h| rect.contains(h.0, h.1));
+            let fill = if picked {
+                theme.pick
+            } else if over {
+                theme.quiet_button(theme.quiet_button(theme.popup))
+            } else {
+                theme.quiet_button(theme.popup)
+            };
+            if picked || over {
+                let ring = (picked && form.field == PRIORITY).then_some(theme.focus);
+                let chip = Bounds::cells(
+                    f32::from(rect.x) + 0.1,
+                    y as f32 + 0.12,
+                    f32::from(rect.w) - 0.2,
+                    0.76,
+                );
+                grid.panel(chip, 12, Some(fill), ring);
+            }
+            let style = Style {
+                fg: if picked || over {
+                    theme.text.fg
+                } else {
+                    theme.tab.fg
+                },
+                bg: fill,
+                ..base
+            };
+            // The cells under it take its fill, so the pick reads on the cell tier too.
+            let blank = " ".repeat(rect.w as usize);
+            grid.put_str(rect.x, y, &blank, style, rect.right());
+            let mut x = rect.x + 1;
+            if !priority.is_none() {
+                let place = (f32::from(x), x, y);
+                crate::todos::priority_mark(grid, place, priority, (theme, measure), style);
+                x += 2;
+            }
+            grid.label_at(
+                f32::from(x),
+                x,
+                y,
+                priority.label(),
+                style,
+                rect.right(),
+                90,
+            );
+        }
     }
 
     /// The description's box: its outline, the rows that show, what's selected on them, and

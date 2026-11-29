@@ -8734,5 +8734,26 @@
     "title": "Claude Code's TodoWrite mirror numbers its items in the workspace's sequence, a kept item keeps its number and a new one takes the next",
     "test": "claude_codes_to_dos_are_written_as_a_replace",
     "passes": true
+  },
+  {
+    "id": "todo-priority",
+    "milestone": 15,
+    "title": "A to-do has a priority, none to urgent as Linear has them: a mark of Cellix's own on its row, shape and colour both, on cells too; the list sorts by it within each state, highest first; the dialog picks it on a segmented row by pointer and keyboard",
+    "test": "a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog",
+    "passes": true
+  },
+  {
+    "id": "todo-priority-log",
+    "milestone": 15,
+    "title": "A priority is kept in the log on the add and as a priority event, which a Cellix from before priorities skips while still reading the rest",
+    "test": "a_log_written_now_reads_in_a_cellix_from_before_numbers",
+    "passes": true
+  },
+  {
+    "id": "todo-priority-cli",
+    "milestone": 15,
+    "title": "cellix todo add and set take --priority, set changes it alone or with a state, list shows [urgent] first, and a word that isn't a priority is refused",
+    "test": "todo_verbs_write_the_workspace_list",
+    "passes": true
   }
 ]

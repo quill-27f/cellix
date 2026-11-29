@@ -78,6 +78,8 @@ cellix todo set 13 done
 cellix todo edit 12 "New words"
 cellix todo describe 12 "What it's about, as Markdown"
 cellix todo add "Fix the sample size" --comment methods.md:3   # linked to that comment
+cellix todo add "Fix the crash" --priority urgent   # none, low, medium, high or urgent
+cellix todo set 14 --priority high                  # its priority alone
 cellix todo rm 12
 cellix todo list [--json]   # each line starts with its number, #12
 ```
@@ -89,6 +91,9 @@ cellix todo list [--json]   # each line starts with its number, #12
   sub-task gets its own from the same sequence. Name a to-do by it, to the person and in
   commands: `set 12 done` and `set '#12' done` both work. Its id (`--json` has it) and its
   words exactly still name it too.
+- A priority says how much one matters: `none` (the default), `low`, `medium`, `high` or
+  `urgent`. The list goes by it, highest first, and `list` shows it as `[high]`. Give one when
+  it really differs from the rest; leave the person's own choice of it alone.
 - Keep it to a few items, with the step under way `doing` and its `--active` form in the
   present tense; update the list as you go, rather than writing it once and leaving it.
 - It's written to the project's log directly, so it works with no Cellix open; a running

@@ -62,6 +62,64 @@ impl State {
     }
 }
 
+/// How much a to-do matters, as Linear has it: none, the default, then low to urgent. The
+/// list sorts by it within each state, highest first.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    #[default]
+    None,
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+impl Priority {
+    /// Every priority, from none to urgent: the dialog's segments in order.
+    pub const ALL: [Priority; 5] = [
+        Priority::None,
+        Priority::Low,
+        Priority::Medium,
+        Priority::High,
+        Priority::Urgent,
+    ];
+
+    /// The priority the CLI writes: none, low, medium, high or urgent.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|priority| priority.name() == name.to_ascii_lowercase())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
+
+    /// Its word, as the dialog and the tip say it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Urgent => "Urgent",
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
 /// The comment a to-do was made from, so it can open the discussion it came out of: the file
 /// it's on and the comment's id in `.cellix/threads.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +161,8 @@ pub struct Item {
     /// The comment it was made from, when it was made from one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<CommentLink>,
+    /// How much it matters: none until someone says.
+    pub priority: Priority,
     /// When it first appeared.
     pub at: u64,
 }
@@ -158,6 +218,15 @@ pub enum Event {
         /// one; a log from before numbers has none, and is numbered as it's read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         number: Option<u64>,
+        /// How much it matters, written with it when it's made with one.
+        #[serde(default, skip_serializing_if = "Priority::is_none")]
+        priority: Priority,
+    },
+    /// How much an item matters changed. A Cellix from before priorities skips the line.
+    Priority {
+        at: u64,
+        id: String,
+        priority: Priority,
     },
     /// The numbers a log from before them was given as it was read, written back once so
     /// they're the log's own. A Cellix from before numbers skips the line, as it skips any
@@ -202,6 +271,7 @@ impl Event {
             | Event::Remove { at, .. }
             | Event::Clear { at }
             | Event::Number { at, .. }
+            | Event::Priority { at, .. }
             | Event::Replace { at, .. } => *at,
         }
     }
@@ -410,6 +480,7 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, next: &mut u64
             description,
             comment,
             number,
+            priority,
         } => {
             if ids.contains_key(id.as_str()) {
                 return;
@@ -435,9 +506,15 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, next: &mut u64
                 parent,
                 description: clip_to(description, DESCRIPTION_LENGTH),
                 comment: comment.clone(),
+                priority: *priority,
                 at: *at,
             });
             ids.insert(id.clone(), items.len() - 1);
+        }
+        Event::Priority { id, priority, .. } => {
+            if let Some(&at) = ids.get(id.as_str()) {
+                items[at].priority = *priority;
+            }
         }
         Event::Number { numbers, .. } => {
             for given in numbers {
@@ -618,6 +695,7 @@ fn merge(
                 parent: None,
                 description: item.description.clone(),
                 comment: item.comment.clone(),
+                priority: item.priority,
                 at: item.at,
             });
         }
@@ -639,6 +717,7 @@ fn merge(
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at,
             });
         }
@@ -674,6 +753,7 @@ fn merge_with_ids(
                 parent: None,
                 description: item.description.clone(),
                 comment: item.comment.clone(),
+                priority: item.priority,
                 at: item.at,
             });
         }
@@ -697,6 +777,7 @@ fn merge_with_ids(
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at,
             });
         }
@@ -795,6 +876,46 @@ pub fn add_linked(
     description: &str,
     comment: Option<CommentLink>,
 ) -> io::Result<String> {
+    add_new(
+        root,
+        New {
+            text,
+            owner,
+            source,
+            parent,
+            active,
+            description,
+            comment,
+            priority: Priority::None,
+        },
+    )
+}
+
+/// What a new to-do is made with, all of it written in its one line of the log.
+#[derive(Clone, Debug, Default)]
+pub struct New<'a> {
+    pub text: &'a str,
+    pub owner: &'a str,
+    pub source: &'a str,
+    pub parent: Option<&'a str>,
+    pub active: &'a str,
+    pub description: &'a str,
+    pub comment: Option<CommentLink>,
+    pub priority: Priority,
+}
+
+/// Adds a to-do with all it's made with, in one line of the log, and returns its id.
+pub fn add_new(root: &Path, new: New) -> io::Result<String> {
+    let New {
+        text,
+        owner,
+        source,
+        parent,
+        active,
+        description,
+        comment,
+        priority,
+    } = new;
     // A child written under a parent that's gone would come back as a top-level row when the
     // log is read, so the write is refused instead. The read and the append aren't one step:
     // a parent removed between them is still missed, and the next read shows the child at the
@@ -831,6 +952,7 @@ pub fn add_linked(
         description: clip_to(description, DESCRIPTION_LENGTH),
         comment,
         number: Some(next),
+        priority,
     };
     record(root, &event)?;
     Ok(id)
@@ -886,6 +1008,18 @@ pub fn set(root: &Path, id: &str, state: State) -> io::Result<()> {
             },
         )
     }
+}
+
+/// Says how much a to-do matters.
+pub fn prioritize(root: &Path, id: &str, priority: Priority) -> io::Result<()> {
+    record(
+        root,
+        &Event::Priority {
+            at: now(),
+            id: id.to_string(),
+            priority,
+        },
+    )
 }
 
 pub fn edit(root: &Path, id: &str, text: &str) -> io::Result<()> {
@@ -991,6 +1125,7 @@ mod tests {
             description: String::new(),
             comment: None,
             number: None,
+            priority: Priority::None,
         }
     }
 
@@ -1226,6 +1361,7 @@ mod tests {
             description: String::new(),
             comment: None,
             number: None,
+            priority: Priority::None,
         };
         let items = list_from(&[
             add(1, "a", "First"),
@@ -1384,6 +1520,7 @@ mod tests {
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at: 1,
             },
             Item {
@@ -1399,6 +1536,7 @@ mod tests {
                 parent: None,
                 description: String::new(),
                 comment: None,
+                priority: Priority::None,
                 at: 2,
             },
         ];
@@ -1550,6 +1688,7 @@ mod tests {
             description: String::new(),
             comment: None,
             number: Some(7),
+            priority: Priority::None,
         };
         record(root, &same("first")).unwrap();
         record(root, &same("second")).unwrap();
@@ -1611,6 +1750,17 @@ mod tests {
             active: "Running the tests".into(),
         };
         mirror(root, "claude:s", "Claude Code", &[mirrored], 3).unwrap();
+        // A priority said with a new one, and one changed after: a Cellix from before passes
+        // over the field and skips the line.
+        let leak = New {
+            text: "Fix the leak",
+            owner: YOU,
+            source: YOU,
+            priority: Priority::Urgent,
+            ..New::default()
+        };
+        add_new(root, leak).unwrap();
+        prioritize(root, &parent, Priority::High).unwrap();
         // A line written back for an old item, as a read of an old log writes one.
         let old =
             r#"{"kind":"add","at":4,"id":"o4","text":"From before","owner":"you","source":"you"}"#;
@@ -1628,7 +1778,11 @@ mod tests {
             .map(|line| serde_json::from_str(line).ok())
             .collect();
         let known = read.iter().filter(|event| event.is_some()).count();
-        assert_eq!(known, lines.len() - 1, "all but the numbers' line: {text}");
+        assert_eq!(
+            known,
+            lines.len() - 2,
+            "all but the priority's and the numbers' lines: {text}"
+        );
         assert!(read.last().unwrap().is_none(), "the numbers' line skipped");
         let texts: Vec<&str> = read
             .iter()
@@ -1647,14 +1801,21 @@ mod tests {
                 "Fix the sort",
                 "Read the code",
                 "Run the tests",
+                "Fix the leak",
                 "From before"
             ]
         );
-        // And today's reader, of the same lines, has every number once.
+        // And today's reader, of the same lines, has every number once, and the priorities.
         let items = list(root);
         let mut numbers: Vec<u64> = items.iter().map(|item| item.number).collect();
         numbers.sort_unstable();
-        assert_eq!(numbers, [1, 2, 3, 4]);
+        assert_eq!(numbers, [1, 2, 3, 4, 5]);
+        let priority = |words: &str| find(&items, words).map(|item| item.priority);
+        assert_eq!(priority("Fix the sort"), Some(Priority::High));
+        assert_eq!(priority("Fix the leak"), Some(Priority::Urgent));
+        assert_eq!(priority("Read the code"), Some(Priority::None));
+        assert_eq!(Priority::parse("High"), Some(Priority::High));
+        assert_eq!(Priority::parse("soon"), None);
         assert!(items.iter().all(|item| item.kept));
     }
 }
