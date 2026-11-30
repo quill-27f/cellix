@@ -5371,3 +5371,7 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
 - **Unverified.** Real Codex and Claude Code over a real SSH drop on the user's Amazon Linux machine; logind killing user processes at logout there; the user's own PDF.
 
+## Both Mac binaries from one runner (2026-11-30)
+
+- 0.21.0's release run built Linux and Apple Silicon, but the Intel Mac job was never given a runner, twice: GitHub said it "was not acquired by Runner of type hosted even after multiple attempts", with a notice about macOS capacity, and cancelled it after 15 minutes, which skipped publishing. On the user's pick, the Apple Silicon job now builds the Intel binary too (`also` in the matrix), so a release needs one Mac runner. Archive names are unchanged, so `harness/formula.py` and the release step find them as before. The Intel binary still isn't run in CI, as before.
+

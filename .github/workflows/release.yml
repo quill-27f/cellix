@@ -82,8 +82,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-apple-darwin, os: macos-latest, runs: true }
-          - { target: x86_64-apple-darwin, os: macos-latest, runs: false }
+          # Both Macs' binaries come from one runner, which builds the Intel one too: GitHub's
+          # Mac runners run short, and 0.21.0's Intel job waited for one twice and was dropped.
+          - { target: aarch64-apple-darwin, os: macos-latest, runs: true, also: x86_64-apple-darwin }
           # Static, so it runs on any server, whatever its libc and with no Rust on it.
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, runs: true }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, runs: true }
@@ -96,7 +97,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.also && format(',{0}', matrix.also) || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
@@ -106,6 +107,9 @@ jobs:
         env:
           # The C runtime goes in the binary, so Windows needs no Visual C++ redistributable.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      - name: The other target, on the same runner
+        if: matrix.also
+        run: cargo build --release --locked -p cellix --target ${{ matrix.also }}
       - name: It runs
         if: matrix.runs
         shell: bash
@@ -116,9 +120,11 @@ jobs:
       - name: Pack it
         if: runner.os != 'Windows'
         run: |
-          mkdir pack
-          cp target/${{ matrix.target }}/release/cellix README.md LICENSE-MIT LICENSE-APACHE pack/
-          tar -czf cellix-${{ matrix.target }}.tar.gz -C pack .
+          for target in ${{ matrix.target }} ${{ matrix.also }}; do
+            rm -rf pack && mkdir pack
+            cp target/$target/release/cellix README.md LICENSE-MIT LICENSE-APACHE pack/
+            tar -czf cellix-$target.tar.gz -C pack .
+          done
       - name: Pack it
         if: runner.os == 'Windows'
         shell: pwsh
