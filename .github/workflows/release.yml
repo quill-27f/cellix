@@ -135,7 +135,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cellix-${{ matrix.target }}
-          path: cellix-${{ matrix.target }}.*
+          # Every archive this job packed: the Mac job packs the Intel one too, which 0.21.0's
+          # first release left behind, so the tap's formula had no Intel archive to name.
+          path: cellix-*.*
           if-no-files-found: error
 
   publish:

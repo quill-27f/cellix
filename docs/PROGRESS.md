@@ -5381,4 +5381,5 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Test: `the_pointer_beside_the_list_is_on_none_of_its_rows` (ledger `todo-hover-inside`): the tip shows over a row's words, none shows level with it over the editor, nothing beside the list hits it, and the row's own × still does. A probe on the old code showed the tip opening with the pointer at column 62 of a sidebar ending at 32.
 - Not looked at: whether other sidebar views' hit tests take points right of them the same way.
 - On the user's word, "merge to main and try to release it all together": this goes out in 0.21.0, whose release hadn't been built yet for want of a GitHub Mac runner; its CHANGELOG entry says so.
+- The first run with both Macs on one runner built both, but uploaded only the archive named for the job's own target, so the release step had no Intel archive (`harness/formula.py`: no `cellix-x86_64-apple-darwin.tar.gz`) and stopped before making the release or its tag. The upload takes every `cellix-*.*` the job packed.
 
