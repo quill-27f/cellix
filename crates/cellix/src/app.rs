@@ -39112,6 +39112,62 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
     }
 
+    /// A paper set in a font whose character table the text layer's reader trips on, as one
+    /// on Amazon Linux was, opened and drew but had no words: a drag over its text panned,
+    /// and Comment and Ask never came. Its words are read from the font's encoding now, so
+    /// a drag picks them and both open on them.
+    #[test]
+    fn a_paper_whose_font_table_is_broken_is_still_commented_on_and_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("paper.pdf");
+        fs::write(
+            &document,
+            cellix_doc::pdf::broken_font_pages(&[vec![(40.0, 100.0, 12.0, "ABC methods hold")]]),
+        )
+        .unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let area = shown_pdf_area(&app);
+        let (x, y, w, h) = shown_pdf(&app).page_rect_for_test(0, area).unwrap();
+        let middle = |app: &App, text: &str| {
+            let word = shown_pdf(app)
+                .words_for_test(0)
+                .iter()
+                .find(|word| word.text == text)
+                .unwrap_or_else(|| panic!("no {text:?} on the page"))
+                .clone();
+            (
+                (x + (word.bounds[0] + word.bounds[2]) / 2.0 / 612.0 * w).floor() as u16,
+                (y + (word.bounds[1] + word.bounds[3]) / 2.0 / 792.0 * h).floor() as u16,
+            )
+        };
+        let (from, to) = (middle(&app, "ABC"), middle(&app, "hold"));
+        drag(&mut app, from, to, false);
+        let held = app.pdf_selected.as_ref().expect("the drag picks the words");
+        assert_eq!(held.picked.quote, "ABC methods hold");
+        let (_, ask, _) = app.pdf_bar_at().expect("Comment and Ask by the words");
+        app.handle(mouse(MouseKind::Left, ask.x + 1, ask.y));
+        app.handle(mouse(MouseKind::Up, ask.x + 1, ask.y));
+        assert!(app.side.is_some(), "Ask opens its card");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(app.side.is_none(), "Esc puts the card away");
+        // Picked again, Comment opens a draft on the same words and keeps its place.
+        drag(&mut app, from, to, false);
+        let (comment, _, _) = app.pdf_bar_at().expect("the pair again");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
+        assert!(app.dock.draft.is_some(), "Comment opens the draft");
+        typed(&mut app, "Which methods?");
+        enter(&mut app);
+        let thread = app.threads.last().expect("the comment is made").clone();
+        assert_eq!(thread.quote, "ABC methods hold");
+        assert_eq!(crate::pdf_anchors::load(root, &document).unwrap().len(), 1);
+        drop(dir);
+    }
+
     /// A drag over a paper's words selects them as text is selected in a reader: from the
     /// word it started on to the word under the pointer in reading order, the rest of the
     /// first line and the start of the next included, not only the words inside the box the

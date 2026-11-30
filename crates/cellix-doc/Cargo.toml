@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+adobe-cmap-parser = "0.4.1"
 base64 = "0.22"
 flate2 = "1"
 layout-rs = "0.1"
