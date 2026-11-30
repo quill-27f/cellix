@@ -5353,3 +5353,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Unverified: real Codex and Claude Code over a real SSH drop; Linux's logind killing user processes at logout (the linger card already covers hosts); an agent the broker starts gets no IDE port (`CLAUDE_CODE_SSE_PORT`) since the IDE server lives in the window; two windows typing in one agent.
 - Next: `--wait` and pane mode as passive windows, and plans waiting at a disconnect offered to the next window.
 
+## A pane attaches to the folder's broker (2026-11-30)
+
+- Found while finishing the broker: pane mode bound the socket with `cellix_agent::start(root)?`, so a broker kept alive by agents left running in the folder would have stopped a pane from starting at all. A pane now attaches as a window does (`pane::serve_pane`), its team runs in the broker, and `Attach.pane` routes `pane …` requests, the mod's input, to the pane whichever window is in front.
+- Test: `a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input` (ledger `pane-attaches-to-broker`): a broker with a window attached, the pane starts and shows a frame, a second window attaches in front, `pane-send` still reaches the pane and the window in front is passed none of it. Fails with `CELLIX_NO_BROKER=1` ("the pane started, though the broker had the folder").
+- Still open: `--wait` holds no socket when a broker has the folder, as before with another Cellix; plans waiting when a window drops aren't offered to the next.
+

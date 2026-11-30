@@ -318,6 +318,144 @@ fn without_pictures_the_pane_sends_cells_and_takes_input_in_batches() {
     );
 }
 
+/// A pane inside Claude Code on a folder whose broker is already running, kept by a window or
+/// by agents left running there, attaches to it rather than failing to take the socket, and
+/// what the mod sends it reaches it even once another window is in front: a pane's input is
+/// the pane's. Before, the pane stopped at once when anything else served the folder.
+#[test]
+#[cfg(unix)]
+fn a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let root = root.canonicalize().unwrap();
+    std::fs::write(root.join("plan.md"), "Input stays with the pane\n").unwrap();
+    let cellix = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("CELLIX_MOD", cellix::pane::PROTOCOL)
+            .env("CELLIX_TIER", "cells")
+            .env("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22");
+        command
+    };
+    // The folder's broker, and a window attached to it, as another Cellix on the folder.
+    let _broker = KillOnDrop(
+        cellix()
+            .arg("workspace-broker")
+            .arg(&root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let socket = cellix_agent::socket_path(&root);
+    let attach = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(mut stream) = UnixStream::connect(&socket) {
+                let line = format!(
+                    r#"attach {{"protocol":{},"version":"test"}}"#,
+                    cellix_agent::route::PROTOCOL
+                );
+                writeln!(stream, "{line}").unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut welcome = String::new();
+                reader.read_line(&mut welcome).unwrap();
+                assert!(welcome.contains(r#""attached":true"#), "{welcome}");
+                return (stream, reader);
+            }
+            assert!(Instant::now() < deadline, "the broker never answered");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let _first = attach();
+
+    let mut pane = KillOnDrop(
+        cellix()
+            .arg("pane")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = pane.0.stdout.take().unwrap();
+    let (sender, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let next_frame = |what: &dyn Fn(&CellFrame) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            let Ok(line) = lines.recv_timeout(Duration::from_millis(200)) else {
+                continue;
+            };
+            if line.starts_with("cells ") {
+                let frame = decode_cells(&line);
+                if what(&frame) {
+                    return Some(frame);
+                }
+            }
+        }
+        None
+    };
+    assert!(
+        next_frame(&|_| true).is_some(),
+        "the pane started, though the broker had the folder"
+    );
+    // Another window comes in front, after the pane.
+    let (_second, second_reads) = attach();
+    second_reads
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let batch = format!(
+        r#"[{{"type":"resize","columns":72,"rows":24}},{{"type":"open","path":{:?}}}]"#,
+        root.join("plan.md").to_str().unwrap()
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !cellix()
+        .args(["pane-send", &batch])
+        .status()
+        .unwrap()
+        .success()
+    {
+        assert!(Instant::now() < deadline, "pane-send never got through");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shown = next_frame(&|(columns, rows, chars)| {
+        let text: String = chars.iter().collect();
+        (*columns, *rows) == (72, 24) && text.contains("Input stays with the pane")
+    });
+    assert!(shown.is_some(), "the pane took its own input");
+    // The window in front was passed none of it.
+    let mut said = String::new();
+    let mut second_reads = second_reads;
+    while second_reads.read_line(&mut said).is_ok_and(|n| n > 0) {}
+    assert!(
+        !said.contains("pane "),
+        "the window in front had the pane's input: {said}"
+    );
+}
+
 /// An upgrade replaces the binary but used to leave the plugin it wrote, so the old mod waited
 /// on "Starting Cellix…" for lines it couldn't read. Now the pane writes the new plugin and
 /// says to restart Claude Code, which the old mod shows.

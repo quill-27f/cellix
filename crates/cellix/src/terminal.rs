@@ -103,7 +103,7 @@ fn attach_broker(
         return None;
     }
     let launch = || crate::broker::launch(root);
-    let modes = (false, app.agents_may_start());
+    let modes = (false, app.agents_may_start(), false);
     let (server, took) = cellix_agent::attach(root, app.comments.clone(), modes, launch).ok()?;
     Some((Some(server), took))
 }

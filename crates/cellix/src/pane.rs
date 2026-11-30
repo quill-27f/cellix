@@ -18,6 +18,25 @@ use serde::Deserialize;
 
 use crate::App;
 
+/// The folder's socket for a pane: attached to the folder's broker as a window is, so agents
+/// left running there, which keep the broker, don't keep the pane from starting, and the
+/// pane's agents keep talking when Claude Code's connection drops. Held here as before brokers
+/// where there's no broker to reach.
+fn serve_pane(root: &Path, app: &mut App) -> io::Result<cellix_agent::Server> {
+    #[cfg(unix)]
+    if crate::broker::wanted() {
+        let launch = || crate::broker::launch(root);
+        let modes = (false, app.agents_may_start(), true);
+        if let Ok((server, _)) = cellix_agent::attach(root, app.comments.clone(), modes, launch) {
+            if let Some(words) = server.words() {
+                app.attach_team(words);
+            }
+            return Ok(server);
+        }
+    }
+    cellix_agent::start(root, app.comments.clone())
+}
+
 /// How long to wait for input before looking at language servers and agents.
 const WAIT: Duration = Duration::from_millis(30);
 const TICKS_EVERY: u32 = 16;
@@ -700,7 +719,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     // Pictures cross the connection, so none go until the mod says how big the pane is:
     // a frame at the default size would cross only to be sent again.
     let mut sized = !matches!(output, Output::Rows(_));
-    let server = cellix_agent::start(root, app.comments.clone())?;
+    let server = serve_pane(root, &mut app)?;
     app.restore_unsent();
     app.ide = IdeServer::start(root).ok();
     let mut out = BufWriter::new(io::stdout());

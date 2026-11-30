@@ -47,6 +47,10 @@ pub struct Attach {
     /// The person said agents here may always start others, as this window keeps it.
     #[serde(default)]
     pub always: bool,
+    /// A pane inside an agent's own window: its input comes as `pane` requests, which go to
+    /// it whichever window is in front.
+    #[serde(default)]
+    pub pane: bool,
 }
 
 /// What the broker does with a request before any window sees it.
@@ -178,6 +182,7 @@ struct Window {
     id: u64,
     passive: bool,
     always: bool,
+    pane: bool,
     out: Arc<Mutex<Box<dyn Write + Send>>>,
 }
 
@@ -362,7 +367,11 @@ fn request(
         let Ok(mut state) = state.lock() else {
             return Ok(());
         };
-        let Some(front) = state.front_id() else {
+        // A pane's input is the pane's, whichever window is in front.
+        let pane = (line.starts_with("pane "))
+            .then(|| state.windows.iter().rev().find(|w| w.pane).map(|w| w.id))
+            .flatten();
+        let Some(front) = pane.or_else(|| state.front_id()) else {
             return Ok(());
         };
         state.next += 1;
@@ -373,7 +382,8 @@ fn request(
             id,
             line: line.to_string(),
         };
-        let told = state.front().is_some_and(|w| w.tell(&request));
+        let to = state.windows.iter().find(|w| w.id == front);
+        let told = to.is_some_and(|w| w.tell(&request));
         if !told {
             state.waiting.remove(&id);
             state.busy -= 1;
@@ -441,6 +451,7 @@ fn attached(
             id,
             passive: attach.passive,
             always: attach.always,
+            pane: attach.pane,
             out: out.clone(),
         });
         if let Some(desk) = desk {
@@ -567,7 +578,7 @@ pub(crate) fn attach(
     root: &Path,
     comments: SharedComments,
     requests: Sender<crate::Request>,
-    (passive, always): (bool, bool),
+    (passive, always, pane): (bool, bool, bool),
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Link, bool)> {
     let path = crate::socket_path(root);
@@ -579,6 +590,7 @@ pub(crate) fn attach(
         version: env!("CARGO_PKG_VERSION").to_string(),
         passive,
         always,
+        pane,
     };
     let (stream, reader, welcome) = match greet(&path, &attach) {
         Ok(greeted) => greeted,

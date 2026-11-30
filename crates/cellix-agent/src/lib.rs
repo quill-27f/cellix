@@ -715,18 +715,20 @@ fn bind(
 }
 
 /// Attaches this window to the folder's broker (`route`), starting one with `launch` if none
-/// answers: requests reach the window as they would on a socket of its own, while the broker
+/// answers. `modes` are whether it's never in front (an editor for another program), whether
+/// agents here may always start others as it keeps it, and whether it's a pane, whose input
+/// comes as `pane` requests: requests reach the window as they would on a socket of its own, while the broker
 /// holds the socket whatever becomes of the window. Says whether another window was in front
 /// until now. `AddrInUse` when a Cellix from before brokers holds the folder.
 #[cfg(unix)]
 pub fn attach(
     root: &Path,
     comments: SharedComments,
-    (passive, always): (bool, bool),
+    modes: (bool, bool, bool),
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
-    let (link, took) = route::attach(root, comments, sender, (passive, always), launch)?;
+    let (link, took) = route::attach(root, comments, sender, modes, launch)?;
     let server = Server {
         path: socket_path(root),
         owner: Owner::Broker(link.front.clone()),

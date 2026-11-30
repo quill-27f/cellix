@@ -8832,5 +8832,12 @@
     "title": "Agents keep messaging each other after the Cellix the person looked at hangs up: the folder's broker answers their calls and types messages in through their hosts, and the next Cellix finds them still running",
     "test": "agents_keep_talking_after_the_cellix_hangs_up",
     "passes": true
+  },
+  {
+    "id": "pane-attaches-to-broker",
+    "milestone": 15,
+    "title": "A pane inside Claude Code attaches to the folder's running broker rather than failing to take the socket, and its input reaches it whichever window is in front",
+    "test": "a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input",
+    "passes": true
   }
 ]

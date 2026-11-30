@@ -3321,9 +3321,10 @@ connection each kept open (`cellix_agent::route`), and it passes what it's asked
 attached last, which answers as it would on a socket of its own, and tells each window when it
 is or isn't in front. With no window attached it answers nothing, as no Cellix on the folder
 didn't; it ends once no window is attached, nothing it was asked is under way, and nothing the
-folder left running runs. An editor for another program (`--wait`), a folder a Cellix from
-before brokers has open, Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as
-before. The broker runs the folder's agents' team (`team_core.rs`, which works on whatever
+folder left running runs. A pane inside Claude Code attaches as a window does (`pane`
+in `Attach`), and `pane` requests, its input from the mod, go to it whichever window is in front.
+An editor for another program (`--wait`), a folder a Cellix from before brokers has open,
+Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as before. The broker runs the folder's agents' team (`team_core.rs`, which works on whatever
 sessions it's given and leaves what only a window can do as effects): `cellix agent` calls and
 hooks' events are answered and taken in there, on sessions that watch each agent's host
 (`WATCH`, which never sizes the program and doesn't count as the person seeing it end), so
