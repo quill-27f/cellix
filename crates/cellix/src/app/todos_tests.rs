@@ -2119,3 +2119,51 @@ fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
     );
     drop(dir);
 }
+
+/// The pointer over the file beside the list is on none of its rows: a row's × is its last
+/// column, and any point right of the list counted as that, so moving up and down over the
+/// editor lit the rows level with it and opened their tips (the user: "even if I move mouse
+/// outside of the tasks pane I see mouse hover running on tasks").
+#[test]
+fn the_pointer_beside_the_list_is_on_none_of_its_rows() {
+    let (_dir, mut app) = seeded();
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Swap the lists");
+    let tip = |app: &App| {
+        let grid = screen(app);
+        let painted: String = (grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        painted.contains("#3 · you") || grid.text().contains("#3 · you")
+    };
+    // Over the row's words, its tip shows.
+    app.handle(mouse(cellix_input::MouseKind::Move, area.x + 6, row));
+    assert!(tip(&app), "over the row, its tip");
+    // Level with it over the file beside the list, and anywhere up and down there, nothing
+    // of the list is hovered and no tip shows.
+    for x in [area.right() + 1, area.right() + 30, app.size().0 - 2] {
+        for y in area.y..area.bottom() {
+            assert!(
+                app.todos.hit(area, x, y, &*app.measure).is_none(),
+                "({x}, {y}) beside the list hit it"
+            );
+        }
+        app.handle(mouse(cellix_input::MouseKind::Move, x, row));
+        assert!(
+            !tip(&app),
+            "a tip with the pointer at column {x}, beside the list"
+        );
+    }
+    // Its own × is still its own.
+    let right = area.right() - 2;
+    assert!(
+        matches!(
+            app.todos.hit(area, right, row, &*app.measure),
+            Some(crate::todos::Hit::Remove { .. })
+        ),
+        "the row's ×"
+    );
+}

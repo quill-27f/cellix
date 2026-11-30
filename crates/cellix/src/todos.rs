@@ -235,6 +235,12 @@ impl Todos {
     /// The box, the words, the remove mark, the fold, Clear done or the add control at
     /// `(x, y)` of the panel, when one is there.
     pub fn hit(&self, area: Rect, x: u16, y: u16, measure: &dyn Measure) -> Option<Hit> {
+        // Nothing outside the list is on it: a row's × is its last column, and a point
+        // anywhere right of the list counted as that, so the pointer over the file beside it
+        // lit whichever row it was level with and opened its tip.
+        if !area.contains(x, y) {
+            return None;
+        }
         if self.counts().is_none() {
             let (_, button) = self.empty_parts(area, measure);
             if y != button {

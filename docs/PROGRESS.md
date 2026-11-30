@@ -5375,3 +5375,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - 0.21.0's release run built Linux and Apple Silicon, but the Intel Mac job was never given a runner, twice: GitHub said it "was not acquired by Runner of type hosted even after multiple attempts", with a notice about macOS capacity, and cancelled it after 15 minutes, which skipped publishing. On the user's pick, the Apple Silicon job now builds the Intel binary too (`also` in the matrix), so a release needs one Mac runner. Archive names are unchanged, so `harness/formula.py` and the release step find them as before. The Intel binary still isn't run in CI, as before.
 
+## The To-dos list's hover stays inside it (2026-11-30)
+
+- From the user: with the To-dos list open, moving the pointer up and down outside it still lit its rows. `Todos::hit` took any point at or right of a row's last column for that row's × (`Hit::Remove`), so over the editor every row level with the pointer counted as hovered and its tip opened. A press there was safe, as presses are checked against the sidebar first; the hover and the tip weren't. `hit` now answers nothing for a point outside its area.
+- Test: `the_pointer_beside_the_list_is_on_none_of_its_rows` (ledger `todo-hover-inside`): the tip shows over a row's words, none shows level with it over the editor, nothing beside the list hits it, and the row's own × still does. A probe on the old code showed the tip opening with the pointer at column 62 of a sidebar ending at 32.
+- Not looked at: whether other sidebar views' hit tests take points right of them the same way.
+
