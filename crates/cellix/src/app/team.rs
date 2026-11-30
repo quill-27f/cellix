@@ -1,468 +1,153 @@
 //! Agents starting, messaging and waiting for each other, as `cellix agent` asks: the app's
-//! side of `cellix_agent::team`. A call is answered at once or kept until it can be: a start
-//! waits for the person's yes and for the agent to be ready, a message for the person to stop
-//! typing into that agent, and a wait for the agent to stop working. Each is looked at again
-//! on every poll, and each has a deadline, so a caller always hears back.
+//! side of `crate::team_core`. The team's calls run there, on the app's own tabs when no
+//! broker holds them; here is what only the app can do for it: start a tab, say a line, show
+//! the card that asks whether an agent may start, and the rows the Agents list shows.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use cellix_agent::team::{self, Answer, Asked, Call, Caller, Children, code};
-use cellix_agent::{AgentEvent, AgentState};
+use cellix_agent::AgentEvent;
+use cellix_agent::team::Asked;
 
 use super::*;
-use crate::dock::Gone;
-use crate::hold::Member;
+pub(crate) use crate::team_core::{Doing, Team, urgency};
+use crate::team_core::{Effect, Start, Step};
 
-/// How long after a person's last key in an agent a message to it waits.
-const QUIET: Duration = Duration::from_secs(3);
-/// How long a prompt the person has begun holds a message back, from their last key.
-const DRAFT: Duration = Duration::from_secs(60);
-/// Between a message's paste and its Enter, so the program sees them apart.
-const ENTER_GAP: Duration = Duration::from_millis(200);
-/// How long a program that says nothing of itself must have been quiet to be ready.
-const SETTLED: Duration = Duration::from_millis(800);
-/// How long a program has, once a message is entered, to say it took it before what it said
-/// last counts again.
-const TAKING: Duration = Duration::from_secs(5);
-/// How long a start waits for the person to say yes.
-const CONSENT_WAIT: Duration = Duration::from_secs(90);
 /// The consent card's buttons, the last the one to press.
 pub(super) const CONSENT_BUTTONS: [&str; 3] = ["Deny", "Always Allow Here", "Allow"];
 /// The widest the consent card stands.
 const CONSENT_WIDTH: u16 = 64;
-/// Lines of a screen `read` gives when not told how many.
-const SCREEN_LINES: usize = 60;
 /// What a helper's row in the Agents list is named by before its hooks say its session.
 pub(crate) const MEMBER_ROW: &str = "member:";
-
-/// What an agent is doing, as its hooks last said.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Doing {
-    /// Started, and hasn't said anything yet.
-    Starting,
-    Working,
-    /// Asking the person something: leave to run a command, a question, a plan.
-    Asking(String),
-    /// Its turn is over, or it hasn't had one.
-    Done(String),
-    /// Its turn stopped on an error.
-    Failed(String),
-    Exited,
-    /// A program that says nothing of itself, which is working until it ends.
-    Running,
-}
-
-/// What a helper is doing, as its row in the Agents list says it, and so peek's header: a turn
-/// it finished is done, a dot at its row's end, as one with a tab has it until that's in front;
-/// one ready for a turn it hasn't had is done too. Its row stood with no mark under a heading
-/// that counted it (172).
-pub(crate) fn urgency(doing: &Doing) -> crate::agents::Urgency {
-    use crate::agents::Urgency;
-    match doing {
-        Doing::Asking(_) => Urgency::NeedsYou,
-        Doing::Done(_) => Urgency::Done,
-        doing if doing.working() => Urgency::Working,
-        _ => Urgency::Idle,
-    }
-}
-
-impl Doing {
-    pub(crate) fn word(&self) -> &'static str {
-        match self {
-            Doing::Starting => "starting",
-            Doing::Working => "working",
-            Doing::Asking(_) => "asking",
-            Doing::Done(_) => "done",
-            Doing::Failed(_) => "error",
-            Doing::Exited => "exited",
-            Doing::Running => "running",
-        }
-    }
-
-    pub(crate) fn working(&self) -> bool {
-        matches!(self, Doing::Starting | Doing::Working | Doing::Running)
-    }
-
-    pub(crate) fn detail(&self) -> &str {
-        match self {
-            Doing::Asking(d) | Doing::Done(d) | Doing::Failed(d) => d,
-            _ => "",
-        }
-    }
-}
-
-/// An agent to start, as a run asked.
-#[derive(Clone, Debug)]
-pub(super) struct Start {
-    pub(super) name: String,
-    kind: String,
-    program: Vec<String>,
-    folder: PathBuf,
-    pub(super) task: Option<String>,
-    parent: Option<String>,
-    outlive: bool,
-    /// Who asked, as the card's sentence names them: the agent, as "Claude Code", or "An
-    /// agent" or "You".
-    pub(super) by: String,
-    /// Which of them, by its tab's name, where that isn't the agent's own: said after the
-    /// sentence, quietly (`which`). Tabs are named by their work, and as the sentence's subject
-    /// a name such as "Review the queue" read as an order: "Review the queue wants to start
-    /// Codex" (0.12.0's last review, 170 and 171).
-    pub(super) tab: Option<String>,
-    /// Where it runs, as the card says it: None for this folder. Worked out as the start is
-    /// asked for, so drawing the card asks nothing of the disk.
-    place: Option<String>,
-}
-
-impl Start {
-    /// Which agent asked, after a sentence about it: " · " and its tab's name, or nothing.
-    pub(super) fn which(&self) -> String {
-        self.tab
-            .as_ref()
-            .map_or_else(String::new, |tab| format!(" · {tab}"))
-    }
-
-    /// What the card calls what it starts: the agent's name, or the command.
-    pub(super) fn what(&self) -> String {
-        match self.kind.as_str() {
-            "command" => {
-                let mut words = self.program.iter();
-                let program = words.next().map(|p| {
-                    let name = Path::new(p).file_name().and_then(|n| n.to_str());
-                    name.unwrap_or(p).to_string()
-                });
-                program
-                    .into_iter()
-                    .chain(words.cloned())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
-            kind => crate::agents::display_name(kind).to_string(),
-        }
-    }
-
-    fn agent(&self) -> bool {
-        self.kind != "command"
-    }
-}
-
-/// A call still under way.
-pub(super) struct Pending {
-    /// The caller's own session, by name, when it has one.
-    caller: Option<String>,
-    reply: Sender<String>,
-    until: Instant,
-    pub(super) step: Step,
-    /// A note Cellix types into a parent of its own accord, which nobody waits on.
-    note: bool,
-}
-
-impl Pending {
-    /// The agent a message is on its way to.
-    fn target(&self) -> Option<&str> {
-        match &self.step {
-            Step::Message { name, .. } => Some(name),
-            _ => None,
-        }
-    }
-
-    /// Whether this is the caller `parent` waiting on its child `child`, or on its children.
-    fn waits_on(&self, parent: &str, child: &str) -> bool {
-        self.caller.as_deref() == Some(parent)
-            && match &self.step {
-                Step::Wait {
-                    on: On::One(name), ..
-                } => name == child,
-                Step::Wait {
-                    on: On::Children(_),
-                    ..
-                } => true,
-                _ => false,
-            }
-    }
-}
-
-pub(super) enum Step {
-    /// Answered: nothing is left to do.
-    Answered,
-    /// Waiting for the person to say whether this may start.
-    Consent(Start),
-    /// Started, and waiting to be ready for its task.
-    Ready {
-        name: String,
-        kind: String,
-        task: Option<String>,
-    },
-    /// A message waiting for the person to stop typing, and then for its Enter.
-    Message {
-        name: String,
-        text: String,
-        force: bool,
-        typed: Option<Instant>,
-        then: Then,
-    },
-    /// Waiting for an agent, or the caller's children, to stop working.
-    Wait {
-        on: On,
-        /// How many messages the caller had had when it began, as one more ends it.
-        messages: u64,
-        /// When the message it waits on went in, after `send --wait`.
-        sent: Option<Instant>,
-    },
-}
-
-/// What a message does once it's in.
-pub(super) enum Then {
-    Reply(Value),
-    Wait,
-}
-
-pub(super) enum On {
-    One(String),
-    Children(Children),
-}
-
-/// The agents of this workspace as each other's, and the calls between them under way.
-pub(crate) struct Team {
-    pending: Vec<Pending>,
-    /// Starts waiting for the person's yes; the first one's card shows.
-    pub(super) asking: VecDeque<Pending>,
-    /// What each named session last said through its hooks, and when it came.
-    heard: HashMap<String, (AgentEvent, Instant)>,
-    /// Messages Cellix has typed into each named session, which end a wait it's in.
-    messages: HashMap<String, u64>,
-    /// What closed agents last showed, by name, for a read after their tabs are gone.
-    gone: HashMap<String, Gone>,
-    /// Whether each member was working at the last look, and how many times it has stopped
-    /// since it started, which is news for its parent.
-    was_working: HashMap<String, bool>,
-    stops: HashMap<String, u64>,
-    /// How many of a child's stops its parent has heard of, by (parent, child).
-    heard_by: HashMap<(String, String), u64>,
-    /// What each member was doing at the last look, by its word, so a change is seen once.
-    was: HashMap<String, &'static str>,
-    /// What each member did that its parent should hear, counted, with the note that says so:
-    /// it needs the person, it stopped on an error, or it ended.
-    alerts: HashMap<String, (u64, String)>,
-    /// How many of a child's alerts its parent has been told of, or saw, by (parent, child).
-    told: HashMap<(String, String), u64>,
-    /// Agents here may start others without asking, as the person said.
-    pub(super) always: bool,
-    /// How long a message waits after the person's last key, and for a prompt they've begun.
-    pub(super) quiet: Duration,
-    pub(super) draft: Duration,
-    /// The name the next agent started is to have, if it's free: the reviewer's.
-    pub(super) wanted: std::cell::RefCell<Option<String>>,
-}
-
-impl Default for Team {
-    fn default() -> Self {
-        Self {
-            pending: Vec::new(),
-            asking: VecDeque::new(),
-            heard: HashMap::new(),
-            messages: HashMap::new(),
-            gone: HashMap::new(),
-            was_working: HashMap::new(),
-            stops: HashMap::new(),
-            heard_by: HashMap::new(),
-            was: HashMap::new(),
-            alerts: HashMap::new(),
-            told: HashMap::new(),
-            always: false,
-            quiet: QUIET,
-            draft: DRAFT,
-            wanted: std::cell::RefCell::new(None),
-        }
-    }
-}
-
-impl Team {
-    /// Whether `parent` has news of `child` it hasn't heard: a stop since it last did.
-    fn unheard(&self, parent: &str, child: &str) -> bool {
-        let stops = self.stops.get(child).copied().unwrap_or(0);
-        let key = (parent.to_string(), child.to_string());
-        stops > self.heard_by.get(&key).copied().unwrap_or(0)
-    }
-
-    /// `parent` has heard everything so far of `child`.
-    fn heard_of(&mut self, parent: &str, child: &str) {
-        let key = (parent.to_string(), child.to_string());
-        let stops = self.stops.get(child).copied().unwrap_or(0);
-        self.heard_by.insert(key.clone(), stops);
-        let alerts = self.alerts.get(child).map_or(0, |(count, _)| *count);
-        self.told.insert(key, alerts);
-    }
-
-    /// Notes what `child` did that its parent should hear.
-    fn alert(&mut self, child: &str, text: String) {
-        let alert = self.alerts.entry(child.to_string()).or_default();
-        *alert = (alert.0 + 1, text);
-    }
-}
-
-/// What kind of thing an agent asking the person wants, in a word or two, from what its hook
-/// said: leave to run something, a plan to look at, or a question.
-fn asked_for(detail: &str) -> &'static str {
-    let lower = detail.to_lowercase();
-    if detail == cellix_agent::hook::PLAN_WAITING {
-        "a plan to review"
-    } else if lower.contains("permission")
-        || lower.starts_with("allow")
-        || lower.contains("asks to run")
-    {
-        "permission"
-    } else {
-        "a question"
-    }
-}
-
-/// What a parent is told of a child that can't tell it itself: it needs the person, it
-/// stopped on an error, or it ended.
-fn alert_of(name: &str, doing: &Doing) -> Option<String> {
-    let read = format!("cellix agent read {name}");
-    match doing {
-        Doing::Asking(what) => Some(format!(
-            "{name} needs you ({}). See: {read}",
-            asked_for(what)
-        )),
-        Doing::Failed(why) => {
-            let why = why.trim_start_matches("Stopped: ");
-            Some(format!("{name} stopped on an error ({why}). See: {read}"))
-        }
-        Doing::Exited => Some(format!("{name} exited. Read: {read}")),
-        _ => None,
-    }
-}
-
-fn answer(reply: &Sender<String>, answer: Answer) {
-    let _ = reply.send(answer.line());
-}
-
-fn not_found(name: &str) -> Answer {
-    Answer::fail(
-        code::NOT_FOUND,
-        format!("no agent here is called {name}; cellix agent ls lists them"),
-    )
-}
-
-/// A program's name as it can stand in an agent's: lowercase, with what isn't a letter or
-/// digit made a dash.
-fn name_part(program: &str) -> String {
-    let base = Path::new(program)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("command");
-    let mut part: String = base
-        .chars()
-        .map(|c| {
-            let c = c.to_ascii_lowercase();
-            if c.is_ascii_lowercase() || c.is_ascii_digit() {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(24)
-        .collect();
-    if !part.starts_with(|c: char| c.is_ascii_lowercase()) {
-        part.insert(0, 'p');
-    }
-    part
-}
 
 impl App {
     /// The session other agents call `name`.
     pub(crate) fn member_index(&self, name: &str) -> Option<usize> {
-        self.dock
-            .sessions
-            .iter()
-            .position(|s| s.called() == Some(name))
-    }
-
-    /// The session a call came from, by where it's held or else by its name.
-    fn caller_index(&self, from: &Caller) -> Option<usize> {
-        let held = from.held.as_deref().and_then(|held| {
-            let mut sessions = self.dock.sessions.iter();
-            sessions.position(|s| s.socket().is_some_and(|socket| socket == Path::new(held)))
-        });
-        held.or_else(|| from.name.as_deref().and_then(|n| self.member_index(n)))
-    }
-
-    /// A name for a new member of `base`'s kind no session here has, nor any that closed.
-    fn free_name(&self, base: &str) -> String {
-        let taken =
-            |name: &str| self.member_index(name).is_some() || self.team.gone.contains_key(name);
-        (1..)
-            .map(|n| format!("{base}-{n}"))
-            .find(|name| !taken(name))
-            .expect("a free number")
+        crate::team_core::member_index(&self.dock.sessions, name)
     }
 
     /// What a session about to start is among the agents here: a name for others to reach it
     /// by, and its kind. Shells and the browser are nobody's to message.
-    pub(super) fn member_for(&self, display: &str, argv: &[String]) -> Option<Member> {
-        if display == crate::agents::SHELL.0 || display == BROWSER {
-            return None;
-        }
-        let kind = match crate::agents::program_of(display) {
-            Some(program) => program.to_string(),
-            None => team::kind_of(argv.first().map_or("", String::as_str)).to_string(),
-        };
-        let base = match kind.as_str() {
-            "command" => name_part(argv.first().map_or("command", String::as_str)),
-            agent => agent.to_string(),
-        };
-        // A name asked for, as the reviewer's, when it's free; numbered after it when not.
-        let free =
-            |name: &str| self.member_index(name).is_none() && !self.team.gone.contains_key(name);
-        let name = match self.team.wanted.take() {
-            Some(wanted) if free(&wanted) => wanted,
-            Some(wanted) => self.free_name(&wanted),
-            None => self.free_name(&base),
-        };
-        Some(Member {
-            name,
-            kind,
-            parent: None,
-            outlive: false,
-        })
+    pub(super) fn member_for(&self, display: &str, argv: &[String]) -> Option<crate::hold::Member> {
+        self.team.member_for(&self.dock.sessions, display, argv)
     }
 
-    /// Takes in what an agent's hooks said, for the session it runs in: by the name Cellix
-    /// gave that session, and only from the session's own program, not another agent it ran.
+    /// What the agent in tab `index` is doing.
+    pub(crate) fn doing(&self, index: usize) -> Doing {
+        self.team.doing(&self.dock.sessions, index)
+    }
+
+    /// Takes in what an agent's hooks said, for the session it runs in.
     pub(super) fn heard_from(&mut self, event: &AgentEvent) {
-        if event.name.is_empty() {
-            return;
-        }
-        let Some(index) = self.member_index(&event.name) else {
-            return;
-        };
-        let own = self.dock.sessions[index].program_pid();
-        if let (Some(said), Some(own)) = (event.pid, own)
-            && said != own
-        {
-            return;
-        }
-        self.learn_kind(index, &event.agent);
-        self.team
-            .heard
-            .insert(event.name.clone(), (event.clone(), Instant::now()));
-        self.look_at(index);
+        self.team.heard_from(&mut self.dock.sessions, event);
+        self.team_effects();
     }
 
-    /// Takes a member started as a command for the agent its own hooks say it is: a wrapper
-    /// such as `claude-ds`, a script that runs Claude Code on another model, is Claude Code to
-    /// the agents it works with, so what they send it says who sent it.
-    fn learn_kind(&mut self, index: usize, agent: &str) {
-        let Some(kind) = crate::agents::program_of(crate::agents::tab_name(agent)) else {
-            return;
-        };
-        if let Some(member) = self.dock.sessions[index].member.as_mut()
-            && member.kind == "command"
+    /// Takes in what the program in tab `index` said of itself (OSC 7501), as its hooks' word
+    /// would be: `clear` takes back what it said.
+    pub(super) fn heard_report(&mut self, index: usize, event: &AgentEvent, clear: bool) {
+        self.team
+            .heard_report(&mut self.dock.sessions, index, event, clear);
+        self.team_effects();
+    }
+
+    /// Answers a call from `cellix agent`, at once or once it can.
+    pub(crate) fn team_call(&mut self, asked: Asked, reply: Sender<String>) {
+        // A read gives what an agent last said from its transcript, wherever its agent keeps
+        // it: found here, as the tab finds it.
+        if let cellix_agent::team::Call::Read { name, .. } = &asked.call
+            && let Some(index) = self.member_index(name)
         {
-            member.kind = kind.to_string();
+            self.resolve_transcript(index);
         }
+        let root = self.workspace.root().to_path_buf();
+        self.team
+            .team_call(&mut self.dock.sessions, &root, asked, reply);
+        self.team_effects();
+    }
+
+    /// Whether a call, a card or a note is under way, or an agent was just given a message:
+    /// what moves those on is timed, so the loop keeps looking as often as it did.
+    pub(super) fn team_soon(&self) -> bool {
+        self.team.team_soon(&self.dock.sessions)
+    }
+
+    /// Moves every call under way on, and answers those that are done. Returns whether the
+    /// screen may have changed.
+    pub(super) fn poll_team(&mut self) -> bool {
+        let gone = std::mem::take(&mut self.dock.gone);
+        let changed = self.team.poll_team(&mut self.dock.sessions, gone);
+        self.team_effects();
+        changed
+    }
+
+    /// The person's answer to the card in front.
+    pub(super) fn answer_consent(&mut self, choice: &str) {
+        self.team.consent_answered(&mut self.dock.sessions, choice);
+        self.team_effects();
+    }
+
+    /// Does what the team left for the app: a line in the status bar, a start waiting on the
+    /// person with what else waits for them, a tab started.
+    fn team_effects(&mut self) {
+        loop {
+            let effects = self.team.take_effects();
+            if effects.is_empty() {
+                return;
+            }
+            for effect in effects {
+                match effect {
+                    Effect::Say(text) => self.say(text),
+                    Effect::Asking {
+                        key,
+                        title,
+                        detail,
+                        session,
+                    } => self.inbox.note(Waiting {
+                        kind: Waits::Permission,
+                        key,
+                        title,
+                        detail,
+                        since: Instant::now(),
+                        target: WaitTarget::Session(session),
+                    }),
+                    Effect::Answered(key) => self.inbox.drop_key(&key),
+                    Effect::KeepAlways => self.keep_state(),
+                    Effect::Launch(start) => {
+                        let started = self.start_member(&start);
+                        let name = start.name.clone();
+                        self.team.launched(&mut self.dock.sessions, &name, started);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Starts an agent or command in a session of its own, without taking the keyboard or the
+    /// pane from what the person is doing.
+    fn start_member(&mut self, start: &Start) -> io::Result<()> {
+        let (display, mut env, argv) = if start.agent() {
+            let (env, launch) = self.agent_launch(&start.kind);
+            let display = crate::agents::display_name(&start.kind).to_string();
+            (display, env, launch)
+        } else {
+            let mut env = Vec::new();
+            if let Some(path) = cellix_on_path() {
+                env.push(format!("PATH={path}"));
+            }
+            (start.name.clone(), env, start.program.clone())
+        };
+        env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
+        let member = crate::hold::Member {
+            name: start.name.clone(),
+            kind: start.kind.clone(),
+            parent: start.parent.clone(),
+            outlive: start.outlive,
+        };
+        let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
+        // A helper has no tab of its own: it stands under its agent in the Agents list, and
+        // is looked at there, over the pane.
+        self.dock.sessions[index].tabbed = start.parent.is_none();
+        Ok(())
     }
 
     /// What names a member's row in the Agents list: its agent's own session, once its hooks
@@ -522,984 +207,6 @@ impl App {
                 })
             })
             .collect()
-    }
-
-    /// Takes in what the program in tab `index` said of itself (OSC 7501), as its hooks' word
-    /// would be: `clear` takes back what it said.
-    pub(super) fn heard_report(&mut self, index: usize, event: &AgentEvent, clear: bool) {
-        let Some(name) = self.dock.sessions[index].called().map(str::to_string) else {
-            return;
-        };
-        if clear {
-            self.team.heard.remove(&name);
-            return;
-        }
-        self.learn_kind(index, &event.agent);
-        let said = AgentEvent {
-            name: name.clone(),
-            ..event.clone()
-        };
-        self.team.heard.insert(name, (said, Instant::now()));
-        self.look_at(index);
-    }
-
-    /// Notes what has changed in what the member in tab `index` is doing since the last look:
-    /// a stop from working, and asking, failing or ending, each news for its parent once each
-    /// time it happens. Looked at as each report comes, so two in a row are both seen.
-    fn look_at(&mut self, index: usize) {
-        let Some(name) = self.dock.sessions[index].called().map(str::to_string) else {
-            return;
-        };
-        let doing = self.doing(index);
-        let working = doing.working();
-        if self.team.was_working.insert(name.clone(), working) == Some(true) && !working {
-            *self.team.stops.entry(name.clone()).or_default() += 1;
-        }
-        let word = doing.word();
-        if self.team.was.insert(name.clone(), word) != Some(word)
-            && let Some(text) = alert_of(&name, &doing)
-        {
-            self.team.alert(&name, text);
-        }
-    }
-
-    /// What the agent in tab `index` is doing.
-    pub(crate) fn doing(&self, index: usize) -> Doing {
-        let Some(session) = self.dock.sessions.get(index) else {
-            return Doing::Exited;
-        };
-        if session.exited {
-            return Doing::Exited;
-        }
-        let Some(member) = &session.member else {
-            return Doing::Running;
-        };
-        let heard = self.team.heard.get(&member.name);
-        // A message just went in: it's taking it until it says otherwise.
-        if let Some(at) = session.prompted
-            && at.elapsed() < TAKING
-            && heard.is_none_or(|(_, when)| *when < at)
-        {
-            return Doing::Working;
-        }
-        match heard {
-            Some((event, _)) => match event.state {
-                AgentState::Working => Doing::Working,
-                AgentState::NeedsYou => Doing::Asking(event.detail.clone()),
-                AgentState::Idle if event.detail.starts_with("Stopped") => {
-                    Doing::Failed(event.detail.clone())
-                }
-                AgentState::Idle => Doing::Done(event.detail.clone()),
-                AgentState::Ended => Doing::Exited,
-            },
-            // An agent that hasn't said it's up after the longest a start waits for it has no
-            // hooks to say anything with.
-            None if member.kind == "command" => Doing::Running,
-            None if session.born.elapsed() > Duration::from_secs(team::READY_MOST) => {
-                Doing::Running
-            }
-            None => Doing::Starting,
-        }
-    }
-
-    /// Answers a call from `cellix agent`, at once or once it can.
-    pub(crate) fn team_call(&mut self, asked: Asked, reply: Sender<String>) {
-        let Asked { from, call } = asked;
-        let caller = self
-            .caller_index(&from)
-            .and_then(|i| self.dock.sessions[i].called().map(str::to_string));
-        let pending = |step, until| Pending {
-            caller: caller.clone(),
-            reply: reply.clone(),
-            until,
-            step,
-            note: false,
-        };
-        match call {
-            Call::Ls => answer(&reply, Answer::ok(self.team_list())),
-            Call::Read { name, lines } => {
-                let read = self.team_read(&name, lines, &caller);
-                answer(&reply, read);
-            }
-            Call::Stop { name } => match self.member_index(&name) {
-                Some(index) => {
-                    self.dock.sessions[index].stop();
-                    let by = caller.as_deref().unwrap_or("an agent");
-                    self.say(format!("{name} was stopped by {by}"));
-                    answer(&reply, Answer::ok(json!({"stopped": name})));
-                }
-                None => answer(&reply, not_found(&name)),
-            },
-            Call::Send {
-                name,
-                text,
-                wait,
-                force,
-                timeout,
-            } => {
-                let Some(index) = self.member_index(&name) else {
-                    return answer(&reply, not_found(&name));
-                };
-                if self.dock.sessions[index].exited {
-                    let error = format!(
-                        "{name} has ended; read what it said with cellix agent read {name}"
-                    );
-                    return answer(&reply, Answer::fail(code::FAILED, error));
-                }
-                if caller.as_deref() == Some(name.as_str()) {
-                    let error = "an agent can't send to itself";
-                    return answer(&reply, Answer::fail(code::USAGE, error));
-                }
-                let text = self.as_sent(&caller, index, &text);
-                let then = if wait {
-                    Then::Wait
-                } else {
-                    Then::Reply(json!({"sent": name}))
-                };
-                let step = Step::Message {
-                    name,
-                    text,
-                    force,
-                    typed: None,
-                    then,
-                };
-                let until = Instant::now() + Duration::from_secs(timeout);
-                let mut sending = pending(step, until);
-                if !self.progress(&mut sending) {
-                    self.team.pending.push(sending);
-                }
-            }
-            Call::Wait {
-                name,
-                children,
-                timeout,
-            } => {
-                let on = match (name, children) {
-                    (Some(name), _) => {
-                        let known = self.member_index(&name).is_some()
-                            || self.team.gone.contains_key(&name);
-                        if !known {
-                            return answer(&reply, not_found(&name));
-                        }
-                        On::One(name)
-                    }
-                    (None, Some(children)) => {
-                        if caller.is_none() {
-                            let error = "only an agent Cellix started has children to wait for";
-                            return answer(&reply, Answer::fail(code::USAGE, error));
-                        }
-                        On::Children(children)
-                    }
-                    (None, None) => {
-                        return answer(&reply, Answer::fail(code::USAGE, team::usage()));
-                    }
-                };
-                let step = Step::Wait {
-                    on,
-                    messages: self.messages_of(&caller),
-                    sent: None,
-                };
-                let until = Instant::now() + Duration::from_secs(timeout);
-                let mut waiting = pending(step, until);
-                // Already not working: that's the answer.
-                if !self.progress(&mut waiting) {
-                    self.team.pending.push(waiting);
-                }
-            }
-            Call::Run {
-                name,
-                cwd,
-                program,
-                task,
-                outlive_parent,
-            } => {
-                let planned = self.plan_start(name, &cwd, program, task, outlive_parent, &from);
-                let start = match planned {
-                    Ok(start) => start,
-                    Err(refused) => return answer(&reply, refused),
-                };
-                // The person is asked the first time an agent starts another here.
-                let agent_asks = match self.caller_index(&from) {
-                    Some(index) => self.dock.sessions[index].member.is_some(),
-                    None => from.agent,
-                };
-                if agent_asks && !self.team.always {
-                    // It waits with what else waits for the person, so it reaches them as a
-                    // notification when Cellix isn't in front, or this workspace isn't.
-                    let parent = self
-                        .caller_index(&from)
-                        .map(|i| self.dock.sessions[i].name.clone());
-                    self.inbox.note(Waiting {
-                        kind: Waits::Permission,
-                        key: format!("start:{}", start.name),
-                        title: format!("{} wants to start {}", start.by, start.what()),
-                        // Which one, by its tab's name, on the quiet line under it.
-                        detail: match &start.tab {
-                            Some(tab) => format!("{tab} · Allow or deny it in the card"),
-                            None => "Allow or deny it in the card".to_string(),
-                        },
-                        since: Instant::now(),
-                        target: WaitTarget::Session(parent.unwrap_or_default()),
-                    });
-                    let until = Instant::now() + CONSENT_WAIT;
-                    self.team
-                        .asking
-                        .push_back(pending(Step::Consent(start), until));
-                    self.mark_cards();
-                    return;
-                }
-                let mut started = pending(Step::Consent(start), Instant::now());
-                self.begin(&mut started);
-                if !self.progress(&mut started) {
-                    self.team.pending.push(started);
-                }
-            }
-        }
-    }
-
-    /// The text of a message as it arrives: from an agent to an agent, marked with who sent it.
-    fn as_sent(&self, caller: &Option<String>, to: usize, text: &str) -> String {
-        let to_agent = self.dock.sessions[to]
-            .member
-            .as_ref()
-            .is_some_and(|m| m.kind != "command");
-        match caller {
-            Some(sender) if to_agent => team::tagged(sender, text),
-            _ => text.to_string(),
-        }
-    }
-
-    /// Refuses to type into an agent that's asking the person something, since what's typed
-    /// would answer it, unless forced.
-    fn refuse_asking(&self, index: usize, name: &str, force: bool) -> Option<Answer> {
-        let Doing::Asking(what) = self.doing(index) else {
-            return None;
-        };
-        if force {
-            return None;
-        }
-        let what = if what.is_empty() {
-            "something".to_string()
-        } else {
-            what
-        };
-        let error = format!(
-            "{name} is still asking the person: {what}. Nothing was typed, since it would \
-             answer that. Leave the answer to them; send again once they have, or read it \
-             with cellix agent read {name}"
-        );
-        let out = json!({"name": name, "state": "asking", "detail": what});
-        Some(Answer::fail(code::ASKING, error).with(out))
-    }
-
-    /// What the card calls the folder a start runs in: None for this one.
-    fn place_of(&self, folder: &Path) -> Option<String> {
-        let root = self.workspace.root();
-        let here = dunce::canonicalize(root).is_ok_and(|root| root == folder);
-        (!here && folder != root).then(|| self.relative(folder))
-    }
-
-    /// Checks a run and works out what it starts, without starting anything.
-    fn plan_start(
-        &self,
-        name: Option<String>,
-        cwd: &str,
-        program: Vec<String>,
-        task: Option<String>,
-        outlive: bool,
-        from: &Caller,
-    ) -> Result<Start, Answer> {
-        let Ok(folder) = dunce::canonicalize(cwd)
-            .map_err(|_| ())
-            .and_then(|f| if f.is_dir() { Ok(f) } else { Err(()) })
-        else {
-            return Err(Answer::fail(code::USAGE, format!("{cwd} isn't a folder")));
-        };
-        let Some(first) = program.first() else {
-            return Err(Answer::fail(code::USAGE, "run needs a program"));
-        };
-        let kind = team::kind_of(first).to_string();
-        let name = match name {
-            Some(name) if self.member_index(&name).is_some() => {
-                let error = format!("an agent here is already called {name}: give another --name");
-                return Err(Answer::fail(code::USAGE, error));
-            }
-            Some(name) => name,
-            None if kind == "command" => self.free_name(&name_part(first)),
-            None => self.free_name(&kind),
-        };
-        let caller = self.caller_index(from);
-        let parent = caller.and_then(|i| self.dock.sessions[i].called().map(str::to_string));
-        let someone = if from.agent { "An agent" } else { "You" };
-        // The person knows an agent by what it is, the sentence's subject, and which one by its
-        // tab's name as the tab shows it, said after the sentence (`Start::tab`).
-        let tab = caller.filter(|_| parent.is_some());
-        let by = tab.map_or_else(
-            || someone.to_string(),
-            |i| self.dock.sessions[i].name.clone(),
-        );
-        let tab = tab
-            .and_then(|i| self.dock.session_names().into_iter().nth(i))
-            .map(|(shown, _)| shown)
-            .filter(|shown| *shown != by);
-        let place = self.place_of(&folder);
-        Ok(Start {
-            name,
-            kind,
-            program,
-            folder,
-            task,
-            by,
-            tab,
-            parent,
-            outlive,
-            place,
-        })
-    }
-
-    /// Starts what `pending` holds, now the person has said yes or needn't, and turns it into
-    /// a wait for it to be ready.
-    fn begin(&mut self, pending: &mut Pending) {
-        let Step::Consent(start) = &pending.step else {
-            return;
-        };
-        let start = start.clone();
-        match self.start_member(&start) {
-            Ok(()) => {
-                pending.until = Instant::now() + Duration::from_secs(team::READY_MOST);
-                pending.step = Step::Ready {
-                    name: start.name.clone(),
-                    kind: start.kind.clone(),
-                    task: start.task.clone(),
-                };
-                let what = start.what();
-                let which = start.which();
-                self.say(format!(
-                    "{} started {} ({what}){which}",
-                    start.by, start.name
-                ));
-            }
-            Err(e) => {
-                pending.step = Step::Answered;
-                let error = format!("could not start {}: {e}", start.what());
-                answer(&pending.reply, Answer::fail(code::FAILED, error));
-            }
-        }
-    }
-
-    /// Starts an agent or command in a session of its own, without taking the keyboard or the
-    /// pane from what the person is doing.
-    fn start_member(&mut self, start: &Start) -> io::Result<()> {
-        let (display, mut env, argv) = if start.agent() {
-            let (env, launch) = self.agent_launch(&start.kind);
-            let display = crate::agents::display_name(&start.kind).to_string();
-            (display, env, launch)
-        } else {
-            let mut env = Vec::new();
-            if let Some(path) = cellix_on_path() {
-                env.push(format!("PATH={path}"));
-            }
-            (start.name.clone(), env, start.program.clone())
-        };
-        env.push(format!("{}={}", team::NAME_VAR, start.name));
-        let member = Member {
-            name: start.name.clone(),
-            kind: start.kind.clone(),
-            parent: start.parent.clone(),
-            outlive: start.outlive,
-        };
-        self.team.gone.remove(&start.name);
-        let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
-        // A helper has no tab of its own: it stands under its agent in the Agents list, and
-        // is looked at there, over the pane.
-        self.dock.sessions[index].tabbed = start.parent.is_none();
-        Ok(())
-    }
-
-    /// Moves `pending` on as far as it can go now. Returns whether it's answered.
-    fn progress(&mut self, pending: &mut Pending) -> bool {
-        let step = std::mem::replace(&mut pending.step, Step::Answered);
-        match self.advance(pending, step) {
-            Some(next) => {
-                pending.step = next;
-                false
-            }
-            None => true,
-        }
-    }
-
-    /// One step of a call: what it waits on next, or None once it's answered.
-    fn advance(&mut self, pending: &mut Pending, step: Step) -> Option<Step> {
-        match step {
-            Step::Answered => None,
-            Step::Consent(start) => Some(Step::Consent(start)),
-            Step::Ready { name, kind, task } => self.ready(pending, name, kind, task),
-            Step::Message {
-                name,
-                text,
-                force,
-                typed,
-                then,
-            } => self.type_message(pending, (name, text, force, typed), then),
-            Step::Wait { on, messages, sent } => {
-                if self.messages_of(&pending.caller) > messages {
-                    let note = "a message came for you: it's your next input";
-                    let out = json!({"reason": "message", "note": note});
-                    answer(&pending.reply, Answer::ok(out));
-                    return None;
-                }
-                let result = match &on {
-                    On::One(name) => self.stopped_one(name, sent),
-                    On::Children(children) => {
-                        let caller = pending.caller.clone();
-                        self.stopped_children(caller.as_deref(), *children)
-                    }
-                };
-                if let Some(result) = result {
-                    answer(&pending.reply, result);
-                    return None;
-                }
-                if Instant::now() >= pending.until {
-                    let what = match &on {
-                        On::One(name) => format!("cellix agent wait {name}"),
-                        On::Children(Children::All) => "cellix agent wait --children all".into(),
-                        On::Children(Children::Any) => "cellix agent wait --children any".into(),
-                    };
-                    let error = format!("still working; wait again: {what}");
-                    let out = json!({"reason": "timeout", "state": "working"});
-                    answer(
-                        &pending.reply,
-                        Answer::fail(code::STILL_WORKING, error).with(out),
-                    );
-                    return None;
-                }
-                Some(Step::Wait { on, messages, sent })
-            }
-        }
-    }
-
-    /// A message on its way in: held while the person types there, refused while the agent
-    /// asks them something, pasted, and entered a moment later.
-    fn type_message(
-        &mut self,
-        pending: &mut Pending,
-        (name, text, force, typed): (String, String, bool, Option<Instant>),
-        then: Then,
-    ) -> Option<Step> {
-        let Some(index) = self.member_index(&name) else {
-            let error = format!("{name} closed before the message went in");
-            answer(&pending.reply, Answer::fail(code::FAILED, error));
-            return None;
-        };
-        let (quiet, draft) = (self.team.quiet, self.team.draft);
-        let Some(at) = typed else {
-            // Held while the agent asks the person something, since what's typed would answer
-            // it: a helper's report to a lead waiting on leave to run a command arrives once
-            // they've answered. Refused if they haven't by the send's deadline.
-            if let Some(refused) = self.refuse_asking(index, &name, force) {
-                if Instant::now() < pending.until {
-                    let step = Step::Message {
-                        name,
-                        text,
-                        force,
-                        typed,
-                        then,
-                    };
-                    return Some(step);
-                }
-                answer(&pending.reply, refused);
-                return None;
-            }
-            let session = &mut self.dock.sessions[index];
-            let typed = if session.typed.hold(quiet, draft).is_zero() {
-                session.deliver(&text);
-                Some(Instant::now())
-            } else if Instant::now() >= pending.until {
-                let error = format!(
-                    "the person kept typing in {name}, so nothing was typed; try again later"
-                );
-                answer(&pending.reply, Answer::fail(code::FAILED, error));
-                return None;
-            } else {
-                None
-            };
-            let step = Step::Message {
-                name,
-                text,
-                force,
-                typed,
-                then,
-            };
-            return Some(step);
-        };
-        if at.elapsed() < ENTER_GAP {
-            let step = Step::Message {
-                name,
-                text,
-                force,
-                typed,
-                then,
-            };
-            return Some(step);
-        }
-        self.dock.sessions[index].submit();
-        *self.team.messages.entry(name.clone()).or_default() += 1;
-        match then {
-            Then::Reply(out) => {
-                answer(&pending.reply, Answer::ok(out));
-                None
-            }
-            Then::Wait => {
-                let wait = Step::Wait {
-                    on: On::One(name),
-                    messages: self.messages_of(&pending.caller),
-                    sent: Some(Instant::now()),
-                };
-                self.advance(pending, wait)
-            }
-        }
-    }
-
-    /// How many messages Cellix has typed into the caller's own session.
-    fn messages_of(&self, caller: &Option<String>) -> u64 {
-        let count = caller.as_ref().and_then(|c| self.team.messages.get(c));
-        count.copied().unwrap_or(0)
-    }
-
-    /// A started agent waiting to be ready for its task.
-    fn ready(
-        &mut self,
-        pending: &mut Pending,
-        name: String,
-        kind: String,
-        task: Option<String>,
-    ) -> Option<Step> {
-        let Some(index) = self.member_index(&name) else {
-            let error = format!("{name} closed as it started");
-            answer(&pending.reply, Answer::fail(code::FAILED, error));
-            return None;
-        };
-        // What its hooks have said it is by now, as a wrapper of a known agent is.
-        let kind = match &self.dock.sessions[index].member {
-            Some(member) => member.kind.clone(),
-            None => kind,
-        };
-        let started = json!({"name": name, "kind": kind, "started": true});
-        let not_sent = || {
-            let mut out = started.clone();
-            out["task_sent"] = json!(false);
-            out
-        };
-        let session = &self.dock.sessions[index];
-        if session.exited {
-            let said = session
-                .lines()
-                .into_iter()
-                .rev()
-                .find(|l| !l.trim().is_empty());
-            let said = said.map(|l| format!(": {}", l.trim())).unwrap_or_default();
-            let error = format!("{name} ended as it started{said}");
-            answer(
-                &pending.reply,
-                Answer::fail(code::FAILED, error).with(started),
-            );
-            return None;
-        }
-        let ready = match self.doing(index) {
-            Doing::Asking(what) => {
-                let error = format!(
-                    "{name} started and is asking the person something first ({what}). Its task \
-                     wasn't typed in; once they've answered, cellix agent send {name} <task>"
-                );
-                let out = if task.is_some() { not_sent() } else { started };
-                answer(&pending.reply, Answer::fail(code::ASKING, error).with(out));
-                return None;
-            }
-            // An agent says when it's ready; anything else is, once its output has stopped a
-            // moment.
-            Doing::Starting => false,
-            Doing::Running => kind == "command" && session.settled(SETTLED),
-            _ => true,
-        };
-        if !ready {
-            if Instant::now() < pending.until {
-                return Some(Step::Ready { name, kind, task });
-            }
-            let display = crate::agents::display_name(&kind);
-            let note = format!(
-                "{name} hasn't said it's ready after {} seconds, so its task wasn't typed in. It \
-                 may be asking the person something, such as whether to trust this folder, or \
-                 {display}'s Cellix hooks aren't on. Read it with cellix agent read {name} \
-                 before sending the task",
-                team::READY_MOST
-            );
-            let out = if task.is_some() { not_sent() } else { started };
-            answer(&pending.reply, Answer::ok(out).noting(note));
-            return None;
-        }
-        let Some(task) = task else {
-            answer(&pending.reply, Answer::ok(started));
-            return None;
-        };
-        let mut out = started;
-        out["task_sent"] = json!(true);
-        let text = match &pending.caller {
-            Some(sender) if kind != "command" => team::tagged(sender, &task),
-            _ => task,
-        };
-        pending.until = Instant::now() + self.team.draft + TAKING;
-        let message = (name, text, false, None);
-        self.type_message(pending, message, Then::Reply(out))
-    }
-
-    /// The answer to a wait on one agent, once it has stopped working.
-    fn stopped_one(&self, name: &str, sent: Option<Instant>) -> Option<Answer> {
-        let Some(index) = self.member_index(name) else {
-            // Its tab closed: it ended, or the person closed it.
-            let closed = self.team.gone.get(name).is_some_and(|g| !g.exited);
-            let state = if closed { "closed" } else { "exited" };
-            let out = json!({"name": name, "state": state, "reason": "exit"});
-            return Some(Answer::ok(out));
-        };
-        let doing = self.doing(index);
-        if let Some(sent) = sent {
-            // After a send, its last word is from before it. One that says nothing of
-            // itself is working until it ends.
-            let heard = self.team.heard.get(name).map(|(_, when)| *when);
-            let since = heard.is_some_and(|when| when > sent);
-            if !since && doing != Doing::Exited {
-                if doing == Doing::Running || sent.elapsed() < TAKING {
-                    return None;
-                }
-                return Some(Answer::ok(json!({
-                    "name": name,
-                    "state": doing.word(),
-                    "reason": "not_started",
-                    "note": "it didn't start working on the message; read it before sending again",
-                })));
-            }
-        }
-        (!doing.working()).then(|| {
-            Answer::ok(json!({
-                "name": name,
-                "state": doing.word(),
-                "detail": doing.detail(),
-                "reason": if doing == Doing::Exited { "exit" } else { "status" },
-            }))
-        })
-    }
-
-    /// The caller's children: each one's name and what it's doing.
-    pub(crate) fn children_of(&self, parent: &str) -> Vec<(String, Doing)> {
-        let mine = self.dock.sessions.iter().enumerate().filter(|(_, s)| {
-            s.member
-                .as_ref()
-                .is_some_and(|m| m.parent.as_deref() == Some(parent))
-        });
-        mine.filter_map(|(i, s)| Some((s.called()?.to_string(), self.doing(i))))
-            .collect()
-    }
-
-    /// The answer to a wait on the caller's children, once it's over: with `all`, when none
-    /// is working; with `any`, when one has stopped since the caller last heard of it.
-    fn stopped_children(&mut self, caller: Option<&str>, children: Children) -> Option<Answer> {
-        let caller = caller?;
-        let mine = self.children_of(caller);
-        let news = mine
-            .iter()
-            .any(|(name, doing)| !doing.working() && self.team.unheard(caller, name));
-        let none_working = mine.iter().all(|(_, d)| !d.working());
-        let over = match children {
-            Children::All => none_working,
-            Children::Any => news || none_working,
-        };
-        if !over {
-            return None;
-        }
-        for (name, _) in &mine {
-            self.team.heard_of(caller, name);
-        }
-        let each: Value = mine
-            .iter()
-            .map(|(name, doing)| {
-                json!({"name": name, "state": doing.word(), "detail": doing.detail()})
-            })
-            .collect();
-        Some(Answer::ok(json!({"reason": "children", "children": each})))
-    }
-
-    /// `cellix agent ls`: every agent here, with what it's doing.
-    fn team_list(&self) -> Value {
-        let list = self
-            .dock
-            .sessions
-            .iter()
-            .enumerate()
-            .filter_map(|(index, session)| {
-                let member = session.member.as_ref()?;
-                let doing = self.doing(index);
-                Some(json!({
-                    "name": member.name,
-                    "kind": member.kind,
-                    "state": doing.word(),
-                    "detail": doing.detail(),
-                    "parent": member.parent,
-                }))
-            });
-        list.collect()
-    }
-
-    /// `cellix agent read`: what it last said, from its transcript, or else its screen.
-    fn team_read(&mut self, name: &str, lines: Option<usize>, caller: &Option<String>) -> Answer {
-        // What it says now is all its parent needs to hear of it.
-        if let Some(caller) = caller {
-            self.team.heard_of(caller, name);
-        }
-        let last = |text: String| -> Value {
-            let all: Vec<&str> = text.lines().collect();
-            let keep = lines.unwrap_or(all.len());
-            Value::String(all[all.len().saturating_sub(keep)..].join("\n"))
-        };
-        let keep = lines.unwrap_or(SCREEN_LINES);
-        let Some(index) = self.member_index(name) else {
-            let Some(gone) = self.team.gone.get(name) else {
-                return not_found(name);
-            };
-            let reply = gone
-                .transcript
-                .as_deref()
-                .and_then(|path| crate::transcript::read(path).ok())
-                .and_then(|t| t.last_reply());
-            return Answer::ok(match reply {
-                Some(reply) => last(reply),
-                None => {
-                    let shown = &gone.lines[gone.lines.len().saturating_sub(keep)..];
-                    Value::String(shown.join("\n"))
-                }
-            });
-        };
-        let said = self
-            .team
-            .heard
-            .get(name)
-            .map(|(e, _)| PathBuf::from(&e.transcript))
-            .filter(|p| p.is_file())
-            .or_else(|| self.resolve_transcript(index));
-        let reply = said
-            .and_then(|path| crate::transcript::read(&path).ok())
-            .and_then(|t| t.last_reply());
-        if let Some(reply) = reply {
-            return Answer::ok(last(reply));
-        }
-        let mut screen = self.dock.sessions[index].lines();
-        while screen.last().is_some_and(|l| l.trim().is_empty()) {
-            screen.pop();
-        }
-        let shown = &screen[screen.len().saturating_sub(keep)..];
-        Answer::ok(Value::String(shown.join("\n")))
-    }
-
-    /// Whether a call, a card or a note is under way, or an agent was just given a message:
-    /// what moves those on is timed, so the loop keeps looking as often as it did.
-    pub(super) fn team_soon(&self) -> bool {
-        let prompted =
-            |s: &crate::dock::Session| s.prompted.is_some_and(|at| at.elapsed() < TAKING);
-        let members = self.dock.sessions.iter().filter_map(|s| s.member.as_ref());
-        let gone = self.team.gone.values().map(|g| &g.member);
-        // News for a parent that's still here to be told it.
-        let untold = members.chain(gone).any(|member| {
-            let Some(parent) = &member.parent else {
-                return false;
-            };
-            let here = self
-                .member_index(parent)
-                .is_some_and(|i| !self.dock.sessions[i].exited);
-            let told = self.team.told.get(&(parent.clone(), member.name.clone()));
-            let told = told.copied().unwrap_or(0);
-            here && self
-                .team
-                .alerts
-                .get(&member.name)
-                .is_some_and(|(count, _)| *count > told)
-        });
-        !self.team.pending.is_empty()
-            || !self.team.asking.is_empty()
-            || self.dock.sessions.iter().any(prompted)
-            || untold
-    }
-
-    /// Each tab says it needs the person while a card asks them on its behalf, Allow or Deny
-    /// another agent's start, which its agent waits on: it turned, and its workspace's chip
-    /// said "working", while the card asked (0.11.0's release review, 170).
-    pub(super) fn mark_cards(&mut self) {
-        let asking: Vec<String> = (self.team.asking.iter())
-            .filter_map(|p| p.caller.clone())
-            .collect();
-        for session in &mut self.dock.sessions {
-            let waits = (session.called()).is_some_and(|name| asking.iter().any(|a| a == name));
-            session.card = waits;
-        }
-    }
-
-    /// Moves every call under way on, and answers those that are done. Returns whether the
-    /// screen may have changed.
-    pub(super) fn poll_team(&mut self) -> bool {
-        for gone in std::mem::take(&mut self.dock.gone) {
-            let name = gone.member.name.clone();
-            self.team.heard.remove(&name);
-            self.team.was_working.remove(&name);
-            *self.team.stops.entry(name.clone()).or_default() += 1;
-            // One that had already ended was said to have when it did.
-            if self.team.was.remove(&name) != Some(Doing::Exited.word()) {
-                let read = format!("cellix agent read {name}");
-                let text = if gone.exited {
-                    format!("{name} exited. Read: {read}")
-                } else {
-                    format!("{name} was closed. Read: {read}")
-                };
-                self.team.alert(&name, text);
-            }
-            self.team.gone.insert(name, gone);
-        }
-        // Each member that stopped working since the last look is news for its parent.
-        for index in 0..self.dock.sessions.len() {
-            self.look_at(index);
-        }
-        self.end_orphans();
-        self.tell_parents();
-        // A card that went unanswered says so, and the next one shows.
-        let mut changed = false;
-        while self
-            .team
-            .asking
-            .front()
-            .is_some_and(|p| Instant::now() >= p.until)
-        {
-            let late = self.team.asking.pop_front().expect("one at the front");
-            if let Step::Consent(start) = &late.step {
-                self.inbox.drop_key(&format!("start:{}", start.name));
-            }
-            let error = format!(
-                "the person didn't answer whether it may start in {} seconds, so nothing was \
-                 started; ask them",
-                CONSENT_WAIT.as_secs()
-            );
-            answer(&late.reply, Answer::fail(code::DENIED, error));
-            changed = true;
-        }
-        self.mark_cards();
-        if self.team.pending.is_empty() {
-            return changed;
-        }
-        let mut pending = std::mem::take(&mut self.team.pending);
-        pending.retain_mut(|call| !self.progress(call));
-        // Calls made meanwhile are kept with them.
-        pending.append(&mut self.team.pending);
-        self.team.pending = pending;
-        changed
-    }
-
-    /// Types what each parent hasn't heard of its children into it, as one note: when it
-    /// isn't waiting on them already (the wait tells it), isn't asking the person something
-    /// itself, and the person isn't typing in it. A command takes no notes.
-    fn tell_parents(&mut self) {
-        let mut news: std::collections::BTreeMap<String, Vec<(String, u64, String)>> =
-            std::collections::BTreeMap::new();
-        let members = self.dock.sessions.iter().filter_map(|s| s.member.as_ref());
-        let gone = self.team.gone.values().map(|g| &g.member);
-        for member in members.chain(gone) {
-            let Some(parent) = &member.parent else {
-                continue;
-            };
-            let Some((count, text)) = self.team.alerts.get(&member.name) else {
-                continue;
-            };
-            let key = (parent.clone(), member.name.clone());
-            if *count > self.team.told.get(&key).copied().unwrap_or(0) {
-                let child = (member.name.clone(), *count, text.clone());
-                news.entry(parent.clone()).or_default().push(child);
-            }
-        }
-        for (parent, children) in news {
-            let waited = |child: &str| self.team.pending.iter().any(|p| p.waits_on(&parent, child));
-            let (waited, untold): (Vec<_>, Vec<_>) =
-                children.into_iter().partition(|(child, ..)| waited(child));
-            for (child, count, _) in waited {
-                self.team.told.insert((parent.clone(), child), count);
-            }
-            let Some(index) = self.member_index(&parent) else {
-                continue;
-            };
-            let session = &self.dock.sessions[index];
-            let takes_notes = session.member.as_ref().is_some_and(|m| m.kind != "command");
-            if untold.is_empty() || !takes_notes || session.exited {
-                for (child, count, _) in untold {
-                    self.team.told.insert((parent.clone(), child), count);
-                }
-                continue;
-            }
-            let typing = !session
-                .typed
-                .hold(self.team.quiet, self.team.draft)
-                .is_zero();
-            let noting = self
-                .team
-                .pending
-                .iter()
-                .any(|p| p.note && p.target() == Some(parent.as_str()));
-            if typing || noting || matches!(self.doing(index), Doing::Asking(_)) {
-                continue;
-            }
-            let notes: Vec<String> = untold.iter().map(|(_, _, t)| team::note(t)).collect();
-            for (child, count, _) in untold {
-                self.team.told.insert((parent.clone(), child), count);
-            }
-            let (reply, _) = std::sync::mpsc::channel();
-            self.team.pending.push(Pending {
-                caller: None,
-                reply,
-                until: Instant::now() + TAKING,
-                note: true,
-                step: Step::Message {
-                    name: parent,
-                    text: notes.join("\n"),
-                    force: false,
-                    typed: None,
-                    then: Then::Reply(Value::Null),
-                },
-            });
-        }
-    }
-
-    /// Ends the children of a parent that has ended or closed, but those started to outlive
-    /// it, which go on as agents of their own.
-    fn end_orphans(&mut self) {
-        for index in 0..self.dock.sessions.len() {
-            let session = &self.dock.sessions[index];
-            let Some(parent) = session.member.as_ref().and_then(|m| m.parent.clone()) else {
-                continue;
-            };
-            let alive = self
-                .member_index(&parent)
-                .is_some_and(|i| !self.dock.sessions[i].exited);
-            if alive {
-                continue;
-            }
-            let session = &mut self.dock.sessions[index];
-            match &mut session.member {
-                // On its own now, it has a tab of its own.
-                Some(member) if member.outlive => {
-                    member.parent = None;
-                    session.tabbed = true;
-                }
-                _ if !session.exited => {
-                    session.stop();
-                    let name = session.called().unwrap_or_default().to_string();
-                    self.say(format!("{name} ended with {parent}, which started it"));
-                }
-                _ => {}
-            }
-        }
     }
 
     /// Whether the consent card shows.
@@ -1709,35 +416,6 @@ impl App {
         }
         true
     }
-
-    /// The person's answer to the card in front.
-    pub(super) fn answer_consent(&mut self, choice: &str) {
-        let Some(mut asked) = self.team.asking.pop_front() else {
-            return;
-        };
-        self.mark_cards();
-        let Step::Consent(start) = &asked.step else {
-            return;
-        };
-        self.inbox.drop_key(&format!("start:{}", start.name));
-        if choice == "Deny" {
-            let error = format!(
-                "the person said no to starting {}; nothing was started",
-                start.what()
-            );
-            answer(&asked.reply, Answer::fail(code::DENIED, error));
-            self.say(format!("{} wasn't started", start.name));
-            return;
-        }
-        if choice == "Always Allow Here" {
-            self.team.always = true;
-            self.keep_state();
-        }
-        self.begin(&mut asked);
-        if !self.progress(&mut asked) {
-            self.team.pending.push(asked);
-        }
-    }
 }
 
 /// `text` cut with an ellipsis to fit `room` cells, its closing quote kept.
@@ -1763,8 +441,11 @@ fn cellix_on_path() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cellix_agent::AgentState;
+    use cellix_agent::team::{Answer, Call, Caller, Children, code};
     use cellix_input::Mods;
     use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
 
     /// How long a test waits on a program in a terminal, on a machine that may be busy.
     const BACKGROUND: Duration = Duration::from_secs(30);

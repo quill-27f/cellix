@@ -58,6 +58,7 @@ mod snippets;
 mod source;
 mod spell;
 mod tasks;
+mod team_core;
 mod terminal;
 mod theme;
 mod threads;

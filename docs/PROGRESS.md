@@ -5325,3 +5325,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - On the user's word, "ok release it", after the replies between agents above (`89c94c51`): a message held while the agent asks the person, and a wrapper such as `claude-ds` taken for its agent by its hooks. README and CHANGELOG say so.
 - Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
 - **Unverified.** The round trip with real Codex and `claude-ds` on the user's machine.
+
+## Agents' team logic apart from the app (2026-11-30)
+
+- First step of moving agent messaging out of the window, herdr-style, so a dropped SSH connection doesn't stop agents talking to each other (the user: a Codex–Claude conversation stopped when their SSH dropped; they picked the herdr-style split, a background process per folder that the window is a client of).
+- `team_core.rs` holds the team: the calls under way, what each agent's hooks last said, what parents have heard of children. It works on whatever sessions it's given, `&mut [Session]`, and leaves what only a holder can do as `Effect`s: a status line, a start waiting on the person, a key answered, `always` to keep, and a start to launch (`Step::Launching`, answered by `Team::launched`). `app/team.rs` keeps the wrappers, the consent card and the Agents list's rows.
+- No behaviour changed; every team test passes unchanged.
+- Next: observer viewers on session hosts, then the broker.

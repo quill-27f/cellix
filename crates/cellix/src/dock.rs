@@ -2578,6 +2578,33 @@ pub struct Gone {
     pub exited: bool,
 }
 
+/// What each session's tab says, and its whole name, told apart from any that would read
+/// alike by a number.
+pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
+    let named: Vec<(String, String)> = (sessions.iter())
+        .map(|session| (session.label(), session.whole_label()))
+        .collect();
+    let numbered = |index: usize| {
+        let session = &sessions[index];
+        session.numbered() && session.tabbed
+    };
+    (0..sessions.len())
+        .map(|index| {
+            let (shown, whole) = &named[index];
+            let serial = sessions[index].serial();
+            let before = (0..sessions.len())
+                .filter(|&other| numbered(other) && named[other].0 == *shown)
+                .filter(|&other| sessions[other].serial() < serial)
+                .count();
+            if !numbered(index) || before == 0 {
+                return (shown.clone(), whole.clone());
+            }
+            let number = before + 1;
+            (format!("{shown} ({number})"), format!("{whole} ({number})"))
+        })
+        .collect()
+}
+
 /// An agent that ends this soon after starting didn't start: its tab stays, with what it said.
 const FAILED_START: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -2893,28 +2920,7 @@ impl Dock {
     /// agents' tabs would read alike, the later one to start has " (2)" after its name, the
     /// next " (3)", so tabs with no title and nothing asked yet are told apart.
     pub fn session_names(&self) -> Vec<(String, String)> {
-        let named: Vec<(String, String)> = (self.sessions.iter())
-            .map(|session| (session.label(), session.whole_label()))
-            .collect();
-        let numbered = |index: usize| {
-            let session = &self.sessions[index];
-            session.numbered() && session.tabbed
-        };
-        (0..self.sessions.len())
-            .map(|index| {
-                let (shown, whole) = &named[index];
-                let serial = self.sessions[index].serial();
-                let before = (0..self.sessions.len())
-                    .filter(|&other| numbered(other) && named[other].0 == *shown)
-                    .filter(|&other| self.sessions[other].serial() < serial)
-                    .count();
-                if !numbered(index) || before == 0 {
-                    return (shown.clone(), whole.clone());
-                }
-                let number = before + 1;
-                (format!("{shown} ({number})"), format!("{whole} ({number})"))
-            })
-            .collect()
+        names_of(&self.sessions)
     }
 
     /// What session `index`'s tab says, told apart from any that would read alike.
