@@ -128,7 +128,10 @@ pub fn placed(anchors: &[Anchor], pages: &[Option<String>]) -> Vec<Anchor> {
                 && let Some(Some(text)) = pages.get(anchor.page.saturating_sub(1))
                 && !text.is_empty()
             {
-                anchor.uncertain = !text.contains(&anchor.quote);
+                // Compared without spaces or hyphens: a quote an earlier Cellix read with
+                // spaces between letters, or across a hyphenated line's end, is still there.
+                let quote = cellix_doc::pdf::squashed(&anchor.quote);
+                anchor.uncertain = !cellix_doc::pdf::squashed(text).contains(&quote);
             }
             anchor
         })
@@ -183,6 +186,17 @@ mod tests {
 
     /// A page whose text hasn't been read is not a page without words: it makes no anchor
     /// uncertain, while a page read as empty (a scan) never does either.
+    /// A comment made on a kerned paper before its words were read by where their letters
+    /// stand quoted it "G e r m a n": its words are still on the page, so it isn't uncertain.
+    #[test]
+    fn a_quote_read_with_spaces_between_letters_is_still_placed() {
+        let pages = vec![Some("German Learning for beginners".to_string())];
+        let spaced = placed(&[anchor(1, "G e r m a n Le a r n i n g")], &pages);
+        assert!(!spaced[0].uncertain, "{spaced:?}");
+        let missing = placed(&[anchor(1, "Learning for experts")], &pages);
+        assert!(missing[0].uncertain, "words that aren't there are");
+    }
+
     #[test]
     fn an_unread_page_makes_no_anchor_uncertain() {
         let dir = tempfile::tempdir().unwrap();

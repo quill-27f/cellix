@@ -8867,5 +8867,26 @@
     "title": "A comment on a kerned paper quotes its words as they read, not with spaces between their letters",
     "test": "a_kerned_papers_words_are_quoted_as_they_read",
     "passes": true
+  },
+  {
+    "id": "pdf-umlauts-ligatures",
+    "milestone": 15,
+    "title": "A PDF's German letters read as typed, and a ligature as its letters",
+    "test": "umlauts_and_ligatures_read_as_typed",
+    "passes": true
+  },
+  {
+    "id": "pdf-quote-hyphen",
+    "milestone": 15,
+    "title": "A PDF quote joins a word hyphenated across lines, and keeps a hyphen that's the word's own",
+    "test": "a_quote_joins_a_word_hyphenated_across_lines",
+    "passes": true
+  },
+  {
+    "id": "pdf-anchor-spaced-quote",
+    "milestone": 15,
+    "title": "A comment whose quote an earlier Cellix read with spaces between letters is still placed on its page",
+    "test": "a_quote_read_with_spaces_between_letters_is_still_placed",
+    "passes": true
   }
 ]

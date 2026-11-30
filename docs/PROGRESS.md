@@ -5390,3 +5390,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Tests: `words_are_read_from_where_their_letters_stand` (ledger `pdf-words-by-place`): the same line as plain text, as a kerned `TJ` a letter a piece with the words' gaps as pen moves (`kerned_pages`), and with every letter placed on its own (`placed_pages`), all read "German Learning for beginners"; two lines stay two. Failed before with every letter its own word. `a_kerned_papers_words_are_quoted_as_they_read` (ledger `pdf-kerned-quote`): a drag and a comment on a kerned paper quote the line whole.
 - Unverified: the user's own PDF. Not done: ligatures (ﬁ, ﬂ) read as their letters, a word hyphenated across lines joined in a quote, OCR for a scan with no text layer, which PdfCraft has.
 
+## A PDF's quotes read as its words do (2026-11-30)
+
+- The rest of the PDF review pass, on the user's word to release it when ready. Ligatures a font draws as one glyph (ﬁ, ﬂ, ﬀ, ﬃ, ﬄ, ﬅ, ﬆ) are read as their letters (`pdf::plain`). A quote (`pdf::quote_of`, which `PdfView::words_picked` uses) joins a word hyphenated at a line's end with its rest when that starts lower case, "ler-" and "nen" as "lernen", and keeps a hyphen within a line or before a capital. An anchor is placed by its words with spaces and hyphens taken out of both sides (`pdf::squashed`), so a comment an earlier Cellix quoted "G e r m a n" isn't marked uncertain now the page reads "German".
+- Tests: `umlauts_and_ligatures_read_as_typed` (Ü, ü and ä in WinAnsi, and a font whose character table maps two codes to ﬁ and ﬂ, `ligature_pages`), `a_quote_joins_a_word_hyphenated_across_lines`, `a_quote_read_with_spaces_between_letters_is_still_placed`. Tour 170–174 looked at: the flow selection and a comment's quote as before.
+- Not done: OCR for a scan with no text layer; reading order across two columns beyond what the page's program wrote.
+

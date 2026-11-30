@@ -289,6 +289,56 @@ impl Letter {
     }
 }
 
+/// A letter as a person types it: a ligature a font draws as one glyph (ﬁ, ﬂ) is its letters,
+/// so a quote says "find", and what's searched for or sent finds it.
+pub fn plain(letter: &str) -> String {
+    let mut out = String::with_capacity(letter.len());
+    for c in letter.chars() {
+        match c {
+            '\u{FB00}' => out.push_str("ff"),
+            '\u{FB01}' => out.push_str("fi"),
+            '\u{FB02}' => out.push_str("fl"),
+            '\u{FB03}' => out.push_str("ffi"),
+            '\u{FB04}' => out.push_str("ffl"),
+            '\u{FB05}' | '\u{FB06}' => out.push_str("st"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Words picked from a page, as they read: a space between each, and a word hyphenated at a
+/// line's end joined with its rest on the next line, "ler-" and "nen" as "lernen", where the
+/// rest starts lower case. A hyphen within a line, or before a capital, is the word's own.
+pub fn quote_of(words: &[Word]) -> String {
+    let mut quote = String::new();
+    for (index, word) in words.iter().enumerate() {
+        if index > 0 {
+            let before = &words[index - 1];
+            let height = (before.bounds[3] - before.bounds[1]).max(0.1);
+            let next_line = word.bounds[3] - before.bounds[3] > height * 0.5;
+            let rest = word.text.chars().next().is_some_and(char::is_lowercase);
+            let broken = before.text.chars().count() > 1
+                && (before.text.ends_with('-') || before.text.ends_with('\u{AD}'));
+            if next_line && rest && broken {
+                quote.pop();
+            } else {
+                quote.push(' ');
+            }
+        }
+        quote.push_str(&word.text);
+    }
+    quote
+}
+
+/// Text as it's compared with a quote, so the same words are found however they were spaced,
+/// hyphenated at a line's end, or read by an earlier Cellix: no spaces, and no hyphens.
+pub fn squashed(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '\u{AD}')
+        .collect()
+}
+
 /// How far past the line's usual gap between letters, as a share of the letters' height, a gap
 /// is a space between words: PdfCraft's `WORD_GAP`.
 const WORD_GAP: f32 = 0.15;
@@ -412,7 +462,7 @@ impl OutputDev for PageWords {
         let height = size as f32;
         let step = (width * size) as f32;
         self.letters.push(Letter {
-            text: letter.to_string(),
+            text: plain(letter),
             bounds: [left, baseline - height, left + step.max(0.0), baseline],
             spaced: std::mem::take(&mut self.spaced),
         });
@@ -515,6 +565,26 @@ pub fn kerned_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
         })
         .collect();
     assemble(&streams)
+}
+
+/// A page whose font draws "fi" and "fl" as one glyph each, a ligature, as typeset text does:
+/// its character table says which.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn ligature_pages() -> Vec<u8> {
+    let stream = b"BT /F1 14 Tf 40 700 Td (\\001nd the \\002ow) Tj ET\n".to_vec();
+    let table = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                 1 begincodespacerange <00> <FF> endcodespacerange\n\
+                 2 beginbfchar <01> <FB01> <02> <FB02> endbfchar\n\
+                 1 beginbfrange <20> <7E> <0020> endbfrange\n\
+                 endcmap end end";
+    assemble_with(
+        &[stream],
+        " /ToUnicode 6 0 R",
+        &[format!(
+            "<< /Length {} >>\nstream\n{table}\nendstream",
+            table.len()
+        )],
+    )
 }
 
 /// A PDF whose every letter is placed on its own, a run of one letter after a move to where it
@@ -818,6 +888,41 @@ mod tests {
             page[2].bounds[1] > guten[3] - 1.0,
             "the second line is under the first"
         );
+    }
+
+    /// German's own letters, as a font's encoding gives them, and ligatures as their letters.
+    #[test]
+    fn umlauts_and_ligatures_read_as_typed() {
+        let words = |bytes: Vec<u8>| {
+            let document = Document::open(bytes).unwrap();
+            let page = document.text_layer().remove(0);
+            page.into_iter().map(|w| w.text).collect::<Vec<_>>()
+        };
+        // Ü, ü and ä in the font's own encoding, WinAnsi.
+        let umlauts = b"BT /F1 14 Tf 40 700 Td (\\334bung f\\374r Anf\\344nger) Tj ET\n".to_vec();
+        assert_eq!(words(assemble(&[umlauts])), ["Übung", "für", "Anfänger"]);
+        assert_eq!(plain("\u{FB01}nd the \u{FB02}ow"), "find the flow");
+        assert_eq!(plain("Grüße"), "Grüße");
+        assert_eq!(words(ligature_pages()), ["find", "the", "flow"]);
+    }
+
+    /// A quote reads as the words do: a word hyphenated at a line's end is joined with its rest,
+    /// and a hyphen that's the word's own stays.
+    #[test]
+    fn a_quote_joins_a_word_hyphenated_across_lines() {
+        let document = Document::open(text_pages(&[vec![
+            (40.0, 72.0, 14.0, "Wir ler-"),
+            (40.0, 92.0, 14.0, "nen Deutsch-Englisch und"),
+            (40.0, 112.0, 14.0, "Deutsch- Kurse"),
+        ]]))
+        .unwrap();
+        let page = document.text_layer().remove(0);
+        assert_eq!(
+            quote_of(&page),
+            "Wir lernen Deutsch-Englisch und Deutsch- Kurse"
+        );
+        // However a quote was spaced or hyphenated, the page's words are found in it.
+        assert_eq!(squashed("Ge r m a n Le-arn"), squashed("German Learn"));
     }
 
     /// A scan is drawn as a picture and says nothing: no words at all, on any page.

@@ -905,11 +905,7 @@ impl PdfView {
         if words.is_empty() {
             return None;
         }
-        let quote = words
-            .iter()
-            .map(|word| word.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let quote = cellix_doc::pdf::quote_of(words);
         let bounds = words
             .iter()
             .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |bounds, word| {
