@@ -5,6 +5,7 @@ mod agents;
 mod app;
 pub mod ask;
 mod brackets;
+pub mod broker;
 mod clock;
 mod conflicts;
 mod context;

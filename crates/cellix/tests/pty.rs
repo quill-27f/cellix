@@ -2072,6 +2072,74 @@ fn an_agent_reaches_the_cellix_opened_last_on_its_folder() {
     older.wait_exit();
 }
 
+/// Agents reach Cellix through the folder's broker, which a hang-up doesn't end: it holds the
+/// folder's socket while what the folder left running runs, with no Cellix attached, and the
+/// next Cellix on the folder attaches to it and answers agents again. Once nothing runs and no
+/// Cellix is attached, it ends and takes the socket with it. Before it, a dropped SSH
+/// connection took the socket with the window, and agents talking to each other through it
+/// stopped.
+#[test]
+#[cfg(unix)]
+fn the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let socket = cellix_agent::socket_path(&root);
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [
+        ("XDG_CACHE_HOME", cache.path()),
+        ("SHELL", Path::new("/bin/sh")),
+    ];
+    let open = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["open", "other.txt"])
+            .current_dir(dir.path())
+            .env("XDG_CACHE_HOME", cache.path())
+            .output()
+            .unwrap()
+    };
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane, which runs on
+    screen.send(b"echo marker-$((40+2))\r");
+    screen.wait_for("marker-42");
+    screen.send(b"sleep 600\r");
+    std::thread::sleep(Duration::from_millis(700));
+    let pid = screen.child.process_id().unwrap() as i32;
+    // SAFETY: kill only sends a signal to the child this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.wait_exit();
+    drop(screen);
+
+    // The window is gone, and the broker still holds the socket: it answers, though with no
+    // Cellix in front nothing can open a file.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        std::os::unix::net::UnixStream::connect(&socket).is_ok(),
+        "the broker went with the window"
+    );
+    assert!(!open().status.success(), "no window, yet a file opened");
+
+    // The next Cellix on the folder attaches, and agents reach it.
+    let mut next = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    next.wait_for("hello from a file");
+    let opened = open();
+    assert!(opened.status.success(), "{opened:?}");
+    next.wait_for("other contents");
+
+    // Nothing left running and no Cellix attached: the broker ends, and the socket with it.
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    next.close();
+    next.wait_exit();
+    let deadline = Instant::now() + WAIT;
+    while socket.exists() {
+        assert!(Instant::now() < deadline, "the broker never ended");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Everything Cellix has written, as text.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn written(screen: &Screen) -> String {

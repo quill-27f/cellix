@@ -25,6 +25,7 @@ pub mod context;
 pub mod hook;
 pub mod ide;
 mod loopback;
+pub mod route;
 pub mod team;
 
 /// How long a request waits on the app, which may be busy or gone. An agent's hook must never
@@ -472,6 +473,10 @@ pub struct Server {
     path: PathBuf,
     owner: Owner,
     pub requests: Receiver<Request>,
+    /// The connection to the folder's broker, where this window attached to one rather than
+    /// holding the socket itself.
+    #[cfg(unix)]
+    _link: Option<route::Link>,
 }
 
 /// What tells this server's socket file from one a later Cellix put in its place.
@@ -481,6 +486,9 @@ enum Owner {
     #[cfg(unix)]
     Socket(Stamp),
     Note(loopback::Note),
+    /// The folder's broker holds the socket: it's never this window's to take away, and
+    /// whether this window is in front is what the broker last said.
+    Broker(Arc<std::sync::atomic::AtomicBool>),
 }
 
 /// What tells one socket file from another at the same path: its inode, which a file made
@@ -512,6 +520,8 @@ impl Leftover {
                 fs::symlink_metadata(&self.path).is_ok_and(|m| stamp(&m) == *made)
             }
             Owner::Note(note) => note.is_at(&self.path),
+            // The broker's socket, never this window's to take away.
+            Owner::Broker(_) => false,
         }
     }
 
@@ -536,7 +546,15 @@ impl Server {
     /// Whether another Cellix has since opened this folder and taken its socket, so agents
     /// reach that one and not this.
     pub fn lost(&self) -> bool {
-        !self.leftover().owned()
+        match &self.owner {
+            Owner::Broker(front) => !front.load(std::sync::atomic::Ordering::Relaxed),
+            _ => !self.leftover().owned(),
+        }
+    }
+
+    /// Whether this window is attached to its folder's broker, rather than holding the socket.
+    pub fn attached(&self) -> bool {
+        matches!(self.owner, Owner::Broker(_))
     }
 }
 
@@ -683,7 +701,31 @@ fn bind(
         path,
         owner,
         requests,
+        #[cfg(unix)]
+        _link: None,
     })
+}
+
+/// Attaches this window to the folder's broker (`route`), starting one with `launch` if none
+/// answers: requests reach the window as they would on a socket of its own, while the broker
+/// holds the socket whatever becomes of the window. Says whether another window was in front
+/// until now. `AddrInUse` when a Cellix from before brokers holds the folder.
+#[cfg(unix)]
+pub fn attach(
+    root: &Path,
+    comments: SharedComments,
+    passive: bool,
+    launch: impl FnOnce() -> io::Result<()>,
+) -> io::Result<(Server, bool)> {
+    let (sender, requests) = channel();
+    let (link, took) = route::attach(root, comments, sender, passive, launch)?;
+    let server = Server {
+        path: socket_path(root),
+        owner: Owner::Broker(link.front.clone()),
+        requests,
+        _link: Some(link),
+    };
+    Ok((server, took))
 }
 
 /// Sends one request to the Cellix serving `root`.

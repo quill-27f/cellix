@@ -3312,9 +3312,22 @@ run of moves and takes everything waiting before it draws again. An idle pane se
 A process per batch costs a few milliseconds. If it shows, the next step is a long-lived
 input channel.
 
-Cellix runs one local socket per workspace, and each integration is a thin adapter.
-When a second Cellix opens a folder another already serves, the one opened last takes the
-socket. It's the one in front of the person. The other may be out of sight, left in tmux or
+Cellix runs one local socket per workspace, and each integration is a thin adapter. On Unix
+the socket is held by the folder's broker, `cellix workspace-broker <folder>`, which the first
+window on the folder starts in a session of its own, as a host is started, so a hang-up or a
+dropped SSH connection that ends the window doesn't reach it (herdr's core is the model: the
+user lost an agents' conversation to a dropped connection). Windows attach to it with one
+connection each kept open (`cellix_agent::route`), and it passes what it's asked to the window
+attached last, which answers as it would on a socket of its own, and tells each window when it
+is or isn't in front. With no window attached it answers nothing, as no Cellix on the folder
+didn't; it ends once no window is attached, nothing it was asked is under way, and nothing the
+folder left running runs. An editor for another program (`--wait`), a folder a Cellix from
+before brokers has open, Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as
+before. The agents' team (`team_core.rs`) works on whatever sessions it's given and leaves what
+only a window can do as effects, so the broker can run it next; a broker watches a host with
+`WATCH`, which never sizes the program and doesn't count as the person seeing it end.
+Without a broker, when a second Cellix opens a folder another already serves, the one opened
+last takes the socket. It's the one in front of the person. The other may be out of sight, left in tmux or
 behind an SSH link that dropped. While the first kept the socket, an agent beside the second was
 told it had opened its file, or that a comment the person could see didn't exist, by the
 Cellix nobody was looking at. The older one notices it lost the socket, says so once, and

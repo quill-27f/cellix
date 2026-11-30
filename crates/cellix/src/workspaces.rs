@@ -74,6 +74,24 @@ pub struct Workspace {
 /// A workspace whose folder another Cellix opened since, and so took its agents, says so once,
 /// and takes them back once that one has closed.
 fn follow_agents(workspace: &mut Workspace) -> bool {
+    // Attached to the folder's broker, which says which window is in front: this one is again
+    // once the other leaves it, with nothing to take back.
+    if let Some(server) = &workspace.server
+        && server.attached()
+    {
+        let app = &mut workspace.app;
+        let lost = server.lost();
+        if lost == app.agents_elsewhere {
+            return false;
+        }
+        app.agents_elsewhere = lost;
+        app.say(if lost {
+            "Another Cellix opened this folder, so its agents reach that one"
+        } else {
+            "The other Cellix on this folder closed, so its agents reach this one again"
+        });
+        return true;
+    }
     if !workspace
         .server
         .as_ref()

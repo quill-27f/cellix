@@ -1,0 +1,499 @@
+//! A workspace's broker: the process that holds the folder's socket, so what agents and their
+//! hooks ask of Cellix has somewhere to go however the window the person looks at comes and
+//! goes. It runs apart from any terminal, as herdr's core does, and a hang-up doesn't reach it.
+//!
+//! Windows attach to it with `attach`, one connection each kept open, and it passes each
+//! request it can't answer itself to the window attached last, which answers it as it would
+//! have on its own socket. The one attached last is the one in front of the person; one
+//! attached before may be out of sight, in tmux or behind an SSH link that dropped. When it
+//! leaves, the one before it is in front again, and each is told when that changes.
+//!
+//! The broker ends once no window is attached, nothing it was asked is still under way, and
+//! whoever started it says nothing it looks after is running.
+
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{SharedComments, team};
+
+/// What a window sends first to attach to a broker, rather than ask it one thing.
+pub const ATTACH: &str = "attach";
+/// The attach protocol's version: a window and a broker that differ don't attach.
+pub const PROTOCOL: u32 = 1;
+/// How long a window waits for a broker to say it's attached.
+const WELCOME_TIME: Duration = Duration::from_secs(2);
+/// How long a window waits for a broker it started to answer.
+const START_TIME: Duration = Duration::from_secs(5);
+/// How long a broker with nothing to do waits before it ends, so a window that's starting
+/// again, or a hook that's on its way, finds it.
+const IDLE: Duration = Duration::from_secs(2);
+
+/// A window's word as it attaches.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Attach {
+    pub protocol: u32,
+    pub version: String,
+    /// Never in front: an editor for another program, which is gone in a moment.
+    #[serde(default)]
+    pub passive: bool,
+}
+
+/// The broker's answer to an attach.
+#[derive(Debug, Serialize, Deserialize)]
+struct Welcome {
+    attached: bool,
+    protocol: u32,
+    /// Another window was in front, and this one is now.
+    #[serde(default)]
+    took: bool,
+    #[serde(default)]
+    error: String,
+}
+
+/// What the broker tells a window, one line each.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum ToWindow {
+    /// A request for the window to answer as it would on its own socket.
+    Request { id: u64, line: String },
+    /// Whether this window is the one in front, whose agents' requests come to it.
+    Front { front: bool },
+}
+
+/// What a window tells the broker, one line each.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum FromWindow {
+    /// The answer to a request, or None where the window answers nothing, as its own socket
+    /// closed without a word.
+    Reply { id: u64, reply: Option<String> },
+}
+
+struct Window {
+    id: u64,
+    passive: bool,
+    out: Arc<Mutex<Box<dyn Write + Send>>>,
+}
+
+impl Window {
+    fn tell(&self, said: &ToWindow) -> bool {
+        let Ok(line) = serde_json::to_string(said) else {
+            return false;
+        };
+        self.out
+            .lock()
+            .is_ok_and(|mut out| writeln!(out, "{line}").and_then(|()| out.flush()).is_ok())
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// In the order they attached: the last that isn't passive is in front.
+    windows: Vec<Window>,
+    next: u64,
+    /// Requests passed to a window and not yet answered: whose, who waits, and what was asked.
+    waiting: HashMap<u64, (u64, Sender<Option<String>>, String)>,
+    /// Requests being answered, by a window or not yet passed on.
+    busy: usize,
+    /// When it last had anything to do.
+    idle_since: Option<Instant>,
+}
+
+impl State {
+    fn front(&self) -> Option<&Window> {
+        self.windows.iter().rev().find(|w| !w.passive)
+    }
+
+    fn front_id(&self) -> Option<u64> {
+        self.front().map(|w| w.id)
+    }
+
+    /// Tells the window in front that it is, if it wasn't the one before.
+    fn tell_front(&self, before: Option<u64>) {
+        let now = self.front_id();
+        if now == before {
+            return;
+        }
+        for window in &self.windows {
+            if Some(window.id) == before {
+                window.tell(&ToWindow::Front { front: false });
+            }
+            if Some(window.id) == now {
+                window.tell(&ToWindow::Front { front: true });
+            }
+        }
+    }
+}
+
+/// What a request gets when its window leaves before answering: what that window's own socket
+/// gave when it closed.
+fn unanswered(line: &str) -> Option<String> {
+    if line.starts_with("agent ") {
+        let fail = team::Answer::fail(team::code::FAILED, "Cellix closed before it answered");
+        return Some(fail.line());
+    }
+    line.starts_with("plan ").then(|| "pass".to_string())
+}
+
+/// The broker for `root`: holds its socket until there's nothing left to do, then removes it.
+/// Returns at once if another broker holds it already. `busy` says whether anything the broker
+/// looks after still runs, such as an agent's session, which keeps it however long no window
+/// is attached.
+#[cfg(unix)]
+pub fn serve(root: &Path, busy: impl Fn() -> bool) -> io::Result<()> {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let path = crate::socket_path(root);
+    let dir = path.parent().ok_or_else(|| io::Error::other("no parent"))?;
+    crate::private_folder(dir)?;
+    let Some(_lock) = Lock::take(&path.with_extension("broker"))? else {
+        return Ok(());
+    };
+    // Someone serves it already: a broker, or a Cellix from before brokers.
+    if UnixStream::connect(&path).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)?;
+    let made = crate::stamp(&std::fs::symlink_metadata(&path)?);
+    let state = Arc::new(Mutex::new(State {
+        idle_since: Some(Instant::now()),
+        ..State::default()
+    }));
+    let ended = Arc::new(AtomicBool::new(false));
+    {
+        let (state, ended) = (state.clone(), ended.clone());
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if ended.load(Ordering::Relaxed) {
+                    return;
+                }
+                let state = state.clone();
+                thread::spawn(move || {
+                    let reader = BufReader::new(stream.try_clone()?);
+                    connection(reader, Box::new(stream), &state)
+                });
+            }
+        });
+    }
+    loop {
+        thread::sleep(Duration::from_millis(250));
+        // Another took the path, as a Cellix from before brokers does: it's theirs now.
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| crate::stamp(&m) == made);
+        if !ours {
+            ended.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        let quiet = match state.lock() {
+            Ok(mut state) => {
+                if !state.windows.is_empty() || state.busy > 0 || busy() {
+                    state.idle_since = None;
+                    false
+                } else {
+                    let since = *state.idle_since.get_or_insert_with(Instant::now);
+                    since.elapsed() >= IDLE
+                }
+            }
+            Err(_) => true,
+        };
+        if quiet {
+            ended.store(true, Ordering::Relaxed);
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        }
+    }
+}
+
+/// One connection: a window attaching, or one request.
+fn connection(
+    mut reader: impl BufRead,
+    out: Box<dyn Write + Send>,
+    state: &Arc<Mutex<State>>,
+) -> io::Result<()> {
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let line = line.trim_end().to_string();
+    match line.split_once(' ') {
+        Some((ATTACH, said)) => attached(reader, out, state, said),
+        _ => request(out, state, &line),
+    }
+}
+
+/// A request from an agent, its hook or the CLI, passed to the window in front. With no
+/// window, the connection closes with no answer, as no Cellix on the folder did.
+fn request(
+    mut out: Box<dyn Write + Send>,
+    state: &Arc<Mutex<State>>,
+    line: &str,
+) -> io::Result<()> {
+    let (answer, answered) = channel();
+    {
+        let Ok(mut state) = state.lock() else {
+            return Ok(());
+        };
+        let Some(front) = state.front_id() else {
+            return Ok(());
+        };
+        state.next += 1;
+        let id = state.next;
+        state.busy += 1;
+        state.waiting.insert(id, (front, answer, line.to_string()));
+        let request = ToWindow::Request {
+            id,
+            line: line.to_string(),
+        };
+        let told = state.front().is_some_and(|w| w.tell(&request));
+        if !told {
+            state.waiting.remove(&id);
+            state.busy -= 1;
+            return Ok(());
+        }
+    }
+    let reply = answered.recv().ok().flatten();
+    if let Ok(mut state) = state.lock() {
+        state.busy = state.busy.saturating_sub(1);
+    }
+    match reply {
+        Some(reply) => writeln!(out, "{reply}"),
+        None => Ok(()),
+    }
+}
+
+/// A window attached: it's in front now, unless passive, and answers what it's passed until
+/// it leaves. What it hadn't answered then gets what its own socket gave as it closed.
+fn attached(
+    reader: impl BufRead,
+    out: Box<dyn Write + Send>,
+    state: &Arc<Mutex<State>>,
+    said: &str,
+) -> io::Result<()> {
+    let out = Arc::new(Mutex::new(out));
+    let welcome = |welcome: Welcome| -> io::Result<()> {
+        let line = serde_json::to_string(&welcome)?;
+        let mut out = out.lock().map_err(|_| io::Error::other("poisoned"))?;
+        writeln!(out, "{line}")?;
+        out.flush()
+    };
+    let attach: Attach = match serde_json::from_str(said) {
+        Ok(attach) => attach,
+        Err(e) => {
+            return welcome(Welcome {
+                attached: false,
+                protocol: PROTOCOL,
+                took: false,
+                error: e.to_string(),
+            });
+        }
+    };
+    if attach.protocol != PROTOCOL {
+        return welcome(Welcome {
+            attached: false,
+            protocol: PROTOCOL,
+            took: false,
+            error: format!(
+                "this folder's broker speaks protocol {PROTOCOL}, and this Cellix {}",
+                attach.protocol
+            ),
+        });
+    }
+    let id = {
+        let mut state = state.lock().map_err(|_| io::Error::other("poisoned"))?;
+        let before = state.front_id();
+        state.next += 1;
+        let id = state.next;
+        state.windows.push(Window {
+            id,
+            passive: attach.passive,
+            out: out.clone(),
+        });
+        let took = !attach.passive && before.is_some();
+        welcome(Welcome {
+            attached: true,
+            protocol: PROTOCOL,
+            took,
+            error: String::new(),
+        })?;
+        // The one in front before hears it isn't; this one knows from its welcome.
+        if !attach.passive
+            && let Some(before) = state.windows.iter().find(|w| Some(w.id) == before)
+        {
+            before.tell(&ToWindow::Front { front: false });
+        }
+        id
+    };
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        let Ok(FromWindow::Reply { id: asked, reply }) = serde_json::from_str(&line) else {
+            continue;
+        };
+        if let Ok(mut state) = state.lock()
+            && let Some((_, waiter, _)) = state.waiting.remove(&asked)
+        {
+            let _ = waiter.send(reply);
+        }
+    }
+    // Gone: what it was asked and didn't answer is answered as its socket closing did, and
+    // the window before it is in front again.
+    if let Ok(mut state) = state.lock() {
+        let before = state.front_id();
+        state.windows.retain(|w| w.id != id);
+        let mine: Vec<u64> = (state.waiting.iter())
+            .filter(|(_, (window, ..))| *window == id)
+            .map(|(asked, _)| *asked)
+            .collect();
+        for asked in mine {
+            if let Some((_, waiter, line)) = state.waiting.remove(&asked) {
+                let _ = waiter.send(unanswered(&line));
+            }
+        }
+        state.tell_front(before);
+    }
+    Ok(())
+}
+
+/// Held while this process is a folder's broker, so two started at once can't both be.
+#[cfg(unix)]
+struct Lock {
+    _file: std::fs::File,
+}
+
+#[cfg(unix)]
+impl Lock {
+    /// None when another process holds it.
+    fn take(path: &Path) -> io::Result<Option<Self>> {
+        use std::os::unix::io::AsRawFd;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        // SAFETY: flock on a descriptor this owns; released when the file closes.
+        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        Ok(taken.then_some(Self { _file: file }))
+    }
+}
+
+/// A window's link to its folder's broker.
+pub struct Link {
+    stream: std::os::unix::net::UnixStream,
+    pub front: Arc<AtomicBool>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Attaches this window to `root`'s broker, starting one with `launch` if none answers.
+/// Requests come on `requests` as they would on the window's own socket, and `comments` is
+/// what it lists. Says whether another window was in front until now. An `AddrInUse` error
+/// means a Cellix from before brokers serves the folder.
+#[cfg(unix)]
+pub(crate) fn attach(
+    root: &Path,
+    comments: SharedComments,
+    requests: Sender<crate::Request>,
+    passive: bool,
+    launch: impl FnOnce() -> io::Result<()>,
+) -> io::Result<(Link, bool)> {
+    let path = crate::socket_path(root);
+    if let Some(dir) = path.parent() {
+        crate::private_folder(dir)?;
+    }
+    let attach = Attach {
+        protocol: PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        passive,
+    };
+    let (stream, reader, welcome) = match greet(&path, &attach) {
+        Ok(greeted) => greeted,
+        Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
+        Err(_) => {
+            launch()?;
+            let deadline = Instant::now() + START_TIME;
+            loop {
+                match greet(&path, &attach) {
+                    Ok(greeted) => break greeted,
+                    Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
+                    Err(e) if Instant::now() > deadline => return Err(e),
+                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        }
+    };
+    let front = Arc::new(AtomicBool::new(!passive));
+    let out = Arc::new(Mutex::new(stream.try_clone()?));
+    {
+        let front = front.clone();
+        thread::spawn(move || {
+            for line in reader.lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                match serde_json::from_str(&line) {
+                    Ok(ToWindow::Front { front: now }) => front.store(now, Ordering::Relaxed),
+                    Ok(ToWindow::Request { id, line }) => {
+                        let (comments, requests, out) =
+                            (comments.clone(), requests.clone(), out.clone());
+                        // One thread each, as on its own socket: a plan waits on the person.
+                        thread::spawn(move || {
+                            let reply = crate::answer(&line, &comments, &requests).ok();
+                            let said = FromWindow::Reply { id, reply };
+                            if let (Ok(line), Ok(mut out)) =
+                                (serde_json::to_string(&said), out.lock())
+                            {
+                                let _ = writeln!(out, "{line}");
+                            }
+                        });
+                    }
+                    Err(_) => {}
+                }
+            }
+            // The broker went: nothing reaches this window from it now.
+            front.store(false, Ordering::Relaxed);
+        });
+    }
+    Ok((Link { stream, front }, welcome.took))
+}
+
+/// A window's connection to its broker, with what reads it: kept, as it may have read past the
+/// welcome already.
+#[cfg(unix)]
+type Greeted = (
+    std::os::unix::net::UnixStream,
+    BufReader<std::os::unix::net::UnixStream>,
+    Welcome,
+);
+
+/// Connects and attaches. `AddrInUse` if what answers isn't a broker.
+#[cfg(unix)]
+fn greet(path: &PathBuf, attach: &Attach) -> io::Result<Greeted> {
+    let mut stream = std::os::unix::net::UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(WELCOME_TIME))?;
+    writeln!(stream, "{ATTACH} {}", serde_json::to_string(attach)?)?;
+    let mut line = String::new();
+    let mut reader = BufReader::new(stream.try_clone()?);
+    reader.read_line(&mut line)?;
+    let welcome: Welcome = serde_json::from_str(line.trim()).map_err(|_| {
+        io::Error::new(
+            ErrorKind::AddrInUse,
+            "a Cellix from before brokers has this folder open",
+        )
+    })?;
+    if !welcome.attached {
+        return Err(io::Error::other(welcome.error));
+    }
+    stream.set_read_timeout(None)?;
+    Ok((stream, reader, welcome))
+}

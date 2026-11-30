@@ -5339,3 +5339,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Test: `a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end` (ledger `host-watcher`).
 - Next: the broker owning the workspace socket.
 
+## The folder's broker holds its socket (2026-11-30)
+
+- Third step. `cellix workspace-broker <folder>` holds the folder's socket in a session of its own, ignoring hang-ups; the first window starts it (`broker::launch`) and every window attaches (`cellix_agent::attach`, `route.rs`): one connection kept open, requests passed to the window attached last as JSON lines with ids, answered by the window's own `answer`, and `front` told as it changes, which `Server::lost` and `follow_agents` read. With no window, a request gets no answer, as before. It ends 2 s after no window is attached, nothing is under way and `hold::left_running` is empty; one broker per folder by `flock`. A window that leaves with requests unanswered: an agent's call gets "Cellix closed before it answered" and a plan "pass", as its own socket gave.
+- Falls back to the window holding the socket for `--wait`, a pre-broker Cellix on the folder (it answers `attach` with an error), a broker that can't be reached, Windows and `CELLIX_NO_BROKER=1`.
+- Test: `the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches` (ledger `workspace-broker`): a held terminal keeps the broker after a SIGHUP, the socket answers with no window, the next Cellix attaches and `cellix open` reaches it, and the socket goes once nothing runs. Fails with `CELLIX_NO_BROKER=1`. The other socket tests (`an_agent_reaches_the_cellix_opened_last_on_its_folder`, `a_hang_up_leaves_nothing_behind`, `cli_reads_comments_over_socket`, `pty_agents_start_and_message_each_other_through_the_socket`) pass through it unchanged.
+- Not yet: the team still runs in the window, so agents' calls still need one. Next: the team in the broker.
+

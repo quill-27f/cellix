@@ -760,6 +760,15 @@ fn main() -> ExitCode {
                 }
             };
         }
+        ["workspace-broker", root] => {
+            return match cellix::broker::run(std::path::Path::new(root)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("cellix: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),
         ["todo", rest @ ..] => return todo(rest),

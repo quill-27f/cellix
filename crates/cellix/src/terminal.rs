@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -86,6 +86,34 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
     #[cfg(not(unix))]
     let _ = woken;
     ct::poll(wait)
+}
+
+/// Attaches this window to the folder's broker, started if none runs, which holds the folder's
+/// socket apart from this terminal, so agents keep reaching Cellix, and each other, after the
+/// connection drops. Gives the server and whether another window was in front until now, or
+/// None to hold the socket here as before brokers: for an editor for another program, on a
+/// folder a Cellix from before brokers has open, or where no broker could be reached.
+#[cfg(unix)]
+fn attach_broker(
+    root: &Path,
+    app: &App,
+    wait: bool,
+) -> Option<(Option<cellix_agent::Server>, bool)> {
+    if wait || !crate::broker::wanted() {
+        return None;
+    }
+    let launch = || crate::broker::launch(root);
+    let (server, took) = cellix_agent::attach(root, app.comments.clone(), false, launch).ok()?;
+    Some((Some(server), took))
+}
+
+#[cfg(not(unix))]
+fn attach_broker(
+    _root: &Path,
+    _app: &App,
+    _wait: bool,
+) -> Option<(Option<cellix_agent::Server>, bool)> {
+    None
 }
 
 /// Hangs up and stops end the loop, so they leave the way Quit does.
@@ -234,25 +262,28 @@ fn start_workspace(
     // gone in a moment, and leaves the folder's agents where they are. Anything else that
     // stops agents reaching this one is said, not swallowed.
     let root = app.workspace.root().to_path_buf();
-    let (server, took) = match cellix_agent::start(&root, app.comments.clone()) {
-        Ok(server) => (Some(server), false),
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse && wait => {
-            app.say("Another Cellix has this folder open, so agents reach that one");
-            (None, false)
-        }
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            match cellix_agent::take_over(&root, app.comments.clone()) {
-                Ok(server) => (Some(server), true),
-                Err(e) => {
-                    app.say(format!("Agents can't reach this Cellix: {e}"));
-                    (None, false)
+    let (server, took) = match attach_broker(&root, &app, wait) {
+        Some(attached) => attached,
+        None => match cellix_agent::start(&root, app.comments.clone()) {
+            Ok(server) => (Some(server), false),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse && wait => {
+                app.say("Another Cellix has this folder open, so agents reach that one");
+                (None, false)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+                match cellix_agent::take_over(&root, app.comments.clone()) {
+                    Ok(server) => (Some(server), true),
+                    Err(e) => {
+                        app.say(format!("Agents can't reach this Cellix: {e}"));
+                        (None, false)
+                    }
                 }
             }
-        }
-        Err(e) => {
-            app.say(format!("Agents can't reach this Cellix: {e}"));
-            (None, false)
-        }
+            Err(e) => {
+                app.say(format!("Agents can't reach this Cellix: {e}"));
+                (None, false)
+            }
+        },
     };
     if took {
         app.say("Another Cellix had this folder open. Its agents reach this one now");
