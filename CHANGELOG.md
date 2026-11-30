@@ -2,6 +2,17 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.21.0] - 2026-11-30
+
+Agents that keep talking when your connection drops, and PDFs with broken fonts that still take comments.
+
+### Added
+- **A folder's broker.** Agents in a folder now reach Cellix through a small process of the folder's own, started by the first Cellix you open there and kept apart from your terminal, as herdr's core is. A dropped SSH connection, a closed terminal or a hang-up ends the window, not the broker. It answers every `cellix agent` call and agents' hooks, and types messages into each agent through the session that holds it, so agents keep starting, messaging, reading and waiting for each other with no window open. The next Cellix you open in that folder attaches to it and finds them still running, with what they said. It ends once no window is attached and nothing runs there. What only you can answer stays with your window: whether an agent may start another is asked there, and with no window open the start waits its 90 seconds and is refused, unless you've said agents here may always start others. A message still waits while you're typing in its agent. `CELLIX_NO_BROKER=1` keeps the folder's socket in the window, as before.
+
+### Fixed
+- **A PDF whose font table is broken takes comments and questions.** 0.20.1 kept such a PDF from crashing Cellix, but the pages it tripped on came back with no words: a drag over the text moved the page instead of selecting it, and Comment and Ask never came. The broken table is now set aside and the letters read from the font's own encoding, so the words select, and comment and ask, as on any other PDF.
+- **A pane inside Claude Code on a folder Cellix already serves.** It stopped at once when another Cellix had the folder; it now attaches to the folder's broker, and what Claude Code sends it reaches it whichever window is in front.
+
 ## [0.20.2] - 2026-11-29
 
 Agents that answer the agent that started them.

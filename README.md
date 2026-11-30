@@ -491,6 +491,8 @@ time. When an agent's session ends, its tab closes; one that ends right after st
 so you can read why.
 Hiding stops nothing. What runs there outlives Cellix too (not yet on Windows): quitting offers Keep Running, a dropped SSH
 connection keeps everything, and the next Cellix in that folder finds it with what it printed.
+Agents talking to each other keep talking: a folder's broker, a small process of its own kept
+apart from your terminal, carries their messages while no window is open.
 
 A program in a shell there can draw pictures with the Kitty graphics protocol, and Open in Browser
 runs a real browser there with `terminal-browser` if it's installed.
@@ -561,6 +563,9 @@ cellix agent stop reviewer
 
 `cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
 plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.
+Their calls go to the folder's broker, not the window, so a dropped SSH connection doesn't stop
+a conversation between agents: they go on messaging each other, and the next Cellix you open
+there finds them with what they said. Only a start that needs your yes waits for a window.
 A message waits while you're typing in the agent it's for, and while it's asking you something,
 until you've answered, so it's never typed into a question. A script that starts a known agent,
 such as one running Claude Code on another model, counts as that agent once its hooks report in,

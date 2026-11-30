@@ -5364,3 +5364,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Found while finishing the broker: pane mode bound the socket with `cellix_agent::start(root)?`, so a broker kept alive by agents left running in the folder would have stopped a pane from starting at all. A pane now attaches as a window does (`pane::serve_pane`), its team runs in the broker, and `Attach.pane` routes `pane …` requests, the mod's input, to the pane whichever window is in front.
 - Test: `a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input` (ledger `pane-attaches-to-broker`): a broker with a window attached, the pane starts and shows a frame, a second window attaches in front, `pane-send` still reaches the pane and the window in front is passed none of it. Fails with `CELLIX_NO_BROKER=1` ("the pane started, though the broker had the folder").
 - Still open: `--wait` holds no socket when a broker has the folder, as before with another Cellix; plans waiting when a window drops aren't offered to the next.
+
+## Release 0.21.0 (2026-11-30)
+
+- On the user's word, "ok merge both and release 0.21.0": the folder's broker (`feat/workspace-broker`: `07fb51e2`, `7e85162f`, `9d26bca0`, `9eb86cde`, `65e68c18`) and the broken-font PDF fix (`792c8df2`), merged as `be4b8e05`. README and CHANGELOG say so.
+- Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
+- **Unverified.** Real Codex and Claude Code over a real SSH drop on the user's Amazon Linux machine; logind killing user processes at logout there; the user's own PDF.
+
