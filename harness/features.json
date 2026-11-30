@@ -8787,8 +8787,15 @@
   {
     "id": "pdf-text-contained",
     "milestone": 15,
-    "title": "A PDF whose font table the text layer's reader trips on still opens and draws its pages, with no words on that page, and no library message printed over the screen",
-    "test": "a_font_table_the_reader_trips_on_leaves_the_page_drawn_without_words",
+    "title": "A PDF whose font table the text layer's reader trips on still opens and draws its pages, with that page's words read from the font's encoding, and no library message printed over the screen",
+    "test": "a_font_table_the_reader_trips_on_still_gives_the_pages_words",
+    "passes": true
+  },
+  {
+    "id": "pdf-broken-font-comment",
+    "milestone": 15,
+    "title": "On a paper set in a font whose character table is broken, a drag picks the words and Comment and Ask open on them",
+    "test": "a_paper_whose_font_table_is_broken_is_still_commented_on_and_asked_about",
     "passes": true
   },
   {

@@ -5326,6 +5326,12 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
 - **Unverified.** The round trip with real Codex and `claude-ds` on the user's machine.
 
+## A paper whose font table is broken keeps its words (2026-11-30)
+
+- From the user: on Amazon Linux, commenting on a PDF and Ask didn't work. Most likely the same paper that crashed before 0.20.1 (a ToUnicode CMap with a `beginbfrange` that ends early, which pdf-extract's `adobe-cmap-parser` indexes past). 0.20.1 contained the panic, but a page the reader tripped on came back with no words. A press there is then not on a word, so a drag pans instead of picking a passage, and the Comment and Ask pair never comes. Alt-drag (a region) and the right-click still worked, but nothing said so.
+- **What changed.** `TextReader::page` reads a page as before. If the reader trips, it reads it again from a mended copy of the document, made once (`mend`): each font's `/ToUnicode` that `readable_table` says the reader can't take is taken out. That's a table that doesn't parse, a letter that isn't whole UTF-16, or a name other than Identity-H. The font's letters then come from its encoding, as for a font with no table. A sound paper is never copied.
+- **Tests.** `a_font_table_the_reader_trips_on_leaves_the_page_drawn_without_words` became `a_font_table_the_reader_trips_on_still_gives_the_pages_words`: it asserted the page had no words, and now asserts "ABC methods", and that a sound paper isn't mended. New `a_paper_whose_font_table_is_broken_is_still_commented_on_and_asked_about` (ledger `pdf-broken-font-comment`): a drag picks the words, Ask opens its card, and Comment makes a comment with its anchor. It fails with the mending turned off.
+- **Unverified.** That this is the cause on the user's machine; their paper isn't here. A Type0 font with a broken table and no encoding of its own would still give words that can be picked, but their letters may be wrong in the comment's quote.
 ## Agents' team logic apart from the app (2026-11-30)
 
 - First step of moving agent messaging out of the window, herdr-style, so a dropped SSH connection doesn't stop agents talking to each other (the user: a Codex–Claude conversation stopped when their SSH dropped; they picked the herdr-style split, a background process per folder that the window is a client of).
@@ -5358,4 +5364,3 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Found while finishing the broker: pane mode bound the socket with `cellix_agent::start(root)?`, so a broker kept alive by agents left running in the folder would have stopped a pane from starting at all. A pane now attaches as a window does (`pane::serve_pane`), its team runs in the broker, and `Attach.pane` routes `pane …` requests, the mod's input, to the pane whichever window is in front.
 - Test: `a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input` (ledger `pane-attaches-to-broker`): a broker with a window attached, the pane starts and shows a frame, a second window attaches in front, `pane-send` still reaches the pane and the window in front is passed none of it. Fails with `CELLIX_NO_BROKER=1` ("the pane started, though the broker had the folder").
 - Still open: `--wait` holds no socket when a broker has the folder, as before with another Cellix; plans waiting when a window drops aren't offered to the next.
-

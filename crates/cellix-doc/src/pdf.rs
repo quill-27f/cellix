@@ -7,7 +7,7 @@
 //! trips on, as a font's character table that ends early, and that page then shows as much
 //! as can be read rather than stopping the reader.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -110,6 +110,9 @@ impl Document {
 /// are only parsed for the pages a reader reaches.
 pub struct TextReader {
     document: pdf_extract::Document,
+    /// The document with the character tables the reader trips on taken out, made the first
+    /// time a page can't be read: None when there were none to take out.
+    mended: OnceLock<Option<pdf_extract::Document>>,
     /// Encrypted text can't be read without its password, so every page comes back empty.
     encrypted: bool,
 }
@@ -123,6 +126,7 @@ impl Document {
         let encrypted = document.is_encrypted();
         Some(TextReader {
             document,
+            mended: OnceLock::new(),
             encrypted,
         })
     }
@@ -130,21 +134,129 @@ impl Document {
 
 impl TextReader {
     /// A page's words, counting from zero; empty for a page with no text layer, as a scan's,
-    /// and for one whose text the reader trips on, whose picture still shows.
+    /// and for one whose text the reader trips on, whose picture still shows. A font whose
+    /// character table can't be read is read as though it had none, from its encoding, so
+    /// its words are still there to select and comment on.
     pub fn page(&self, page: usize) -> Vec<Word> {
         if self.encrypted {
             return Vec::new();
         }
         let number = u32::try_from(page.saturating_add(1)).unwrap_or(u32::MAX);
-        contained(|| {
-            let mut reader = PageWords::default();
-            if pdf_extract::output_doc_page(&self.document, &mut reader, number).is_err() {
-                reader.flush();
-            }
-            reader.page
-        })
-        .unwrap_or_default()
+        let read = |document: &pdf_extract::Document| {
+            contained(|| {
+                let mut reader = PageWords::default();
+                if pdf_extract::output_doc_page(document, &mut reader, number).is_err() {
+                    reader.flush();
+                }
+                reader.page
+            })
+        };
+        read(&self.document)
+            .or_else(|| {
+                let mended = self.mended.get_or_init(|| mend(&self.document));
+                mended.as_ref().and_then(read)
+            })
+            .unwrap_or_default()
     }
+}
+
+/// The document with each font's character table that the reader would trip on taken out,
+/// or None when every table reads. Without one, a font's letters come from its encoding, as
+/// for a font that never had a table.
+fn mend(document: &pdf_extract::Document) -> Option<pdf_extract::Document> {
+    use pdf_extract::{Object, ObjectId};
+    use std::collections::BTreeSet;
+    // A table's stream is always an object of its own, so a font names it by reference.
+    fn tables(object: &Object, found: &mut BTreeSet<ObjectId>) {
+        match object {
+            Object::Dictionary(dict) => {
+                for (key, value) in dict.iter() {
+                    if key == b"ToUnicode"
+                        && let Object::Reference(id) = value
+                    {
+                        found.insert(*id);
+                    }
+                    tables(value, found);
+                }
+            }
+            Object::Stream(stream) => tables(&Object::Dictionary(stream.dict.clone()), found),
+            Object::Array(items) => items.iter().for_each(|item| tables(item, found)),
+            _ => {}
+        }
+    }
+    fn unreadable(document: &pdf_extract::Document, id: ObjectId) -> bool {
+        match document.get_object(id) {
+            Ok(Object::Stream(stream)) => {
+                let contents = stream
+                    .decompressed_content()
+                    .unwrap_or_else(|_| stream.content.clone());
+                !readable_table(&contents)
+            }
+            _ => true,
+        }
+    }
+    fn take_out(object: &mut Object, broken: &BTreeSet<ObjectId>) -> bool {
+        match object {
+            Object::Dictionary(dict) => {
+                let bad = match dict.get(b"ToUnicode") {
+                    Ok(Object::Reference(id)) => broken.contains(id),
+                    // Only Identity-H is read by name; another stops the reader.
+                    Ok(Object::Name(name)) => name.as_slice() != b"Identity-H",
+                    Ok(_) => true,
+                    Err(_) => false,
+                };
+                if bad {
+                    dict.remove(b"ToUnicode");
+                }
+                let mut changed = bad;
+                for (_, value) in dict.iter_mut() {
+                    changed |= take_out(value, broken);
+                }
+                changed
+            }
+            Object::Array(items) => items
+                .iter_mut()
+                .fold(false, |changed, item| take_out(item, broken) | changed),
+            _ => false,
+        }
+    }
+    let mut found = BTreeSet::new();
+    for object in document.objects.values() {
+        tables(object, &mut found);
+    }
+    let broken: BTreeSet<ObjectId> = found
+        .into_iter()
+        .filter(|id| unreadable(document, *id))
+        .collect();
+    let mut mended = document.clone();
+    let mut changed = false;
+    for object in mended.objects.values_mut() {
+        changed |= take_out(object, &broken);
+    }
+    changed.then_some(mended)
+}
+
+/// Whether the text layer's reader can take a font's character table: it parses, and every
+/// letter it gives is whole UTF-16, as the reader insists.
+fn readable_table(contents: &[u8]) -> bool {
+    contained(|| {
+        let Ok(map) = adobe_cmap_parser::get_unicode_map(contents) else {
+            return false;
+        };
+        map.values().all(|bytes| {
+            if bytes.len() % 2 != 0 {
+                return false;
+            }
+            let units: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| u16::from_be_bytes(pair))
+                .collect();
+            matches!(units.as_slice(), [0xd800..=0xdfff]) || String::from_utf16(&units).is_ok()
+        })
+    })
+    .unwrap_or(false)
 }
 
 /// A page's words as the text layer gives them: one letter at a time, with the box each
@@ -498,9 +610,11 @@ mod tests {
 
     /// A font whose character table ends early panicked the text layer's reader, on the
     /// worker that also draws the pages: the page stayed blank and the library's message was
-    /// printed over the screen. Now its words are only missing, and the page still draws.
+    /// printed over the screen. Contained, the page drew but had no words, so nothing on it
+    /// could be selected, commented on or asked about. Now the table is set aside and the
+    /// words read from the font's encoding, and the page still draws.
     #[test]
-    fn a_font_table_the_reader_trips_on_leaves_the_page_drawn_without_words() {
+    fn a_font_table_the_reader_trips_on_still_gives_the_pages_words() {
         let bytes = broken_font_pages(&[vec![(40.0, 72.0, 12.0, "ABC methods")]]);
         // The library itself still trips on it, so this test proves the guard, not a fix
         // upstream that took the panic away.
@@ -512,9 +626,14 @@ mod tests {
         assert!(raw.is_err(), "the fixture no longer trips the reader");
         let document = Document::open(bytes).unwrap();
         let reader = document.text_reader().expect("the file itself opens");
-        assert!(reader.page(0).is_empty());
-        assert_eq!(document.text_layer(), vec![Vec::<Word>::new()]);
+        let words = |page: Vec<Word>| page.into_iter().map(|w| w.text).collect::<Vec<_>>();
+        assert_eq!(words(reader.page(0)), ["ABC", "methods"]);
+        assert_eq!(words(document.text_layer().remove(0)), ["ABC", "methods"]);
         assert!(document.render(0, 200).is_some(), "the page is still drawn");
+        // A table that reads is kept: nothing is set aside on a sound paper.
+        let sound = text_pages(&[vec![(40.0, 72.0, 12.0, "ABC methods")]]);
+        let sound = Document::open(sound).unwrap().text_reader().unwrap();
+        assert!(mend(&sound.document).is_none());
     }
 
     /// A scan is drawn as a picture and says nothing: no words at all, on any page.

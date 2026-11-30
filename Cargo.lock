@@ -901,6 +901,7 @@ dependencies = [
 name = "cellix-doc"
 version = "0.20.2"
 dependencies = [
+ "adobe-cmap-parser",
  "base64 0.22.1",
  "flate2",
  "harper-core",
