@@ -376,18 +376,40 @@ pub fn launch(root: &Path) -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe, and this runs in the child before it execs.
+    // SAFETY: fork, _exit and setsid are async-signal-safe, and this runs in the child before
+    // it execs. The child forks again and ends at once, so the broker is no child of this
+    // window's: a thread of the window's waiting on it held the window's own end until the
+    // broker ended, seconds after a stop, on macOS. The broker is the system's to reap.
     unsafe {
         command.pre_exec(|| {
+            match libc::fork() {
+                -1 => return Err(io::Error::last_os_error()),
+                0 => {}
+                _ => libc::_exit(0),
+            }
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
+            }
+            // Nothing the window had open goes with it but what it's given, nulls: a handle
+            // on a terminal the window inherited, as on the SSH session's, would keep that
+            // terminal from hanging up for as long as the broker runs.
+            let mut most = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            let most = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut most) == 0 {
+                most.rlim_cur.min(65_536) as libc::c_int
+            } else {
+                1024
+            };
+            for fd in 3..most {
+                libc::close(fd);
             }
             Ok(())
         });
     }
-    // Waited for on a thread of its own, so it never lingers as a zombie of this window's.
-    let mut child = command.spawn()?;
-    std::thread::spawn(move || child.wait());
+    // The child between, which ends as soon as it has forked.
+    command.spawn()?.wait()?;
     Ok(())
 }
 

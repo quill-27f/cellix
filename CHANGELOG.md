@@ -10,6 +10,7 @@ PDFs whose quotes read as their words do.
 - **A PDF's words, as you read them.** Many PDFs write a word a letter or two at a time, kerned, and some place every letter on its own; Cellix ended a word at every piece, so a comment or a question on a German course quoted "Ge r m a n Le…". Words are now read from where their letters stand on the page, as PdfCraft reads them: letters close together on a line are a word, and a gap wider than the line's usual one is a space, written or not. A letter a PDF draws twice to fake bold is read once, and selections fit the words they cover.
 - **Ligatures and hyphenated words.** A ligature a font draws as one glyph, ﬁ or ﬂ, reads as its letters, so a quote says "find". A word hyphenated at a line's end is joined in a quote, "ler-" and "nen" as "lernen"; a hyphen that's the word's own, "Deutsch-Englisch", stays.
 - **Comments made before.** A comment whose quote was read with spaces between letters is still placed on its page, not marked as one whose words are gone.
+- **Cellix ends at once when its terminal closes.** Since 0.21.0 a stop, or a terminal closed under it, could leave Cellix taking seconds to end on macOS: it waited on the folder's broker, which it had started as a child of its own, and the broker held on to what Cellix had open. The broker now starts on its own, as no child of the window's, with nothing of the window's open.
 
 ## [0.21.0] - 2026-11-30
 

@@ -5402,3 +5402,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
 - Unverified: the user's own German course PDF.
 
+## Cellix ends at once when its terminal closes, broker or not (2026-12-01)
+
+- 0.21.1's CI failed on macOS in `a_stop_as_the_terminal_closes_still_ends_cellix`, as the no-agents pass had: still running 6 s after a stop with its terminal closed. Not load: run 8 at a time it failed 8 of 16 with the broker and 0 of 16 with `CELLIX_NO_BROKER=1`. A probe found the stuck Cellix in the kernel's exit (`ps` state `E`), with the watchdog never reached: its own code had ended at once. Two causes, each proved by removing it:
+  - `broker::launch` kept a thread in `child.wait()` on the broker, and on macOS a thread waiting on a child holds up its process's end until the child ends, two seconds and more later. Without it, 0 of 16 failed and Cellix ended in 50–200 ms, as with no broker. The broker is now started through a child that forks it and ends at once, reaped there and then, so the broker is no child of the window's and nothing waits on it.
+  - Run with the whole suite it still failed every time: the test's `forkpty` master isn't close-on-exec, so other tests' windows inherited it, and the brokers they started held it for seconds, so closing it didn't hang the terminal up. A broker now closes every descriptor but its three nulls before it runs, as it would otherwise hold any terminal its window inherited, as the SSH session's. The suite then passed 3 of 3.
+- Test: `a_stop_as_the_terminal_closes_still_ends_cellix`, unchanged, which failed every whole-suite run before and passes now.
+- Not done: session hosts are started the old way and inherit what the window has open too; the Linux-only `a_bibtex_that_fails_says_why` failure in the same CI run is the stand-in scripts' "text file busy" race (also `a_tip_over_the_terminals_cursor_hides_it` and `validate_all_runs_two_at_a_time_and_stop_cancels_the_rest` today), not looked into.
+
