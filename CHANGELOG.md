@@ -11,6 +11,7 @@ Agents that keep talking when your connection drops, and PDFs with broken fonts 
 
 ### Fixed
 - **A PDF whose font table is broken takes comments and questions.** 0.20.1 kept such a PDF from crashing Cellix, but the pages it tripped on came back with no words: a drag over the text moved the page instead of selecting it, and Comment and Ask never came. The broken table is now set aside and the letters read from the font's own encoding, so the words select, and comment and ask, as on any other PDF.
+- **The To-dos list's hover stays inside it.** With the list open, moving the pointer up and down over the file beside it lit the row level with it and opened its tip: any point right of a row counted as its remove button. Nothing outside the list is on it now.
 - **A pane inside Claude Code on a folder Cellix already serves.** It stopped at once when another Cellix had the folder; it now attaches to the folder's broker, and what Claude Code sends it reaches it whichever window is in front.
 
 ## [0.20.2] - 2026-11-29
