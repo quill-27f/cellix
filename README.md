@@ -391,7 +391,9 @@ as an editable `.docx` with your tracked changes as Word's own revisions.
 **PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
 scroll belong to that tab, and two papers keep independent places. A drag over the words selects
 them as a reader does, from the word you started on to the word under the pointer, whole lines
-between; Alt with the drag marks a rectangle instead, for a figure or a scan. Select a passage, or
+between; Alt with the drag marks a rectangle instead, for a figure or a scan. Words are read from
+where their letters stand, so a kerned PDF quotes "German", not "Ge r m a n", ligatures read as
+their letters and a word hyphenated across lines is quoted whole. Select a passage, or
 mark a region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
 the document's Notes. It all works from the keyboard as well: Enter puts a word caret on the page,
 Shift with the arrows selects, Alt+R marks a region, and Alt+C or Alt+A comments or asks. **Preview**

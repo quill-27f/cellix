@@ -5396,3 +5396,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Tests: `umlauts_and_ligatures_read_as_typed` (Ü, ü and ä in WinAnsi, and a font whose character table maps two codes to ﬁ and ﬂ, `ligature_pages`), `a_quote_joins_a_word_hyphenated_across_lines`, `a_quote_read_with_spaces_between_letters_is_still_placed`. Tour 170–174 looked at: the flow selection and a comment's quote as before.
 - Not done: OCR for a scan with no text layer; reading order across two columns beyond what the page's program wrote.
 
+## Release 0.21.1 (2026-11-30)
+
+- On the user's standing word for the PDF work: "When the PDF fix/improvements (end to end improvements to improve the experience) is ready, release commit push automatically". 0.21.1 is `851e1b98` (words by where their letters stand) and `52a8461c` (ligatures, hyphenated quotes, old anchors still placed). README and CHANGELOG say so.
+- Before this: a pass of every test with no agent on the PATH, and Linux's input path (crossterm's `use-dev-tty`) on macOS.
+- Unverified: the user's own German course PDF.
+
