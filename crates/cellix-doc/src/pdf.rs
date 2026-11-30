@@ -259,24 +259,108 @@ fn readable_table(contents: &[u8]) -> bool {
     .unwrap_or(false)
 }
 
-/// A page's words as the text layer gives them: one letter at a time, with the box each
-/// stands in, gathered into words at spaces and at the ends of what was shown.
+/// A page's letters as the text layer gives them, each with where it stands, made into words
+/// once the page is read (`words_of`): by where the letters stand, not by how the program that
+/// wrote the page cut its text into pieces. Many cut a kerned word into a piece a letter or
+/// two, and some place every letter on its own, so a word ended at every piece read "Ge r m a
+/// n" (the user, on a German course). PdfCraft (Apache-2.0, `crates/render/src/text`) reads
+/// words this way too.
 #[derive(Default)]
 struct PageWords {
     page: Vec<Word>,
-    word: Option<Word>,
+    letters: Vec<Letter>,
+    /// A space was written since the last letter.
+    spaced: bool,
     /// Takes the page's own coordinates to the top left, as a page's text stands.
     flip: Transform,
 }
 
-impl PageWords {
-    /// Ends the word being gathered, if one is.
-    fn flush(&mut self) {
-        if let Some(word) = self.word.take()
-            && !word.text.is_empty()
-        {
-            self.page.push(word);
+/// One letter, where it stands: left, top, right and baseline in points from the page's top
+/// left, and whether a space was written before it.
+struct Letter {
+    text: String,
+    bounds: [f32; 4],
+    spaced: bool,
+}
+
+impl Letter {
+    fn height(&self) -> f32 {
+        (self.bounds[3] - self.bounds[1]).max(0.1)
+    }
+}
+
+/// How far past the line's usual gap between letters, as a share of the letters' height, a gap
+/// is a space between words: PdfCraft's `WORD_GAP`.
+const WORD_GAP: f32 = 0.15;
+
+/// The page's words from its letters, in the order they were written: a letter goes on the word
+/// before it while it stands on the same line, close after it. Close is the line's usual gap
+/// between letters (the median, as letters outnumber spaces) and a little more, so tracked-out
+/// text keeps its words and a pen moved a space's width ends one. A letter drawn again where
+/// it already stands, as a program fakes bold, is read once.
+fn words_of(letters: &[Letter]) -> Vec<Word> {
+    // Whether `b` goes on along the line `a` is on: on its baseline, and not a column away.
+    let along = |a: &Letter, b: &Letter| {
+        let h = a.height().min(b.height());
+        let gap = b.bounds[0] - a.bounds[2];
+        (a.bounds[3] - b.bounds[3]).abs() < h * 0.3 && gap < h * 3.0 && gap > -h * 0.5
+    };
+    // The usual gap between letters on each run of letters along one line.
+    let mut usual = vec![0.0f32; letters.len()];
+    let mut start = 0;
+    for end in 1..=letters.len() {
+        if end < letters.len() && along(&letters[end - 1], &letters[end]) {
+            continue;
         }
+        let mut gaps: Vec<f32> = (start + 1..end)
+            .filter(|&i| !letters[i].spaced)
+            .map(|i| (letters[i].bounds[0] - letters[i - 1].bounds[2]).max(0.0))
+            .collect();
+        gaps.sort_by(f32::total_cmp);
+        let median = gaps.get(gaps.len() / 2).copied().unwrap_or(0.0);
+        for value in &mut usual[start..end] {
+            *value = median;
+        }
+        start = end;
+    }
+    let mut words: Vec<Word> = Vec::new();
+    let mut last: Option<&Letter> = None;
+    for (index, letter) in letters.iter().enumerate() {
+        if let Some(before) = last {
+            let h = before.height().min(letter.height());
+            let redrawn = letter.text == before.text
+                && (letter.bounds[0] - before.bounds[0]).abs() < h * 0.2
+                && (letter.bounds[3] - before.bounds[3]).abs() < h * 0.2;
+            if redrawn {
+                continue;
+            }
+            let gap = letter.bounds[0] - before.bounds[2];
+            let joined =
+                along(before, letter) && !letter.spaced && gap < usual[index] + h * WORD_GAP;
+            if joined && let Some(word) = words.last_mut() {
+                word.text.push_str(&letter.text);
+                word.bounds[1] = word.bounds[1].min(letter.bounds[1]);
+                word.bounds[2] = word.bounds[2].max(letter.bounds[2]);
+                word.bounds[3] = word.bounds[3].max(letter.bounds[3]);
+                last = Some(letter);
+                continue;
+            }
+        }
+        words.push(Word {
+            text: letter.text.clone(),
+            bounds: letter.bounds,
+        });
+        last = Some(letter);
+    }
+    words
+}
+
+impl PageWords {
+    /// Makes the letters read so far into the page's words.
+    fn flush(&mut self) {
+        let letters = std::mem::take(&mut self.letters);
+        self.page.extend(words_of(&letters));
+        self.spaced = false;
     }
 }
 
@@ -288,7 +372,8 @@ impl OutputDev for PageWords {
         _art_box: Option<(f64, f64, f64, f64)>,
     ) -> Result<(), OutputError> {
         self.page.clear();
-        self.word = None;
+        self.letters.clear();
+        self.spaced = false;
         self.flip = Transform::row_major(1., 0., 0., -1., 0., media_box.ury - media_box.lly);
         Ok(())
     }
@@ -309,8 +394,8 @@ impl OutputDev for PageWords {
         if letter.is_empty() {
             return Ok(());
         }
-        if letter == " " {
-            self.flush();
+        if letter.chars().all(char::is_whitespace) {
+            self.spaced = true;
             return Ok(());
         }
         let at = trm.post_transform(&self.flip);
@@ -326,42 +411,25 @@ impl OutputDev for PageWords {
         let baseline = at.m32 as f32;
         let height = size as f32;
         let step = (width * size) as f32;
-        let box_of = |text: &str, from: f32| Word {
-            text: text.to_string(),
-            bounds: [
-                from,
-                baseline - height,
-                from + step.max(height * 0.2),
-                baseline,
-            ],
-        };
-        match &mut self.word {
-            Some(word) => {
-                // The next letter stands where the one before ended, unless the text
-                // matrix moved it somewhere else, as at the start of a column.
-                let left_now = word.bounds[2];
-                word.text.push_str(letter);
-                word.bounds[2] = left_now + step.max(height * 0.2);
-                word.bounds[1] = word.bounds[1].min(baseline - height);
-                word.bounds[3] = word.bounds[3].max(baseline);
-            }
-            None => self.word = Some(box_of(letter, left)),
-        }
+        self.letters.push(Letter {
+            text: letter.to_string(),
+            bounds: [left, baseline - height, left + step.max(0.0), baseline],
+            spaced: std::mem::take(&mut self.spaced),
+        });
         Ok(())
     }
 
+    // The pieces a page's text is written in say nothing of its words: they're read from where
+    // the letters stand once the page is done.
     fn begin_word(&mut self) -> Result<(), OutputError> {
-        self.flush();
         Ok(())
     }
 
     fn end_word(&mut self) -> Result<(), OutputError> {
-        self.flush();
         Ok(())
     }
 
     fn end_line(&mut self) -> Result<(), OutputError> {
-        self.flush();
         Ok(())
     }
 }
@@ -410,6 +478,87 @@ pub fn broken_font_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
             table.len()
         )],
     )
+}
+
+/// A PDF set as many programs set text: each letter its own piece of a kerned run (`TJ`), a
+/// little closer to the last than its width, and the space between words a move of the pen
+/// rather than a space. Each page says what's given, as `text_pages` does.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn kerned_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
+    let streams: Vec<Vec<u8>> = pages
+        .iter()
+        .map(|page| {
+            page.iter()
+                .fold(String::new(), |mut out, (x, y, size, words)| {
+                    let mut run = String::new();
+                    for (index, word) in words.split(' ').enumerate() {
+                        if index > 0 {
+                            // A third of an em to the right: the word's gap, with no space.
+                            run.push_str(" -333 ");
+                        }
+                        for (at, letter) in word.chars().enumerate() {
+                            if at > 0 {
+                                run.push_str(" 15 ");
+                            }
+                            let letter = letter.to_string().replace('\\', "\\\\");
+                            let letter = letter.replace('(', "\\(").replace(')', "\\)");
+                            run.push_str(&format!("({letter})"));
+                        }
+                    }
+                    out.push_str(&format!(
+                        "BT /F1 {size} Tf {x} {} Td [{run}] TJ ET\n",
+                        792.0 - y
+                    ));
+                    out
+                })
+                .into_bytes()
+        })
+        .collect();
+    assemble(&streams)
+}
+
+/// A PDF whose every letter is placed on its own, a run of one letter after a move to where it
+/// stands, as some exporters write a page; words are told apart only by where they stand.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn placed_pages(pages: &[Vec<(f32, f32, f32, &str)>]) -> Vec<u8> {
+    // Helvetica's widths, in thousandths of an em, for the letters the tests use.
+    let width = |c: char| -> f32 {
+        match c {
+            'i' | 'l' | 'j' => 222.0,
+            'f' | 't' => 278.0,
+            'r' => 333.0,
+            'm' => 833.0,
+            'w' => 722.0,
+            'G' | 'O' | 'Q' => 778.0,
+            'M' => 833.0,
+            'L' => 556.0,
+            c if c.is_ascii_uppercase() => 667.0,
+            _ => 556.0,
+        }
+    };
+    let streams: Vec<Vec<u8>> = pages
+        .iter()
+        .map(|page| {
+            page.iter()
+                .fold(String::new(), |mut out, (x, y, size, words)| {
+                    let mut pen = *x;
+                    for c in words.chars() {
+                        if c == ' ' {
+                            pen += size * 0.278;
+                            continue;
+                        }
+                        out.push_str(&format!(
+                            "BT /F1 {size} Tf {pen:.2} {} Td ({c}) Tj ET\n",
+                            792.0 - y
+                        ));
+                        pen += size * width(c) / 1000.0;
+                    }
+                    out
+                })
+                .into_bytes()
+        })
+        .collect();
+    assemble(&streams)
 }
 
 /// Each page's content stream, for `text_pages`'s lists.
@@ -634,6 +783,41 @@ mod tests {
         let sound = text_pages(&[vec![(40.0, 72.0, 12.0, "ABC methods")]]);
         let sound = Document::open(sound).unwrap().text_reader().unwrap();
         assert!(mend(&sound.document).is_none());
+    }
+
+    /// Words come from where their letters stand, not from how the page's program cut its
+    /// text into pieces: a run kerned letter by letter, or every letter placed on its own, read
+    /// as the words a person sees, and a gap the width of a space is a space though no space
+    /// was written. Cut at each piece, a German course's title read "Ge r m a n Le…" (the user).
+    #[test]
+    fn words_are_read_from_where_their_letters_stand() {
+        let line = "German Learning for beginners";
+        let words = |bytes: Vec<u8>| {
+            let document = Document::open(bytes).unwrap();
+            let page = document.text_layer().remove(0);
+            page.into_iter().map(|w| w.text).collect::<Vec<_>>()
+        };
+        let want = ["German", "Learning", "for", "beginners"];
+        assert_eq!(words(text_pages(&[vec![(40.0, 72.0, 14.0, line)]])), want);
+        assert_eq!(words(kerned_pages(&[vec![(40.0, 72.0, 14.0, line)]])), want);
+        assert_eq!(words(placed_pages(&[vec![(40.0, 72.0, 14.0, line)]])), want);
+        // Two lines stay two lines, and a word's box runs from its first letter to its last.
+        let document = Document::open(kerned_pages(&[vec![
+            (40.0, 72.0, 14.0, "Guten Tag"),
+            (40.0, 92.0, 14.0, "Wie geht es"),
+        ]]))
+        .unwrap();
+        let page = document.text_layer().remove(0);
+        let texts: Vec<&str> = page.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["Guten", "Tag", "Wie", "geht", "es"]);
+        let guten = &page[0].bounds;
+        let tag = &page[1].bounds;
+        assert!((guten[0] - 40.0).abs() < 1.0, "{guten:?}");
+        assert!(guten[2] < tag[0], "{guten:?} before {tag:?}");
+        assert!(
+            page[2].bounds[1] > guten[3] - 1.0,
+            "the second line is under the first"
+        );
     }
 
     /// A scan is drawn as a picture and says nothing: no words at all, on any page.

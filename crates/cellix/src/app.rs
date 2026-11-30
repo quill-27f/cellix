@@ -39199,6 +39199,53 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         drop(dir);
     }
 
+    /// A paper whose program wrote each letter as its own piece, as many do for kerning, is
+    /// commented on and asked about with its words as a person reads them: the quote the comment
+    /// keeps, and Ask hands the agent, says "German Learning for beginners", not "Ge r m a n Le…"
+    /// as it did (the user, on a German course).
+    #[test]
+    fn a_kerned_papers_words_are_quoted_as_they_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let document = root.join("course.pdf");
+        let line = "German Learning for beginners";
+        fs::write(
+            &document,
+            cellix_doc::pdf::kerned_pages(&[vec![(40.0, 100.0, 14.0, line)]]),
+        )
+        .unwrap();
+        let mut app = App::new(root.to_path_buf(), (150, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.open(&document).unwrap();
+        preview_page(&mut app, 0);
+        let area = shown_pdf_area(&app);
+        let (x, y, w, h) = shown_pdf(&app).page_rect_for_test(0, area).unwrap();
+        let middle = |app: &App, text: &str| {
+            let word = shown_pdf(app)
+                .words_for_test(0)
+                .iter()
+                .find(|word| word.text == text)
+                .unwrap_or_else(|| panic!("no word {text:?} on the page"))
+                .clone();
+            (
+                (x + (word.bounds[0] + word.bounds[2]) / 2.0 / 612.0 * w).floor() as u16,
+                (y + (word.bounds[1] + word.bounds[3]) / 2.0 / 792.0 * h).floor() as u16,
+            )
+        };
+        let (from, to) = (middle(&app, "German"), middle(&app, "beginners"));
+        drag(&mut app, from, to, false);
+        let held = app.pdf_selected.as_ref().expect("the drag picks the words");
+        assert_eq!(held.picked.quote, line);
+        let (comment, _, _) = app.pdf_bar_at().expect("Comment and Ask by the words");
+        app.handle(mouse(MouseKind::Left, comment.x + 1, comment.y));
+        app.handle(mouse(MouseKind::Up, comment.x + 1, comment.y));
+        typed(&mut app, "Is this A1 or A2?");
+        enter(&mut app);
+        let thread = app.threads.last().expect("the comment is made").clone();
+        assert_eq!(thread.quote, line);
+        drop(dir);
+    }
+
     /// A drag over a paper's words selects them as text is selected in a reader: from the
     /// word it started on to the word under the pointer in reading order, the rest of the
     /// first line and the start of the next included, not only the words inside the box the

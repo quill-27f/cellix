@@ -1313,7 +1313,11 @@ words it was made on and the document's path hashed apart from a same-basename o
 card opens the reader at that place, and the place is ringed. A PDF changed after the comment keeps
 the anchor; a passage whose words are gone is marked uncertain, and drawn in the warning colour,
 rather than dropped. The text layer comes from `pdf-extract`, off the input thread with the pages,
-and nothing ever writes the PDF. `Comment: The Page in View` is the keyboard's way to the same
+and nothing ever writes the PDF. Its letters are made into words by where they stand, as PdfCraft
+reads them: a letter goes on the word before it while it's on the same baseline and closer than
+the line's usual gap between letters plus 0.15 of their height, and a letter drawn twice in one
+place is read once. The pieces a page's program wrote its text in aren't words: many write a
+kerned word a letter or two at a time, and a word ended at each read "Ge r m a n". `Comment: The Page in View` is the keyboard's way to the same
 thing, the page whole as its region.
 
 A PDF is selectable by keyboard as well as by mouse. Enter puts a word caret on the page in front;

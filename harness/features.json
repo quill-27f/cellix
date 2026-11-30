@@ -8853,5 +8853,19 @@
     "title": "The pointer over the file beside the To-dos list is on none of its rows: no row lights and no tip opens",
     "test": "the_pointer_beside_the_list_is_on_none_of_its_rows",
     "passes": true
+  },
+  {
+    "id": "pdf-words-by-place",
+    "milestone": 15,
+    "title": "A PDF's words are read from where their letters stand, so text kerned letter by letter or placed letter by letter reads as whole words",
+    "test": "words_are_read_from_where_their_letters_stand",
+    "passes": true
+  },
+  {
+    "id": "pdf-kerned-quote",
+    "milestone": 15,
+    "title": "A comment on a kerned paper quotes its words as they read, not with spaces between their letters",
+    "test": "a_kerned_papers_words_are_quoted_as_they_read",
+    "passes": true
   }
 ]
