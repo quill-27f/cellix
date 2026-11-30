@@ -5332,3 +5332,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - `team_core.rs` holds the team: the calls under way, what each agent's hooks last said, what parents have heard of children. It works on whatever sessions it's given, `&mut [Session]`, and leaves what only a holder can do as `Effect`s: a status line, a start waiting on the person, a key answered, `always` to keep, and a start to launch (`Step::Launching`, answered by `Team::launched`). `app/team.rs` keeps the wrappers, the consent card and the Agents list's rows.
 - No behaviour changed; every team test passes unchanged.
 - Next: observer viewers on session hosts, then the broker.
+
+## Watching a session's host (2026-11-30)
+
+- Second step of the broker. A viewer can tell a host it only watches (`WATCH`): its sizes are ignored and it isn't counted when another viewer's size is taken, the host tells it the program's size (`SIZE`, `Held::program_size`), what it types goes in, and its hearing the program end doesn't count as the person's seeing it, so the host stays until a Cellix the person looks at joins. A host from before ignores the frame.
+- Test: `a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end` (ledger `host-watcher`).
+- Next: the broker owning the workspace socket.
+

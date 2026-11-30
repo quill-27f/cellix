@@ -8811,5 +8811,12 @@
     "title": "A command whose hooks say it's a known agent, as claude-ds running Claude Code on DeepSeek, is that agent: its task and messages say who sent them, so it can report back, and the list gives its kind",
     "test": "a_wrapper_of_a_known_agent_is_that_agent_once_its_hooks_say_so",
     "passes": true
+  },
+  {
+    "id": "host-watcher",
+    "milestone": 15,
+    "title": "A viewer that only watches a session's host, as a workspace's broker will, never sizes the program, is told its size, and its hearing the program end leaves the host for the person's Cellix to hear it",
+    "test": "a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end",
+    "passes": true
   }
 ]

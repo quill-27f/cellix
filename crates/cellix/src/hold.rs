@@ -375,5 +375,13 @@ mod host {
         pub fn kill(&self) {
             match *self {}
         }
+
+        pub fn watch(&self) -> io::Result<()> {
+            match *self {}
+        }
+
+        pub fn program_size(&self) -> Option<[u16; 4]> {
+            match *self {}
+        }
     }
 }

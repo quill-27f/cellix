@@ -438,3 +438,68 @@ fn only_an_open_workspace_or_running_work_opens_again_by_itself() {
     );
     assert!(!stopped.is_empty(), "and is still offered to resume");
 }
+
+/// A workspace's broker watches each agent's host to type messages in and read what it says,
+/// beside the Cellix the person looks at. It only watches: the size it asks for is never the
+/// program's, it's told the program's size instead, what it types goes in, and its hearing the
+/// program end doesn't let the host go before the person's Cellix has heard it too.
+#[test]
+fn a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = r#"echo ready; while read line; do echo "got $line at $(stty size)"; [ "$line" = end ] && exit 0; done"#;
+    let held = start(&folder, &job("Watched", script, dir.path()));
+    let (person, _) = attach(&held);
+    read_until(&person, "ready");
+    held.resize((100, 30), (1000, 600));
+
+    let broker = Held::connect(&held.socket).unwrap();
+    let (watched, over) = attach(&broker);
+    broker.watch().unwrap();
+    read_until(&watched, "ready");
+    // Told the program's size, and its own asked for changes nothing, even as it types.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while broker.program_size() != Some([100, 30, 1000, 600]) {
+        assert!(Instant::now() < deadline, "{:?}", broker.program_size());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    broker.resize((40, 10), (400, 200));
+    broker.keys().unwrap().write_all(b"one\n").unwrap();
+    read_until(&watched, "got one at 30 100");
+    read_until(&person, "got one at 30 100");
+    // The person's size still goes in, and the watcher hears of it.
+    held.resize((90, 20), (900, 400));
+    held.keys().unwrap().write_all(b"two\n").unwrap();
+    read_until(&watched, "got two at 20 90");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while broker.program_size() != Some([90, 20, 900, 400]) {
+        assert!(Instant::now() < deadline, "{:?}", broker.program_size());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The person's Cellix goes, as when a connection drops, and the program ends with only
+    // the watcher there: it hears the end, but the host stays for the person to see it.
+    drop(person);
+    drop(held);
+    broker.keys().unwrap().write_all(b"end\n").unwrap();
+    read_until(&watched, "got end");
+    over.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        hold::left_running(&folder).len(),
+        1,
+        "the host stays for the person"
+    );
+
+    // The person's next Cellix joins, hears it ended, and then the host goes.
+    let socket = hold::left_running(&folder)[0].1.clone();
+    let again = Held::connect(&socket).unwrap();
+    let (seen, ended) = attach(&again);
+    read_until(&seen, "got end");
+    ended.recv_timeout(Duration::from_secs(5)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !hold::left_running(&folder).is_empty() {
+        assert!(Instant::now() < deadline, "the host should have gone");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

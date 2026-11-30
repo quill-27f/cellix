@@ -41,6 +41,11 @@ const FOREGROUND: u8 = b'f';
 const INPUT: u8 = b'i';
 const RESIZE: u8 = b'r';
 const KILL: u8 = b'k';
+/// From a viewer that only watches, as a workspace's broker does: it never sets the program's
+/// size, and its hearing the program end doesn't count as the person's having seen it.
+const WATCH: u8 = b'w';
+/// The program's size, to a viewer that watches, so what it reads lays out as the program's.
+const SIZE: u8 = b's';
 /// What asks a terminal to say when its window gains and loses focus (DECSET 1004).
 const FOCUS_ASKED: &[u8] = b"\x1b[?1004h";
 /// The longest unfinished private mode sequence carried from one output to the next.
@@ -223,6 +228,8 @@ pub struct Held {
     pub socket: PathBuf,
     at_prompt: Arc<Mutex<bool>>,
     foreground: Arc<Mutex<String>>,
+    /// The program's size as columns, rows and pixels, as the host told a watcher.
+    size: Arc<Mutex<Option<[u16; 4]>>>,
     out: Outbox,
 }
 
@@ -249,8 +256,21 @@ impl Held {
             socket: socket.to_path_buf(),
             at_prompt: Arc::new(Mutex::new(true)),
             foreground: Arc::default(),
+            size: Arc::default(),
             out,
         })
+    }
+
+    /// Only watches from now on: what this sends never sizes the program, and its hearing the
+    /// program end leaves the host for a Cellix the person looks at to hear it. The host says
+    /// the program's size instead (`program_size`). A host from before ignores it.
+    pub fn watch(&self) -> io::Result<()> {
+        send_frame(&mut self.out.clone(), WATCH, &[])
+    }
+
+    /// The program's size as columns, rows and pixels, once a host told this watcher.
+    pub fn program_size(&self) -> Option<[u16; 4]> {
+        self.size.lock().ok().and_then(|size| *size)
     }
 
     pub fn keys(&self) -> io::Result<Keys> {
@@ -268,6 +288,7 @@ impl Held {
         let mut stream = self.stream.try_clone()?;
         let at_prompt = self.at_prompt.clone();
         let foreground = self.foreground.clone();
+        let size = self.size.clone();
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::spawn(move || {
             while let Ok((kind, payload)) = read_frame(&mut stream) {
@@ -289,6 +310,12 @@ impl Held {
                     FOREGROUND => {
                         if let Ok(mut name) = foreground.lock() {
                             *name = String::from_utf8_lossy(&payload).into_owned();
+                        }
+                    }
+                    SIZE if payload.len() == 8 => {
+                        let number = |at: usize| u16::from_be_bytes([payload[at], payload[at + 1]]);
+                        if let Ok(mut size) = size.lock() {
+                            *size = Some([number(0), number(2), number(4), number(6)]);
                         }
                     }
                     _ => {}
@@ -342,6 +369,8 @@ struct Shared {
     log: Option<Log>,
     /// The size the program has, as `RESIZE` sends it.
     size: Vec<u8>,
+    /// The size it started at, which it has until a viewer sizes it.
+    started_at: Vec<u8>,
     /// The time a viewer's reading nothing is measured by: the wall's, or a test's.
     clock: Clock,
     /// Whether the program asked to hear of focus, which a viewer joining is told again.
@@ -422,6 +451,8 @@ struct Client {
     stream: UnixStream,
     /// The size this client wants, which it gets once it types.
     size: Option<Vec<u8>>,
+    /// It only watches (`WATCH`): it never sizes the program, and doesn't count as seeing it end.
+    watching: bool,
 }
 
 impl Shared {
@@ -453,7 +484,22 @@ impl Shared {
     fn heard(&mut self) -> bool {
         self.clients
             .retain(|client| client.out.delivered(LAST_WORDS));
-        !self.clients.is_empty()
+        self.clients.iter().any(|client| !client.watching)
+    }
+
+    /// Tells those that only watch the program's size.
+    fn tell_size(&mut self) {
+        let size = if self.size.is_empty() {
+            self.started_at.clone()
+        } else {
+            self.size.clone()
+        };
+        if size.len() != 8 {
+            return;
+        }
+        for client in self.clients.iter_mut().filter(|c| c.watching) {
+            let _ = send_frame(&mut client.out, SIZE, &size);
+        }
     }
 
     /// Lets a viewer go: what it hasn't read is dropped, and its connection closed.
@@ -481,15 +527,26 @@ impl Shared {
     /// The size a client asks for. The first, or one that is typing, gets it at once; with
     /// several watching, whoever types last decides, as in tmux.
     fn wants_size(&mut self, visit: u64, size: Vec<u8>) -> Option<Vec<u8>> {
-        let alone = self.clients.len() <= 1;
+        // One that only watches has no say, and isn't counted against one that has.
+        if self.watcher(visit) {
+            return None;
+        }
+        let alone = self.clients.iter().filter(|c| !c.watching).count() <= 1;
         if let Some(client) = self.clients.iter_mut().find(|c| c.visit == visit) {
             client.size = Some(size.clone());
         }
         (alone || self.size.is_empty()).then(|| self.take_size(size))
     }
 
+    fn watcher(&self, visit: u64) -> bool {
+        self.clients.iter().any(|c| c.visit == visit && c.watching)
+    }
+
     /// Whether a client's own size should be taken because it's typing.
     fn typing(&mut self, visit: u64) -> Option<Vec<u8>> {
+        if self.watcher(visit) {
+            return None;
+        }
         let size = self
             .clients
             .iter()
@@ -500,6 +557,7 @@ impl Shared {
 
     fn take_size(&mut self, size: Vec<u8>) -> Vec<u8> {
         self.size = size.clone();
+        self.tell_size();
         size
     }
 }
@@ -620,6 +678,15 @@ fn serve_client(
 ) {
     while let Ok((kind, payload)) = read_frame(&mut stream) {
         match kind {
+            WATCH => {
+                if let Ok(mut shared) = shared.lock() {
+                    if let Some(client) = shared.clients.iter_mut().find(|c| c.visit == visit) {
+                        client.watching = true;
+                        client.size = None;
+                    }
+                    shared.tell_size();
+                }
+            }
             INPUT => {
                 let size = shared.lock().ok().and_then(|mut s| s.typing(visit));
                 if let Some(size) = size {
@@ -704,8 +771,13 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     };
     std::fs::write(&notes, serde_json::to_vec(&quiet)?)?;
     let listener = UnixListener::bind(socket)?;
+    let mut started_at = Vec::with_capacity(8);
+    for number in [quiet.size.0, quiet.size.1, quiet.pixels.0, quiet.pixels.1] {
+        started_at.extend(number.to_be_bytes());
+    }
     let shared = Arc::new(Mutex::new(Shared {
         log: Log::open(&socket.with_extension("log")),
+        started_at,
         ..Shared::default()
     }));
 
@@ -800,6 +872,7 @@ pub fn serve(socket: &Path) -> io::Result<()> {
                 out,
                 stream: ending,
                 size: None,
+                watching: false,
             });
             if shared.exited {
                 shared.tell(EXITED, &[]);
@@ -872,6 +945,7 @@ mod tests {
             out: Outbox::new(Box::new(stream.try_clone().unwrap())),
             stream,
             size: None,
+            watching: false,
         }
     }
 
