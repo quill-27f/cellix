@@ -152,6 +152,8 @@ pub enum Request {
         asked: team::Asked,
         reply: Sender<String>,
     },
+    /// What the folder's broker says of its own accord, to a window attached to it.
+    Broker(route::Note),
 }
 
 fn fnv(text: &str) -> u64 {
@@ -556,6 +558,12 @@ impl Server {
     pub fn attached(&self) -> bool {
         matches!(self.owner, Owner::Broker(_))
     }
+
+    /// What tells the folder's broker this window's words, where it's attached to one.
+    #[cfg(unix)]
+    pub fn words(&self) -> Option<route::Words> {
+        self._link.as_ref().map(route::Link::words)
+    }
 }
 
 impl Drop for Server {
@@ -714,11 +722,11 @@ fn bind(
 pub fn attach(
     root: &Path,
     comments: SharedComments,
-    passive: bool,
+    (passive, always): (bool, bool),
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
-    let (link, took) = route::attach(root, comments, sender, passive, launch)?;
+    let (link, took) = route::attach(root, comments, sender, (passive, always), launch)?;
     let server = Server {
         path: socket_path(root),
         owner: Owner::Broker(link.front.clone()),

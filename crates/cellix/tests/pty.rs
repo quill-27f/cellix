@@ -2660,7 +2660,11 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
         assert!(Instant::now() < deadline, "never asking: {}", text(&listed));
         std::thread::sleep(Duration::from_millis(100));
     }
-    let refused = agent(&["send", "helper", "rm everything"], &root);
+    // Held while it asks, and refused once the send's own deadline passes.
+    let refused = agent(
+        &["send", "helper", "rm everything", "--timeout", "3"],
+        &root,
+    );
     assert_eq!(refused.status.code(), Some(4), "{}", text(&refused));
     assert!(text(&refused).contains("Allow Bash?"), "{}", text(&refused));
     let read = agent(&["read", "helper"], &root);
@@ -2669,6 +2673,140 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
     let stopped = agent(&["stop", "helper"], &root);
     assert_eq!(stopped.status.code(), Some(0), "{}", text(&stopped));
     drop(screen);
+    let _ = Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
+/// A stand-in helper that answers its lead through Cellix: told `relay X`, it sends the lead
+/// `pong X` with `cellix agent send`, as an agent reporting back does.
+#[cfg(unix)]
+const FAKE_RELAY: &str = r#"#!/bin/sh
+printf 'relay up\n'
+while IFS= read -r line; do
+  printf 'got: %s\n' "$line"
+  case "$line" in
+    relay\ *) cellix agent send lead "pong ${line#relay }" && printf 'sent pong\n' ;;
+  esac
+done
+"#;
+
+/// Two agents keep talking to each other after the Cellix the person looked at hangs up, as
+/// when an SSH connection drops: their calls go to the folder's broker, which types messages
+/// into each through its host with no window attached. The next Cellix on the folder finds
+/// both still running, with what they said. Before the broker, every `cellix agent` call
+/// failed once the window had gone, and the conversation stopped.
+#[test]
+#[cfg(unix)]
+fn agents_keep_talking_after_the_cellix_hangs_up() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    for (name, script) in [("fake-agent", FAKE_AGENT), ("fake-relay", FAKE_RELAY)] {
+        let path = root.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let agent = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("agent")
+            .args(args)
+            .current_dir(&root)
+            .env("XDG_CACHE_HOME", cache.path())
+            .stdin(Stdio::null());
+        for name in ["CELLIX_NAME", "CELLIX_HELD", "CLAUDECODE", "GEMINI_CLI"] {
+            command.env_remove(name);
+        }
+        command.output().unwrap()
+    };
+    let text = |out: &std::process::Output| {
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said + &String::from_utf8_lossy(&out.stderr)
+    };
+    let reads = |name: &str, want: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let read = agent(&["read", name]);
+            if text(&read).contains(want) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{name} never said {want:?}: {}",
+                text(&read)
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+
+    let env = [("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(&root, &[], &env);
+    screen.wait_for("hello.txt");
+    // The person lets agents here start others without asking, once.
+    let lead_path = root.join("fake-agent").display().to_string();
+    let started = std::thread::scope(|scope| {
+        let starting = scope.spawn(|| agent(&["run", "--name", "lead", lead_path.as_str()]));
+        screen.wait_for("Always Allow Here");
+        let contents = screen.contents();
+        let row = contents
+            .lines()
+            .position(|l| l.contains("Always Allow Here"))
+            .unwrap();
+        let line = contents.lines().nth(row).unwrap();
+        let column = line[..line.find("Always Allow Here").unwrap()]
+            .chars()
+            .count()
+            + 2;
+        let (row, column) = (row + 1, column + 1);
+        screen.send(format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes());
+        screen.wait_gone("wants to start");
+        starting.join().unwrap()
+    });
+    assert_eq!(started.status.code(), Some(0), "{}", text(&started));
+    let relay_path = root.join("fake-relay").display().to_string();
+    let started = agent(&["run", "--name", "helper", relay_path.as_str()]);
+    assert_eq!(started.status.code(), Some(0), "{}", text(&started));
+    reads("helper", "relay up");
+
+    // The connection drops: the window hangs up and goes.
+    let pid = screen.child.process_id().unwrap() as i32;
+    // SAFETY: kill only sends a signal to the child this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.wait_exit();
+    drop(screen);
+
+    // With no window, the helper is told to report back, and it does: its own `cellix agent
+    // send` reaches the lead through the broker.
+    let sent = agent(&["send", "helper", "relay ping1"]);
+    assert_eq!(sent.status.code(), Some(0), "{}", text(&sent));
+    reads("helper", "sent pong");
+    reads("lead", "got: pong ping1");
+    let listed = agent(&["ls"]);
+    let list: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let names: Vec<&str> = (list.as_array().unwrap().iter())
+        .filter_map(|m| m["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"lead") && names.contains(&"helper"),
+        "{list}"
+    );
+
+    // The next Cellix on the folder finds both still running, and the conversation goes on.
+    let mut next = Screen::start_with(&root, &[], &env);
+    next.wait_for("kept running while you were away");
+    let sent = agent(&["send", "helper", "relay ping2"]);
+    assert_eq!(sent.status.code(), Some(0), "{}", text(&sent));
+    reads("lead", "got: pong ping2");
+
+    for name in ["helper", "lead"] {
+        let stopped = agent(&["stop", name]);
+        assert_eq!(stopped.status.code(), Some(0), "{}", text(&stopped));
+    }
+    drop(next);
     let _ = Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])
         .status();

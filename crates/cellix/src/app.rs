@@ -2014,6 +2014,11 @@ pub struct App {
     kernels: HashMap<PathBuf, Kernel>,
     /// The agents here as each other's, and their calls to each other under way.
     team: team::Team,
+    /// What tells the folder's broker this app's words, once its team runs there.
+    #[cfg(unix)]
+    broker: Option<cellix_agent::route::Words>,
+    /// What the broker was last told of the person's typing in each agent's session.
+    typing_told: HashMap<String, (Option<std::time::Instant>, usize)>,
     /// The helper looked at over the side pane, by the name it was given.
     peek: Option<String>,
     /// Stands in for the kernel's runner in tests.
@@ -2160,6 +2165,9 @@ impl App {
             kept_session: None,
             kernels: HashMap::new(),
             team: team::Team::default(),
+            #[cfg(unix)]
+            broker: None,
+            typing_told: HashMap::new(),
             peek: None,
             kernel_command: None,
             pane_explained: false,
@@ -4088,6 +4096,10 @@ impl App {
             | self.poll_finding()
             | self.see_front_tab()
             | self.poll_team()
+            | {
+                self.tell_broker_typing();
+                false
+            }
             | self.poll_peek()
             | self.poll_side()
             | self.poll_remote()
@@ -11520,58 +11532,21 @@ impl App {
     /// The environment and command that start an agent. For Claude Code they connect it to
     /// this Cellix and load the plugin, with `cellix` on the path for the plugin's hooks.
     fn agent_launch(&self, agent: &str) -> (Vec<String>, Vec<String>) {
-        // A runner's own command starts it; its `like` says whose treatment it gets: that
-        // agent's flags, hooks, plugin and IDE env. Cellix never reads the runner itself.
         let offered = self
             .agents
             .installed_agents()
             .iter()
             .find(|o| o.program == agent);
-        let like = offered.map_or(agent, crate::agents::like_of);
-        let mut launch = vec![agent.to_string()];
+        #[allow(unused_mut)]
+        let (env, mut launch) = launch_line(
+            agent,
+            offered,
+            &self.side_path(),
+            self.ide.as_ref().map(|ide| ide.port),
+        );
         #[cfg(test)]
         if let Some(program) = &self.agent_program {
             launch[0] = program.clone();
-        }
-        // A runner's bare command is found as agents' programs are, on the same PATH: it may
-        // live only there, a wrapper in the person's ~/.local/bin. A path command stays as it
-        // is.
-        if let (true, Some(found)) = (
-            offered.is_some_and(|o| o.custom) && !Path::new(agent).is_file(),
-            crate::ask::find(agent, &self.side_path()),
-        ) {
-            launch[0] = found.display().to_string();
-        }
-        launch.extend(
-            crate::agents::launch_args(like)
-                .iter()
-                .map(|w| w.to_string()),
-        );
-        // Any agent can answer a comment with `cellix reply`, under its own name.
-        let named = offered.map_or_else(|| crate::agents::display_name(agent), |o| o.name.as_str());
-        let mut env = vec![format!("CELLIX_AGENT={named}")];
-        let own_folder = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf));
-        if let (Some(folder), Some(path)) = (own_folder, std::env::var_os("PATH"))
-            && let Some(path) = path_with(&folder, &path)
-        {
-            env.push(format!("PATH={path}"));
-        }
-        if like != "claude" {
-            return (env, launch);
-        }
-        if let Some(ide) = &self.ide {
-            env.push(format!("CLAUDE_CODE_SSE_PORT={}", ide.port));
-            env.push("ENABLE_IDE_INTEGRATION=true".to_string());
-        }
-        // Once installed, Claude Code already loads it, and loading it twice would run
-        // every hook twice.
-        let var = |name: &str| std::env::var(name).ok();
-        if !crate::integrations::claude_installed(var)
-            && let Some(plugin) = crate::plugin::install()
-        {
-            launch.extend(["--plugin-dir".to_string(), plugin.display().to_string()]);
         }
         (env, launch)
     }
@@ -17011,6 +16986,7 @@ impl App {
             // Only the pane loop reads these, and it handles them before they get here.
             Request::Pane(_) => {}
             Request::Team { asked, reply } => self.team_call(asked, reply),
+            Request::Broker(note) => self.broker_note(note),
             Request::Agent(mut event) => {
                 // Hooks name an agent as its tab is named.
                 event.agent = crate::agents::tab_name(&event.agent).to_string();
@@ -25662,7 +25638,62 @@ impl App {
 
 /// `path` with `folder` in front, joined as this platform joins a PATH: with `;` on Windows,
 /// where a `:` would run into a drive letter.
-fn path_with(folder: &Path, path: &std::ffi::OsStr) -> Option<String> {
+/// How an agent starts here: its environment and its command line. A runner's own command
+/// starts it; its `like` says whose treatment it gets: that agent's flags, hooks, plugin and
+/// IDE env. Cellix never reads the runner itself. `ide_port` is the IDE server's, where one
+/// runs for Claude Code to reach.
+pub(crate) fn launch_line(
+    agent: &str,
+    offered: Option<&crate::agents::Offered>,
+    side_path: &std::ffi::OsString,
+    ide_port: Option<u16>,
+) -> (Vec<String>, Vec<String>) {
+    let like = offered.map_or(agent, crate::agents::like_of);
+    let mut launch = vec![agent.to_string()];
+    // A runner's bare command is found as agents' programs are, on the same PATH: it may
+    // live only there, a wrapper in the person's ~/.local/bin. A path command stays as it
+    // is.
+    if let (true, Some(found)) = (
+        offered.is_some_and(|o| o.custom) && !Path::new(agent).is_file(),
+        crate::ask::find(agent, side_path),
+    ) {
+        launch[0] = found.display().to_string();
+    }
+    launch.extend(
+        crate::agents::launch_args(like)
+            .iter()
+            .map(|w| w.to_string()),
+    );
+    // Any agent can answer a comment with `cellix reply`, under its own name.
+    let named = offered.map_or_else(|| crate::agents::display_name(agent), |o| o.name.as_str());
+    let mut env = vec![format!("CELLIX_AGENT={named}")];
+    let own_folder = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    if let (Some(folder), Some(path)) = (own_folder, std::env::var_os("PATH"))
+        && let Some(path) = path_with(&folder, &path)
+    {
+        env.push(format!("PATH={path}"));
+    }
+    if like != "claude" {
+        return (env, launch);
+    }
+    if let Some(port) = ide_port {
+        env.push(format!("CLAUDE_CODE_SSE_PORT={port}"));
+        env.push("ENABLE_IDE_INTEGRATION=true".to_string());
+    }
+    // Once installed, Claude Code already loads it, and loading it twice would run
+    // every hook twice.
+    let var = |name: &str| std::env::var(name).ok();
+    if !crate::integrations::claude_installed(var)
+        && let Some(plugin) = crate::plugin::install()
+    {
+        launch.extend(["--plugin-dir".to_string(), plugin.display().to_string()]);
+    }
+    (env, launch)
+}
+
+pub(crate) fn path_with(folder: &Path, path: &std::ffi::OsStr) -> Option<String> {
     let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(path));
     std::env::join_paths(folders).ok()?.into_string().ok()
 }

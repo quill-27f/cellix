@@ -8825,5 +8825,12 @@
     "title": "A folder's socket is held by its broker, which a hang-up doesn't end: the next Cellix attaches to it and agents reach that one, and it ends once nothing runs and no Cellix is attached",
     "test": "the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches",
     "passes": true
+  },
+  {
+    "id": "agents-outlive-window",
+    "milestone": 15,
+    "title": "Agents keep messaging each other after the Cellix the person looked at hangs up: the folder's broker answers their calls and types messages in through their hosts, and the next Cellix finds them still running",
+    "test": "agents_keep_talking_after_the_cellix_hangs_up",
+    "passes": true
   }
 ]

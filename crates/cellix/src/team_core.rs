@@ -51,6 +51,9 @@ pub(crate) enum Effect {
         title: String,
         detail: String,
         session: String,
+        /// The agent that asks, by the name others reach it by, and what it would start.
+        caller: Option<String>,
+        start: Start,
     },
     /// What waited under this key no longer does.
     Answered(String),
@@ -117,7 +120,7 @@ impl Doing {
 }
 
 /// An agent to start, as a run asked.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Start {
     pub(crate) name: String,
     pub(crate) kind: String,
@@ -282,6 +285,10 @@ pub(crate) struct Team {
     pub(crate) wanted: std::cell::RefCell<Option<String>>,
     /// What it has left for whoever holds it to do.
     pub(crate) effects: Vec<Effect>,
+    /// The folder's broker runs the team, and this one only keeps what the app shows: what
+    /// agents' hooks said, and the cards the broker asks the person through it. It answers no
+    /// calls, types nothing in and ends nobody.
+    pub(crate) remote: bool,
 }
 
 impl Default for Team {
@@ -303,6 +310,7 @@ impl Default for Team {
             draft: DRAFT,
             wanted: std::cell::RefCell::new(None),
             effects: Vec::new(),
+            remote: false,
         }
     }
 }
@@ -391,6 +399,52 @@ impl Team {
                 answer(&pending.reply, Answer::fail(code::FAILED, error));
             }
         }
+    }
+
+    /// Shows the card a folder's broker asks the person through this app, under `key`, on
+    /// behalf of `caller`. Its answer goes to the broker (`take_card`).
+    pub(crate) fn show_card(
+        &mut self,
+        sessions: &mut [Session],
+        start: Start,
+        caller: Option<String>,
+    ) {
+        let (reply, _) = std::sync::mpsc::channel();
+        self.asking.push_back(Pending {
+            caller,
+            reply,
+            until: Instant::now() + CONSENT_WAIT,
+            step: Step::Consent(start),
+            note: false,
+        });
+        self.mark_cards(sessions);
+    }
+
+    /// Takes the card in front, as the person answered it, for its answer to go to the
+    /// broker that asked: its key, as `Effect::Asking` named it.
+    pub(crate) fn take_card(&mut self, sessions: &mut [Session]) -> Option<String> {
+        let asked = self.asking.pop_front()?;
+        self.mark_cards(sessions);
+        match asked.step {
+            Step::Consent(start) => Some(format!("start:{}", start.name)),
+            _ => None,
+        }
+    }
+
+    /// The key of the card in front, as `Effect::Asking` named it.
+    pub(crate) fn front_card(&self) -> Option<String> {
+        match &self.asking.front()?.step {
+            Step::Consent(start) => Some(format!("start:{}", start.name)),
+            _ => None,
+        }
+    }
+
+    /// Lets go of the card under `key`, which the broker no longer asks.
+    pub(crate) fn drop_card(&mut self, sessions: &mut [Session], key: &str) {
+        self.asking.retain(
+            |p| !matches!(&p.step, Step::Consent(start) if format!("start:{}", start.name) == key),
+        );
+        self.mark_cards(sessions);
     }
 
     /// The person's answer to the card in front: `Deny`, `Always Allow Here` or `Allow`.
@@ -784,6 +838,8 @@ impl Team {
                     // It waits with what else waits for the person, so it reaches them as a
                     // notification when Cellix isn't in front, or this workspace isn't.
                     let parent = caller_index(sessions, &from).map(|i| sessions[i].name.clone());
+                    let asker = caller.clone();
+                    let starting = start.clone();
                     self.effects.push(Effect::Asking {
                         key: format!("start:{}", start.name),
                         title: format!("{} wants to start {}", start.by, start.what()),
@@ -793,6 +849,8 @@ impl Team {
                             None => "Allow or deny it in the card".to_string(),
                         },
                         session: parent.unwrap_or_default(),
+                        caller: asker,
+                        start: starting,
                     });
                     let until = Instant::now() + CONSENT_WAIT;
                     self.asking.push_back(pending(Step::Consent(start), until));
@@ -1351,6 +1409,13 @@ impl Team {
     /// Moves every call under way on, and answers those that are done. Returns whether the
     /// screen may have changed.
     pub(crate) fn poll_team(&mut self, sessions: &mut [Session], gone: Vec<Gone>) -> bool {
+        if self.remote {
+            for gone in gone {
+                self.heard.remove(&gone.member.name);
+                self.gone.insert(gone.member.name.clone(), gone);
+            }
+            return false;
+        }
         for gone in gone {
             let name = gone.member.name.clone();
             self.heard.remove(&name);

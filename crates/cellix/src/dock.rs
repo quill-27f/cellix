@@ -478,6 +478,9 @@ pub struct Session {
     /// Joined again from a host an earlier Cellix ran, whose program may still take as so
     /// whatever that one told it last: it's told where the keyboard is at once, either way.
     pub rejoined: bool,
+    /// Only watched, as a folder's broker watches an agent beside the person's Cellix: it never
+    /// answers what the program asks its terminal, which the person's Cellix does.
+    pub watching: bool,
 }
 
 /// A person's typing into a session, as it holds back what agents send it.
@@ -794,6 +797,16 @@ impl Session {
         Ok(session)
     }
 
+    /// Watches a program held by a host beside the person's Cellix, as a folder's broker does:
+    /// the host never takes this one's size, and this one follows the program's.
+    pub fn watch(name: &str, held: Held) -> io::Result<Self> {
+        held.watch()?;
+        let mut session = Self::join(name, held, (80, 24), CellPixels::default())?;
+        session.watching = true;
+        session.replaying = true;
+        Ok(session)
+    }
+
     fn around(
         name: &str,
         link: Link,
@@ -863,6 +876,7 @@ impl Session {
             agent_session: None,
             told_keys: None,
             rejoined: false,
+            watching: false,
         }
     }
 
@@ -1499,8 +1513,23 @@ impl Session {
         }
         // What a joined host kept comes first, all at once.
         self.replaying &= !came;
+        if self.watching {
+            self.follow_program_size();
+        }
         let events = self.events.0.lock().map(|mut e| std::mem::take(&mut *e));
         for event in events.unwrap_or_default() {
+            // The person's Cellix answers what the program asks its terminal; two answers
+            // would reach it as keys.
+            if self.watching
+                && matches!(
+                    event,
+                    TermEvent::PtyWrite(_)
+                        | TermEvent::ColorRequest(..)
+                        | TermEvent::TextAreaSizeRequest(_)
+                )
+            {
+                continue;
+            }
             match event {
                 TermEvent::PtyWrite(text) => self.write(text.as_bytes()),
                 // A program that takes the mouse selects and copies for itself, through the
@@ -1542,6 +1571,28 @@ impl Session {
             changed = true;
         }
         changed | self.follow_foreground()
+    }
+
+    /// A watcher's screen takes the program's size, as its host says it.
+    fn follow_program_size(&mut self) {
+        let Link::Held(held) = &self.link else {
+            return;
+        };
+        let Some([columns, rows, width, height]) = held.program_size() else {
+            return;
+        };
+        let size = (columns, rows);
+        if size == self.size || columns == 0 || rows == 0 {
+            return;
+        }
+        let cell = (width / columns.max(1), height / rows.max(1));
+        self.size = size;
+        self.cell = cell;
+        self.selection = None;
+        self.term.resize(Size {
+            columns: columns as usize,
+            lines: rows as usize,
+        });
     }
 
     pub fn resize(&mut self, size: (u16, u16), cell: CellPixels) {

@@ -80,10 +80,131 @@ impl App {
         changed
     }
 
-    /// The person's answer to the card in front.
+    /// The person's answer to the card in front: to the folder's broker, where it asked.
     pub(super) fn answer_consent(&mut self, choice: &str) {
+        if self.team.remote {
+            if let Some(key) = self.team.take_card(&mut self.dock.sessions) {
+                self.inbox.drop_key(&key);
+                self.tell_broker(cellix_agent::route::Word::Consent {
+                    key,
+                    choice: choice.to_string(),
+                });
+            }
+            return;
+        }
         self.team.consent_answered(&mut self.dock.sessions, choice);
         self.team_effects();
+    }
+
+    /// Tells the folder's broker, where this app is attached to one.
+    pub(super) fn tell_broker(&self, word: cellix_agent::route::Word) {
+        #[cfg(unix)]
+        if let Some(words) = &self.broker {
+            words.tell(word);
+        }
+        #[cfg(not(unix))]
+        let _ = word;
+    }
+
+    /// Whether the person said agents here may always start others.
+    pub fn agents_may_start(&self) -> bool {
+        self.team.always
+    }
+
+    /// Attaches the team to the folder's broker, which runs it from now on: this app only
+    /// shows what it says.
+    #[cfg(unix)]
+    pub fn attach_team(&mut self, words: cellix_agent::route::Words) {
+        self.broker = Some(words);
+        self.team.remote = true;
+    }
+
+    /// What the folder's broker says of its own accord.
+    pub(super) fn broker_note(&mut self, note: cellix_agent::route::Note) {
+        use cellix_agent::route::Note;
+        match note {
+            Note::Said { text } => self.say(text),
+            Note::Consent {
+                key,
+                title,
+                detail,
+                session,
+                caller,
+                start,
+            } => {
+                let Ok(start) = serde_json::from_value::<Start>(start) else {
+                    return;
+                };
+                self.inbox.note(Waiting {
+                    kind: Waits::Permission,
+                    key,
+                    title,
+                    detail,
+                    since: Instant::now(),
+                    target: WaitTarget::Session(session),
+                });
+                self.team.show_card(&mut self.dock.sessions, start, caller);
+            }
+            Note::Unasked { key } => {
+                self.inbox.drop_key(&key);
+                self.team.drop_card(&mut self.dock.sessions, &key);
+            }
+            Note::Joined { socket } => self.join_member(&socket),
+            Note::Always { on } => {
+                if self.team.always != on {
+                    self.team.always = on;
+                    self.keep_state();
+                }
+            }
+        }
+    }
+
+    /// Shows a session the folder's broker started, as a tab of its own or, for a helper,
+    /// under its agent in the Agents list, without taking the keyboard or the pane.
+    fn join_member(&mut self, socket: &Path) {
+        let known = |s: &Session| s.socket().is_some_and(|known| known == socket);
+        if self.dock.sessions.iter().any(known) {
+            return;
+        }
+        let Ok(held) = crate::hold::Held::connect(socket) else {
+            return;
+        };
+        let Some(job) = crate::hold::job_beside(socket) else {
+            return;
+        };
+        let size = self.session_size().unwrap_or((80, 24));
+        if let Ok(mut session) = Session::join(&job.name, held, size, self.cell_size()) {
+            session.member = job.member;
+            session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
+            self.dock.sessions.push(session);
+        }
+    }
+
+    /// Tells the folder's broker how the person is typing in each agent's session, as it
+    /// changes, so a message to one waits while they type there.
+    pub(super) fn tell_broker_typing(&mut self) {
+        if !self.team.remote {
+            return;
+        }
+        let mut said = Vec::new();
+        for session in &self.dock.sessions {
+            let Some(name) = session.called() else {
+                continue;
+            };
+            let now = (session.typed.last, session.typed.draft);
+            if self.typing_told.get(name) != Some(&now) {
+                said.push((name.to_string(), now));
+            }
+        }
+        for (name, (last, draft)) in said {
+            let ago_ms = last.map_or(u64::MAX, |at| at.elapsed().as_millis() as u64);
+            self.typing_told.insert(name.clone(), (last, draft));
+            self.tell_broker(cellix_agent::route::Word::Typed {
+                name,
+                ago_ms,
+                draft,
+            });
+        }
     }
 
     /// Does what the team left for the app: a line in the status bar, a start waiting on the
@@ -102,6 +223,7 @@ impl App {
                         title,
                         detail,
                         session,
+                        ..
                     } => self.inbox.note(Waiting {
                         kind: Waits::Permission,
                         key,

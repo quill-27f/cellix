@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -44,6 +44,99 @@ pub struct Attach {
     /// Never in front: an editor for another program, which is gone in a moment.
     #[serde(default)]
     pub passive: bool,
+    /// The person said agents here may always start others, as this window keeps it.
+    #[serde(default)]
+    pub always: bool,
+}
+
+/// What the broker does with a request before any window sees it.
+pub enum Own {
+    /// Answered by the broker: the line that answers it comes on this.
+    Answer(Receiver<String>),
+    /// Taken in by the broker, and passed on to the window in front as well.
+    Pass,
+}
+
+/// What a broker does with a request, or None to pass it on.
+pub type Owns = Box<dyn Fn(&str) -> Option<Own> + Send + Sync>;
+
+/// What a broker answers or takes in itself, and where it hears from windows.
+pub struct Desk {
+    pub own: Owns,
+    pub heard: Sender<Heard>,
+}
+
+/// What the broker's desk hears from its windows.
+#[derive(Debug)]
+pub enum Heard {
+    Word(Word),
+    /// How many windows are attached, as one comes or goes, and whether any keeps that agents
+    /// may always start others.
+    Windows {
+        count: usize,
+        always: bool,
+    },
+}
+
+/// What a window tells its broker of its own accord.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Word {
+    /// The person's last key in an agent's session was `ago_ms` ago, and they've begun
+    /// `draft` characters of a prompt there: a message to it waits.
+    Typed {
+        name: String,
+        ago_ms: u64,
+        draft: usize,
+    },
+    /// The person's answer to the card that asks whether an agent may start.
+    Consent { key: String, choice: String },
+}
+
+/// What a broker tells its windows of its own accord.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Note {
+    /// A line for the status bar.
+    Said { text: String },
+    /// An agent wants to start another: the card that asks the person, under `key`, with
+    /// what's to start, and the line that waits with what else waits for them.
+    Consent {
+        key: String,
+        title: String,
+        detail: String,
+        /// The tab of the agent that asks, by its name.
+        session: String,
+        /// The agent that asks, by the name other agents reach it by.
+        caller: Option<String>,
+        start: serde_json::Value,
+    },
+    /// The card under `key` no longer asks: answered, or let go unanswered.
+    Unasked { key: String },
+    /// The broker started a session here, held at `socket`, for windows to show.
+    Joined { socket: PathBuf },
+    /// Agents here may always start others without asking.
+    Always { on: bool },
+}
+
+/// The windows attached to a broker, for its desk to tell.
+#[derive(Clone)]
+pub struct Windows(Arc<Mutex<State>>);
+
+impl Windows {
+    /// Tells every window.
+    pub fn tell_all(&self, note: &Note) {
+        if let Ok(state) = self.0.lock() {
+            for window in &state.windows {
+                window.tell(&ToWindow::Note { note: note.clone() });
+            }
+        }
+    }
+
+    /// Whether any window is attached.
+    pub fn any(&self) -> bool {
+        self.0.lock().is_ok_and(|state| !state.windows.is_empty())
+    }
 }
 
 /// The broker's answer to an attach.
@@ -66,6 +159,8 @@ enum ToWindow {
     Request { id: u64, line: String },
     /// Whether this window is the one in front, whose agents' requests come to it.
     Front { front: bool },
+    /// Something the broker says of its own accord.
+    Note { note: Note },
 }
 
 /// What a window tells the broker, one line each.
@@ -75,11 +170,14 @@ enum FromWindow {
     /// The answer to a request, or None where the window answers nothing, as its own socket
     /// closed without a word.
     Reply { id: u64, reply: Option<String> },
+    /// Something the window says of its own accord.
+    Word { word: Word },
 }
 
 struct Window {
     id: u64,
     passive: bool,
+    always: bool,
     out: Arc<Mutex<Box<dyn Write + Send>>>,
 }
 
@@ -95,7 +193,7 @@ impl Window {
 }
 
 #[derive(Default)]
-struct State {
+pub struct State {
     /// In the order they attached: the last that isn't passive is in front.
     windows: Vec<Window>,
     next: u64,
@@ -148,7 +246,12 @@ fn unanswered(line: &str) -> Option<String> {
 /// looks after still runs, such as an agent's session, which keeps it however long no window
 /// is attached.
 #[cfg(unix)]
-pub fn serve(root: &Path, busy: impl Fn() -> bool) -> io::Result<()> {
+pub fn serve(
+    root: &Path,
+    busy: impl Fn() -> bool,
+    desk: Option<Desk>,
+    ready: impl FnOnce(Windows),
+) -> io::Result<()> {
     use std::os::unix::net::{UnixListener, UnixStream};
 
     let path = crate::socket_path(root);
@@ -169,17 +272,19 @@ pub fn serve(root: &Path, busy: impl Fn() -> bool) -> io::Result<()> {
         ..State::default()
     }));
     let ended = Arc::new(AtomicBool::new(false));
+    ready(Windows(state.clone()));
+    let desk = Arc::new(desk);
     {
-        let (state, ended) = (state.clone(), ended.clone());
+        let (state, ended, desk) = (state.clone(), ended.clone(), desk.clone());
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 if ended.load(Ordering::Relaxed) {
                     return;
                 }
-                let state = state.clone();
+                let (state, desk) = (state.clone(), desk.clone());
                 thread::spawn(move || {
                     let reader = BufReader::new(stream.try_clone()?);
-                    connection(reader, Box::new(stream), &state)
+                    connection(reader, Box::new(stream), &state, &desk)
                 });
             }
         });
@@ -217,13 +322,14 @@ fn connection(
     mut reader: impl BufRead,
     out: Box<dyn Write + Send>,
     state: &Arc<Mutex<State>>,
+    desk: &Option<Desk>,
 ) -> io::Result<()> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let line = line.trim_end().to_string();
     match line.split_once(' ') {
-        Some((ATTACH, said)) => attached(reader, out, state, said),
-        _ => request(out, state, &line),
+        Some((ATTACH, said)) => attached(reader, out, state, desk, said),
+        _ => request(out, state, desk, &line),
     }
 }
 
@@ -232,8 +338,25 @@ fn connection(
 fn request(
     mut out: Box<dyn Write + Send>,
     state: &Arc<Mutex<State>>,
+    desk: &Option<Desk>,
     line: &str,
 ) -> io::Result<()> {
+    match desk.as_ref().and_then(|desk| (desk.own)(line)) {
+        Some(Own::Answer(answered)) => {
+            if let Ok(mut state) = state.lock() {
+                state.busy += 1;
+            }
+            let reply = answered.recv();
+            if let Ok(mut state) = state.lock() {
+                state.busy = state.busy.saturating_sub(1);
+            }
+            return match reply {
+                Ok(reply) => writeln!(out, "{reply}"),
+                Err(_) => Ok(()),
+            };
+        }
+        Some(Own::Pass) | None => {}
+    }
     let (answer, answered) = channel();
     {
         let Ok(mut state) = state.lock() else {
@@ -273,8 +396,13 @@ fn attached(
     reader: impl BufRead,
     out: Box<dyn Write + Send>,
     state: &Arc<Mutex<State>>,
+    desk: &Option<Desk>,
     said: &str,
 ) -> io::Result<()> {
+    let count = |state: &State| Heard::Windows {
+        count: state.windows.len(),
+        always: state.windows.iter().any(|w| w.always),
+    };
     let out = Arc::new(Mutex::new(out));
     let welcome = |welcome: Welcome| -> io::Result<()> {
         let line = serde_json::to_string(&welcome)?;
@@ -312,8 +440,12 @@ fn attached(
         state.windows.push(Window {
             id,
             passive: attach.passive,
+            always: attach.always,
             out: out.clone(),
         });
+        if let Some(desk) = desk {
+            let _ = desk.heard.send(count(&state));
+        }
         let took = !attach.passive && before.is_some();
         welcome(Welcome {
             attached: true,
@@ -333,13 +465,20 @@ fn attached(
         let Ok(line) = line else {
             break;
         };
-        let Ok(FromWindow::Reply { id: asked, reply }) = serde_json::from_str(&line) else {
-            continue;
-        };
-        if let Ok(mut state) = state.lock()
-            && let Some((_, waiter, _)) = state.waiting.remove(&asked)
-        {
-            let _ = waiter.send(reply);
+        match serde_json::from_str(&line) {
+            Ok(FromWindow::Reply { id: asked, reply }) => {
+                if let Ok(mut state) = state.lock()
+                    && let Some((_, waiter, _)) = state.waiting.remove(&asked)
+                {
+                    let _ = waiter.send(reply);
+                }
+            }
+            Ok(FromWindow::Word { word }) => {
+                if let Some(desk) = desk {
+                    let _ = desk.heard.send(Heard::Word(word));
+                }
+            }
+            Err(_) => {}
         }
     }
     // Gone: what it was asked and didn't answer is answered as its socket closing did, and
@@ -357,6 +496,9 @@ fn attached(
             }
         }
         state.tell_front(before);
+        if let Some(desk) = desk {
+            let _ = desk.heard.send(count(&state));
+        }
     }
     Ok(())
 }
@@ -387,6 +529,27 @@ impl Lock {
 pub struct Link {
     stream: std::os::unix::net::UnixStream,
     pub front: Arc<AtomicBool>,
+    out: Words,
+}
+
+impl Link {
+    /// What tells the broker this window's words.
+    pub fn words(&self) -> Words {
+        self.out.clone()
+    }
+}
+
+/// Tells a window's broker what the window says of its own accord.
+#[derive(Clone)]
+pub struct Words(Arc<Mutex<std::os::unix::net::UnixStream>>);
+
+impl Words {
+    pub fn tell(&self, word: Word) {
+        let said = FromWindow::Word { word };
+        if let (Ok(line), Ok(mut out)) = (serde_json::to_string(&said), self.0.lock()) {
+            let _ = writeln!(out, "{line}");
+        }
+    }
 }
 
 impl Drop for Link {
@@ -404,7 +567,7 @@ pub(crate) fn attach(
     root: &Path,
     comments: SharedComments,
     requests: Sender<crate::Request>,
-    passive: bool,
+    (passive, always): (bool, bool),
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Link, bool)> {
     let path = crate::socket_path(root);
@@ -415,6 +578,7 @@ pub(crate) fn attach(
         protocol: PROTOCOL,
         version: env!("CARGO_PKG_VERSION").to_string(),
         passive,
+        always,
     };
     let (stream, reader, welcome) = match greet(&path, &attach) {
         Ok(greeted) => greeted,
@@ -434,6 +598,7 @@ pub(crate) fn attach(
     };
     let front = Arc::new(AtomicBool::new(!passive));
     let out = Arc::new(Mutex::new(stream.try_clone()?));
+    let words = Words(out.clone());
     {
         let front = front.clone();
         thread::spawn(move || {
@@ -443,6 +608,11 @@ pub(crate) fn attach(
                 };
                 match serde_json::from_str(&line) {
                     Ok(ToWindow::Front { front: now }) => front.store(now, Ordering::Relaxed),
+                    Ok(ToWindow::Note { note }) => {
+                        if requests.send(crate::Request::Broker(note)).is_ok() {
+                            crate::wake();
+                        }
+                    }
                     Ok(ToWindow::Request { id, line }) => {
                         let (comments, requests, out) =
                             (comments.clone(), requests.clone(), out.clone());
@@ -464,7 +634,14 @@ pub(crate) fn attach(
             front.store(false, Ordering::Relaxed);
         });
     }
-    Ok((Link { stream, front }, welcome.took))
+    Ok((
+        Link {
+            stream,
+            front,
+            out: words,
+        },
+        welcome.took,
+    ))
 }
 
 /// A window's connection to its broker, with what reads it: kept, as it may have read past the

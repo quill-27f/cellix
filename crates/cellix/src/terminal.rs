@@ -103,7 +103,8 @@ fn attach_broker(
         return None;
     }
     let launch = || crate::broker::launch(root);
-    let (server, took) = cellix_agent::attach(root, app.comments.clone(), false, launch).ok()?;
+    let modes = (false, app.agents_may_start());
+    let (server, took) = cellix_agent::attach(root, app.comments.clone(), modes, launch).ok()?;
     Some((Some(server), took))
 }
 
@@ -285,6 +286,11 @@ fn start_workspace(
             }
         },
     };
+    // Attached to the folder's broker, its agents' team runs there.
+    #[cfg(unix)]
+    if let Some(words) = server.as_ref().and_then(cellix_agent::Server::words) {
+        app.attach_team(words);
+    }
     if took {
         app.say("Another Cellix had this folder open. Its agents reach this one now");
     }

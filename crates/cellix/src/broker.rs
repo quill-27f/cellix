@@ -3,6 +3,12 @@
 //! or a dropped SSH connection that ends the window leaves it running. It holds the folder's
 //! socket (`cellix_agent::route`) for as long as a window is attached or anything the folder
 //! left running still runs, and windows that come and go attach to it.
+//!
+//! It runs the folder's agents' team (`team_core`): their calls to start, message, read and
+//! wait for each other are answered here, on sessions that watch each agent's host beside the
+//! person's Cellix, so agents keep talking with no window attached. What only a person can
+//! answer, whether an agent may start another, goes to the windows; with none, the start
+//! waits as long as it would for an answer, and is refused.
 
 use std::io;
 use std::path::Path;
@@ -16,7 +22,42 @@ pub fn run(root: &Path) -> io::Result<()> {
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
     let folder = crate::hold::folder_of(root);
-    cellix_agent::route::serve(root, || !crate::hold::left_running(&folder).is_empty())
+    let (asked, desk_asked) = std::sync::mpsc::channel();
+    let (heard, desk_heard) = std::sync::mpsc::channel();
+    let asked = std::sync::Mutex::new(asked);
+    let own = move |line: &str| -> Option<cellix_agent::route::Own> {
+        use cellix_agent::route::Own;
+        let asked = asked.lock().ok()?.clone();
+        match line.trim().split_once(' ') {
+            Some(("agent", json)) => {
+                let (reply, answered) = std::sync::mpsc::channel();
+                let call: cellix_agent::team::Asked = serde_json::from_str(json).ok()?;
+                asked.send(Asked::Call(call, reply)).ok()?;
+                Some(Own::Answer(answered))
+            }
+            Some(("event", json)) => {
+                let event: cellix_agent::AgentEvent = serde_json::from_str(json).ok()?;
+                let _ = asked.send(Asked::Event(event));
+                Some(Own::Pass)
+            }
+            _ => None,
+        }
+    };
+    let desk = cellix_agent::route::Desk {
+        own: Box::new(own),
+        heard,
+    };
+    let (root, held) = (root.to_path_buf(), folder.clone());
+    cellix_agent::route::serve(
+        &root.clone(),
+        move || !crate::hold::left_running(&held).is_empty(),
+        Some(desk),
+        move |windows| {
+            std::thread::spawn(move || {
+                desk::Desk::new(root, folder, windows).run(&desk_asked, &desk_heard);
+            });
+        },
+    )
 }
 
 #[cfg(not(unix))]
@@ -25,6 +66,300 @@ pub fn run(_root: &Path) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "a folder's broker needs Unix",
     ))
+}
+
+/// What reaches the desk from agents, their hooks and the CLI.
+#[cfg(unix)]
+enum Asked {
+    Call(cellix_agent::team::Asked, std::sync::mpsc::Sender<String>),
+    Event(cellix_agent::AgentEvent),
+}
+
+#[cfg(unix)]
+mod desk {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    use cellix_agent::route::{Heard, Note, Windows, Word};
+
+    use super::Asked;
+    use crate::dock::{Gone, Session};
+    use crate::hold::{Held, Job};
+    use crate::team_core::{Effect, Start, Team};
+    use crate::theme::Theme;
+
+    /// How often the desk looks at its sessions with nothing come in.
+    const TICK: Duration = Duration::from_millis(50);
+    /// How often it looks for sessions started elsewhere, by a window.
+    const LOOK: Duration = Duration::from_millis(500);
+    /// Lines of what a member showed kept once it has gone.
+    const GONE_LINES: usize = 400;
+
+    pub(super) struct Desk {
+        root: PathBuf,
+        folder: PathBuf,
+        windows: Windows,
+        team: Team,
+        sessions: Vec<Session>,
+        theme: Theme,
+        looked: Option<Instant>,
+        /// The cards waiting on the person, by key, as the windows were told of them.
+        cards: HashMap<String, Note>,
+    }
+
+    impl Desk {
+        pub(super) fn new(root: PathBuf, folder: PathBuf, windows: Windows) -> Self {
+            Self {
+                root,
+                folder,
+                windows,
+                team: Team::default(),
+                sessions: Vec::new(),
+                theme: Theme::default(),
+                looked: None,
+                cards: HashMap::new(),
+            }
+        }
+
+        pub(super) fn run(mut self, asked: &Receiver<Asked>, heard: &Receiver<Heard>) {
+            loop {
+                match asked.recv_timeout(TICK) {
+                    Ok(asked) => self.take(asked),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                while let Ok(asked) = asked.try_recv() {
+                    self.take(asked);
+                }
+                while let Ok(heard) = heard.try_recv() {
+                    self.hear(heard);
+                }
+                self.look();
+                self.poll();
+            }
+        }
+
+        fn take(&mut self, asked: Asked) {
+            // Sessions started since the last look are known before a call names them.
+            self.looked = None;
+            self.look();
+            for session in &mut self.sessions {
+                session.poll(&self.theme);
+            }
+            match asked {
+                Asked::Call(call, reply) => {
+                    let root = self.root.clone();
+                    self.team.team_call(&mut self.sessions, &root, call, reply);
+                }
+                Asked::Event(mut event) => {
+                    event.agent = crate::agents::tab_name(&event.agent).to_string();
+                    self.team.heard_from(&mut self.sessions, &event);
+                }
+            }
+            self.effects();
+        }
+
+        fn hear(&mut self, heard: Heard) {
+            match heard {
+                Heard::Word(Word::Typed {
+                    name,
+                    ago_ms,
+                    draft,
+                }) => {
+                    let at = Instant::now().checked_sub(Duration::from_millis(ago_ms));
+                    let named = |s: &&mut Session| s.called() == Some(name.as_str());
+                    if let Some(session) = self.sessions.iter_mut().find(named) {
+                        session.typed.last = at;
+                        session.typed.draft = draft;
+                    }
+                }
+                Heard::Word(Word::Consent { key, choice }) => {
+                    // Only the card in front is answered: it's the one the windows show.
+                    if self.team.front_card().as_deref() == Some(key.as_str()) {
+                        self.team.consent_answered(&mut self.sessions, &choice);
+                        self.effects();
+                    }
+                }
+                Heard::Windows { count, always } => {
+                    self.team.always |= always;
+                    if count == 0 {
+                        // Nobody is typing anywhere now: what waited on them goes in.
+                        for session in &mut self.sessions {
+                            session.typed.last = None;
+                            session.typed.draft = 0;
+                        }
+                    } else {
+                        // A window that just came hears what still asks the person.
+                        for note in self.cards.values() {
+                            self.windows.tell_all(note);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Watches each member session left running in the folder that it doesn't yet, as one
+        /// a window started, or one that ran before this broker.
+        fn look(&mut self) {
+            if self.looked.is_some_and(|at| at.elapsed() < LOOK) {
+                return;
+            }
+            self.looked = Some(Instant::now());
+            for (name, socket) in crate::hold::left_running(&self.folder) {
+                let known = |s: &Session| s.socket().is_some_and(|known| known == socket);
+                if self.sessions.iter().any(known) {
+                    continue;
+                }
+                let Some(member) = crate::hold::job_beside(&socket).and_then(|job| job.member)
+                else {
+                    continue;
+                };
+                let Ok(held) = Held::connect(&socket) else {
+                    continue;
+                };
+                if let Ok(mut session) = Session::watch(&name, held) {
+                    session.tabbed = member.parent.is_none();
+                    session.member = Some(member);
+                    self.sessions.push(session);
+                }
+            }
+        }
+
+        fn poll(&mut self) {
+            let folder = self.root.display().to_string();
+            for index in 0..self.sessions.len() {
+                self.sessions[index].poll(&self.theme);
+                // What a program says of itself is what other agents go by, as its hooks.
+                let reports = std::mem::take(&mut self.sessions[index].reports);
+                for (report, _) in reports {
+                    if !report.id.is_empty() {
+                        continue;
+                    }
+                    let clear = report.word == crate::program::Word::Clear;
+                    let tab = self.sessions[index].name.clone();
+                    let name = crate::program::name_of(&report.app, &tab);
+                    let event = crate::program::event(&report, &tab, &name, &folder);
+                    self.team
+                        .heard_report(&mut self.sessions, index, &event, clear);
+                }
+            }
+            // A member whose program ended is gone, with what it last showed.
+            let mut gone = Vec::new();
+            let mut index = 0;
+            while index < self.sessions.len() {
+                if !self.sessions[index].exited {
+                    index += 1;
+                    continue;
+                }
+                let session = self.sessions.remove(index);
+                if let Some(member) = session.member.clone() {
+                    let mut lines = session.lines();
+                    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                        lines.pop();
+                    }
+                    lines.drain(..lines.len().saturating_sub(GONE_LINES));
+                    gone.push(Gone {
+                        member,
+                        lines,
+                        transcript: session.transcript.as_ref().map(|(_, p)| p.clone()),
+                        exited: true,
+                    });
+                }
+            }
+            self.team.poll_team(&mut self.sessions, gone);
+            self.effects();
+        }
+
+        /// Does what the team left for whoever holds it: the windows show and ask what only a
+        /// person can see and answer, and a start is started here.
+        fn effects(&mut self) {
+            loop {
+                let effects = self.team.take_effects();
+                if effects.is_empty() {
+                    return;
+                }
+                for effect in effects {
+                    match effect {
+                        Effect::Say(text) => self.windows.tell_all(&Note::Said { text }),
+                        Effect::Asking {
+                            key,
+                            title,
+                            detail,
+                            session,
+                            caller,
+                            start,
+                        } => {
+                            let note = Note::Consent {
+                                key: key.clone(),
+                                title,
+                                detail,
+                                session,
+                                caller,
+                                start: serde_json::to_value(&start).unwrap_or_default(),
+                            };
+                            self.windows.tell_all(&note);
+                            self.cards.insert(key, note);
+                        }
+                        Effect::Answered(key) => {
+                            self.cards.remove(&key);
+                            self.windows.tell_all(&Note::Unasked { key });
+                        }
+                        Effect::KeepAlways => self.windows.tell_all(&Note::Always { on: true }),
+                        Effect::Launch(start) => {
+                            let started = self.launch(&start);
+                            self.team.launched(&mut self.sessions, &start.name, started);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Starts what a run asked, held by a host of its own as a window starts it, and
+        /// watches it; the windows show it.
+        fn launch(&mut self, start: &Start) -> std::io::Result<()> {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let (display, mut env, argv) = if start.agent() {
+                let (env, argv) = crate::app::launch_line(&start.kind, None, &path, None);
+                let display = crate::agents::display_name(&start.kind).to_string();
+                (display, env, argv)
+            } else {
+                let mut env = Vec::new();
+                let own = std::env::current_exe()?;
+                if let Some(folder) = own.parent()
+                    && let Some(path) = crate::app::path_with(folder, &path)
+                {
+                    env.push(format!("PATH={path}"));
+                }
+                (start.name.clone(), env, start.program.clone())
+            };
+            env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
+            let member = crate::hold::Member {
+                name: start.name.clone(),
+                kind: start.kind.clone(),
+                parent: start.parent.clone(),
+                outlive: start.outlive,
+            };
+            let job = Job {
+                name: display.clone(),
+                argv,
+                env,
+                folder: start.folder.clone(),
+                size: (100, 30),
+                pixels: (0, 0),
+                member: Some(member.clone()),
+            };
+            let held = crate::hold::start(&std::env::current_exe()?, &self.folder, &job)?;
+            let socket = held.socket.clone();
+            let mut session = Session::watch(&display, held)?;
+            session.tabbed = member.parent.is_none();
+            session.member = Some(member);
+            self.sessions.push(session);
+            self.windows.tell_all(&Note::Joined { socket });
+            Ok(())
+        }
+    }
 }
 
 /// Starts `root`'s broker in a session of its own, as a host is started, so nothing that ends

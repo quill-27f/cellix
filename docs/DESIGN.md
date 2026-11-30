@@ -3323,9 +3323,18 @@ is or isn't in front. With no window attached it answers nothing, as no Cellix o
 didn't; it ends once no window is attached, nothing it was asked is under way, and nothing the
 folder left running runs. An editor for another program (`--wait`), a folder a Cellix from
 before brokers has open, Windows and `CELLIX_NO_BROKER=1` hold the socket in the window as
-before. The agents' team (`team_core.rs`) works on whatever sessions it's given and leaves what
-only a window can do as effects, so the broker can run it next; a broker watches a host with
-`WATCH`, which never sizes the program and doesn't count as the person seeing it end.
+before. The broker runs the folder's agents' team (`team_core.rs`, which works on whatever
+sessions it's given and leaves what only a window can do as effects): `cellix agent` calls and
+hooks' events are answered and taken in there, on sessions that watch each agent's host
+(`WATCH`, which never sizes the program and doesn't count as the person seeing it end), so
+agents keep starting, messaging and waiting for each other with no window attached. It starts
+what a run asks itself, and windows show it (`Note::Joined`). What only the person can do stays
+with the windows: the card asking whether an agent may start comes to each window and its
+answer goes back (`Word::Consent`; with none attached the start waits its 90 seconds and is
+refused, unless agents here may always start others), and each window tells it how the person
+is typing in each agent (`Word::Typed`), so a message waits while they type; with no window,
+nobody is. A window attached to a broker keeps its own team only for what it shows
+(`Team::remote`). Hooks' events still reach the window too.
 Without a broker, when a second Cellix opens a folder another already serves, the one opened
 last takes the socket. It's the one in front of the person. The other may be out of sight, left in tmux or
 behind an SSH link that dropped. While the first kept the socket, an agent beside the second was
