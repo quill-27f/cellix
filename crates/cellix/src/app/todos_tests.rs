@@ -2167,3 +2167,82 @@ fn the_pointer_beside_the_list_is_on_none_of_its_rows() {
         "the row's ×"
     );
 }
+
+/// A to-do's dialog says when it was made, beside its owner and number, for reading only:
+/// typing in the dialog and saving leave it as it was. A new one's dialog says nothing of it.
+/// From the user: "for tasks, I need read only creation date of the task in the popup".
+#[test]
+fn a_to_do_dialog_says_when_it_was_made() {
+    let dir = tempfile::tempdir().unwrap();
+    todos::add(dir.path(), "Write the notes", "you", "you", None, "").unwrap();
+    let made = todos::list(dir.path())[0].at;
+    assert!(made > 0, "the log says when it was made");
+    let created = format!("created {}", crate::agent_task::date_time(made));
+    let mut app = App::new(dir.path().to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(&app), "Write the notes");
+    click(&mut app, area.x + 5, row);
+    let text = screen(&app).text();
+    assert!(text.contains(&format!("you · #1 · {created}")), "{text}");
+    // Renamed and saved, it was still made when it was.
+    key(&mut app, Key::End);
+    for c in " today".chars() {
+        key(&mut app, Key::Char(c));
+    }
+    ctrl_enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::None), "saved");
+    let items = todos::list(dir.path());
+    assert_eq!(items[0].text, "Write the notes today");
+    assert_eq!(items[0].at, made);
+    let row = row_of(&screen(&app), "Write the notes");
+    click(&mut app, area.x + 5, row);
+    assert!(
+        screen(&app).text().contains(&created),
+        "{}",
+        screen(&app).text()
+    );
+    // A new one hasn't been made yet.
+    key(&mut app, Key::Esc);
+    let add = row_of(&screen(&app), "Add a To-do");
+    click(&mut app, area.x + 5, add);
+    let text = screen(&app).text();
+    assert!(text.contains("New To-do"), "{text}");
+    assert!(!text.contains("created"), "{text}");
+}
+
+/// A narrow dialog still offers every priority, its segments narrower and all alike: at their
+/// full width, Urgent had no room at 58 columns.
+#[test]
+fn a_narrow_to_do_dialog_offers_every_priority() {
+    let dir = tempfile::tempdir().unwrap();
+    todos::add(dir.path(), "Write the notes", "you", "you", None, "").unwrap();
+    for width in [58, 160] {
+        let mut app = App::new(dir.path().to_path_buf(), (width, 34));
+        app.run(Command::ShowTodos);
+        app.open_todo_form(0);
+        let Overlay::TodoForm(form) = &app.overlay else {
+            panic!("the dialog");
+        };
+        let segments = app.todo_form_priorities(form);
+        assert_eq!(segments.len(), 5, "{width}: {segments:?}");
+        let widths: Vec<u16> = segments.iter().map(|(r, _)| r.w).collect();
+        assert!(
+            widths.iter().all(|w| *w == widths[0]),
+            "{width}: {widths:?}"
+        );
+        let text = screen(&app).text();
+        assert!(text.contains("Urgent"), "{width}: {text}");
+    }
+}
+
+/// A moment in full reads as day, month, year and time, a minute's accuracy.
+#[test]
+fn a_moment_reads_in_full() {
+    let said = crate::agent_task::date_time(1_764_590_700_000);
+    let words: Vec<&str> = said.split_whitespace().collect();
+    assert_eq!(words.len(), 4, "{said}");
+    assert!(words[2].ends_with(','), "{said}");
+    assert!(said.contains("2025"), "{said}");
+    assert_eq!(said.rsplit(' ').next().unwrap().len(), 5, "hh:mm: {said}");
+}

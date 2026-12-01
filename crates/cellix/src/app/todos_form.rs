@@ -48,6 +48,9 @@ pub struct TodoForm {
     pub opened_priority: Priority,
     /// Who owns it, to show: "you", or the agent's name.
     pub owner: String,
+    /// When it was made, in milliseconds since the epoch, which the header shows and nothing
+    /// changes: none for a new one, or one whose log never said.
+    pub created: Option<u64>,
     /// The comment it's made from, when it's made from one: kept through the save so the
     /// to-do can open the discussion it came out of.
     pub comment: Option<cellix_review::todos::CommentLink>,
@@ -97,6 +100,8 @@ impl App {
             priority: item.priority,
             opened_priority: item.priority,
             owner: item.owner.clone(),
+            // A time before 2001 is one the log never really said, as a test's 1, 2, 3.
+            created: Some(item.at).filter(|at| *at >= 1_000_000_000_000),
             comment: item.comment.clone(),
             field: 0,
             error: None,
@@ -235,9 +240,14 @@ impl App {
             .map(|p| p.label().chars().count() as u16 + if p.is_none() { 0 } else { 2 })
             .max()
             .unwrap_or(0);
+        // Narrower where the dialog is, all alike still, down to the widest's word with a
+        // column either side: at their full width a narrow dialog had room for four, and
+        // Urgent couldn't be picked (the ui-expert, 2 December, scene 169).
+        let count = Priority::ALL.len() as u16;
+        let room = right.saturating_sub(x) / count.max(1);
+        let wide = (widest + 4).min(room).max(widest + 2);
         let mut out = Vec::new();
         for priority in Priority::ALL {
-            let wide = widest + 4;
             if x + wide > right {
                 break;
             }
@@ -780,7 +790,14 @@ impl App {
             } else {
                 &form.owner
             };
-            let said = format!("{owner} · {id}");
+            // When it was made, from the log, for reading only: the person asked to see it.
+            let said = match form.created {
+                Some(at) => format!(
+                    "{owner} · {id} · created {}",
+                    crate::agent_task::date_time(at)
+                ),
+                None => format!("{owner} · {id}"),
+            };
             grid.label_right_at(
                 right as f32,
                 right,

@@ -8897,6 +8897,20 @@
     "passes": true
   },
   {
+    "id": "todo-created-date",
+    "milestone": 15,
+    "title": "A to-do's dialog says, for reading only, when the to-do was made; a new one's says nothing of it",
+    "test": "a_to_do_dialog_says_when_it_was_made",
+    "passes": true
+  },
+  {
+    "id": "moment-in-full",
+    "milestone": 15,
+    "title": "A moment reads in full as day, month, year and time",
+    "test": "a_moment_reads_in_full",
+    "passes": true
+  },
+  {
     "id": "held-modes-on-join",
     "milestone": 15,
     "title": "A Cellix joining a held program after its mode changes left what the host keeps is told the modes in force there first: the alternate screen, then the mouse's and paste",
@@ -8908,6 +8922,13 @@
     "milestone": 15,
     "title": "The host follows which modes are in force through split output, and sets them again with the screen first",
     "test": "the_modes_set_again_are_those_in_force_and_the_screen_first",
+    "passes": true
+  },
+  {
+    "id": "todo-priorities-fit",
+    "milestone": 15,
+    "title": "A narrow to-do dialog offers every priority, its segments narrower and all alike",
+    "test": "a_narrow_to_do_dialog_offers_every_priority",
     "passes": true
   }
 ]

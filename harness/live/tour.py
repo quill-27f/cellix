@@ -3004,6 +3004,10 @@ with tempfile.TemporaryDirectory() as made:
             {"kind": "add", "at": 12, "id": "t9", "text": "Ask Claude about the sort", "owner": "Claude Code", "source": "claude:s1"},
             {"kind": "set", "at": 13, "id": "t9", "state": "done"},
         ]
+        # Real times, a minute apart from 09:00 on 30 November 2026, as a dialog says when
+        # each was made: their order is what the list goes by.
+        for event in events:
+            event["at"] = 1_796_029_200_000 + event["at"] * 60_000
         with open(f"{ROOT}/.cellix/todos.jsonl", "w") as f:
             for event in events:
                 f.write(json.dumps(event) + "\n")

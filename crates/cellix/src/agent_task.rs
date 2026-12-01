@@ -222,31 +222,63 @@ pub fn clock(ms: u64) -> String {
     if day == today {
         format!("{:02}:{:02}", minutes / 60, minutes % 60)
     } else {
-        const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
         let (month, date) = day;
         format!("{date} {}", MONTHS[month as usize % 12])
     }
 }
 
+/// A moment in full, as a to-do's dialog says when it was made: "1 Dec 2026, 14:05", in the
+/// local time.
+pub fn date_time(ms: u64) -> String {
+    let (year, (month, date), minutes) = local_year(ms / 1000);
+    let month = MONTHS[month as usize % 12];
+    format!(
+        "{date} {month} {year}, {:02}:{:02}",
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 /// The local month, day and minute of the day for a time in seconds.
-#[cfg(unix)]
 fn local(seconds: u64) -> ((u32, u32), u32) {
+    let (_, day, minutes) = local_year(seconds);
+    (day, minutes)
+}
+
+/// The local year, month and day, and minute of the day, for a time in seconds.
+#[cfg(unix)]
+fn local_year(seconds: u64) -> (i32, (u32, u32), u32) {
     let time = libc::time_t::try_from(seconds).unwrap_or_default();
     // SAFETY: `localtime_r` writes only into `parts`, which lives for the call.
     let mut parts: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&time, &mut parts) };
     let minutes = (parts.tm_hour * 60 + parts.tm_min) as u32;
-    ((parts.tm_mon as u32, parts.tm_mday as u32), minutes)
+    let day = (parts.tm_mon as u32, parts.tm_mday as u32);
+    (parts.tm_year + 1900, day, minutes)
 }
 
+/// Without the local zone, UTC, from the days since 1970 (Howard Hinnant's `civil_from_days`).
 #[cfg(not(unix))]
-fn local(seconds: u64) -> ((u32, u32), u32) {
-    let days = seconds / 86_400;
+fn local_year(seconds: u64) -> (i32, (u32, u32), u32) {
+    let days = (seconds / 86_400) as i64 + 719_468;
     let minutes = ((seconds % 86_400) / 60) as u32;
-    // Without the local zone, UTC; the day only needs to tell today from the rest.
-    ((0, days as u32), minutes)
+    let era = days.div_euclid(146_097);
+    let of_era = days.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let date = (of_year - (153 * shifted + 2) / 5 + 1) as u32;
+    let month = if shifted < 10 {
+        shifted + 2
+    } else {
+        shifted - 10
+    } as u32;
+    let year = year_of_era + era * 400 + i64::from(month < 2);
+    (year as i32, (month, date), minutes)
 }
 
 /// How long something took, said briefly.
