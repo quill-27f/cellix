@@ -1153,6 +1153,29 @@ mod tests {
         drop(started);
     }
 
+    /// With the side pane filling the window, the card asking whether an agent may start
+    /// another still shows over it, and its buttons answer it. From the user: the card "stayed
+    /// behind where the right pane was full screen", in sight only once the pane was restored,
+    /// as the full window's drawing ended before the card's.
+    #[test]
+    #[cfg(unix)]
+    fn the_asking_card_shows_over_the_pane_filling_the_window() {
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        app.toggle_maximized(super::super::Maximized::Pane);
+        assert_eq!(app.maximized, Some(super::super::Maximized::Pane));
+        let started = call(&mut app, &lead, run(dir.path(), "reviewer", "codex", None));
+        let grid = screen(&app);
+        assert!(grid.text().contains("wants to start"), "{}", grid.text());
+        let at = find(&grid, "[Deny]");
+        click(&mut app, at);
+        let after = screen(&app).text();
+        assert!(!after.contains("wants to start"), "{after}");
+        assert_eq!(app.maximized, Some(super::super::Maximized::Pane));
+        drop(started);
+    }
+
     /// The panels painted on the grid, as (bounds, fill, border).
     fn panels(grid: &Grid) -> Vec<(Bounds, Option<Rgb>, Option<Rgb>)> {
         grid.paint

@@ -21423,6 +21423,10 @@ impl App {
         if self.maximized == Some(Maximized::Pane) && self.dock.open {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
+            // The card asking whether an agent may start another stands in the pane, so it
+            // shows over the pane filling the window too: it was drawn only after this, and
+            // the agent waited on a card the person couldn't see until the pane was restored.
+            self.draw_consent(grid);
             self.draw_tab_drag(grid);
             self.draw_pane_actions(grid);
             self.draw_overlay(grid);

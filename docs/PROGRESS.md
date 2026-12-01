@@ -5410,3 +5410,7 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Test: `a_stop_as_the_terminal_closes_still_ends_cellix`, unchanged, which failed every whole-suite run before and passes now.
 - Not done: session hosts are started the old way and inherit what the window has open too; the Linux-only `a_bibtex_that_fails_says_why` failure in the same CI run is the stand-in scripts' "text file busy" race (also `a_tip_over_the_terminals_cursor_hides_it` and `validate_all_runs_two_at_a_time_and_stop_cancels_the_rest` today), not looked into.
 
+## The asking card shows over a full-screen pane (2026-12-02)
+
+- From the user's notes on a day's use: the card asking whether an agent may start another "stayed behind where the right pane was full screen"; it showed once the pane was restored. The full window's drawing (`Maximized::Pane`) ended early, before `draw_consent`; presses on the card were taken as before. It's drawn there too now.
+- Test: `the_asking_card_shows_over_the_pane_filling_the_window` (ledger `consent-over-full-pane`): the card shows over the full pane and Deny answers it, the pane staying full. Tour scene `170-agent-asks-full` added.

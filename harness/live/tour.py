@@ -1464,6 +1464,10 @@ def team_scenes(scratch):
         ("170-agent-asks", asks, {}),
         ("170-agent-asks-light", asks, {"background": "eff1f5"}),
         ("170-agent-asks-narrow", asks, {"size": "100x40"}),
+        # Over the side pane filling the window, where the card once stood behind it.
+        ("170-agent-asks-full", [*asks, *command("View: Toggle Maximized Side Pane"),
+                                 ["until", "⤡"],
+                                 ["until", "wants to start"], ["wait", 0.6]], {}),
         ("171-agent-started", allowed, {}),
         ("172-agents-helper", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["wait", 0.6]], {}),
         ("173-peek", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
