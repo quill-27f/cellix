@@ -9,7 +9,8 @@ Run `cellix comments --take` in the workspace. It prints a JSON array of objects
 Address each comment, then say which ones you handled. If the command reports no running
 Cellix, ask the user to open one in this workspace.
 
-To show the user a file, run `cellix open <path>`.
+To show the user a file, run `cellix open <path>`; a web page, `cellix open <url>`, which opens
+it in Cellix's browser tab beside you.
 
 Comments on documents are conversations. `cellix threads` prints the open ones as JSON. Answer
 one with `cellix reply <id> "your answer"`, and it lands under the comment, beside the document.

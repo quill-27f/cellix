@@ -228,11 +228,11 @@ Usage: cellix agent <command>
   send <name> <text> [--wait] [--force] [--timeout S]
                   Types a message in and submits it; - reads the text from stdin
   read <name> [--lines N]
-                  Its last reply, from its transcript, or its screen
+                  Its last reply, from its transcript, or its screen; a terminal's screen
   wait <name> [--timeout S]
   wait --children all|any [--timeout S]
                   Until it stops working (needs you, done, error, exited) or a message comes
-  ls              The agents here, as JSON
+  ls              The agents here, and the person's terminals (terminal, terminal-2), as JSON
   stop <name>     Ends it
   --skill         How agents use these, to read before delegating
 ";

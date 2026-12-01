@@ -136,6 +136,7 @@ Usage: cellix [--wait] [files]
   cellix comments [--take]  Review comments, as JSON
   cellix comments --waiting Everything no agent has had yet, a document's comments too
   cellix open <file>        Opens a file in the running Cellix
+  cellix open <url>         Shows a web page in the side pane's browser
   cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active TEXT]
                             A to-do on the workspace's shared list; prints its number
   cellix todo set <N|id|text> <todo|doing|done>
@@ -853,6 +854,10 @@ fn main() -> ExitCode {
                 "author": author,
             });
             return client(&format!("suggest {json}"), None);
+        }
+        // A web page's address goes as it is, to the side pane's browser.
+        ["open", url, rest @ ..] if url.starts_with("http://") || url.starts_with("https://") => {
+            return client(&format!("open {url}"), rest.first().copied());
         }
         ["open", file, rest @ ..] => {
             let path = std::path::absolute(file).unwrap_or_else(|_| PathBuf::from(file));

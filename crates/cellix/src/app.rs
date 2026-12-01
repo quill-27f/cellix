@@ -856,6 +856,14 @@ const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
 const BROWSER_TOOL: &str = "terminal-browser";
 const BROWSER_INSTALL: &str = "curl -fsSL https://terminal-browser.sh/install | bash";
 
+/// Whether what `cellix open` was given is a web page's address rather than a file's path.
+fn is_web_address(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    ["http://", "https://"]
+        .iter()
+        .any(|scheme| text.starts_with(scheme))
+}
+
 /// Whether terminal-browser is on the path. Tests never offer it, whatever this machine has.
 fn browser_installed() -> bool {
     let var = |name: &str| std::env::var(name).ok();
@@ -16837,6 +16845,22 @@ impl App {
     /// Runs requests from the socket thread.
     pub fn serve(&mut self, request: Request) {
         match request {
+            // A web page an agent shows the person: in the side pane's browser, as the
+            // person's own "open in browser" does, or else the system's.
+            Request::Open { path, opened } if is_web_address(&path) => {
+                let url = path.to_string_lossy().into_owned();
+                let answer = if self.open_in_pane(&url) {
+                    format!("Opened {url} in Cellix's browser tab, in the side pane")
+                } else {
+                    self.open_page(url.clone());
+                    format!(
+                        "Cellix can't show pages in its side pane here (that takes \
+                         terminal-browser, and a terminal that shows pictures); asked this \
+                         machine's browser to open {url}"
+                    )
+                };
+                let _ = opened.send(answer);
+            }
             Request::Open { path, opened } => {
                 let answer = match self.show_for_agent(&path) {
                     Ok(()) => self.shown_for_agent(&path),
@@ -29685,6 +29709,40 @@ mod tests {
         app.run(Command::OpenInBrowser);
         let browsers = app.dock.sessions.iter().filter(|s| s.browser).count();
         assert_eq!(browsers, 1);
+    }
+
+    /// `cellix open <url>` shows an agent's web page in the side pane's browser, as the
+    /// person's own "open in browser" does, and tells the agent where it went; with no browser
+    /// that can show it there, the system's opens it, and the agent is told why. From the user:
+    /// an "Agent couldn't open terminal browser directly", its split asking for a pane Cellix
+    /// doesn't make.
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_shows_a_web_page_in_the_side_panes_browser() {
+        let (_dir, mut app) = pane_browser_app();
+        let (opened, answer) = std::sync::mpsc::channel();
+        let path = PathBuf::from("https://example.com/docs");
+        app.serve(Request::Open { path, opened });
+        let said = answer.try_recv().unwrap();
+        assert!(said.contains("Cellix's browser tab"), "{said}");
+        assert_eq!(app.dock.session().unwrap().name, BROWSER);
+        shows(&mut app, "showing docs");
+        assert!(app.editors.iter().all(|e| {
+            e.buffer
+                .path()
+                .is_none_or(|p| !p.to_string_lossy().contains("example.com"))
+        }));
+
+        let (dir, mut app, log) = browser_app("<h1>hi</h1>\n", "page.html");
+        let script = format!("printf %s \"$1\" > '{}'", log.display());
+        app.system_browser = vec!["sh".into(), "-c".into(), script, "browser".into()];
+        let (opened, answer) = std::sync::mpsc::channel();
+        let path = PathBuf::from("https://example.com/docs");
+        app.serve(Request::Open { path, opened });
+        let said = answer.try_recv().unwrap();
+        assert!(said.contains("can't show pages in its side pane"), "{said}");
+        assert_eq!(wait_for_file(&log), "https://example.com/docs");
+        drop(dir);
     }
 
     #[test]

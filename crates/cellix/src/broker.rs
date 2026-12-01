@@ -212,16 +212,20 @@ mod desk {
                 if self.sessions.iter().any(known) {
                     continue;
                 }
-                let Some(member) = crate::hold::job_beside(&socket).and_then(|job| job.member)
-                else {
+                // Members, and the person's terminals, which agents may read.
+                let Some(job) = crate::hold::job_beside(&socket) else {
                     continue;
                 };
+                let terminal = job.member.is_none() && job.name == crate::agents::SHELL.0;
+                if job.member.is_none() && !terminal {
+                    continue;
+                }
                 let Ok(held) = Held::connect(&socket) else {
                     continue;
                 };
                 if let Ok(mut session) = Session::watch(&name, held) {
-                    session.tabbed = member.parent.is_none();
-                    session.member = Some(member);
+                    session.tabbed = job.member.as_ref().is_none_or(|m| m.parent.is_none());
+                    session.member = job.member;
                     self.sessions.push(session);
                 }
             }

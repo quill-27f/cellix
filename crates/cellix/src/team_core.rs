@@ -517,6 +517,63 @@ fn answer(reply: &Sender<String>, answer: Answer) {
     let _ = reply.send(answer.line());
 }
 
+/// The person's own terminals in the side pane, by the names agents read them by: "terminal",
+/// then "terminal-2" and on, in the order of their tabs, a name a member has passed over. An
+/// agent can list them and read what they show, as the person sees it; it can't type in one,
+/// which would run commands as the person, outside what its own tools ask leave for. From the
+/// user: "Agent cannot access the terminal from cellix", when a Terminal tab had no name.
+pub(crate) fn terminal_names(sessions: &[Session]) -> Vec<(usize, String)> {
+    let mut names = Vec::new();
+    let mut count = 0;
+    let shells = sessions.iter().enumerate().filter(|(_, s)| {
+        s.member.is_none() && !s.browser && !s.exited && s.name == crate::agents::SHELL.0
+    });
+    for (index, _) in shells {
+        loop {
+            count += 1;
+            let name = match count {
+                1 => "terminal".to_string(),
+                _ => format!("terminal-{count}"),
+            };
+            if member_index(sessions, &name).is_none() {
+                names.push((index, name));
+                break;
+            }
+        }
+    }
+    names
+}
+
+/// The terminal called `name`, by its place among the sessions.
+fn terminal_index(sessions: &[Session], name: &str) -> Option<usize> {
+    let names = terminal_names(sessions).into_iter();
+    names
+        .into_iter()
+        .find(|(_, n)| n == name)
+        .map(|(index, _)| index)
+}
+
+/// Refuses typing in, or stopping, one of the person's terminals.
+fn not_yours(name: &str) -> Answer {
+    Answer::fail(
+        code::USAGE,
+        format!(
+            "{name} is the person's own terminal: read it with cellix agent read {name}, but \
+             don't type in it. Run commands with your own tools, or start one the person can \
+             watch with cellix agent run --name <name> <command>"
+        ),
+    )
+}
+
+/// What a session shows, its last `keep` lines with the blank ones under them dropped.
+fn screen_of(session: &Session, keep: usize) -> Value {
+    let mut screen = session.lines();
+    while screen.last().is_some_and(|l| l.trim().is_empty()) {
+        screen.pop();
+    }
+    Value::String(screen[screen.len().saturating_sub(keep)..].join("\n"))
+}
+
 fn not_found(name: &str) -> Answer {
     Answer::fail(
         code::NOT_FOUND,
@@ -723,6 +780,9 @@ impl Team {
                 let read = self.team_read(sessions, &name, lines, &caller);
                 answer(&reply, read);
             }
+            Call::Stop { name } if terminal_index(sessions, &name).is_some() => {
+                answer(&reply, not_yours(&name));
+            }
             Call::Stop { name } => match member_index(sessions, &name) {
                 Some(index) => {
                     sessions[index].stop();
@@ -740,6 +800,9 @@ impl Team {
                 timeout,
             } => {
                 let Some(index) = member_index(sessions, &name) else {
+                    if terminal_index(sessions, &name).is_some() {
+                        return answer(&reply, not_yours(&name));
+                    }
                     return answer(&reply, not_found(&name));
                 };
                 if sessions[index].exited {
@@ -1303,7 +1366,19 @@ impl Team {
                 "parent": member.parent,
             }))
         });
-        list.collect()
+        // The person's terminals, to read: running what's in front of the shell, or idle at
+        // its prompt.
+        let terminals = terminal_names(sessions).into_iter().map(|(index, name)| {
+            let running = sessions[index].running_program();
+            json!({
+                "name": name,
+                "kind": "terminal",
+                "state": if running.is_some() { "running" } else { "idle" },
+                "detail": running.map_or_else(|| sessions[index].label(), str::to_string),
+                "parent": Value::Null,
+            })
+        });
+        list.chain(terminals).collect()
     }
 
     /// `cellix agent read`: what it last said, from its transcript, or else its screen.
@@ -1324,6 +1399,11 @@ impl Team {
             Value::String(all[all.len().saturating_sub(keep)..].join("\n"))
         };
         let keep = lines.unwrap_or(SCREEN_LINES);
+        if member_index(sessions, name).is_none()
+            && let Some(index) = terminal_index(sessions, name)
+        {
+            return Answer::ok(screen_of(&sessions[index], keep));
+        }
         let Some(index) = member_index(sessions, name) else {
             let Some(gone) = self.gone.get(name) else {
                 return not_found(name);
@@ -1359,12 +1439,7 @@ impl Team {
         if let Some(reply) = reply {
             return Answer::ok(last(reply));
         }
-        let mut screen = sessions[index].lines();
-        while screen.last().is_some_and(|l| l.trim().is_empty()) {
-            screen.pop();
-        }
-        let shown = &screen[screen.len().saturating_sub(keep)..];
-        Answer::ok(Value::String(shown.join("\n")))
+        Answer::ok(screen_of(&sessions[index], keep))
     }
 
     /// Whether a call, a card or a note is under way, or an agent was just given a message:

@@ -31,12 +31,15 @@ cellix agent wait --children all   # until none of your helpers is working
 cellix agent wait --children any   # until the next one stops
 cellix agent read review           # its last reply, or its screen; --lines N for the end of it
 cellix agent ls                    # every agent here and what it's doing, as JSON
+cellix agent read terminal         # what the person's Terminal tab shows (terminal-2, ...)
 ```
 
 - Never sleep or poll: wait. A wait checks in after 180 seconds with exit 124: it's still
   working, so wait again.
 - A wait also ends when a message comes for you (`"reason": "message"`): it's your next input.
 - Read the result before you report it; never assume a helper succeeded.
+- The person's own terminals are listed with `"kind": "terminal"`. Read one when they point
+  you at it ("the error in my terminal"); you can't type in it or stop it.
 - When a helper needs the person, stops on an error or exits, Cellix tells you with a note
   such as `<cellix>review needs you (permission). See: cellix agent read review</cellix>`,
   unless you were waiting on it already. Look, and tell your user; don't answer for them.

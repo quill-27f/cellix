@@ -560,9 +560,16 @@ cellix agent run codex --name reviewer "Review the diff in src/queue.rs"
 cellix agent send reviewer "Look at the error path too"
 cellix agent wait reviewer        # until it stops working, or --children all
 cellix agent read reviewer        # what it last said
-cellix agent ls                   # the agents here, as JSON
+cellix agent ls                   # the agents here, and your terminals, as JSON
+cellix agent read terminal        # what your Terminal tab shows
 cellix agent stop reviewer
 ```
+
+Your own Terminal tabs are listed too, as `terminal`, `terminal-2` and on, so you can point an
+agent at the error in your terminal and it reads it. It can't type in one or stop it: it runs
+commands with its own tools, or starts a command you can watch with `cellix agent run`. An agent
+started in the side pane is told this as it starts, with how to open a file or a web page for you
+(`cellix open <url>` shows a page in Cellix's browser tab), so it doesn't have to find a skill first.
 
 `cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
 plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.
@@ -711,7 +718,7 @@ Link**: Copy Link copies where it goes (a Markdown link's target, not its words)
 terminal's clipboard. A `file:line` a terminal prints has **Open File** and **Copy Path**. Set
 `browser` in the settings file to use another command first, such as
 [terminal-browser](https://github.com/zenbu-labs/terminal-browser). If that fails, the
-system's browser takes over.
+system's browser takes over. An agent shows you a page the same way with `cellix open <url>`.
 
 ## Inside Claude Code
 

@@ -1153,6 +1153,64 @@ mod tests {
         drop(started);
     }
 
+    /// The person's Terminal tab is there for agents to read: `cellix agent ls` lists it as
+    /// "terminal", and `read` gives what it shows. Typing in it or stopping it is refused, with
+    /// what to do instead: it's the person's shell. From the user: "Agent cannot access the
+    /// terminal from cellix", which had no name an agent could use.
+    #[test]
+    #[cfg(unix)]
+    fn agents_read_the_persons_terminal_but_dont_type_in_it() {
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let shell = ["sh", "-c", "echo build failed at line 9; sleep 30"];
+        let shell: Vec<String> = shell.iter().map(|w| w.to_string()).collect();
+        app.start_session(crate::agents::SHELL.0, &shell, &[], dir.path());
+        let listed = call(&mut app, &lead, Call::Ls);
+        let listed = answered(&mut app, &listed).out;
+        let listed = listed.as_array().unwrap();
+        let terminal = listed.iter().find(|a| a["name"] == "terminal");
+        let terminal = terminal.unwrap_or_else(|| panic!("listed: {listed:?}"));
+        assert_eq!(terminal["kind"], "terminal", "{terminal}");
+        let deadline = Instant::now() + BACKGROUND;
+        loop {
+            app.poll();
+            let read = Call::Read {
+                name: "terminal".into(),
+                lines: None,
+            };
+            let read = call(&mut app, &lead, read);
+            let read = answered(&mut app, &read);
+            assert_eq!(read.code, 0, "{read:?}");
+            if read
+                .out
+                .as_str()
+                .is_some_and(|t| t.contains("build failed at line 9"))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "never read it: {read:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let typed = call(&mut app, &lead, send("terminal", "rm -rf build"));
+        let typed = answered(&mut app, &typed);
+        assert_eq!(typed.code, code::USAGE, "{typed:?}");
+        assert!(typed.error.contains("person's own terminal"), "{typed:?}");
+        let stop = Call::Stop {
+            name: "terminal".into(),
+        };
+        let stopped = call(&mut app, &lead, stop);
+        let stopped = answered(&mut app, &stopped);
+        assert_eq!(stopped.code, code::USAGE, "{stopped:?}");
+        let terminal = app
+            .dock
+            .sessions
+            .iter()
+            .find(|s| s.member.is_none())
+            .unwrap();
+        assert!(!terminal.exited, "still running");
+    }
+
     /// With the side pane filling the window, the card asking whether an agent may start
     /// another still shows over it, and its buttons answer it. From the user: the card "stayed
     /// behind where the right pane was full screen", in sight only once the pane was restored,

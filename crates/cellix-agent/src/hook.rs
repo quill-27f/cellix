@@ -882,6 +882,36 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
     }
 }
 
+/// What an agent started in Cellix's side pane is told as its session starts, and again after
+/// it's compacted or cleared: where it runs, and what of Cellix it can use from its shell. An
+/// agent found out only by reading a skill, and one asked to open a browser reached for a pane
+/// Cellix doesn't make. None for an agent outside the pane (no name of Cellix's), or one whose
+/// session start can't take words to read.
+pub fn in_cellix(agent: &str, name: Option<&str>) -> Option<String> {
+    let name = name.filter(|n| crate::team::valid_name(n))?;
+    if !takes_context(agent) {
+        return None;
+    }
+    let context = format!(
+        "You are running inside Cellix, a terminal editor, in a tab of its side pane, where the \
+         person watches you beside their files. Other agents here reach you as `{name}`. From \
+         your shell:\n\
+         - `cellix open <path>` shows the person a file; `cellix open <url>` shows a web page in \
+         Cellix's browser tab. terminal-browser's `--split` can't open a pane here.\n\
+         - `cellix agent ls` lists the agents here and the person's terminals; `cellix agent \
+         read terminal` reads what their Terminal tab shows (you can't type in it).\n\
+         - `cellix agent --skill` says how to start other agents, message them and wait for \
+         them.\n\
+         - `cellix comments --take` takes the person's review comments; `cellix plan <file>` \
+         asks them to approve a plan; `cellix todo` keeps the workspace's shared to-do list.\n"
+    );
+    let output = json!({"hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "additionalContext": context,
+    }});
+    Some(output.to_string())
+}
+
 /// Handles one hook from Claude Code.
 pub fn handle(kind: &str, stdin: &str) -> Option<String> {
     handle_for("Claude Code", kind, stdin)
@@ -919,7 +949,11 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         );
     }
     match kind {
-        "session-start" => tell(&roots, &input, AgentState::Idle, "Ready"),
+        "session-start" => {
+            tell(&roots, &input, AgentState::Idle, "Ready");
+            let name = std::env::var(crate::team::NAME_VAR).ok();
+            return in_cellix(agent, name.as_deref());
+        }
         // Cursor holds the prompt until its hook says it may go on.
         "prompt" if agent == "Cursor" => {
             on_prompt(&roots, &input);
@@ -1131,6 +1165,33 @@ mod tests {
         let plan = input(dir.path(), json!({"tool_input": {"plan": "# P"}}));
         assert_eq!(handle("plan", &plan), None, "Claude Code asks as usual");
         assert_eq!(handle("prompt", "not json"), None);
+    }
+
+    /// An agent started in Cellix's side pane is told at its session's start where it runs
+    /// and what it can use: opening files and pages, the other agents and the person's
+    /// terminal, and the review. One outside the pane, or whose start can't take it, isn't.
+    #[test]
+    fn an_agent_in_the_pane_is_told_what_cellix_offers_it() {
+        for agent in ["Claude Code", "Codex", "Gemini"] {
+            let output = in_cellix(agent, Some("claude-2")).unwrap();
+            let parsed: Value = serde_json::from_str(&output).unwrap();
+            let said = &parsed["hookSpecificOutput"];
+            assert_eq!(said["hookEventName"], "SessionStart", "{agent}");
+            let context = said["additionalContext"].as_str().unwrap();
+            for wanted in [
+                "inside Cellix",
+                "`claude-2`",
+                "cellix open <url>",
+                "cellix agent read terminal",
+                "cellix agent --skill",
+                "cellix comments --take",
+            ] {
+                assert!(context.contains(wanted), "{agent} {wanted}: {context}");
+            }
+        }
+        assert_eq!(in_cellix("Claude Code", None), None, "outside the pane");
+        assert_eq!(in_cellix("Claude Code", Some("Not A Name")), None);
+        assert_eq!(in_cellix("Cursor", Some("cursor")), None);
     }
 
     #[test]

@@ -8925,6 +8925,27 @@
     "passes": true
   },
   {
+    "id": "agents-read-terminal",
+    "milestone": 15,
+    "title": "Agents list and read the person's Terminal tabs as terminal, terminal-2, and are refused typing in or stopping one",
+    "test": "agents_read_the_persons_terminal_but_dont_type_in_it",
+    "passes": true
+  },
+  {
+    "id": "open-url-in-pane",
+    "milestone": 15,
+    "title": "cellix open <url> shows a web page in the side pane's browser, or the system's when the pane can't, and says which",
+    "test": "an_agent_shows_a_web_page_in_the_side_panes_browser",
+    "passes": true
+  },
+  {
+    "id": "agent-told-cellix",
+    "milestone": 15,
+    "title": "An agent started in the side pane is told at its session's start what Cellix offers it from its shell",
+    "test": "an_agent_in_the_pane_is_told_what_cellix_offers_it",
+    "passes": true
+  },
+  {
     "id": "todo-priorities-fit",
     "milestone": 15,
     "title": "A narrow to-do dialog offers every priority, its segments narrower and all alike",
