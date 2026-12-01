@@ -8895,5 +8895,19 @@
     "title": "The card asking whether an agent may start another shows over the side pane filling the window, and its buttons answer it",
     "test": "the_asking_card_shows_over_the_pane_filling_the_window",
     "passes": true
+  },
+  {
+    "id": "held-modes-on-join",
+    "milestone": 15,
+    "title": "A Cellix joining a held program after its mode changes left what the host keeps is told the modes in force there first: the alternate screen, then the mouse's and paste",
+    "test": "a_cellix_joining_later_shows_the_program_on_its_screen_with_its_mouse",
+    "passes": true
+  },
+  {
+    "id": "held-modes-followed",
+    "milestone": 15,
+    "title": "The host follows which modes are in force through split output, and sets them again with the screen first",
+    "test": "the_modes_set_again_are_those_in_force_and_the_screen_first",
+    "passes": true
   }
 ]

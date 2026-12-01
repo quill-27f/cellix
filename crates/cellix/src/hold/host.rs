@@ -46,8 +46,16 @@ const KILL: u8 = b'k';
 const WATCH: u8 = b'w';
 /// The program's size, to a viewer that watches, so what it reads lays out as the program's.
 const SIZE: u8 = b's';
-/// What asks a terminal to say when its window gains and loses focus (DECSET 1004).
-const FOCUS_ASKED: &[u8] = b"\x1b[?1004h";
+/// The private modes (DECSET) a viewer joining is told of again when the program set them
+/// before what's kept begins: the alternate screens, how keys and the mouse are reported,
+/// focus reporting, the wheel's arrows on the alternate screen, and bracketed paste. Without
+/// them a viewer showed a program that took the mouse on the alternate screen, as Codex does,
+/// on the main one with the mouse its own, and the wheel scrolled nothing.
+const KEPT_MODES: [u16; 15] = [
+    1, 47, 1047, 1049, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 2004, 66,
+];
+/// The alternate screens, which go first, so what's kept lands on the screen it was shown on.
+const ALTERNATE: [u16; 3] = [47, 1047, 1049];
 /// The longest unfinished private mode sequence carried from one output to the next.
 const LONGEST_MODES: usize = 64;
 
@@ -373,8 +381,8 @@ struct Shared {
     started_at: Vec<u8>,
     /// The time a viewer's reading nothing is measured by: the wall's, or a test's.
     clock: Clock,
-    /// Whether the program asked to hear of focus, which a viewer joining is told again.
-    focus: Focus,
+    /// The modes set where what's kept begins, which a viewer joining is told again first.
+    head: Modes,
     /// Whether a viewer asked for it to stop, as closing a workspace or quitting does. Then
     /// its end was wanted and nobody has to hear of it: the one who asked has already gone,
     /// and a host that waited for a viewer kept its socket for ever, so the next Cellix took
@@ -382,19 +390,20 @@ struct Shared {
     stopping: bool,
 }
 
-/// Follows whether the program has asked to hear of focus (focus reporting, DECSET 1004)
-/// through output that may split a sequence anywhere. A viewer that joins after the asking has
-/// gone from what's kept is told of it again, ahead of what's kept: otherwise its program never
+/// Follows which of `KEPT_MODES` are set through output that may split a sequence anywhere.
+/// Fed what drops out of what's kept, it holds the modes where what's kept begins, which a
+/// viewer that joins is told ahead of it: otherwise a program that asked to hear of focus never
 /// hears where the keyboard is, and Claude Code keeps its prompt's cursor as an earlier Cellix
-/// last told it, hidden while the keys are in it.
+/// last told it, hidden while the keys are in it; and Codex, on the alternate screen with the
+/// mouse its own, is shown on the main screen with a wheel that scrolls nothing.
 #[derive(Default)]
-struct Focus {
-    asked: bool,
+struct Modes {
+    on: std::collections::BTreeSet<u16>,
     /// The start of a sequence the last output ended inside.
     carry: Vec<u8>,
 }
 
-impl Focus {
+impl Modes {
     fn follow(&mut self, bytes: &[u8]) {
         let mut text = std::mem::take(&mut self.carry);
         text.extend_from_slice(bytes);
@@ -407,9 +416,9 @@ impl Focus {
                     self.carry = rest.to_vec();
                     return;
                 }
-                // A full reset forgets it.
+                // A full reset forgets them all.
                 (Some(b'c'), _) => {
-                    self.asked = false;
+                    self.on.clear();
                     at = start + 2;
                     continue;
                 }
@@ -431,15 +440,36 @@ impl Focus {
                 b'l' => Some(false),
                 _ => None,
             };
-            if let Some(set) = set
-                && body[..end]
-                    .split(|b| *b == b';')
-                    .any(|mode| mode == b"1004")
-            {
-                self.asked = set;
+            if let Some(set) = set {
+                let modes = body[..end].split(|b| *b == b';');
+                let modes = modes.filter_map(|m| std::str::from_utf8(m).ok()?.parse().ok());
+                for mode in modes.filter(|m| KEPT_MODES.contains(m)) {
+                    if set {
+                        self.on.insert(mode);
+                    } else {
+                        self.on.remove(&mode);
+                    }
+                }
             }
             at = start + 3 + end + 1;
         }
+    }
+
+    #[cfg(test)]
+    fn is_on(&self, mode: u16) -> bool {
+        self.on.contains(&mode)
+    }
+
+    /// What sets them again, the alternate screen first.
+    fn prelude(&self) -> Vec<u8> {
+        let alternate = self.on.iter().filter(|m| ALTERNATE.contains(m));
+        let others = self.on.iter().filter(|m| !ALTERNATE.contains(m));
+        let set = |mode: &u16| format!("\x1b[?{mode}h");
+        alternate
+            .chain(others)
+            .map(set)
+            .collect::<String>()
+            .into_bytes()
     }
 }
 
@@ -514,10 +544,12 @@ impl Shared {
     }
 
     fn output(&mut self, bytes: &[u8]) {
-        self.focus.follow(bytes);
         self.kept.extend(bytes);
         let extra = self.kept.len().saturating_sub(KEPT);
-        self.kept.drain(..extra);
+        if extra > 0 {
+            let gone: Vec<u8> = self.kept.drain(..extra).collect();
+            self.head.follow(&gone);
+        }
         if let Some(log) = &mut self.log {
             log.add(bytes, &self.kept);
         }
@@ -853,11 +885,11 @@ pub fn serve(socket: &Path) -> io::Result<()> {
         let mut visit = 0;
         if let Ok(mut shared) = shared.lock() {
             let mut out = Outbox::new(Box::new(outgoing));
-            // Asked before what's kept begins, it's asked again ahead of it; asked or taken
+            // Set before what's kept begins, a mode is set again ahead of it; set or taken
             // back since, what's kept says so after.
-            let asked = if shared.focus.asked { FOCUS_ASKED } else { &[] };
+            let modes = shared.head.prelude();
             let (front, back) = shared.kept.as_slices();
-            let sent = send_frame(&mut out, OUTPUT, asked)
+            let sent = send_frame(&mut out, OUTPUT, &modes)
                 .and_then(|()| send_frame(&mut out, OUTPUT, front))
                 .and_then(|()| send_frame(&mut out, OUTPUT, back))
                 .and_then(|()| send_frame(&mut out, AT_PROMPT, &[u8::from(shared.at_prompt)]))
@@ -915,12 +947,13 @@ mod tests {
     #[test]
     fn the_host_follows_whether_its_program_asked_to_hear_of_focus() {
         let followed = |pieces: &[&[u8]]| {
-            let mut focus = Focus::default();
+            let mut modes = Modes::default();
             for piece in pieces {
-                focus.follow(piece);
+                modes.follow(piece);
             }
-            focus.asked
+            modes.is_on(1004)
         };
+        const FOCUS_ASKED: &[u8] = b"\x1b[?1004h";
         assert!(followed(&[b"ready\x1b[?1004h".as_slice()]));
         for cut in 1..FOCUS_ASKED.len() {
             let (a, b) = FOCUS_ASKED.split_at(cut);
@@ -937,6 +970,22 @@ mod tests {
         let alike: [&[u8]; 2] = [b"\x1b[?1004h", b"\x1b[?10045l\x1b[1004l\x1b[?1004$p"];
         assert!(followed(&alike), "only 1004 itself, set or reset, counts");
         assert!(!followed(&[b"\x1b[?10041h".as_slice()]));
+    }
+
+    /// The modes a joining viewer is told again are those in force where what's kept begins:
+    /// the alternate screen first, then the mouse's, as Codex sets them; one taken back, or one
+    /// a viewer never needs, isn't.
+    #[test]
+    fn the_modes_set_again_are_those_in_force_and_the_screen_first() {
+        let mut modes = Modes::default();
+        modes.follow(b"\x1b[?2004h\x1b[?1004h\x1b[?2026h\x1b[?25l\x1b[?1049h\x1b[?1007l");
+        modes.follow(b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1002;1004l");
+        assert_eq!(
+            String::from_utf8(modes.prelude()).unwrap(),
+            "\x1b[?1049h\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?2004h"
+        );
+        modes.follow(b"\x1b[?1049l\x1bc");
+        assert!(modes.prelude().is_empty(), "a full reset forgets them");
     }
 
     fn client(visit: u64, stream: UnixStream) -> Client {

@@ -311,6 +311,49 @@ fn a_cellix_joining_later_knows_the_program_asked_to_hear_of_focus() {
     again.kill();
 }
 
+/// A program on the alternate screen with the mouse its own, as Codex is, is still shown
+/// that way by a Cellix that joins after it set those modes has gone from what the host keeps,
+/// as after an SSH link dropped in a long session: they're set again ahead of what's kept.
+/// From the user: "Codex sessions scroll doesn't work after resuming", the wheel scrolling the
+/// pane's own empty history instead of reaching Codex. A mode set and taken back before isn't.
+#[test]
+fn a_cellix_joining_later_shows_the_program_on_its_screen_with_its_mouse() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let printed = dir.path().join("printed");
+    let script = format!(
+        "stty raw -echo; printf '\\033[?2004h\\033[?1049h\\033[?1000h\\033[?1006h\\033[?1004h'; \
+         printf '\\033[?1004l'; head -c 5000000 /dev/zero; printf done; touch '{}'; sleep 60",
+        printed.display(),
+    );
+    let held = start(&folder, &job("Codex", &script, dir.path()));
+    let socket = held.socket.clone();
+    drop(held);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !printed.exists() {
+        assert!(Instant::now() < deadline, "it never finished printing");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let again = Held::connect(&socket).unwrap();
+    let (seen, _) = attach(&again);
+    let first = seen.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&first),
+        "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h",
+        "the alternate screen, then the mouse and paste, and not focus, taken back"
+    );
+    let mut kept = Vec::new();
+    while !kept.ends_with(b"done") {
+        assert!(Instant::now() < deadline, "the rest never came");
+        if let Ok(bytes) = seen.recv_timeout(Duration::from_millis(100)) {
+            kept.extend(bytes);
+        }
+    }
+    let has = |text: &[u8], wanted: &[u8]| text.windows(wanted.len()).any(|w| w == wanted);
+    assert!(!has(&kept, b"\x1b[?1049h"), "what's kept no longer sets it");
+    again.kill();
+}
+
 /// A shell's host says which program is in front of the shell, by its name, as that changes,
 /// and nothing once the shell is back at its prompt. An interactive shell gives each command a
 /// process group of its own, as a person's does.

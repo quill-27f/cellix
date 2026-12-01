@@ -5414,3 +5414,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - From the user's notes on a day's use: the card asking whether an agent may start another "stayed behind where the right pane was full screen"; it showed once the pane was restored. The full window's drawing (`Maximized::Pane`) ended early, before `draw_consent`; presses on the card were taken as before. It's drawn there too now.
 - Test: `the_asking_card_shows_over_the_pane_filling_the_window` (ledger `consent-over-full-pane`): the card shows over the full pane and Deny answers it, the pane staying full. Tour scene `170-agent-asks-full` added.
+
+## A rejoined session is shown in the modes its program set (2026-12-02)
+
+- From the user: "Codex sessions scroll doesn't work after resuming". Codex 0.172 runs on the alternate screen with the mouse its own (`?1049h`, `?1000h`, `?1002h`, `?1003h`, `?1006h`, seen in a PTY probe). A host keeps the last 4 MB of output for a viewer joining, and only re-asked focus reporting ahead of it; in a long session the rest had gone, so a Cellix opened again after an SSH drop showed Codex on the main screen with the mouse Cellix's, and the wheel scrolled the pane's empty history.
+- The host now follows what drops out of what it keeps (`Modes`, in place of `Focus`), so it knows which of `KEPT_MODES` are in force where that begins, and sets them again first, the alternate screen before the rest. A mode set and taken back is not.
+- Tests: `the_modes_set_again_are_those_in_force_and_the_screen_first` (ledger `held-modes-followed`) and `a_cellix_joining_later_shows_the_program_on_its_screen_with_its_mouse` (ledger `held-modes-on-join`, a program that sets Codex's modes then prints 5 MB). `a_cellix_joining_later_knows_the_program_asked_to_hear_of_focus` passes unchanged.
+- Unverified: a real Codex rejoined over SSH; the kitty keyboard flags Codex pushes (`CSI > 7 u`) aren't followed, as the pane doesn't encode keys by them.

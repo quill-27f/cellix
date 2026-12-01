@@ -2634,7 +2634,13 @@ program is sent only a change from what it was last told. One that has just aske
 once only if it hasn't the keys; one joined again from its host is told either way, since an
 earlier Cellix may have told it otherwise. The host follows whether its program asked and, when
 the asking has gone from the 4 MB it keeps, asks again ahead of what it shows a viewer joining,
-or the program would never hear again. A program that never asked is sent nothing. Peek has the
+or the program would never hear again. A program that never asked is sent nothing. The same goes
+for every mode a viewer needs to show the program as it is (`KEPT_MODES`: the alternate screen,
+cursor keys, the mouse's reporting and its encoding, the wheel's arrows, bracketed paste): the
+host follows what drops out of what it keeps, so it knows the modes in force where that begins,
+and sets them again ahead of it, the alternate screen first. Codex runs on the alternate screen
+with the mouse its own; joined again after a long session, as after an SSH link dropped, it was
+shown on the main screen with the mouse Cellix's, and the wheel scrolled nothing. Peek has the
 keys while it's open, as it had the pastes: keys went to the tab under its card while the pane
 had the keyboard.
 
