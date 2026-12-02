@@ -454,6 +454,8 @@ mod tests {
         let guide = guide();
         assert!(guide.starts_with(GUIDE_HEADING), "{guide}");
         assert!(guide.contains("cellix compass note"), "{guide}");
+        assert!(guide.contains("runs/reference.json"), "{guide}");
+        assert!(guide.contains("--kind paper"), "{guide}");
         assert!(!guide.contains("\n## Clean up"), "{guide}");
     }
 }

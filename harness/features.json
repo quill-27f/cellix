@@ -9091,5 +9091,26 @@
     "title": "Plan then and now lists the plan's headings kept, added and gone, and the changes between",
     "test": "the_plan_then_and_now_lists_headings_kept_added_and_gone",
     "passes": true
+  },
+  {
+    "id": "compass-research-model",
+    "milestone": 19,
+    "title": "A research project's runs, published rows, columns, best values, sections and figures are read from its files as written",
+    "test": "a_research_table_paper_and_figures_are_read_as_written",
+    "passes": true
+  },
+  {
+    "id": "compass-research-json",
+    "milestone": 19,
+    "title": "cellix compass --json carries a research project's table, paper and figures",
+    "test": "compass_json_carries_a_research_projects_table_paper_and_figures",
+    "passes": true
+  },
+  {
+    "id": "compass-research-told",
+    "milestone": 19,
+    "title": "An agent in a research project is told the results files' formats and to note when the paper is behind",
+    "test": "an_agent_in_a_research_project_is_told_the_results_formats",
+    "passes": true
   }
 ]

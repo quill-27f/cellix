@@ -3632,9 +3632,9 @@ the project by reading it.
 | Plan files (`PLAN.md`, `ROADMAP.md`, `DESIGN.md`, in `docs/` or not, `docs/PRODUCT-PLAN.md`) | Only whether there is one; without one, and without a decision file, a flag says so |
 | `.cellix/todos.jsonl` | Open and urgent to-dos, counted |
 | `.cellix/compass.jsonl` | Notes, below |
-| A research project's `runs/*/results.json` | A flat object of metric name to number, with optional `name`, `status` (queued, running or finished) and `progress` (0 to 1); a value that isn't a number is left out |
-| `runs/reference.json` | Rows copied from papers: `[{name, source, metrics}]` |
-| `paper/main.tex` with what it `\input`s and `\include`s, where it does, else every `paper/*.tex` | `\section{}` titles, the words under each (outside commands, after `\begin{document}`), and whether one is empty or has a TODO, FIXME or `\todo`, in a comment too. A run that finished after the paper last changed is flagged |
+| A research project's `runs/*/results.json` (200 at most, none over 1 MB) | A run: its method, dataset, status, progress, metrics, times and note (under Research, below) |
+| `runs/reference.json` | Rows copied from papers, with their source: `[{name, source, metrics}]` |
+| `paper/main.tex` with what it `\input`s and `\include`s, where it does, else every `paper/*.tex` | `\section{}` titles, the words under each (outside commands, after `\begin{document}`), and whether one is empty or has a TODO, FIXME or `\todo`, in a comment too, its line; each `\includegraphics` with its figure's `\caption`. A run that finished after the paper last changed is flagged |
 
 ### The model
 
@@ -3707,6 +3707,49 @@ sentence with its reason, with `cellix compass note --kind … --why`; a run wri
 to `runs/<name>/results.json`, and numbers never go in a note; notes wait for the person's
 yes. In a project that isn't tracked it hears nothing of Compass. The skill, `cellix-agents`,
 has the same in a section with examples.
+
+### Research
+
+A project tracked with `--research` has `research { runs, reference, columns, manuscript,
+figures, paper, out_of_date }` besides, which `cellix compass --json` carries. Numbers come only
+from these files; nothing is typed into a note.
+
+A run is `runs/<name>/results.json`, an object the run rewrites as it goes:
+
+```json
+{"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "running",
+ "progress": 0.62, "metrics": {"Recall@10": 0.0512, "NDCG@10": 0.0270},
+ "started": "2026-12-02T09:30", "finished": null, "note": "Three numbers per ID"}
+```
+
+Small variations are taken rather than refused, since the files are written by hand and by
+many scripts: the row's name is `method`, else `name`, else the folder's; metrics are under
+`metrics` or `results`, or numbers beside the rest, as slice 1 read them (not `progress`,
+`started`, `finished`, `epoch`, `step` or `seed`); `status` is `done` (or finished, complete,
+success), `running` (or training, started), `queued` (or pending, planned) or `failed` (or
+error), in any case, and without one a run with `finished` is done and one with `progress` is
+running; `progress` is a share, or a percentage over 1; `state` stands for `status` and
+`notes` for `note`; a time is a date with or without its time of day, or seconds or
+milliseconds since 1970. A file that isn't an object is left out; so is one over 1 MB, and
+every run past the 200th by folder name. Published rows are `runs/reference.json`, a list of
+`{name, source, metrics}` (or under `rows`), `method` or `model` for `name`, `from` or
+`citation` for `source`, metrics nested or beside. The table's columns are every metric any row
+has: the reference file's in the order it writes them, then each run's new ones in its order.
+
+`Research::best(metric)` is the best value over the rows whose numbers are final, the published
+ones and the runs that aren't queued or running; smaller is better where the metric's name says
+loss, error, perplexity (ppl), latency, time, MSE, MAE, RMSE, WER, CER, FID or memory.
+
+A section of the manuscript has its line, and a state: not started with no words, a draft with
+a TODO or under 150 words, else written. An agent's paper note that isn't confirmed marks the
+section whose title it names out of date, else goes on the paper's `out_of_date`, with "A run
+finished after the paper last changed." when one did. A figure is each `\includegraphics` with
+the `\caption` of its figure, its picture found as LaTeX finds it: in `paper/`, as named or
+with `.png`, `.pdf`, `.jpg` or `.jpeg`.
+
+An agent in a research project is told at SessionStart, after the Compass paragraph, the shape
+of a run's results file and of the published rows, and to say with `--kind paper` which
+section no longer matches the work; the skill has the same with an example.
 
 ### The plan then and now
 

@@ -877,6 +877,56 @@ fn todo_verbs_write_the_workspace_list() {
 /// waits for the person, who alone can confirm it; looking is remembered, and what changed
 /// since is said; a research project's runs and paper are read; and untracking forgets it.
 #[test]
+fn compass_json_carries_a_research_projects_table_paper_and_figures() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    git(&root, &["init", "-q"]);
+    write(
+        "runs/reference.json",
+        r#"[{"name": "TIGER", "source": "Rajput et al. 2023", "metrics": {"Recall@10": 0.0648}}]"#,
+    );
+    write(
+        "runs/ours/results.json",
+        r#"{"method": "Ours", "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.05}}"#,
+    );
+    write(
+        "paper/main.tex",
+        "\\begin{document}\n\\section{Method}\nWords.\n\\includegraphics{fig}\n\\caption{The model}\n\\end{document}\n",
+    );
+    write("paper/fig.png", "x");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", home.path())
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&["compass", "track", "--research"]);
+    let projects: Vec<serde_json::Value> =
+        serde_json::from_str(&run(&["compass", "--json"])).unwrap();
+    let research = &projects[0]["research"];
+    assert_eq!(research["columns"], serde_json::json!(["Recall@10"]));
+    assert_eq!(research["reference"][0]["source"], "Rajput et al. 2023");
+    assert_eq!(research["runs"][0]["name"], "Ours");
+    assert_eq!(research["runs"][0]["status"], "running");
+    assert_eq!(research["runs"][0]["file"], "runs/ours/results.json");
+    assert_eq!(research["manuscript"][0]["title"], "Method");
+    assert_eq!(research["manuscript"][0]["line"], 2);
+    assert_eq!(research["figures"][0]["path"], "paper/fig.png");
+    assert_eq!(research["figures"][0]["caption"], "The model");
+}
+
+#[test]
 fn compass_tracks_projects_and_holds_agents_notes_for_the_person() {
     let home = tempfile::tempdir().unwrap();
     let dir = tempfile::tempdir().unwrap();

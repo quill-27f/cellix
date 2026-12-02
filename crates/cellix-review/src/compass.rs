@@ -678,30 +678,85 @@ pub enum RunStatus {
     Queued,
     Running,
     Finished,
+    Failed,
+}
+
+impl RunStatus {
+    /// The word a results file says it with, in any of the ways people write it.
+    fn parse(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "done" | "finished" | "complete" | "completed" | "success" | "succeeded" | "ok" => {
+                Some(Self::Finished)
+            }
+            "running" | "training" | "started" | "in progress" | "in_progress" | "evaluating" => {
+                Some(Self::Running)
+            }
+            "queued" | "pending" | "planned" | "waiting" | "scheduled" => Some(Self::Queued),
+            "failed" | "error" | "crashed" | "killed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    /// As the person reads it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Running => "Running",
+            Self::Finished => "Done",
+            Self::Failed => "Failed",
+        }
+    }
 }
 
 /// A run, from `runs/<folder>/results.json`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Run {
+    /// Its `method`, else its `name`, else its folder's name.
     pub name: String,
     pub folder: String,
+    /// The results file, from the project's folder.
+    pub file: String,
+    pub dataset: Option<String>,
     pub status: Option<RunStatus>,
     /// 0 to 1.
     pub progress: Option<f64>,
     /// Metric name to number, as the file has them.
     pub metrics: BTreeMap<String, f64>,
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
+    /// The person's or the agent's words about it, from the file.
+    pub note: String,
     /// When the file last changed.
     pub at: u64,
 }
 
-/// A row copied from a paper, from `runs/reference.json`.
+impl Run {
+    /// Still going, or not started: its numbers aren't final.
+    pub fn going(&self) -> bool {
+        matches!(self.status, Some(RunStatus::Running | RunStatus::Queued))
+    }
+}
+
+/// A row copied from a paper, from `runs/reference.json`: published numbers and where from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
     pub name: String,
     #[serde(default)]
     pub source: String,
     #[serde(default)]
+    pub dataset: Option<String>,
+    #[serde(default)]
     pub metrics: BTreeMap<String, f64>,
+}
+
+/// How far a section of the manuscript has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionState {
+    Written,
+    /// It has a TODO, or under `DRAFT_WORDS` words.
+    Draft,
+    NotStarted,
 }
 
 /// A section of the manuscript.
@@ -709,17 +764,107 @@ pub struct Reference {
 pub struct Section {
     pub title: String,
     pub file: String,
+    /// Its heading's line in its file, from one.
+    pub line: usize,
     pub words: usize,
     /// It has a TODO, FIXME or `\todo` in it.
     pub todo: bool,
     pub empty: bool,
+    /// An agent's note, not yet confirmed, says the paper no longer matches the work here.
+    pub out_of_date: bool,
+}
+
+/// Under this many words, a section is a draft.
+pub const DRAFT_WORDS: usize = 150;
+
+impl Section {
+    pub fn state(&self) -> SectionState {
+        if self.empty || self.words == 0 {
+            SectionState::NotStarted
+        } else if self.todo || self.words < DRAFT_WORDS {
+            SectionState::Draft
+        } else {
+            SectionState::Written
+        }
+    }
+}
+
+/// A figure in the paper: what it draws and its caption.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PaperFigure {
+    /// As `\includegraphics` names it.
+    pub named: String,
+    /// The picture found for it, from the project's folder, as LaTeX finds it: from `paper/`,
+    /// as named or with `.png`, `.pdf`, `.jpg` or `.jpeg`.
+    pub path: Option<String>,
+    pub caption: String,
+    pub file: String,
+    pub line: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Research {
     pub runs: Vec<Run>,
     pub reference: Vec<Reference>,
+    /// Every metric a row has, the reference file's in its order first, then the runs'.
+    pub columns: Vec<String>,
     pub manuscript: Vec<Section>,
+    pub figures: Vec<PaperFigure>,
+    /// The paper's first file, from the project's folder.
+    pub paper: Option<String>,
+    /// Why the paper as a whole is behind the work, a plain sentence each.
+    pub out_of_date: Vec<String>,
+}
+
+impl Research {
+    /// The best value of a metric over the rows whose numbers are final: the published ones
+    /// and the runs that finished. Lower is better for a loss, an error, perplexity or time.
+    pub fn best(&self, metric: &str) -> Option<f64> {
+        let values = self
+            .reference
+            .iter()
+            .filter_map(|r| r.metrics.get(metric))
+            .chain(
+                self.runs
+                    .iter()
+                    .filter(|r| !r.going())
+                    .filter_map(|r| r.metrics.get(metric)),
+            )
+            .copied()
+            .filter(|v| v.is_finite());
+        if lower_is_better(metric) {
+            values.reduce(f64::min)
+        } else {
+            values.reduce(f64::max)
+        }
+    }
+}
+
+/// Whether a smaller number is the better one, by the metric's name.
+pub fn lower_is_better(metric: &str) -> bool {
+    let name = metric.to_ascii_lowercase();
+    [
+        "loss",
+        "error",
+        "err",
+        "perplexity",
+        "ppl",
+        "latency",
+        "time",
+        "seconds",
+        "mse",
+        "mae",
+        "rmse",
+        "wer",
+        "cer",
+        "fid",
+        "memory",
+    ]
+    .iter()
+    .any(|word| {
+        name.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == *word || (word.len() > 3 && part.starts_with(word)))
+    })
 }
 
 /// One project, as Compass reads it.
@@ -1110,8 +1255,26 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
     }
 
     let side_paths = side_paths(root, history.head.is_some());
-    let research = (tracked.kind == Kind::Research).then(|| research(root));
-    if let Some(research) = &research {
+    let mut research = (tracked.kind == Kind::Research).then(|| research(root));
+    if let Some(research) = &mut research {
+        // An agent's note that the paper no longer matches the work: on the section it
+        // names, else on the paper as a whole, until the person answers it.
+        for event in events
+            .iter()
+            .filter(|e| e.kind == EventKind::Paper && !e.confirmed)
+        {
+            let said = format!("{} {}", event.title, event.why).to_lowercase();
+            let mut named = false;
+            for section in &mut research.manuscript {
+                if !section.title.is_empty() && said.contains(&section.title.to_lowercase()) {
+                    section.out_of_date = true;
+                    named = true;
+                }
+            }
+            if !named {
+                research.out_of_date.push(event.title.clone());
+            }
+        }
         let finished = research
             .runs
             .iter()
@@ -1125,6 +1288,9 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         if let (Some(finished), Some(written)) = (finished, written)
             && finished > written
         {
+            research
+                .out_of_date
+                .push("A run finished after the paper last changed.".to_string());
             flags.push(Flag {
                 kind: FlagKind::PaperBehindRuns,
                 plain: "A run finished after the paper last changed.".to_string(),
@@ -1498,59 +1664,250 @@ fn side_paths(root: &Path, repository: bool) -> Vec<SidePath> {
 // ---------------------------------------------------------------------------------------
 // Research
 
+/// The most runs read, and the largest results file: enough for a study, a bound on a sweep.
+const MOST_RUNS: usize = 200;
+const MOST_RESULTS_BYTES: u64 = 1_000_000;
+/// Numbers in a results file that say where a run is, not how it did.
+const NOT_METRICS: [&str; 10] = [
+    "progress", "started", "finished", "start", "end", "epoch", "epochs", "step", "steps", "seed",
+];
+
 fn research(root: &Path) -> Research {
+    let mut folders: Vec<PathBuf> = fs::read_dir(root.join(RUNS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
     let mut runs = Vec::new();
-    if let Ok(folders) = fs::read_dir(root.join(RUNS)) {
-        for folder in folders.flatten() {
-            let file = folder.path().join("results.json");
-            let Ok(text) = fs::read_to_string(&file) else {
-                continue;
-            };
-            let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&text) else {
-                continue;
-            };
-            let folder_name = folder.file_name().to_string_lossy().into_owned();
-            let mut run = Run {
-                name: folder_name.clone(),
-                folder: folder_name,
-                status: None,
-                progress: None,
-                metrics: BTreeMap::new(),
-                at: modified(&file).unwrap_or(0),
-            };
-            for (key, value) in fields {
-                match (key.as_str(), value) {
-                    ("name", serde_json::Value::String(name)) => run.name = name,
-                    ("status", status) => run.status = serde_json::from_value(status).ok(),
-                    ("progress", serde_json::Value::Number(n)) => {
-                        run.progress = n.as_f64().map(|p| p.clamp(0.0, 1.0));
-                    }
-                    (_, serde_json::Value::Number(n)) => {
-                        if let Some(n) = n.as_f64() {
-                            run.metrics.insert(key, n);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            runs.push(run);
+    let mut texts: Vec<String> = Vec::new();
+    for folder in folders {
+        if runs.len() >= MOST_RUNS {
+            break;
         }
+        let file = folder.join("results.json");
+        let Ok(meta) = fs::metadata(&file) else {
+            continue;
+        };
+        if meta.len() > MOST_RESULTS_BYTES {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&text) else {
+            continue;
+        };
+        let name = folder
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into());
+        let path = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        runs.push(parse_run(fields, name, path, modified(&file).unwrap_or(0)));
+        texts.push(text);
     }
-    runs.sort_by(|a, b| a.folder.cmp(&b.folder));
-    let reference = fs::read_to_string(root.join(REFERENCE))
+    let reference_text = fs::read(root.join(REFERENCE))
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(|bytes| bytes.len() as u64 <= MOST_RESULTS_BYTES)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
         .unwrap_or_default();
+    let reference = serde_json::from_str(&reference_text)
+        .ok()
+        .map(parse_reference)
+        .unwrap_or_default();
+    // The columns: as the reference file has them, then as each run adds more.
+    let mut columns: Vec<String> = Vec::new();
+    let mut add = |names: Vec<&String>, text: &str| {
+        let mut names: Vec<&String> = names
+            .into_iter()
+            .filter(|name| !columns.contains(name))
+            .collect();
+        names.sort_by_key(|name| text.find(&format!("\"{name}\"")).unwrap_or(usize::MAX));
+        for name in names {
+            if !columns.contains(name) {
+                columns.push(name.clone());
+            }
+        }
+    };
+    for row in &reference {
+        add(row.metrics.keys().collect(), &reference_text);
+    }
+    for (run, text) in runs.iter().zip(&texts) {
+        add(run.metrics.keys().collect(), text);
+    }
+    let lines = paper_lines(root);
+    let paper = lines.first().map(|(file, ..)| {
+        file.strip_prefix(root)
+            .unwrap_or(file)
+            .display()
+            .to_string()
+    });
     Research {
         runs,
         reference,
-        manuscript: manuscript(root),
+        columns,
+        manuscript: manuscript(root, &lines),
+        figures: figures(root, &lines),
+        paper,
+        out_of_date: Vec::new(),
     }
 }
 
-/// The paper's lines, each with its file: `paper/main.tex` with what `\input` and `\include`
-/// bring in, where they bring it, else every `paper/*.tex` in turn.
-fn paper_lines(root: &Path) -> Vec<(PathBuf, String)> {
+/// A run from its results file, taking what's there in the shapes people write: its metrics
+/// under `metrics` (or `results`), or as numbers at the top, as the first runs had them.
+fn parse_run(
+    fields: serde_json::Map<String, serde_json::Value>,
+    folder: String,
+    file: String,
+    at: u64,
+) -> Run {
+    use serde_json::Value;
+    let mut run = Run {
+        name: folder.clone(),
+        folder,
+        file,
+        dataset: None,
+        status: None,
+        progress: None,
+        metrics: BTreeMap::new(),
+        started: None,
+        finished: None,
+        note: String::new(),
+        at,
+    };
+    let mut method = None;
+    for (key, value) in fields {
+        match (key.to_ascii_lowercase().as_str(), value) {
+            ("method", Value::String(name)) => method = Some(name),
+            ("name", Value::String(name)) => run.name = name,
+            ("dataset", Value::String(name)) => run.dataset = Some(name),
+            ("status" | "state", Value::String(word)) => run.status = RunStatus::parse(&word),
+            ("progress", Value::Number(n)) => {
+                run.progress = n
+                    .as_f64()
+                    .map(|p| if p > 1.0 { p / 100.0 } else { p }.clamp(0.0, 1.0));
+            }
+            ("started" | "start", value) => run.started = time_of(&value),
+            ("finished" | "end" | "ended", value) => run.finished = time_of(&value),
+            ("note" | "notes", Value::String(words)) => run.note = clip(&words),
+            ("metrics" | "results", Value::Object(metrics)) => {
+                for (name, value) in metrics {
+                    if let Some(n) = value.as_f64() {
+                        run.metrics.insert(name, n);
+                    }
+                }
+            }
+            (lower, Value::Number(n)) if !NOT_METRICS.contains(&lower) => {
+                if let Some(n) = n.as_f64() {
+                    run.metrics.insert(key, n);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(method) = method {
+        run.name = method;
+    }
+    if run.status.is_none() {
+        run.status = if run.finished.is_some() || run.progress == Some(1.0) {
+            Some(RunStatus::Finished)
+        } else if run.progress.is_some() {
+            Some(RunStatus::Running)
+        } else {
+            None
+        };
+    }
+    run
+}
+
+/// A time as a results file gives it: seconds or milliseconds since the epoch, or a date,
+/// with or without its time of day.
+fn time_of(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Number(n) => {
+            let n = n.as_f64()?;
+            (n > 0.0).then_some(if n < 1e11 { n * 1000.0 } else { n } as u64)
+        }
+        serde_json::Value::String(text) => {
+            let day = whole_date(text.get(..10)?)?;
+            let mut at = day_ms(day);
+            let clock = text.get(11..16).unwrap_or("");
+            if let Some((hours, minutes)) = clock.split_once(':')
+                && let (Ok(h), Ok(m)) = (hours.parse::<u64>(), minutes.parse::<u64>())
+            {
+                at += (h * 60 + m) * 60_000;
+            }
+            Some(at)
+        }
+        _ => None,
+    }
+}
+
+/// The published rows, from a list of them or an object holding the list under `rows`; each
+/// named by `name` or `method`, its source as `source` or `from`, its metrics as `metrics`
+/// or as numbers beside its name.
+fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
+    use serde_json::Value;
+    let rows = match value {
+        Value::Array(rows) => rows,
+        Value::Object(mut fields) => match ["rows", "reference", "references", "papers"]
+            .iter()
+            .find_map(|key| fields.remove(*key))
+        {
+            Some(Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let mut found = Vec::new();
+    for row in rows {
+        let Value::Object(fields) = row else {
+            continue;
+        };
+        let mut reference = Reference {
+            name: String::new(),
+            source: String::new(),
+            dataset: None,
+            metrics: BTreeMap::new(),
+        };
+        for (key, value) in fields {
+            match (key.to_ascii_lowercase().as_str(), value) {
+                ("name" | "method" | "model", Value::String(name)) => reference.name = name,
+                ("source" | "from" | "citation" | "paper", Value::String(words)) => {
+                    reference.source = words;
+                }
+                ("dataset", Value::String(name)) => reference.dataset = Some(name),
+                ("metrics" | "results", Value::Object(metrics)) => {
+                    for (name, value) in metrics {
+                        if let Some(n) = value.as_f64() {
+                            reference.metrics.insert(name, n);
+                        }
+                    }
+                }
+                (_, Value::Number(n)) => {
+                    if let Some(n) = n.as_f64() {
+                        reference.metrics.insert(key, n);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !reference.name.is_empty() {
+            found.push(reference);
+        }
+    }
+    found
+}
+
+/// The paper's lines, each with its file and its line number there: `paper/main.tex` with
+/// what `\input` and `\include` bring in, where they bring it, else every `paper/*.tex` in
+/// turn.
+fn paper_lines(root: &Path) -> Vec<(PathBuf, usize, String)> {
     let folder = root.join(PAPER);
     let main = folder.join("main.tex");
     let mut lines = Vec::new();
@@ -1569,7 +1926,8 @@ fn paper_lines(root: &Path) -> Vec<(PathBuf, String)> {
     files.sort();
     for file in files {
         if let Ok(text) = fs::read_to_string(&file) {
-            lines.extend(text.lines().map(|line| (file.clone(), line.to_string())));
+            let numbered = text.lines().enumerate();
+            lines.extend(numbered.map(|(at, line)| (file.clone(), at + 1, line.to_string())));
         }
     }
     lines
@@ -1578,7 +1936,7 @@ fn paper_lines(root: &Path) -> Vec<(PathBuf, String)> {
 /// The paper's files, for when it last changed.
 fn paper_files(root: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
-    for (file, _) in paper_lines(root) {
+    for (file, ..) in paper_lines(root) {
         if !files.contains(&file) {
             files.push(file);
         }
@@ -1591,14 +1949,14 @@ fn taken_in(
     folder: &Path,
     file: &Path,
     seen: &mut Vec<PathBuf>,
-    lines: &mut Vec<(PathBuf, String)>,
+    lines: &mut Vec<(PathBuf, usize, String)>,
     depth: usize,
 ) {
     let Ok(text) = fs::read_to_string(file) else {
         return;
     };
-    for line in text.lines() {
-        lines.push((file.to_path_buf(), line.to_string()));
+    for (at, line) in text.lines().enumerate() {
+        lines.push((file.to_path_buf(), at + 1, line.to_string()));
         if depth >= 4 {
             continue;
         }
@@ -1660,16 +2018,39 @@ fn uncommented(line: &str) -> &str {
     line
 }
 
+/// TeX made plain: its commands' names, braces and ties gone, their words kept.
+fn tex_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                // A command's name goes; an escaped letter stays as itself.
+                if chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                        chars.next();
+                    }
+                } else if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '{' | '}' => {}
+            '~' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    clip(&out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// The manuscript's sections, in the order the paper has them. Words in commands, and before
 /// `\begin{document}`, aren't counted; a TODO in a comment still marks a section.
-fn manuscript(root: &Path) -> Vec<Section> {
-    let lines = paper_lines(root);
+fn manuscript(root: &Path, lines: &[(PathBuf, usize, String)]) -> Vec<Section> {
     let starts = lines
         .iter()
-        .position(|(_, line)| uncommented(line).contains("\\begin{document}"))
+        .position(|(_, _, line)| uncommented(line).contains("\\begin{document}"))
         .unwrap_or(0);
     let mut sections: Vec<Section> = Vec::new();
-    for (file, line) in &lines[starts..] {
+    for (file, number, line) in &lines[starts..] {
         let marked = line.contains("TODO") || line.contains("FIXME") || line.contains("\\todo");
         let code = uncommented(line);
         let heading = ["\\section{", "\\section*{"]
@@ -1678,15 +2059,17 @@ fn manuscript(root: &Path) -> Vec<Section> {
             .and_then(braced);
         if let Some(title) = heading {
             sections.push(Section {
-                title: plain(title),
+                title: tex_plain(title),
                 file: file
                     .strip_prefix(root)
                     .unwrap_or(file)
                     .display()
                     .to_string(),
+                line: *number,
                 words: 0,
                 todo: marked,
                 empty: true,
+                out_of_date: false,
             });
             continue;
         }
@@ -1701,6 +2084,75 @@ fn manuscript(root: &Path) -> Vec<Section> {
         section.empty = section.words == 0;
     }
     sections
+}
+
+/// The paper's figures: each `\includegraphics`, with the `\caption` of the figure it's in.
+fn figures(root: &Path, lines: &[(PathBuf, usize, String)]) -> Vec<PaperFigure> {
+    let folder = root.join(PAPER);
+    let mut found: Vec<PaperFigure> = Vec::new();
+    // The first figure of the environment the lines are in, for its caption.
+    let mut first_here: Option<usize> = None;
+    for (file, number, line) in lines {
+        let code = uncommented(line);
+        if code.contains("\\begin{figure") {
+            first_here = Some(found.len());
+        }
+        let mut rest = code;
+        while let Some(at) = rest.find("\\includegraphics") {
+            rest = &rest[at + "\\includegraphics".len()..];
+            // Past its options, in brackets, to its braced name.
+            let after = rest
+                .trim_start()
+                .strip_prefix('[')
+                .and_then(|r| r.find(']').map(|end| &r[end + 1..]))
+                .unwrap_or(rest);
+            let Some(named) = after.trim_start().strip_prefix('{').and_then(braced) else {
+                continue;
+            };
+            let named = named.trim().to_string();
+            let path = picture_of(&folder, &named)
+                .map(|p| p.strip_prefix(root).unwrap_or(&p).display().to_string());
+            found.push(PaperFigure {
+                named,
+                path,
+                caption: String::new(),
+                file: file
+                    .strip_prefix(root)
+                    .unwrap_or(file)
+                    .display()
+                    .to_string(),
+                line: *number,
+            });
+        }
+        for caption in commands(line, &["\\caption{"]) {
+            let from = first_here.unwrap_or(found.len().saturating_sub(1));
+            let from = from.min(found.len());
+            if let Some(figure) = found[from..].iter_mut().find(|f| f.caption.is_empty()) {
+                figure.caption = tex_plain(&caption);
+            }
+        }
+        if code.contains("\\end{figure") {
+            first_here = None;
+        }
+    }
+    found
+}
+
+/// The picture a name in `\includegraphics` stands for, as LaTeX looks for it.
+fn picture_of(folder: &Path, named: &str) -> Option<PathBuf> {
+    let base = folder.join(named);
+    if base.is_file() {
+        return Some(base);
+    }
+    ["png", "pdf", "jpg", "jpeg"]
+        .iter()
+        .map(|extension| {
+            let mut path = base.clone().into_os_string();
+            path.push(".");
+            path.push(extension);
+            PathBuf::from(path)
+        })
+        .find(|path| path.is_file())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2706,6 +3158,139 @@ mod tests {
             "{:?}",
             project.flags
         );
+    }
+
+    /// A research project's table, paper and figures, from the files in the shapes people
+    /// write them: runs with their metrics nested or flat, their status in words, progress as
+    /// a share or a percentage and dates as text or seconds; published rows listed or under
+    /// `rows`; the columns in the reference file's order; the best number of each column
+    /// over the rows that are final, lower for a loss; sections by how far they've got; a
+    /// figure found as LaTeX finds it, with its caption; and an agent's paper note on the
+    /// section it names, or on the paper.
+    #[test]
+    fn a_research_table_paper_and_figures_are_read_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |file: &str, text: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "runs/reference.json",
+            r#"{"rows": [
+                {"method": "SASRec", "from": "Kang and McAuley 2018",
+                 "metrics": {"Recall@10": 0.0605, "NDCG@10": 0.0318}},
+                {"name": "TIGER", "source": "Rajput et al. 2023", "Recall@10": 0.0648, "NDCG@10": 0.0384}
+            ]}"#,
+        );
+        write(
+            "runs/a-ours/results.json",
+            r#"{"method": "Ours", "dataset": "Beauty", "status": "done",
+                "metrics": {"Recall@10": 0.0701, "NDCG@10": 0.0350, "loss": 1.2},
+                "started": "2026-11-30T10:00", "finished": 1764590400, "note": "Three numbers per ID"}"#,
+        );
+        write(
+            "runs/b-bigger/results.json",
+            r#"{"method": "Bigger", "status": "Training", "progress": 40, "metrics": {"Recall@10": 0.09, "loss": 0.9}}"#,
+        );
+        write(
+            "runs/c-huge/results.json",
+            &format!(
+                "{{\"method\": \"Huge\", \"pad\": \"{}\"}}",
+                "x".repeat(1_100_000)
+            ),
+        );
+        let long = "word ".repeat(160);
+        write(
+            "paper/main.tex",
+            &format!(
+                "\\begin{{document}}\n\\section{{Introduction}}\n{long}\n\\input{{method}}\n\\section{{Results}}\n\\begin{{figure}}\n\\includegraphics[width=\\linewidth]{{figs/arch}}\n\\caption{{The model \\emph{{as built}}}}\n\\end{{figure}}\n\\section{{Conclusion}}\n\\end{{document}}\n"
+            ),
+        );
+        write(
+            "paper/method.tex",
+            "\\section{Method}\nIDs have four numbers. % TODO\n",
+        );
+        write("paper/figs/arch.png", "not really a picture");
+        for title in [
+            "The method section still says four numbers",
+            "The paper is behind",
+        ] {
+            note(
+                root,
+                NoteKind::Paper,
+                NewNote {
+                    title: title.into(),
+                    by: "claude".into(),
+                    ..NewNote::default()
+                },
+            )
+            .unwrap();
+        }
+        let project = read(&Tracked::new(root, Kind::Research), ms(NOW_DAY));
+        let research = project.research.unwrap();
+
+        let names: Vec<&str> = research.reference.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["SASRec", "TIGER"]);
+        assert_eq!(research.reference[0].source, "Kang and McAuley 2018");
+        assert_eq!(research.reference[1].metrics["NDCG@10"], 0.0384);
+        assert_eq!(research.columns, ["Recall@10", "NDCG@10", "loss"]);
+
+        let ours = &research.runs[0];
+        assert_eq!(
+            (ours.name.as_str(), ours.folder.as_str()),
+            ("Ours", "a-ours")
+        );
+        assert_eq!(ours.file, "runs/a-ours/results.json");
+        assert_eq!(ours.dataset.as_deref(), Some("Beauty"));
+        assert_eq!(ours.status, Some(RunStatus::Finished));
+        assert_eq!(ours.started, Some(ms("2026-11-30") + 10 * 3_600_000));
+        assert_eq!(ours.finished, Some(1_764_590_400_000));
+        assert_eq!(ours.note, "Three numbers per ID");
+        let bigger = &research.runs[1];
+        assert_eq!(bigger.status, Some(RunStatus::Running));
+        assert_eq!(bigger.progress, Some(0.4));
+        assert!(bigger.going());
+        assert_eq!(
+            research.runs.len(),
+            2,
+            "the file over a megabyte is left out"
+        );
+
+        // The running row's better numbers aren't final, so they aren't the best.
+        assert_eq!(research.best("Recall@10"), Some(0.0701));
+        assert_eq!(research.best("loss"), Some(1.2));
+        assert!(lower_is_better("val_loss") && lower_is_better("Perplexity"));
+        assert!(lower_is_better("latency_ms") && !lower_is_better("Recall@10"));
+
+        let sections: Vec<(&str, SectionState, usize, bool)> = research
+            .manuscript
+            .iter()
+            .map(|s| (s.title.as_str(), s.state(), s.line, s.out_of_date))
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                ("Introduction", SectionState::Written, 2, false),
+                ("Method", SectionState::Draft, 1, true),
+                ("Results", SectionState::Draft, 5, false),
+                ("Conclusion", SectionState::NotStarted, 10, false),
+            ]
+        );
+        assert_eq!(research.manuscript[1].file, "paper/method.tex");
+        assert_eq!(research.paper.as_deref(), Some("paper/main.tex"));
+        assert_eq!(
+            research.out_of_date,
+            ["Paper out of date: the paper is behind."]
+        );
+
+        assert_eq!(research.figures.len(), 1);
+        let figure = &research.figures[0];
+        assert_eq!(figure.named, "figs/arch");
+        assert_eq!(figure.path.as_deref(), Some("paper/figs/arch.png"));
+        assert_eq!(figure.caption, "The model as built");
+        assert_eq!((figure.file.as_str(), figure.line), ("paper/main.tex", 7));
     }
 
     /// The plan as first committed, and as it was at a time, against the file now: its

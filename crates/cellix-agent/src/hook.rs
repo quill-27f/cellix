@@ -931,7 +931,11 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
 /// Cellix doesn't make. None for an agent outside the pane (no name of Cellix's), or one whose
 /// session start can't take words to read. In a project the person tracks in Compass, it's
 /// also told what to record there, and what not to.
-pub fn in_cellix(agent: &str, name: Option<&str>, tracked: bool) -> Option<String> {
+pub fn in_cellix(
+    agent: &str,
+    name: Option<&str>,
+    compass: Option<cellix_review::compass::Kind>,
+) -> Option<String> {
     let name = name.filter(|n| crate::team::valid_name(n))?;
     if !takes_context(agent) {
         return None;
@@ -950,7 +954,11 @@ pub fn in_cellix(agent: &str, name: Option<&str>, tracked: bool) -> Option<Strin
          - `cellix comments --take` takes the person's review comments; `cellix plan <file>` \
          asks them to approve a plan; `cellix todo` keeps the workspace's shared to-do list.\n"
     );
-    let context = if tracked { context + COMPASS } else { context };
+    let context = match compass {
+        Some(cellix_review::compass::Kind::Research) => context + COMPASS + RESEARCH,
+        Some(_) => context + COMPASS,
+        None => context,
+    };
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": context,
@@ -967,10 +975,21 @@ const COMPASS: &str = "- The person tracks this project in Compass, which reads 
      run writes its metrics to `runs/<name>/results.json`; never type numbers into a note. \
      Notes wait for the person's yes.\n";
 
-/// Whether the person tracks in Compass the project one of these folders is in.
-fn tracked(roots: &[PathBuf]) -> bool {
+/// What an agent in a research project is told besides: where its numbers go, so they come
+/// into the results table, and how to say the paper no longer matches the work.
+const RESEARCH: &str = "- It's research. Each run writes `runs/<name>/results.json`: \
+     `{\"method\", \"dataset\", \"status\": \"running\"|\"done\", \"progress\": 0..1, \"metrics\": \
+     {\"<name>\": <number>}, \"started\", \"finished\", \"note\"}`; published numbers to compare \
+     with go in `runs/reference.json` as `[{\"name\", \"source\", \"metrics\": {...}}]`. When \
+     the manuscript in `paper/` no longer matches the work, say which section with \
+     `cellix compass note --kind paper`.\n";
+
+/// How the person tracks in Compass the project one of these folders is in, if they do.
+fn tracked(roots: &[PathBuf]) -> Option<cellix_review::compass::Kind> {
     let tracking = cellix_review::compass::Tracking::load();
-    roots.iter().any(|root| tracking.find(root).is_some())
+    roots
+        .iter()
+        .find_map(|root| tracking.find(root).map(|t| t.kind))
 }
 
 /// Handles one hook from Claude Code.
@@ -1013,8 +1032,8 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "session-start" => {
             tell(&roots, &input, AgentState::Idle, "Ready");
             let name = std::env::var(crate::team::NAME_VAR).ok();
-            let tracked = name.is_some() && tracked(&roots);
-            return in_cellix(agent, name.as_deref(), tracked);
+            let compass = name.as_ref().and_then(|_| tracked(&roots));
+            return in_cellix(agent, name.as_deref(), compass);
         }
         // Cursor holds the prompt until its hook says it may go on.
         "prompt" if agent == "Cursor" => {
@@ -1098,6 +1117,7 @@ mod tests {
 
     use super::*;
     use crate::{Decision, Request, Server, SharedComments, start};
+    use cellix_review::compass::Kind;
     use std::path::Path;
 
     #[test]
@@ -1247,7 +1267,7 @@ mod tests {
     #[test]
     fn an_agent_in_the_pane_is_told_what_cellix_offers_it() {
         for agent in ["Claude Code", "Codex", "Gemini"] {
-            let output = in_cellix(agent, Some("claude-2"), false).unwrap();
+            let output = in_cellix(agent, Some("claude-2"), None).unwrap();
             let parsed: Value = serde_json::from_str(&output).unwrap();
             let said = &parsed["hookSpecificOutput"];
             assert_eq!(said["hookEventName"], "SessionStart", "{agent}");
@@ -1265,12 +1285,12 @@ mod tests {
             }
         }
         assert_eq!(
-            in_cellix("Claude Code", None, true),
+            in_cellix("Claude Code", None, Some(Kind::Product)),
             None,
             "outside the pane"
         );
-        assert_eq!(in_cellix("Claude Code", Some("Not A Name"), false), None);
-        assert_eq!(in_cellix("Cursor", Some("cursor"), false), None);
+        assert_eq!(in_cellix("Claude Code", Some("Not A Name"), None), None);
+        assert_eq!(in_cellix("Cursor", Some("cursor"), None), None);
     }
 
     /// In a project the person tracks in Compass, an agent in the pane is told to record only
@@ -1286,7 +1306,7 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        let told = context(true);
+        let told = context(Some(Kind::Product));
         for wanted in [
             "Compass",
             "cellix compass note --kind",
@@ -1300,7 +1320,32 @@ mod tests {
         }
         let compass = told.lines().filter(|l| l.contains("Compass")).count();
         assert_eq!(compass, 1, "one paragraph: {told}");
-        assert!(!context(false).contains("Compass"));
+        assert!(
+            !told.contains("reference.json"),
+            "a product hears nothing of runs"
+        );
+        assert!(!context(None).contains("Compass"));
+    }
+
+    /// An agent in a research project is told besides the shape of a run's results file and
+    /// of the published numbers, and to say with a paper note when the manuscript is behind.
+    #[test]
+    fn an_agent_in_a_research_project_is_told_the_results_formats() {
+        let output = in_cellix("Claude Code", Some("claude"), Some(Kind::Research)).unwrap();
+        let parsed: Value = serde_json::from_str(&output).unwrap();
+        let told = parsed["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        for wanted in [
+            "runs/<name>/results.json",
+            "\"metrics\"",
+            "\"status\": \"running\"|\"done\"",
+            "runs/reference.json",
+            "\"source\"",
+            "--kind paper",
+        ] {
+            assert!(told.contains(wanted), "{wanted}: {told}");
+        }
     }
 
     #[test]
