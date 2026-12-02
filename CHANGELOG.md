@@ -2,6 +2,21 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.22.0] - 2026-12-02
+
+Agents that know where they run, can read your terminal and show you a page, and a few things fixed from a day's use.
+
+### Added
+- **Agents can read your terminal.** `cellix agent ls` lists your own Terminal tabs as `terminal`, `terminal-2` and on, and `cellix agent read terminal` gives what one shows, so an agent you point at "the error in my terminal" reads it. An agent can't type in one or stop it: it runs commands with its own tools, which ask your leave as they always do.
+- **`cellix open <url>`.** An agent shows you a web page in Cellix's browser tab in the side pane, as Open in Browser does, and is told where it went; where the pane can't show pages, the system's browser opens it and the agent is told why.
+- **Agents are told what Cellix offers.** An agent started in the side pane (Claude Code, Codex or Gemini CLI) is told as its session starts, and again after it's compacted or cleared, that it runs in Cellix, the name other agents reach it by, and the commands it can use: opening files and pages, the other agents and your terminal, review comments, plans and to-dos. It no longer has to find a skill first, and one asked for a browser no longer reaches for a split Cellix doesn't make.
+- **A to-do's creation date.** A to-do's dialog says when it was made, beside its owner and number, for reading only.
+
+### Fixed
+- **Every priority in a narrow to-do dialog.** At a narrow width the priority row had room for four of its five choices, and Urgent couldn't be picked. Its choices narrow to fit, all alike.
+- **The card asking whether an agent may start another shows over a full-screen pane.** With the side pane filling the window, the card was drawn only once the pane was restored, so the agent waited on a question you couldn't see.
+- **Codex scrolls after you come back to it.** Codex runs on the terminal's alternate screen and takes the mouse. A session host keeps the last 4 MB of what its program printed for the next Cellix to show, and in a long session the switch to that screen and to the mouse had gone from it, so a Cellix opened again after a dropped SSH connection showed Codex on the main screen and the wheel scrolled nothing. The host now follows the modes in force where what it keeps begins, the alternate screen, the mouse's reporting, cursor keys, focus and bracketed paste, and sets them again first.
+
 ## [0.21.1] - 2026-11-30
 
 PDFs whose quotes read as their words do.
