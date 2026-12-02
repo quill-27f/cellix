@@ -5463,3 +5463,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - On the user's word, "After these two release again automatically". 0.23.0 is `6587e84e` ("needs you" as soon as an agent asks, until the worker that asked goes on) and `5105e70a` (terminal-browser opens its pages in Cellix's browser tab). A minor version for what it adds. README and CHANGELOG say so.
 - Unverified: the real terminal-browser through a real Cellix window; a subagent's own permission dialog in a real Claude Code session.
+
+## Agents know what's left on the to-do list (2026-12-02)
+
+- From the user, asked whether agents are told about Cellix's to-dos: they were told the list existed (`cellix todo`, at session start, and in the cellix-agents skill), not what was on it, and Claude Code's newer `TaskCreate` and `TaskUpdate` weren't mirrored, only `TodoWrite`. Both are in Claude Code 2.1.326; the user's recent sessions used neither, so the second cost nothing yet.
+- An agent started in the side pane now hears at its start how many to-dos are open, how many urgent, and the first three by priority with their numbers (`hook::open_todos`, added to `in_cellix`'s context). Claude Code's task tools write one to-do each under `cc-<session>-<task>` (`hook::mirror_tasks`, `todos::add_as`): created, started, finished, renamed, deleted; an update to a task made before Cellix heard of it brings it in once it says its words.
+- Tests: `an_agent_starting_is_told_what_is_left_to_do` (ledger `open-todos-at-start`), `claude_codes_tasks_are_the_workspaces_to_dos` (`claude-tasks-mirrored`). One commit for the two, as they're one answer to one question.
+- Unverified: the context and the task mirror in a real session.

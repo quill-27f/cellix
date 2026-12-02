@@ -813,6 +813,88 @@ fn said_exit(text: &str) -> Option<i64> {
 /// matched by the store so items the session already had keep their ids, times and any
 /// children the person nested under them, and an unchanged list writes nothing. A call whose
 /// list isn't what it should be is skipped, never in the agent's way.
+/// Claude Code's newer task tools, `TaskCreate` and `TaskUpdate`, which say one task at a time
+/// rather than the whole list: each task is a to-do under an id its own gives
+/// (`cc-<session>-<task>`), so an update finds it with nothing kept beside the log.
+fn mirror_tasks(roots: &[PathBuf], input: &Value) {
+    use cellix_review::todos::{self, State};
+    let tool = input["tool_name"].as_str().unwrap_or("");
+    if agent_of(input) != "Claude Code" || !matches!(tool, "TaskCreate" | "TaskUpdate") {
+        return;
+    }
+    let Some(root) = project_root(roots) else {
+        return;
+    };
+    let words = |value: &Value| {
+        value
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| value.as_u64().map(|n| n.to_string()))
+    };
+    let task = match tool {
+        "TaskCreate" => words(&input["tool_response"]["task"]["id"]),
+        _ => words(&input["tool_input"]["taskId"]),
+    };
+    let Some(task) = task.filter(|t| !t.is_empty()) else {
+        return;
+    };
+    let session = session_of(input);
+    let id = format!("cc-{}-{task}", session.chars().take(8).collect::<String>());
+    let given = &input["tool_input"];
+    let text = |key: &str| given[key].as_str().unwrap_or("").to_string();
+    let known = todos::list(&root).into_iter().any(|item| item.id == id);
+    if tool == "TaskCreate" || !known {
+        // An update to a task made before Cellix was there brings it in, if it says its words.
+        let subject = match text("subject") {
+            s if !s.is_empty() => s,
+            _ => input["tool_response"]["task"]["subject"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        };
+        if known || subject.is_empty() {
+            return;
+        }
+        let source = format!("claude:{session}");
+        let made = todos::add_as(
+            &root,
+            &id,
+            todos::New {
+                text: &subject,
+                owner: "Claude Code",
+                source: &source,
+                active: &text("activeForm"),
+                description: &text("description"),
+                ..Default::default()
+            },
+        );
+        if made.is_err() || tool == "TaskCreate" {
+            return;
+        }
+    }
+    match given["status"].as_str() {
+        Some("deleted") => {
+            let _ = todos::remove(&root, &id);
+            return;
+        }
+        Some(state) => {
+            let _ = todos::set(&root, &id, State::from_tool(state));
+        }
+        None => {}
+    }
+    if known {
+        if !text("subject").is_empty() {
+            let _ = todos::edit(&root, &id, &text("subject"));
+        }
+        if !text("description").is_empty() {
+            let _ = todos::describe(&root, &id, &text("description"));
+        }
+    }
+    if !text("activeForm").is_empty() {
+        let _ = todos::active(&root, &id, &text("activeForm"));
+    }
+}
+
 fn mirror_todos(roots: &[PathBuf], input: &Value) {
     if agent_of(input) != "Claude Code" || input["tool_name"].as_str() != Some("TodoWrite") {
         return;
@@ -858,10 +940,11 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
     // A tool ran, so whatever this worker asked leave for has been answered. What another
     // asked still waits: Cellix keeps that.
     tell_by(roots, input, AgentState::Working, "Working");
-    // Claude Code's own to-do list is the workspace's, as it stands after this call. Its newer
-    // TaskCreate and TaskUpdate tools have no schema here yet; follow them when one shows.
+    // Claude Code's own to-do list is the workspace's, as it stands after this call: the whole
+    // list from `TodoWrite`, or one task from the newer `TaskCreate` and `TaskUpdate`.
     if passed {
         mirror_todos(roots, input);
+        mirror_tasks(roots, input);
     }
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
     if !is_test_command(command) {
@@ -930,7 +1013,7 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
 /// agent found out only by reading a skill, and one asked to open a browser reached for a pane
 /// Cellix doesn't make. None for an agent outside the pane (no name of Cellix's), or one whose
 /// session start can't take words to read.
-pub fn in_cellix(agent: &str, name: Option<&str>) -> Option<String> {
+pub fn in_cellix(agent: &str, name: Option<&str>, open: &str) -> Option<String> {
     let name = name.filter(|n| crate::team::valid_name(n))?;
     if !takes_context(agent) {
         return None;
@@ -947,13 +1030,69 @@ pub fn in_cellix(agent: &str, name: Option<&str>) -> Option<String> {
          - `cellix agent --skill` says how to start other agents, message them and wait for \
          them.\n\
          - `cellix comments --take` takes the person's review comments; `cellix plan <file>` \
-         asks them to approve a plan; `cellix todo` keeps the workspace's shared to-do list.\n"
+         asks them to approve a plan; `cellix todo` keeps the workspace's shared to-do list.\n\
+         {open}"
     );
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": context,
     }});
     Some(output.to_string())
+}
+
+/// The most open to-dos named at a session's start: enough to know what waits, few enough to
+/// cost the agent little of its context.
+const OPEN_NAMED: usize = 3;
+
+/// What's left on the workspace's to-do list, for an agent starting: how many are open, how
+/// many urgent, and the first few by priority, with their numbers. An agent was told the list
+/// was there and not what was on it, so it never knew #12 was urgent unless it looked.
+/// Nothing when nothing's open.
+pub fn open_todos(root: &Path) -> String {
+    use cellix_review::todos::{self, Priority, State};
+    let items = todos::list(root);
+    let mut open: Vec<&todos::Item> = items
+        .iter()
+        .filter(|item| item.parent.is_none() && item.effective != State::Done)
+        .collect();
+    if open.is_empty() {
+        return String::new();
+    }
+    open.sort_by_key(|item| (std::cmp::Reverse(item.priority), item.number));
+    let urgent = open
+        .iter()
+        .filter(|i| i.priority == Priority::Urgent)
+        .count();
+    let count = match (open.len(), urgent) {
+        (1, _) => "1 open to-do".to_string(),
+        (n, 0) => format!("{n} open to-dos"),
+        (n, u) => format!("{n} open to-dos, {u} urgent"),
+    };
+    let named: Vec<String> = open
+        .iter()
+        .take(OPEN_NAMED)
+        .map(|item| {
+            let text: String = item.text.chars().take(60).collect();
+            let doing = if item.effective == State::Doing {
+                ", under way"
+            } else {
+                ""
+            };
+            match item.priority {
+                Priority::None => format!("#{} {text}{doing}", item.number),
+                p => format!("#{} {text} ({}{doing})", item.number, p.name()),
+            }
+        })
+        .collect();
+    let more = if open.len() > OPEN_NAMED {
+        ", and more"
+    } else {
+        ""
+    };
+    format!(
+        "- The list has {count}: {}{more}. `cellix todo list` shows them all.\n",
+        named.join("; ")
+    )
 }
 
 /// Handles one hook from Claude Code.
@@ -996,7 +1135,8 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "session-start" => {
             tell(&roots, &input, AgentState::Idle, "Ready");
             let name = std::env::var(crate::team::NAME_VAR).ok();
-            return in_cellix(agent, name.as_deref());
+            let open = project_root(&roots).map_or_else(String::new, |root| open_todos(&root));
+            return in_cellix(agent, name.as_deref(), &open);
         }
         // Cursor holds the prompt until its hook says it may go on.
         "prompt" if agent == "Cursor" => {
@@ -1229,7 +1369,7 @@ mod tests {
     #[test]
     fn an_agent_in_the_pane_is_told_what_cellix_offers_it() {
         for agent in ["Claude Code", "Codex", "Gemini"] {
-            let output = in_cellix(agent, Some("claude-2")).unwrap();
+            let output = in_cellix(agent, Some("claude-2"), "").unwrap();
             let parsed: Value = serde_json::from_str(&output).unwrap();
             let said = &parsed["hookSpecificOutput"];
             assert_eq!(said["hookEventName"], "SessionStart", "{agent}");
@@ -1246,9 +1386,9 @@ mod tests {
                 assert!(context.contains(wanted), "{agent} {wanted}: {context}");
             }
         }
-        assert_eq!(in_cellix("Claude Code", None), None, "outside the pane");
-        assert_eq!(in_cellix("Claude Code", Some("Not A Name")), None);
-        assert_eq!(in_cellix("Cursor", Some("cursor")), None);
+        assert_eq!(in_cellix("Claude Code", None, ""), None, "outside the pane");
+        assert_eq!(in_cellix("Claude Code", Some("Not A Name"), ""), None);
+        assert_eq!(in_cellix("Cursor", Some("cursor"), ""), None);
     }
 
     #[test]
@@ -1862,6 +2002,139 @@ mod tests {
         handle("tool-done", &input(&root, edited));
         let event = next_event(&server, Duration::from_secs(5)).unwrap();
         assert_eq!(event.state, AgentState::Working);
+    }
+
+    /// Claude Code's newer task tools say one task at a time: each is a to-do of the
+    /// workspace's, found again by the id its own task id gives, and an update to one made
+    /// before Cellix heard of it brings it in.
+    #[test]
+    fn claude_codes_tasks_are_the_workspaces_to_dos() {
+        use cellix_review::todos::{self, State};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let call = |tool: &str, given: Value, said: Value| {
+            let call = json!({"tool_name": tool, "tool_input": given, "tool_response": said});
+            handle("tool-done", &input(&root, call));
+        };
+        call(
+            "TaskCreate",
+            json!({"subject": "Read the sort", "description": "The quick one", "activeForm": "Reading the sort"}),
+            json!({"task": {"id": "1", "subject": "Read the sort"}}),
+        );
+        call(
+            "TaskCreate",
+            json!({"subject": "Swap the lists"}),
+            json!({"task": {"id": "2", "subject": "Swap the lists"}}),
+        );
+        let items = todos::list(&root);
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert_eq!(items[0].text, "Read the sort");
+        assert_eq!(items[0].description, "The quick one");
+        assert_eq!(
+            (items[0].owner.as_str(), items[0].source.as_str()),
+            ("Claude Code", "claude:s1")
+        );
+        assert_eq!(items[0].state, State::Todo);
+        assert_eq!((items[0].number, items[1].number), (1, 2));
+
+        // Updates find their task: started, finished, renamed, deleted.
+        call(
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "in_progress"}),
+            json!({"success": true}),
+        );
+        assert_eq!(todos::list(&root)[0].state, State::Doing);
+        call(
+            "TaskUpdate",
+            json!({"taskId": "1", "status": "completed"}),
+            json!({"success": true}),
+        );
+        call(
+            "TaskUpdate",
+            json!({"taskId": "2", "subject": "Swap both lists"}),
+            json!({"success": true}),
+        );
+        let items = todos::list(&root);
+        assert_eq!(items[0].state, State::Done);
+        assert_eq!(items[1].text, "Swap both lists");
+        call(
+            "TaskUpdate",
+            json!({"taskId": "2", "status": "deleted"}),
+            json!({"success": true}),
+        );
+        assert_eq!(todos::list(&root).len(), 1);
+
+        // A task made before Cellix was there comes in with its first update that says its
+        // words, and one that says only a state waits for that.
+        call(
+            "TaskUpdate",
+            json!({"taskId": "7", "status": "in_progress"}),
+            json!({"success": true}),
+        );
+        assert_eq!(todos::list(&root).len(), 1);
+        call(
+            "TaskUpdate",
+            json!({"taskId": "7", "subject": "Run the tests", "status": "in_progress"}),
+            json!({"success": true}),
+        );
+        let items = todos::list(&root);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            (items[1].text.as_str(), items[1].state),
+            ("Run the tests", State::Doing)
+        );
+        // A second create for the same task adds nothing.
+        call(
+            "TaskCreate",
+            json!({"subject": "Read the sort"}),
+            json!({"task": {"id": "1"}}),
+        );
+        assert_eq!(todos::list(&root).len(), 2);
+    }
+
+    /// An agent starting in the pane is told what's left on the list: how many, how many
+    /// urgent, and the first by priority with their numbers, never more than a few.
+    #[test]
+    fn an_agent_starting_is_told_what_is_left_to_do() {
+        use cellix_review::todos::{self, Priority, State};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(open_todos(root), "", "nothing open, nothing said");
+        let add = |text: &str, priority: Priority| {
+            todos::add_new(
+                root,
+                todos::New {
+                    text,
+                    owner: "you",
+                    source: "you",
+                    priority,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        add("Write the notes", Priority::None);
+        let crash = add("Fix the crash", Priority::Urgent);
+        add("Tidy the menu", Priority::Low);
+        let done = add("Read the sort", Priority::High);
+        add("Name the release", Priority::High);
+        todos::set(root, &done, State::Done).unwrap();
+        todos::set(root, &crash, State::Doing).unwrap();
+        let said = open_todos(root);
+        assert_eq!(
+            said,
+            "- The list has 4 open to-dos, 1 urgent: #2 Fix the crash (urgent, under way); \
+             #5 Name the release (high); #3 Tidy the menu (low), and more. `cellix todo list` \
+             shows them all.\n"
+        );
+        let context = in_cellix("Claude Code", Some("claude-2"), &said).unwrap();
+        let context: Value = serde_json::from_str(&context).unwrap();
+        let words = context["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(words.ends_with(&said), "{words}");
+        assert!(words.contains("`cellix todo` keeps the workspace's shared to-do list."));
     }
 
     #[test]

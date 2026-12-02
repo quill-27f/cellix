@@ -2793,6 +2793,14 @@ Cellix to read it writes the numbers back in one `number` line, so they're the l
 then on; a Cellix from before numbers skips that line, as it skips any it can't read, and passes
 over the fields it doesn't know.
 
+Claude Code's to-dos are the workspace's: its `TodoWrite` gives its whole list, mirrored as one
+`replace` for its session, and its newer `TaskCreate` and `TaskUpdate` give one task at a time,
+each an item under an id made from the session and the task's own id (`cc-<session>-<task>`), so
+an update finds its item with nothing kept beside the log (`hook::mirror_tasks`). An agent
+started in the side pane is told at its session's start what's still open: how many, how many
+urgent, and the first three by priority with their numbers (`hook::open_todos`); it had been
+told only that the list was there.
+
 A to-do has a priority, as Linear has them: none (the default), low, medium, high or urgent
 (the user, 29 November 2026: "there should be task numbers and task priorities"). It is kept
 in the log on the `add` and as a `priority` event after, which a Cellix from before priorities

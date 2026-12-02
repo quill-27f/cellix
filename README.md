@@ -199,7 +199,9 @@ what is done under **Show 2 done**:
 - One level of sub-tasks. The + on a top-level row adds a child under it; a parent's box ticks all
   of them, its chevron folds them away, and it is done only when all of them are. An item under
   way shows the agent's own active form, quiet under its words.
-- Claude Code's to-dos appear and change by themselves as it works. Any other agent keeps the
+- Claude Code's to-dos appear and change by themselves as it works, from its older to-do tool or
+  its newer task tools. An agent started in the side pane is told what's still open as it starts:
+  how many, how many urgent, and the first few by priority. Any other agent keeps the
   list with `cellix todo`, which writes the same project log with no Cellix running:
 
 ```bash

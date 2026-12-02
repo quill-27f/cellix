@@ -906,6 +906,12 @@ pub struct New<'a> {
 
 /// Adds a to-do with all it's made with, in one line of the log, and returns its id.
 pub fn add_new(root: &Path, new: New) -> io::Result<String> {
+    add_as(root, &mint_id(), new)
+}
+
+/// `add_new`, under an id the caller chose: one an agent's own task id gives, so its later
+/// updates find the item without a map of their own.
+pub fn add_as(root: &Path, id: &str, new: New) -> io::Result<String> {
     let New {
         text,
         owner,
@@ -940,7 +946,7 @@ pub fn add_new(root: &Path, new: New) -> io::Result<String> {
             }
         }
     }
-    let id = mint_id();
+    let id = id.to_string();
     let event = Event::Add {
         at: now(),
         id: id.clone(),

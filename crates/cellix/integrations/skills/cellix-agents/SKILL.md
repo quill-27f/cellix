@@ -70,7 +70,7 @@ file and send its path.
 ## Track the work
 
 The workspace has one to-do list, in Cellix's To-dos view, shared with the person and every
-agent. Claude Code's own `TodoWrite` appears there by itself; with any other agent, or for a
+agent. Claude Code's own to-dos (`TodoWrite`, or `TaskCreate` and `TaskUpdate`) appear there by themselves; with any other agent, or for a
 plan of your own, keep it with `cellix todo`:
 
 ```sh

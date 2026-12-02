@@ -8972,5 +8972,19 @@
     "title": "Claude Code's hooks say it asks as its dialog or question shows, and which worker asks",
     "test": "claude_code_says_who_asks_as_it_asks",
     "passes": true
+  },
+  {
+    "id": "claude-tasks-mirrored",
+    "milestone": 15,
+    "title": "Claude Code's TaskCreate and TaskUpdate fill the workspace's to-do list, one task at a time",
+    "test": "claude_codes_tasks_are_the_workspaces_to_dos",
+    "passes": true
+  },
+  {
+    "id": "open-todos-at-start",
+    "milestone": 15,
+    "title": "An agent starting in the pane is told what's left on the to-do list",
+    "test": "an_agent_starting_is_told_what_is_left_to_do",
+    "passes": true
   }
 ]
