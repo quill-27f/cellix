@@ -1,5 +1,6 @@
 //! Reviewing agent work: what changed, how it lines up, and what the reviewer said.
 
+pub mod compass;
 pub mod conflict;
 mod diff;
 mod git;

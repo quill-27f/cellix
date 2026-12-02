@@ -1478,7 +1478,8 @@ with chips of two kinds were the first thing they called clutter). From the left
 each workspace, the one in front in the accent with its words in the colour that reads on
 it, the button that opens another as its mark alone, a rule, then what the status bar says:
 the branch, the count of problems, what was last done. At the far end the file's details,
-the machine's name, the bell, and the button that quits. `Workspaces` tells each `App` the columns it has taken
+the machine's name, Compass's item while anything is tracked (Compass, under In the window),
+the bell, and the button that quits. `Workspaces` tells each `App` the columns it has taken
 (`status_room`: the lead, and the room before the bell), and the status bar starts and stops
 short by them. A press on a workspace or Resume is the bar's; anywhere else in the row it's
 the status bar's. What the status bar painted is raised with the bar's own, so the two stand
@@ -1691,18 +1692,19 @@ Settings, in three columns as a view has: a window with its left part filled, th
 icons at the top right and on their chip when pointed at, named "Hide Sidebar" with Ctrl+B
 quieter after it. Hidden, the button at the start of the tabs is the same window with its left
 part in outline, "Show Sidebar". The narrowest sidebar is what holds every view with a column
-clear at each end, 23 columns (`SIDEBAR_MIN_WIDTH`: seven views since To-dos), and the button
-ends the views' row where the sidebar has the 26 that hold it too (`SIDEBAR_WITH_BUTTON`), a
-window of 104 columns or more. In a narrower one the sidebar keeps its 23 and the button stands
+clear at each end, 26 columns (`SIDEBAR_MIN_WIDTH`: eight views since Compass, 23 with the
+seven before it), and the button ends the views' row where the sidebar has the 29 that hold it
+too (`SIDEBAR_WITH_BUTTON`), a window of 116 columns or more, which is also the widest a
+quarter of the window gives it. In a narrower one the sidebar keeps its 26 and the button stands
 at the start of the tabs, filled, "Hide Sidebar", in the place where the button that brings it
 back stands once it's hidden (decided after 0.11.0's review: a minimum of 26 for the button at
 the views' row took a 72-column window's file 50 px, and the Task page's details were cut short
-for it; the 72-column window keeps 49 columns for the file). The edge between the sidebar and
+for it; the 72-column window kept 49 columns for the file, and keeps 46 since Compass's view made the narrowest sidebar 26). The edge between the sidebar and
 the file is dragged as the side pane's edge is, and what it's dragged to is the width both
 kinds of sidebar take from then on (the user, 27 November 2026: long to-do names couldn't be
 read in 23 columns). Only the width: its button and the views stay where they are. The edge
 stops leaving the file `MIN_MAIN` columns, and the side pane `MIN_WIDTH` of its own where it's
-open, and it never goes under the 23. Over SSH the sides are laid out once it's let go, as the
+open, and it never goes under the 26. Over SSH the sides are laid out once it's let go, as the
 pane's are, with a line in the accent where it would land. Without pictures the rail ends with it, ◧ under Settings at the rail's foot, and keeps it
 as ◫ while the sidebar is hidden, since there the tabs have no button. Ctrl+B does the same.
 Both themes are two surfaces: the frame (the views, the sidebar, the status bar) and the
@@ -2832,8 +2834,8 @@ progress and every row's owner — an agent's own mark, or a quiet "you" — end
 cells a parent's progress takes the owner's place. A Doing row with an active form is two cells
 tall, the form quiet under it. A list ends with a quiet "Add a To-do" and an empty one offers it
 as a chip; the row under the pointer shows + (add a child) and × (remove), and the views'
-checklist carries the count under way where there are pictures — at a 28-column views row or a
-drawer. At 23 to 27 columns the badge would sit on the checklist's right lines or the Settings
+checklist carries the count under way where there are pictures — at a 29-column views row or a
+drawer. At 26 to 28 columns the badge would sit on the checklist's right lines or the Settings
 icon, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
@@ -3596,6 +3598,299 @@ socket. Windows has no session host yet, so programs in the side pane
 run on ConPTY under Cellix and end with it. Cellix sends Windows no terminal queries: keys
 arrive as console events, and ConPTY passes on no graphics, so Windows starts on the cell tier
 with Cellix's own colours.
+
+## Compass
+
+Compass tracks all the person's projects in one place: where each stands against its plan, what
+changed and why (changes of plan, decisions made or reversed, approaches dropped or paused),
+what needs them, and, for a research project, its runs and its manuscript. It reads what each
+project already keeps, so nobody keeps it up by hand. Agents add only the "why" that can't be
+read anywhere else, and what they add waits for the person's yes. The design is a Claude
+Design canvas; slice 1 is the read model, tracking, the CLI and what agents are told, and slice
+2 the surfaces in the window (In the window, below), built on `cellix_review::compass`.
+
+Three rules from the canvas, kept in the model rather than left to each view:
+
+- Every summary leads with the takeaway in one plain sentence: `where_it_stands`, an event's
+  `title`, a need's `title`, a flag's `plain`. Identifiers (hashes, decision ids, file names,
+  note ids) go only in the evidence, `Source { kind, reference }`, and a note's `id`. The
+  fallback that quotes the last commit's subject drops the ids it ends with, in brackets or
+  after a comma or colon ("Native phone apps first (D31, D14)", "More ad formats, D39"): a
+  few capitals or a hash and a number. Ids inside a subject stay, as its own words.
+- Nothing guessed is shown as fact. Everything Compass reads from git and files is
+  `confirmed`, as read; an agent's note is `confirmed: false` until the person confirms it, and
+  a project with one needs them. The person's own notes are confirmed as written.
+- Numbers come only from files (`runs/*/results.json`, `runs/reference.json`), never from a
+  note.
+
+### Sources
+
+Each source is optional, and one that can't be read costs only itself. Nothing is written into
+the project by reading it.
+
+| Source | What Compass takes from it |
+|---|---|
+| git log of HEAD (one call) | Release commits (subject `Release x.y.z` or `Release vx.y.z`), commits per day (the committer's date in the local zone), the last commit, and merges whose subject starts `Merge` and says `milestone` |
+| `git for-each-ref refs/tags/v*` | Releases by tag, with the tag's date |
+| `git for-each-ref --no-merged=HEAD refs/heads` | Side paths: local branches not merged into HEAD |
+| `CHANGELOG.md` | Each `## [x.y.z] - yyyy-mm-dd` section's first paragraph, made plain: that release's summary |
+| `docs/DECISIONS.md` or `DECISIONS.md` | `### D<n> <title> [<status>]` headings and the first paragraph under each; open, pending, proposed, unresolved or undecided is open. A heading's date is when it first appeared, from one `git log --reverse -p -U0` of the file rather than a `-S` search per heading (adpilot has 39), else the file's own time |
+| `docs/PROGRESS.md` or `PROGRESS.md` | `## <title> (yyyy-mm-dd)` and `## yyyy-mm-dd: <title>` headings |
+| `docs/STATUS.md` or `STATUS.md` | The date on its "Last updated" line, against the last commit's day: "The status page is 8 days behind the work." |
+| Plan files (`PLAN.md`, `ROADMAP.md`, `DESIGN.md`, in `docs/` or not, `docs/PRODUCT-PLAN.md`) | Only whether there is one; without one, and without a decision file, a flag says so |
+| `.cellix/todos.jsonl` | Open and urgent to-dos, counted |
+| `.cellix/compass.jsonl` | Notes, below |
+| A research project's `runs/*/results.json` (200 at most, none over 1 MB) | A run: its method, dataset, status, progress, metrics, times and note (under Research, below) |
+| `runs/reference.json` | Rows copied from papers, with their source: `[{name, source, metrics}]` |
+| `paper/main.tex` with what it `\input`s and `\include`s, where it does, else every `paper/*.tex` | `\section{}` titles, the words under each (outside commands, after `\begin{document}`), and whether one is empty or has a TODO, FIXME or `\todo`, in a comment too, its line; each `\includegraphics` with its figure's `\caption`. A run that finished after the paper last changed is flagged |
+
+### The model
+
+`read(&Tracked, now) -> Project`. A `Project` has its `root`, `name`, `kind` (product or
+research), `status`, `where_it_stands`, `needs_you`, `events` (oldest first), `releases`,
+`decisions`, `last_commit`, `activity_by_day`, `side_paths`, `todos` (open and urgent counts),
+`flags` and, for research, `research { runs, reference, manuscript }`. An event has a `kind`
+(release, milestone, progress, decision, change, reversed, dropped, paused, added, paper, run),
+`at`, `title`, `plain` (more words, such as a release's summary), `why`, `by` (empty for what
+was read, else `you` or an agent), `confirmed`, a note's `id`, `before`/`after`, and its
+`source`.
+
+- Status: finished when the person marked it; needs you on an open decision or an unconfirmed
+  note; moving with a commit in the last three days; otherwise quiet, for the days since the
+  last commit.
+- Where it stands: the latest release's changelog summary while the last commit is within a
+  week of it ("Released 0.23.0: terminal-browser opens its pages in Cellix…"), else the latest
+  progress heading, else the last commit's subject, else "Nothing recorded yet." Always one
+  sentence.
+- `since(&project, t)`: what changed after `t` in a few sentences: commits counted, releases
+  (one with its summary, several as a range), milestones merged, the three latest decisions and
+  notes (an unconfirmed one says so), and what needs the person.
+
+Reading never blocks the UI. `read` is a plain function for a background thread: five git calls
+and a few small files. `Cache::read` keeps a project while its HEAD, its refs' files
+(`packed-refs`, `refs/heads`, `refs/tags`), every file read (by time and length) and the hour
+are the same, and keeps git's history while HEAD is. Measured on 2 December 2026, the whole
+`cellix compass --json` process in a debug build, nothing cached: Cellix (741 commits, 59
+releases, 446 progress entries) 50 to 70 ms; adpilot (1,929 commits, 39 decisions with their
+first dates, 41 side branches) 60 to 80 ms.
+
+### Notes
+
+`.cellix/compass.jsonl`, append-only JSON lines like the to-dos' log and ignored by git with
+them. A note is `{kind, at, id, title, why, by, confirmed, before?, after?}`, kind one of
+`change` (the plan changed), `decision`, `reversed`, `dropped`, `paused`, `added`, `paper` (the
+manuscript is out of date) or `run` (a run started or finished). Later lines `confirm`,
+`dismiss` and `edit` name a note by its `id`: a confirmed note is a fact, a dismissed one is
+gone, an edit gives it the person's words. Progress, tests and releases are never notes:
+Compass reads them.
+
+
+### Tracking and the CLI
+
+What's tracked is machine-wide, in the person's settings file under `compass`, beside their
+other picks: `tracked`, a list of `{folder, kind, finished?}`, and `seen`, folder to the last
+time the person looked. Nothing is tracked until the person says. A folder given, or the one
+`cellix compass track` runs in, is tracked as its repository's root.
+
+- `cellix compass [--json]`: each tracked project, read in parallel, as one block: name and
+  status, where it stands, what needs the person (an agent's note with the command that
+  confirms it), what changed since they last looked, and its flags. Printed for the person, it
+  remembers they looked; read by an agent (`CELLIX_AGENT` set), or as JSON, it doesn't. `--json`
+  is the `Project` with `since_you_looked`.
+- `cellix compass track [<folder>] [--research] [--finished]`, `untrack [<folder>]`.
+- `cellix compass note --kind <kind> "<one plain sentence>" [--why ...] [--before ... --after
+  ...]`: written by `$CELLIX_AGENT`, unconfirmed, or by `you`, confirmed. Prints its id.
+- `cellix compass confirm <id>` and `dismiss <id>` take an id or a prefix of one, and are
+  refused to an agent: only the person answers a note.
+- `cellix compass --skill`: the agents' skill's section on Compass.
+
+
+### What agents are told
+
+An agent started in the side pane of a tracked project is told at SessionStart, after what
+Cellix offers it (`hook::in_cellix`), one paragraph: Compass reads commits, releases, the
+changelog, decision and progress files and to-dos itself, so don't record those or tests;
+record only what can't be read from code, commits or files, when it happens, as one plain
+sentence with its reason, with `cellix compass note --kind … --why`; a run writes its metrics
+to `runs/<name>/results.json`, and numbers never go in a note; notes wait for the person's
+yes. In a project that isn't tracked it hears nothing of Compass. The skill, `cellix-agents`,
+has the same in a section with examples.
+
+### Research
+
+A project tracked with `--research` has `research { runs, reference, columns, manuscript,
+figures, paper, out_of_date }` besides, which `cellix compass --json` carries. Numbers come only
+from these files; nothing is typed into a note.
+
+A run is `runs/<name>/results.json`, an object the run rewrites as it goes:
+
+```json
+{"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "running",
+ "progress": 0.62, "metrics": {"Recall@10": 0.0512, "NDCG@10": 0.0270},
+ "started": "2026-12-02T09:30", "finished": null, "note": "Three numbers per ID"}
+```
+
+Small variations are taken rather than refused, since the files are written by hand and by
+many scripts: the row's name is `method`, else `name`, else the folder's; metrics are under
+`metrics` or `results`, or numbers beside the rest, as slice 1 read them (not `progress`,
+`started`, `finished`, `epoch`, `step` or `seed`); `status` is `done` (or finished, complete,
+success), `running` (or training, started), `queued` (or pending, planned) or `failed` (or
+error), in any case, and without one a run with `finished` is done and one with `progress` is
+running; `progress` is a share, or a percentage over 1; `state` stands for `status` and
+`notes` for `note`; a time is a date with or without its time of day, or seconds or
+milliseconds since 1970. A file that isn't an object is left out; so is one over 1 MB, and
+every run past the 200th by folder name. Published rows are `runs/reference.json`, a list of
+`{name, source, metrics}` (or under `rows`), `method` or `model` for `name`, `from` or
+`citation` for `source`, metrics nested or beside. The table's columns are every metric any row
+has: the reference file's in the order it writes them, then each run's new ones in its order.
+
+`Research::best(metric)` is the best value over the rows whose numbers are final, the published
+ones and the runs that aren't queued or running; smaller is better where the metric's name says
+loss, error, perplexity (ppl), latency, time, MSE, MAE, RMSE, WER, CER, FID or memory.
+
+A section of the manuscript has its line, and a state: not started with no words, a draft with
+a TODO or under 150 words, else written. An agent's paper note that isn't confirmed marks the
+section whose title it names out of date, else goes on the paper's `out_of_date`, with "A run
+finished after the paper last changed." when one did. A figure is each `\includegraphics` with
+the `\caption` of its figure, its picture found as LaTeX finds it: in `paper/`, as named or
+with `.png`, `.pdf`, `.jpg` or `.jpeg`.
+
+An agent in a research project is told at SessionStart, after the Compass paragraph, the shape
+of a run's results file and of the published rows, and to say with `--kind paper` which
+section no longer matches the work; the skill has the same with an example.
+
+### The plan then and now
+
+`drift(&project, since) -> Option<Drift>` compares the project's plan file, the first of
+`docs/PLAN.md`, `PLAN.md`, `docs/ROADMAP.md`, `ROADMAP.md` and `docs/DESIGN.md` it has now, as it
+was at a point with the file now. The point is `Since::Start`, the file as first committed (`git
+log --reverse -- <file>`), or `Since::Time(t)`, the last commit of it at or before `t` (`git log
+-1 --before`), shown with `git show <rev>:<file>`; a file not committed by then compares as
+empty, so everything in it now was added after. What's compared is the `##` and `###` headings,
+not the title and nothing in a fenced block, matched in lower case without a number before them
+("1. Scope" is "Scope") or a stop after: `kept` and `added` as they're written now, `gone` as
+they were. With them come the changes of plan and decisions after the point (`EventKind::
+is_change`: decision, change, reversed, dropped, paused, added), and one line: "1 kept, 2 added,
+1 gone; 1 change not confirmed." A plan is compared on Compass's thread when its view asks, and
+again after each read of the project.
+
+### In the window
+
+Compass has three surfaces, all drawn on the grid with cell characters where there are no
+pictures (`compass_view`): the sidebar's view of this workspace, a page in the main area with
+a tab of its own as Settings has, and an item in the bar at the foot. Each is laid out once by a
+pen that draws or only notes where its controls are, as the Task page's is, so what a press
+lands on is what was drawn there.
+
+**Reading.** A window keeps what's tracked and the projects as last read (`compass::Compass`),
+read on a thread of its own (`compass::Worker`), never on a frame: at once when the window
+tracks or untracks something, when a tracked project's notes, HEAD, HEAD's log or to-dos change
+(looked at every 5 s by their files' times and lengths), when the settings file changes (another
+window, or `cellix compass track`), and every minute for the rest, which `Cache` makes cheap.
+What it reads wakes the loop as other background work does (`wake::channel`). Each window has
+its own thread: windows are few, and a shared one would need the windows to agree on what's
+tracked. Nothing starts until something is tracked. Tests keep what's tracked to themselves: the
+settings file is neither read nor written under `cfg(test)`. A yes or no to a note is written
+to the project's log through the API (`confirm`, `dismiss`) and shown at once; it's laid over
+any read that hasn't caught up with the log until one has, so a read asked for before the
+answer can't bring the note back.
+
+**The views row.** Compass's view is the eighth across the top of the sidebar, after To-dos,
+its icon a ring with a needle through it (`Icon::Compass`; `◈` and a two-row piece on cells).
+Eight views need 26 columns, so the sidebar's widest by the window's quarter went from 28 to 29
+columns, the views and Settings with the button that hides the sidebar after them, as before.
+
+**The sidebar's view**, this workspace. Not tracked: one paragraph of what Compass is, an
+"It's research" box and the "Track this workspace" button it sets, and All projects when
+anything else is tracked. Tracked: the project's name and its status as a chip in the status's
+colour (needs you in the attention colour, moving in the accent, quiet in the quiet words',
+finished green), where it stands, then what needs the person: an agent's note as a card on the
+sheet's colour (what kind it is, its sentence, why, "Written by … · shown once you say yes",
+and "Yes, record it" and "Not a decision"), an open decision as a row with the waiting mark
+that opens Decisions at it. Then This project (Map, Decisions with its count, Plan then and now,
+All projects) and Recent: the four newest decisions and changes, each with its mark and its
+day, the mark saying the kind so the row keeps its room for the words. The view scrolls.
+
+**The bar's item.** At the right end of the bar at the foot, before the bell, on every screen
+while anything is tracked: the compass mark and "Compass", and what needs the person across
+every tracked project ("1 needs you", "3 need you") with the needs-you dot and in the attention
+colour, as the bar's "An agent needs you" has them, rather than a chip of a new kind; quiet
+when nothing does. Under 100 columns it's the mark and the count. A press opens All projects,
+or brings it to the front, closing Settings or Review over it; it's lit while All projects is in
+front. The status bar's words and the machine's name end before it (`status_tail`), and where
+the workspaces share the row it counts in the room the status bar needs (`status_full_room`),
+so with it the bar takes a row of its own sooner rather than pushing the workspaces off. In
+Claude Code's pane, which has no bell, it isn't shown.
+
+**All projects**, a page with a tab ("Compass"). Its title, and "N tracked · Manage" at the
+right; Manage lists each project with Make it research / Make it a product and Stop tracking,
+and offers this workspace when it isn't tracked. "Since you last looked": a line for each project
+the person has looked at before, `since` from that time. Opening the page is looking: each
+tracked project's time is set to now as it opens, and the page keeps the times from before it
+opened for as long as it stays open, so what it says doesn't empty while it's read; opening a
+project's page looks at that project. Then "Where each one is": one span of weeks for every
+project (enough for all their work, five to thirteen weeks, today at the right), with a date
+each week and Today, and for each project a block that opens its page: its name and status
+chip beside its lane, its kind and counts under them running as far as its side paths leave
+room (they were cut at the names' column, with most of the row empty), where it stands,
+and what needs it in the attention colour, else its first flag or "Nothing waiting on you."
+A lane is a line where it was worked on, dots from its last commit to today when it's gone quiet,
+and marks: ◆ a release, ● a decision, ▲ a change of plan, ○ what waits on the person. Nothing
+tracked, the page says so in a line and offers "Track this workspace" and "Track as research".
+
+**A project's page**, the same tab ("Compass: atlas"): "← All projects", its name and status,
+its kind, where it stands, its counts, and the views as tabs along a line: Map, Decisions, Plan
+then and now. Escape goes back to All projects, then closes the page; Ctrl+W and a middle click
+on its tab close it, as Settings'.
+
+- Map: lanes for decisions and changes, releases and milestones, and up to four side paths (a
+  dotted stretch ending at the branch's last commit, its name after it), over the project's
+  weeks. Every mark on the first two takes a press. Beside them, where the page has room (else
+  under), the detail of the event picked, on a panel: its kind as a chip and its day; its line;
+  its plain words and its reason; before and now when known; a warning in the attention colour
+  when an agent wrote it and the person hasn't said yes (with Yes and Not a decision), or when a
+  change's reason isn't written anywhere Compass reads; and "More detail: where this comes
+  from", which opens the evidence: the source's kind and reference, who wrote it, the note's
+  id, the day. Identifiers stand only there. The page opens on the newest event that waits on
+  the person, else the newest decision or change, else the newest of all.
+- Decisions: every decision and change, newest first, in groups: Waiting on you (open
+  decisions), Changed back, Not confirmed (agents' notes), Recent. A row picks its event for the
+  same detail beside the list.
+- Plan then and now: compared from the start, or from the last time the person looked (the time
+  from before the page opened), with now. The summary line, the file and the day compared from,
+  then Added, Gone and Kept with their headings, and beside them Changes in between, each with
+  its reason and "Not confirmed by you" where it isn't. Without a plan file, it says which files
+  it looks for.
+- Research, a fourth view a research project's page has and a product's never does, with its
+  row under This project in the sidebar ("2 of 3 runs"), as board 6 has it. First whatever says
+  the paper is behind the work, in the attention colour. Then Table 1, as a paper's: a header
+  of the model, a column for each metric that fits (the reference file's order first; a lower-
+  is-better one marked ↓; those that don't fit are named in the last column's header and shown
+  in the detail) and where each row is from, under a line; the published rows, under "From the
+  papers", with their source, then "Your runs", with their state: "Done 29 Nov", or a chip,
+  "Running · 40%", in the accent. The best number of each column over the final rows is bold;
+  a running row's numbers are quiet and never bold; a missing one is "—". A sentence under it
+  says where the numbers come from. A row pressed shows its detail on a panel under the table:
+  what it is and its state in plain words, its dataset, when it started and finished, its note,
+  every number it has, the file it's read from, Open the File, and for a run still going Add a
+  To-do. Then the manuscript: its file and how many sections are written, and a row each with
+  its title, its state as a chip (Written in the accent, Draft in the warning's amber, Not
+  started quiet, Out of date in the attention colour), its words, and for a draft or one not
+  started Add a To-do at the row's end; a press on the row opens its `.tex` at its heading, in a
+  tab. Then the figures: the picture itself where there are pixels, no wider than the column,
+  read small on Compass's thread with what draws a comment's pictures (`rendered::thumbnail`,
+  so a PDF figure's first page too), a press on it opening it; on cells, its path and an Open
+  button; its caption under it either way. The architecture drawn from the project's model
+  config, on the board, is for later.
+- A to-do made from the table or the manuscript is an ordinary one in the project's list,
+  its words naming what it's about ("Check the run "With a user token" once it finishes",
+  "Write the Conclusion section"). The link goes one way: nothing keeps the two in step.
+- A press on a Compass surface goes to what was drawn last where it lands, so a button in a
+  row is its own and not the row's.
+
+
+Every surface is reached from the command palette too: View: Show Compass, Compass: All
+projects, Compass: Track this workspace, Compass: Stop tracking this workspace.
 
 ## Crates (proposed)
 

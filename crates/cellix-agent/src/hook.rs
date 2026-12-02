@@ -1012,8 +1012,14 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
 /// it's compacted or cleared: where it runs, and what of Cellix it can use from its shell. An
 /// agent found out only by reading a skill, and one asked to open a browser reached for a pane
 /// Cellix doesn't make. None for an agent outside the pane (no name of Cellix's), or one whose
-/// session start can't take words to read.
-pub fn in_cellix(agent: &str, name: Option<&str>, open: &str) -> Option<String> {
+/// session start can't take words to read. In a project the person tracks in Compass, it's
+/// also told what to record there, and what not to.
+pub fn in_cellix(
+    agent: &str,
+    name: Option<&str>,
+    open: &str,
+    compass: Option<cellix_review::compass::Kind>,
+) -> Option<String> {
     let name = name.filter(|n| crate::team::valid_name(n))?;
     if !takes_context(agent) {
         return None;
@@ -1033,6 +1039,11 @@ pub fn in_cellix(agent: &str, name: Option<&str>, open: &str) -> Option<String> 
          asks them to approve a plan; `cellix todo` keeps the workspace's shared to-do list.\n\
          {open}"
     );
+    let context = match compass {
+        Some(cellix_review::compass::Kind::Research) => context + COMPASS + RESEARCH,
+        Some(_) => context + COMPASS,
+        None => context,
+    };
     let output = json!({"hookSpecificOutput": {
         "hookEventName": "SessionStart",
         "additionalContext": context,
@@ -1095,6 +1106,32 @@ pub fn open_todos(root: &Path) -> String {
     )
 }
 
+/// What an agent in a tracked project is told of Compass: a few lines, the rest in the skill.
+const COMPASS: &str = "- The person tracks this project in Compass, which reads commits, \
+     releases, the changelog, decision and progress files and to-dos by itself: don't record \
+     those, or tests. Record only what can't be read from code, commits or files, when it \
+     happens, as one plain sentence with its reason: `cellix compass note --kind \
+     change|decision|reversed|dropped|paused|added|paper \"<sentence>\" --why \"<reason>\"`. A \
+     run writes its metrics to `runs/<name>/results.json`; never type numbers into a note. \
+     Notes wait for the person's yes.\n";
+
+/// What an agent in a research project is told besides: where its numbers go, so they come
+/// into the results table, and how to say the paper no longer matches the work.
+const RESEARCH: &str = "- It's research. Each run writes `runs/<name>/results.json`: \
+     `{\"method\", \"dataset\", \"status\": \"running\"|\"done\", \"progress\": 0..1, \"metrics\": \
+     {\"<name>\": <number>}, \"started\", \"finished\", \"note\"}`; published numbers to compare \
+     with go in `runs/reference.json` as `[{\"name\", \"source\", \"metrics\": {...}}]`. When \
+     the manuscript in `paper/` no longer matches the work, say which section with \
+     `cellix compass note --kind paper`.\n";
+
+/// How the person tracks in Compass the project one of these folders is in, if they do.
+fn tracked(roots: &[PathBuf]) -> Option<cellix_review::compass::Kind> {
+    let tracking = cellix_review::compass::Tracking::load();
+    roots
+        .iter()
+        .find_map(|root| tracking.find(root).map(|t| t.kind))
+}
+
 /// Handles one hook from Claude Code.
 pub fn handle(kind: &str, stdin: &str) -> Option<String> {
     handle_for("Claude Code", kind, stdin)
@@ -1136,7 +1173,8 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
             tell(&roots, &input, AgentState::Idle, "Ready");
             let name = std::env::var(crate::team::NAME_VAR).ok();
             let open = project_root(&roots).map_or_else(String::new, |root| open_todos(&root));
-            return in_cellix(agent, name.as_deref(), &open);
+            let compass = name.as_ref().and_then(|_| tracked(&roots));
+            return in_cellix(agent, name.as_deref(), &open, compass);
         }
         // Cursor holds the prompt until its hook says it may go on.
         "prompt" if agent == "Cursor" => {
@@ -1220,6 +1258,7 @@ mod tests {
 
     use super::*;
     use crate::{Decision, Request, Server, SharedComments, start};
+    use cellix_review::compass::Kind;
     use std::path::Path;
 
     #[test]
@@ -1369,7 +1408,7 @@ mod tests {
     #[test]
     fn an_agent_in_the_pane_is_told_what_cellix_offers_it() {
         for agent in ["Claude Code", "Codex", "Gemini"] {
-            let output = in_cellix(agent, Some("claude-2"), "").unwrap();
+            let output = in_cellix(agent, Some("claude-2"), "", None).unwrap();
             let parsed: Value = serde_json::from_str(&output).unwrap();
             let said = &parsed["hookSpecificOutput"];
             assert_eq!(said["hookEventName"], "SessionStart", "{agent}");
@@ -1386,9 +1425,68 @@ mod tests {
                 assert!(context.contains(wanted), "{agent} {wanted}: {context}");
             }
         }
-        assert_eq!(in_cellix("Claude Code", None, ""), None, "outside the pane");
-        assert_eq!(in_cellix("Claude Code", Some("Not A Name"), ""), None);
-        assert_eq!(in_cellix("Cursor", Some("cursor"), ""), None);
+        assert_eq!(
+            in_cellix("Claude Code", None, "", Some(Kind::Product)),
+            None,
+            "outside the pane"
+        );
+        assert_eq!(in_cellix("Claude Code", Some("Not A Name"), "", None), None);
+        assert_eq!(in_cellix("Cursor", Some("cursor"), "", None), None);
+    }
+
+    /// In a project the person tracks in Compass, an agent in the pane is told to record only
+    /// what can't be read elsewhere, with its reason, and to keep numbers in results files; in
+    /// one that isn't tracked, it hears nothing of Compass.
+    #[test]
+    fn an_agent_in_a_tracked_project_is_told_what_to_record() {
+        let context = |tracked| {
+            let output = in_cellix("Claude Code", Some("claude"), "", tracked).unwrap();
+            let parsed: Value = serde_json::from_str(&output).unwrap();
+            parsed["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let told = context(Some(Kind::Product));
+        for wanted in [
+            "Compass",
+            "cellix compass note --kind",
+            "--why",
+            "runs/<name>/results.json",
+            "never type numbers into a note",
+            "wait for the person's yes",
+            "don't record",
+        ] {
+            assert!(told.contains(wanted), "{wanted}: {told}");
+        }
+        let compass = told.lines().filter(|l| l.contains("Compass")).count();
+        assert_eq!(compass, 1, "one paragraph: {told}");
+        assert!(
+            !told.contains("reference.json"),
+            "a product hears nothing of runs"
+        );
+        assert!(!context(None).contains("Compass"));
+    }
+
+    /// An agent in a research project is told besides the shape of a run's results file and
+    /// of the published numbers, and to say with a paper note when the manuscript is behind.
+    #[test]
+    fn an_agent_in_a_research_project_is_told_the_results_formats() {
+        let output = in_cellix("Claude Code", Some("claude"), "", Some(Kind::Research)).unwrap();
+        let parsed: Value = serde_json::from_str(&output).unwrap();
+        let told = parsed["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        for wanted in [
+            "runs/<name>/results.json",
+            "\"metrics\"",
+            "\"status\": \"running\"|\"done\"",
+            "runs/reference.json",
+            "\"source\"",
+            "--kind paper",
+        ] {
+            assert!(told.contains(wanted), "{wanted}: {told}");
+        }
     }
 
     #[test]
@@ -2128,7 +2226,7 @@ mod tests {
              #5 Name the release (high); #3 Tidy the menu (low), and more. `cellix todo list` \
              shows them all.\n"
         );
-        let context = in_cellix("Claude Code", Some("claude-2"), &said).unwrap();
+        let context = in_cellix("Claude Code", Some("claude-2"), &said, None).unwrap();
         let context: Value = serde_json::from_str(&context).unwrap();
         let words = context["hookSpecificOutput"]["additionalContext"]
             .as_str()

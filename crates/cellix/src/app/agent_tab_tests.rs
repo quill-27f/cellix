@@ -16,7 +16,7 @@ use crate::dock::Front;
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
-    let app = App::new(dir.path().to_path_buf(), (130, 30));
+    let app = App::new(dir.path().to_path_buf(), (131, 30));
     (dir, app)
 }
 

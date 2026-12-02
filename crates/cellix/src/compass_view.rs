@@ -1,0 +1,2739 @@
+//! Compass's surfaces, drawn on the grid: the sidebar's view of this workspace, the All
+//! projects page, and a project's page with its map, its decisions, and its plan then and
+//! now. Each is laid out once by a pen that either draws or only notes where its controls
+//! are, so what's pressed is what was drawn there.
+//!
+//! Lanes over time are cells: a line of `─` where the project was worked on, `┄` for a quiet
+//! stretch up to today, and a mark a cell for each release (`◆`), decision (`●`), change of
+//! plan (`▲`) and what waits on the person (`○`). Where there are pictures the line is a
+//! rule and the marks are painted shapes in the same places.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style};
+use cellix_review::compass::{
+    DAY, Drift, Event, EventKind, Kind, NeedKind, Project, Reference, Research, Run, RunStatus,
+    Section, SectionState, Since, SourceKind, Status, lower_is_better,
+};
+
+use crate::compass::Compass;
+use crate::theme::{Theme, mix};
+
+/// Words that explain, smaller than a row's own.
+const NOTE: u8 = 90;
+/// A page's title.
+const TITLE: u8 = 145;
+/// A project's name over its page.
+const NAME: u8 = 130;
+/// Columns either side of a page's text.
+const MARGIN: u16 = 4;
+/// The widest a page's text runs, as a page of Markdown keeps a reading width.
+const PAGE_MOST: u16 = 150;
+/// Columns before a lane on All projects: a project's name and status.
+const NAMES: u16 = 28;
+/// Columns before a lane on a project's map: the lane's name.
+const LANE_NAMES: u16 = 12;
+/// The detail panel beside the map, in columns, where the page has room for both.
+const DETAIL: u16 = 46;
+/// The fewest weeks a lane shows, and the most.
+const WEEKS: (u64, u64) = (5, 13);
+/// The most recent changes the sidebar lists.
+const RECENT: usize = 4;
+
+/// What a project's page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum View {
+    Map,
+    Decisions,
+    Plan,
+    /// A research project's results, manuscript and figures.
+    Research,
+}
+
+impl View {
+    pub const ALL: [View; 4] = [View::Map, View::Decisions, View::Plan, View::Research];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Map => "Map",
+            View::Decisions => "Decisions",
+            View::Plan => "Plan then and now",
+            View::Research => "Research",
+        }
+    }
+
+    /// The views a project of this kind has: Research only for research.
+    pub fn of(kind: Kind) -> &'static [View] {
+        match kind {
+            Kind::Research => &Self::ALL,
+            Kind::Product => &Self::ALL[..3],
+        }
+    }
+}
+
+/// What a press on a Compass surface lands on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    /// Track this workspace, as a product, or as research where the box is ticked.
+    Track,
+    /// The sidebar's "It's research" box.
+    Research,
+    /// Track this workspace as research, from the page.
+    TrackResearch,
+    /// The All projects page.
+    All,
+    /// A project's page, in a view, with an event picked.
+    Open(PathBuf, View, Option<usize>),
+    /// An agent's note, said yes to or set aside.
+    Confirm(PathBuf, String),
+    Dismiss(PathBuf, String),
+    /// Manage on All projects, and what it offers.
+    Manage,
+    Untrack(PathBuf),
+    SwitchKind(PathBuf),
+    /// Back to All projects from a project's page.
+    Back,
+    View(View),
+    Event(usize),
+    /// The evidence under the detail, shown or put away.
+    More,
+    Since(Since),
+    /// A row of the results table, picked for its detail: the published rows first, then
+    /// the runs.
+    Row(usize),
+    /// A file of the project's, from its folder, opened in a tab: at a line, for a section.
+    OpenAt(String, Option<usize>),
+    /// A to-do made in the project, its words naming what it's about.
+    Todo(String),
+}
+
+/// The Compass page, in the main area as Settings is: All projects, or one project's.
+#[derive(Clone, Debug)]
+pub struct Page {
+    /// None for All projects.
+    pub project: Option<PathBuf>,
+    pub view: View,
+    /// The event shown in detail, by its place in the project's events.
+    pub selected: Option<usize>,
+    pub more: bool,
+    /// Where the plan is compared from.
+    pub since: Since,
+    pub managing: bool,
+    /// The results table's row shown in detail.
+    pub row: Option<usize>,
+    /// Rows scrolled past.
+    pub top: u16,
+    /// When the person had last looked at each project before this page opened: what
+    /// "Since you last looked" counts from while it stays open.
+    pub seen_before: HashMap<PathBuf, Option<u64>>,
+}
+
+impl Page {
+    pub fn all(seen_before: HashMap<PathBuf, Option<u64>>) -> Self {
+        Self {
+            project: None,
+            view: View::Map,
+            selected: None,
+            more: false,
+            since: Since::Start,
+            managing: false,
+            row: None,
+            top: 0,
+            seen_before,
+        }
+    }
+
+    /// The tab's name.
+    pub fn title(&self) -> String {
+        match &self.project {
+            Some(root) => format!("Compass: {}", folder_name(root)),
+            None => "Compass".to_string(),
+        }
+    }
+}
+
+/// The sidebar view's own state.
+#[derive(Clone, Debug, Default)]
+pub struct Side {
+    pub top: u16,
+    /// Track as research, where the box is ticked.
+    pub research: bool,
+}
+
+pub fn folder_name(root: &Path) -> String {
+    root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+// ---------------------------------------------------------------------------------------
+// Words
+
+/// A status as the person reads it, capitalised.
+pub fn status_words(status: Status, project: &Project) -> String {
+    let words = match (status, project.kind) {
+        (Status::Moving, Kind::Research) => "running".to_string(),
+        _ => status.words(),
+    };
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => words,
+    }
+}
+
+/// The colour a status is drawn in.
+fn status_colour(status: Status, theme: &Theme) -> Rgb {
+    match status {
+        Status::NeedsYou => theme.attention,
+        Status::Moving => theme.accent,
+        Status::Finished => theme.git_added,
+        Status::Quiet { .. } => theme.secondary_words(),
+    }
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// (year, month, day) of a day number since 1970-01-01.
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let of_era = z - era * 146_097;
+    let of_year_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * of_year_era + of_year_era / 4 - of_year_era / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = (of_year - (153 * shifted + 2) / 5 + 1) as u32;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    } as u32;
+    let year = of_year_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// "2 Dec".
+pub fn date_words(at: u64) -> String {
+    let (_, month, day) = civil((at / DAY) as i64);
+    format!(
+        "{day} {}",
+        MONTHS[(month as usize).saturating_sub(1).min(11)]
+    )
+}
+
+/// When, as the person says it: today, yesterday, or the date.
+pub fn when_words(at: u64, now: u64) -> String {
+    let (day, today) = (at / DAY, now / DAY);
+    if day == today {
+        "today".to_string()
+    } else if day + 1 == today {
+        "yesterday".to_string()
+    } else {
+        date_words(at)
+    }
+}
+
+/// What kind of thing an event is, as its chip in the detail says.
+fn kind_words(event: &Event) -> &'static str {
+    match event.kind {
+        EventKind::Release => "Released",
+        EventKind::Milestone => "Milestone",
+        EventKind::Progress => "Progress",
+        EventKind::Decision if event.title.starts_with("Open question") => "Open question",
+        EventKind::Decision => "Decided",
+        EventKind::Change => "Change of plan",
+        EventKind::Reversed => "Changed back",
+        EventKind::Dropped => "Dropped",
+        EventKind::Paused => "Paused",
+        EventKind::Added => "Added",
+        EventKind::Paper => "Paper",
+        EventKind::Run => "Run",
+    }
+}
+
+fn source_words(kind: SourceKind) -> &'static str {
+    match kind {
+        SourceKind::Commit => "Commit",
+        SourceKind::Tag => "Tag",
+        SourceKind::Changelog => "Changelog",
+        SourceKind::Decisions => "Decision file",
+        SourceKind::Progress => "Progress file",
+        SourceKind::Status => "Status page",
+        SourceKind::Note => "Note",
+        SourceKind::Todos => "To-dos",
+        SourceKind::Results => "Results",
+        SourceKind::Manuscript => "Manuscript",
+        SourceKind::Branch => "Branch",
+        SourceKind::Plan => "Plan",
+    }
+}
+
+/// Whether an event waits on the person: a decision the file has open, or a note no one has
+/// said yes to.
+fn waits(event: &Event) -> bool {
+    !event.confirmed || (event.kind == EventKind::Decision && event.title.starts_with("Open"))
+}
+
+/// The event a project's page opens on: the newest that waits on the person, else the newest
+/// change of plan or decision, else the newest of all.
+pub fn default_event(project: &Project) -> Option<usize> {
+    let events = &project.events;
+    let newest = |keep: &dyn Fn(&Event) -> bool| {
+        events
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, e)| keep(e))
+            .map(|(i, _)| i)
+    };
+    newest(&|e| e.kind.is_change() && waits(e))
+        .or_else(|| newest(&|e| e.kind.is_change()))
+        .or_else(|| events.len().checked_sub(1))
+}
+
+/// The plural of a count: "1 change", "3 changes".
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// What a project has, counted: "12 releases · 5 decisions, 1 open · 2 not confirmed".
+fn counts(project: &Project) -> String {
+    let mut parts = vec![match project.kind {
+        Kind::Product => "Product".to_string(),
+        Kind::Research => "Research".to_string(),
+    }];
+    if !project.releases.is_empty() {
+        parts.push(count(project.releases.len(), "release", "releases"));
+    }
+    let changes = project.events.iter().filter(|e| e.kind.is_change()).count();
+    if changes > 0 {
+        let open = project.decisions.iter().filter(|d| d.open).count();
+        let mut said = count(changes, "decision or change", "decisions and changes");
+        if open > 0 {
+            said.push_str(&format!(", {open} open"));
+        }
+        parts.push(said);
+    }
+    let unconfirmed = project.events.iter().filter(|e| !e.confirmed).count();
+    if unconfirmed > 0 {
+        parts.push(format!("{unconfirmed} not confirmed"));
+    }
+    parts.join(" · ")
+}
+
+// ---------------------------------------------------------------------------------------
+// The pen
+
+/// Lays a surface out a row at a time: draws where it has a grid, and notes where each
+/// control is either way. Rows are the surface's own, counted from its top; those scrolled
+/// past or under its foot aren't drawn.
+struct Pen<'g> {
+    grid: Option<&'g mut Grid>,
+    theme: &'g Theme,
+    measure: &'g dyn Measure,
+    hover: Option<(u16, u16)>,
+    /// The ground everything stands on.
+    ground: Rgb,
+    /// The surface: its first row on screen, and the rows it has.
+    area: Rect,
+    /// Rows scrolled past.
+    top: u16,
+    spots: Vec<(Rect, Hit)>,
+}
+
+impl Pen<'_> {
+    /// Where row `r` is on screen, if it's in view.
+    fn y(&self, r: u16) -> Option<u16> {
+        let y = (self.area.y + r).checked_sub(self.top)?;
+        (y >= self.area.y && y < self.area.bottom()).then_some(y)
+    }
+
+    fn cells(&self) -> bool {
+        self.measure.in_cells()
+    }
+
+    fn style(&self, fg: Rgb, bold: bool) -> Style {
+        Style {
+            fg,
+            bg: self.ground,
+            bold,
+            italic: false,
+            underline: false,
+            painted: false,
+        }
+    }
+
+    /// Notes a place that takes a press, `rows` tall from row `r`, and whether the pointer is
+    /// on it.
+    fn spot(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), hit: Hit) -> bool {
+        let Some(top) = (0..rows).find_map(|i| self.y(r + i)) else {
+            return false;
+        };
+        let bottom = (r + rows).saturating_sub(self.top) + self.area.y;
+        let bottom = bottom.min(self.area.bottom());
+        let rect = Rect::new(x, top, w, bottom.saturating_sub(top));
+        let on = self.hover.is_some_and(|(hx, hy)| rect.contains(hx, hy));
+        self.spots.push((rect, hit));
+        on
+    }
+
+    /// The band behind a row or block under the pointer.
+    fn band(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), fill: Rgb) {
+        let Some(grid) = self.grid.as_deref_mut() else {
+            return;
+        };
+        let top = f32::from(self.area.y) + f32::from(r) - f32::from(self.top);
+        let from = top.max(f32::from(self.area.y));
+        let to = (top + f32::from(rows)).min(f32::from(self.area.bottom()));
+        if to <= from {
+            return;
+        }
+        let inset = 0.06;
+        let bounds = Bounds::cells(
+            f32::from(x) - 0.4,
+            from + inset,
+            f32::from(w) + 0.8,
+            to - from - inset * 2.0,
+        );
+        grid.panel(bounds, 16, Some(fill), None);
+    }
+
+    /// Words from column `x` on row `r`, cut at `right`; gives the column after them.
+    fn words(
+        &mut self,
+        (x, r): (u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> f32 {
+        let font = Font {
+            bold,
+            size,
+            ..Font::default()
+        };
+        let wide = self.measure.width(text, font);
+        let Some(y) = self.y(r) else {
+            return f32::from(x) + wide;
+        };
+        let style = self.style(fg, bold);
+        let shown =
+            crate::context::elide_in(text, f32::from(right.saturating_sub(x)), font, self.measure);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_at(f32::from(x), x, y, &shown, style, right, size);
+        }
+        f32::from(x) + self.measure.width(&shown, font)
+    }
+
+    /// Words whose right edge is at `right`.
+    fn words_right(&mut self, (right, r): (u16, u16), text: &str, (fg, size): (Rgb, u8)) {
+        self.words_right_bold((right, r), text, (fg, false, size));
+    }
+
+    /// The same, bold where asked: the best number in a column of the results table.
+    fn words_right_bold(
+        &mut self,
+        (right, r): (u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+    ) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let style = self.style(fg, bold);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_right(right, y, text, style, size);
+        }
+    }
+
+    /// A paragraph wrapped to the columns from `x` to `right`, from row `r`: the rows it took.
+    fn para(&mut self, (x, r): (u16, u16), text: &str, (fg, size): (Rgb, u8), right: u16) -> u16 {
+        let lines = self.wrap(text, right.saturating_sub(x), size);
+        for (i, line) in lines.iter().enumerate() {
+            self.words((x, r + i as u16), line, (fg, false, size), right);
+        }
+        lines.len() as u16
+    }
+
+    fn wrap(&self, text: &str, columns: u16, size: u8) -> Vec<String> {
+        let font = Font {
+            size,
+            ..Font::default()
+        };
+        let lines = crate::threads::wrap_in(text, f32::from(columns.max(4)), font, self.measure);
+        if lines.is_empty() {
+            vec![String::new()]
+        } else {
+            lines
+        }
+    }
+
+    /// A section's heading, in capitals, with a count at the right.
+    fn heading(&mut self, (x, r): (u16, u16), name: &str, note: Option<&str>, right: u16) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let theme = self.theme;
+        let ground = Theme {
+            sidebar: Style {
+                bg: self.ground,
+                ..theme.sidebar
+            },
+            ..*theme
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let note = note.map(|n| (n, theme.gutter.fg));
+            crate::palette::section_heading(
+                grid,
+                (x, right, y),
+                (&name.to_uppercase(), note),
+                None,
+                &ground,
+            );
+        }
+    }
+
+    /// A rule across from `x` to `right`, `at` of a row under the top of row `r`.
+    fn rule(&mut self, (x, r): (u16, u16), right: u16, at: f32) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let color = self.theme.border;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let line = Bounds::cells(f32::from(x), f32::from(y) + at, f32::from(right - x), 0.0);
+            grid.hairline(line, color);
+        }
+    }
+
+    /// A button from column `x` on row `r`: the main one filled, the rest quiet. Gives the
+    /// column after it.
+    fn button(&mut self, (x, r): (u16, u16), label: &str, primary: bool, hit: Hit) -> u16 {
+        let cells = crate::measures::button_cells(label, self.measure);
+        let width = cells.chars().count() as u16;
+        let on = self.spot((x, r), (width, 1), hit);
+        let theme = self.theme;
+        let (fill, fg) = if primary {
+            (theme.button, theme.button_text)
+        } else {
+            (theme.quiet_button(self.ground), theme.text.fg)
+        };
+        let fill = if on { theme.quiet_button(fill) } else { fill };
+        let style = self.style(fg, false);
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.button(x, y, &cells, label, fill, style);
+        }
+        x + width
+    }
+
+    /// How wide a button is.
+    fn button_width(&self, label: &str) -> u16 {
+        crate::measures::button_cells(label, self.measure)
+            .chars()
+            .count() as u16
+    }
+
+    /// A chip of coloured words, their colour's wash behind them: a status, a kind. Gives
+    /// where it ends.
+    fn chip(&mut self, (x, r): (f32, u16), text: &str, color: Rgb) -> f32 {
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        let pad = if self.cells() { 1.0 } else { 0.7 };
+        let wide = self.measure.width(text, font);
+        let end = x + wide + pad * 2.0;
+        let Some(y) = self.y(r) else {
+            return end;
+        };
+        let style = Style {
+            painted: true,
+            ..self.style(color, false)
+        };
+        let ground = self.ground;
+        let cell = x.ceil() as u16;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let chip = Bounds::cells(x, f32::from(y) + 0.05, wide + pad * 2.0, 0.9);
+            grid.panel(chip, 30, Some(mix(ground, color, 0.16)), None);
+            let first = cell + if pad >= 1.0 { 1 } else { 0 };
+            grid.put_str(first, y, text, style, end.ceil() as u16);
+            grid.text_run((x + pad, f32::from(y)), end, text, (color, false), font);
+        }
+        end
+    }
+
+    /// A mark on a lane: its letter on cells, a shape where there are pictures.
+    fn mark(&mut self, (x, y): (u16, u16), mark: Mark) {
+        let theme = self.theme;
+        let (letter, color) = mark.look(theme);
+        let style = Style {
+            painted: true,
+            ..self.style(color, false)
+        };
+        let ground = self.ground;
+        // A dot is `size` of the terminal's line across, from its left edge: in columns, that.
+        let across =
+            crate::measures::rows_to_columns(self.measure) / self.measure.row_air().max(1.0);
+        let Some(grid) = self.grid.as_deref_mut() else {
+            return;
+        };
+        let middle = f32::from(x) + 0.5;
+        let level = f32::from(y) + 0.5;
+        // A round mark is the still dot the bar's needs-you has, its middle in the cell's.
+        let dot = |grid: &mut Grid, size: f32, fill: Rgb| {
+            grid.dot_in((middle - size * across / 2.0, x), y, size, fill, style);
+        };
+        match mark {
+            Mark::Decision => dot(grid, 0.6, color),
+            Mark::Change => dot(grid, 0.66, color),
+            Mark::Waiting => {
+                dot(grid, 0.7, color);
+                dot(grid, 0.4, ground);
+            }
+            Mark::Picked => {
+                dot(grid, 0.9, theme.accent);
+                dot(grid, 0.66, ground);
+                dot(grid, 0.46, color);
+            }
+            Mark::Release => {
+                let bounds = Bounds::cells(middle - 0.32, level - 0.16, 0.64, 0.32);
+                grid.panel(bounds, 8, Some(color), None);
+            }
+        }
+        // The letter the cell tier shows, over the dot's own.
+        grid.put_str(x, y, letter, style, x + 1);
+    }
+
+    /// A lane's line from column `from` to `to` on screen row `y`, plain or quiet.
+    fn line(&mut self, (from, to): (u16, u16), y: u16, quiet: bool, color: Rgb) {
+        if to <= from {
+            return;
+        }
+        let style = Style {
+            painted: true,
+            ..self.style(color, false)
+        };
+        let Some(grid) = self.grid.as_deref_mut() else {
+            return;
+        };
+        let letter = if quiet { "┄" } else { "─" };
+        let run: String = letter.repeat(usize::from(to - from));
+        grid.put_str(from, y, &run, style, to);
+        let level = f32::from(y) + 0.5;
+        if quiet {
+            let mut x = f32::from(from) + 0.25;
+            while x < f32::from(to) {
+                let dot = Bounds::cells(x, level - 0.03, 0.22, 0.06);
+                grid.panel(dot, 0, Some(color), None);
+                x += 0.6;
+            }
+        } else {
+            let rule = Bounds::cells(f32::from(from), level - 0.03, f32::from(to - from), 0.06);
+            grid.panel(rule, 0, Some(color), None);
+        }
+    }
+}
+
+/// A mark on a lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Release,
+    Decision,
+    Change,
+    /// An open decision, or a note waiting for a yes.
+    Waiting,
+    /// The one shown in detail.
+    Picked,
+}
+
+impl Mark {
+    fn of(event: &Event) -> Mark {
+        if event.kind.is_change() && waits(event) {
+            Mark::Waiting
+        } else {
+            match event.kind {
+                EventKind::Release | EventKind::Milestone | EventKind::Run => Mark::Release,
+                EventKind::Progress => Mark::Decision,
+                EventKind::Decision => Mark::Decision,
+                _ => Mark::Change,
+            }
+        }
+    }
+
+    fn look(self, theme: &Theme) -> (&'static str, Rgb) {
+        match self {
+            Mark::Release => ("◆", theme.accent),
+            Mark::Decision => ("●", theme.text.fg),
+            Mark::Change => ("▲", theme.warning()),
+            Mark::Waiting => ("○", theme.attention),
+            Mark::Picked => ("◉", theme.text.fg),
+        }
+    }
+
+    /// Which shows where two fall in one cell.
+    fn rank(self) -> u8 {
+        match self {
+            Mark::Release => 0,
+            Mark::Decision => 1,
+            Mark::Change => 2,
+            Mark::Waiting => 3,
+            Mark::Picked => 4,
+        }
+    }
+}
+
+/// A span of time over columns: today at the right.
+#[derive(Clone, Copy)]
+struct Span {
+    from: u64,
+    to: u64,
+    left: u16,
+    right: u16,
+}
+
+impl Span {
+    /// Weeks enough for every project's work, between five and thirteen, ending today.
+    fn over(projects: &[&Project], now: u64, (left, right): (u16, u16)) -> Self {
+        let first = projects
+            .iter()
+            .flat_map(|p| {
+                p.events
+                    .iter()
+                    .map(|e| e.at)
+                    .chain(p.commit_times.last().copied())
+            })
+            .filter(|at| *at > 0)
+            .min()
+            .unwrap_or(now);
+        let weeks = (now.saturating_sub(first) / (7 * DAY) + 1).clamp(WEEKS.0, WEEKS.1);
+        let to = (now / DAY + 1) * DAY;
+        Self {
+            from: to - weeks * 7 * DAY,
+            to,
+            left,
+            right,
+        }
+    }
+
+    fn column(&self, at: u64) -> Option<u16> {
+        if at < self.from || self.right <= self.left {
+            return None;
+        }
+        let share = (at.min(self.to - 1) - self.from) as f64 / (self.to - self.from) as f64;
+        let room = f64::from(self.right - self.left - 1);
+        Some(self.left + (share * room).round() as u16)
+    }
+}
+
+/// The axis over lanes: a date each week, and Today at the right.
+fn draw_axis(pen: &mut Pen, r: u16, span: Span) {
+    let quiet = pen.theme.secondary_words();
+    let mut week = span.to - DAY;
+    let mut last_left = span.right;
+    let today = "Today";
+    let today_left = span.right.saturating_sub(today.len() as u16);
+    pen.words(
+        (today_left, r),
+        today,
+        (pen.theme.text.fg, true, NOTE),
+        span.right + 1,
+    );
+    last_left = last_left.min(today_left);
+    loop {
+        week = week.saturating_sub(7 * DAY);
+        if week < span.from {
+            break;
+        }
+        let Some(x) = span.column(week) else {
+            break;
+        };
+        let label = date_words(week);
+        let wide = label.chars().count() as u16;
+        let start = x.saturating_sub(wide / 2).max(span.left);
+        if start + wide + 2 > last_left {
+            continue;
+        }
+        pen.words((start, r), &label, (quiet, false, NOTE), start + wide + 1);
+        last_left = start;
+    }
+}
+
+/// Which events a lane or a group shows.
+type Keep<'a> = &'a dyn Fn(&Event) -> bool;
+
+/// One lane: the line where there was work, a quiet stretch to today, and the marks. Notes
+/// each mark's place, for a press, when `press` is given.
+fn draw_lane(
+    pen: &mut Pen,
+    r: u16,
+    span: Span,
+    project: &Project,
+    (keep, picked, press): (Keep, Option<usize>, bool),
+) {
+    let Some(y) = pen.y(r) else {
+        return;
+    };
+    let theme = pen.theme;
+    let first = project
+        .events
+        .iter()
+        .map(|e| e.at)
+        .chain(project.commit_times.last().copied())
+        .min();
+    let last = project
+        .last_commit
+        .or_else(|| project.events.last().map(|e| e.at));
+    let start = first
+        .and_then(|at| span.column(at.max(span.from)))
+        .unwrap_or(span.left);
+    let worked = last.and_then(|at| span.column(at.max(span.from)));
+    if let Some(worked) = worked {
+        pen.line(
+            (start, worked + 1),
+            y,
+            false,
+            mix(pen.ground, theme.accent, 0.7),
+        );
+        if worked + 1 < span.right {
+            pen.line((worked + 1, span.right), y, true, theme.secondary_words());
+        }
+    }
+    // The marks, the one that says most in each cell.
+    let mut cells: HashMap<u16, (Mark, usize)> = HashMap::new();
+    for (index, event) in project.events.iter().enumerate() {
+        if !keep(event) {
+            continue;
+        }
+        let Some(x) = span.column(event.at) else {
+            continue;
+        };
+        let mark = if picked == Some(index) {
+            Mark::Picked
+        } else {
+            Mark::of(event)
+        };
+        let better = cells
+            .get(&x)
+            .is_none_or(|(kept, _)| mark.rank() >= kept.rank());
+        if better {
+            cells.insert(x, (mark, index));
+        }
+    }
+    let mut marks: Vec<(u16, (Mark, usize))> = cells.into_iter().collect();
+    marks.sort_by_key(|(x, _)| *x);
+    for (x, (mark, index)) in marks {
+        if press {
+            let on = pen.spot((x, r), (1, 1), Hit::Event(index));
+            if on {
+                let hover = theme.row_hover;
+                pen.band((x, r), (1, 1), hover);
+            }
+        }
+        pen.mark((x, y), mark);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The sidebar's view
+
+/// Draws the sidebar's Compass view of the workspace at `root`, and gives where its controls
+/// are. With no grid, only where they are.
+pub fn side(
+    grid: Option<&mut Grid>,
+    area: Rect,
+    (compass, root, state): (&Compass, &Path, &Side),
+    (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
+) -> Vec<(Rect, Hit)> {
+    let mut grid = grid;
+    if let Some(grid) = grid.as_deref_mut() {
+        grid.fill(area, theme.sidebar);
+        crate::palette::sidebar_title(grid, area, "Compass", theme);
+    }
+    let body = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(1));
+    let mut pen = Pen {
+        grid,
+        theme,
+        measure,
+        hover,
+        ground: theme.sidebar.bg,
+        area: body,
+        top: state.top,
+        spots: Vec::new(),
+    };
+    let x = area.x + 2;
+    let right = area.right().saturating_sub(1);
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    let mut r = 0;
+    let Some(tracked) = compass.tracked(root) else {
+        // Not tracked: what Compass is, and the way to track it.
+        r += pen.para(
+            (x, r),
+            "Compass keeps where your projects stand in one place: what changed and why, and \
+             what needs you. It reads what each project already keeps.",
+            (quiet, NOTE),
+            right,
+        );
+        r += 1;
+        // The box first: it says how the button under it tracks.
+        let on = pen.spot((x, r), (right - x, 1), Hit::Research);
+        if on {
+            let hover = theme.row_hover;
+            pen.band((x, r), (right - x, 1), hover);
+        }
+        draw_box(&mut pen, (x, r), state.research);
+        pen.words((x + 2, r), "It's research", (text, false, 100), right);
+        r += 1;
+        pen.para(
+            (x + 2, r),
+            "Runs and a paper as well as releases.",
+            (quiet, NOTE),
+            right,
+        );
+        r += 2;
+        pen.button((x, r), "Track this workspace", true, Hit::Track);
+        r += 2;
+        if !compass.tracking.tracked.is_empty() {
+            let tracked = count(compass.tracking.tracked.len(), "tracked", "tracked");
+            side_link(
+                &mut pen,
+                (x, r, right),
+                ("All projects", &tracked),
+                Hit::All,
+            );
+        }
+        return pen.spots;
+    };
+    let folder = tracked.folder.clone();
+    let Some(project) = compass.project(&folder) else {
+        pen.words((x, r), &folder_name(&folder), (text, true, 100), right);
+        pen.words((x, r + 1), "Reading…", (quiet, false, NOTE), right);
+        return pen.spots;
+    };
+    // The project, its status and where it stands.
+    let end = pen.words((x, r), &project.name, (text, true, 100), right);
+    let status = status_words(project.status, project);
+    let chip_wide = measure.width(
+        &status,
+        Font {
+            size: NOTE,
+            ..Font::default()
+        },
+    ) + 2.0;
+    if end + 1.0 + chip_wide < f32::from(right) {
+        pen.chip(
+            (end + 0.8, r),
+            &status,
+            status_colour(project.status, theme),
+        );
+        r += 1;
+    } else {
+        r += 1;
+        pen.chip(
+            (f32::from(x), r),
+            &status,
+            status_colour(project.status, theme),
+        );
+        r += 1;
+    }
+    r += pen.para((x, r), &project.where_it_stands, (text, 95), right);
+    r += 1;
+
+    // What needs the person: an agent's note as a card they answer; an open decision as a
+    // row that opens it.
+    if !project.needs_you.is_empty() {
+        let n = project.needs_you.len().to_string();
+        pen.heading((x, r), "Needs you", Some(&n), right);
+        r += 1;
+        let mut needs: Vec<&cellix_review::compass::Need> = project.needs_you.iter().collect();
+        needs.sort_by_key(|need| need.kind == NeedKind::Confirm);
+        let mut after_row = true;
+        for need in needs {
+            match need.kind {
+                NeedKind::Confirm => {
+                    let event = project.events.iter().find(|e| e.id == need.id);
+                    if let Some(event) = event {
+                        r += u16::from(after_row);
+                        r += note_card(
+                            &mut pen,
+                            (area.x + 1, r, area.right().saturating_sub(1)),
+                            &folder,
+                            event,
+                        );
+                        after_row = true;
+                    }
+                }
+                NeedKind::Decide => {
+                    let index = project.events.iter().rposition(|e| {
+                        e.kind == EventKind::Decision && e.source.reference.ends_with(&need.id)
+                    });
+                    let hit = Hit::Open(folder.clone(), View::Decisions, index);
+                    let on = pen.spot((x, r), (right - x, 1), hit);
+                    if on {
+                        let hover = theme.row_hover;
+                        pen.band((x, r), (right - x, 1), hover);
+                    }
+                    if let Some(y) = pen.y(r) {
+                        pen.mark((x, y), Mark::Waiting);
+                    }
+                    pen.words((x + 2, r), &need.title, (text, false, 100), right);
+                    r += 1;
+                    after_row = true;
+                }
+            }
+        }
+        r += 1;
+    }
+
+    // The project's page, by its parts.
+    pen.heading((x, r), "This project", None, right);
+    r += 1;
+    let changes = project.events.iter().filter(|e| e.kind.is_change()).count();
+    for view in View::of(project.kind) {
+        let view = *view;
+        let note = match view {
+            View::Decisions => changes.to_string(),
+            View::Research => project
+                .research
+                .as_ref()
+                .map_or_else(String::new, |research| {
+                    let done = research.runs.iter().filter(|r| !r.going()).count();
+                    format!("{done} of {} runs", research.runs.len())
+                }),
+            _ => String::new(),
+        };
+        side_link(
+            &mut pen,
+            (x, r, right),
+            (view.name(), &note),
+            Hit::Open(folder.clone(), view, None),
+        );
+        r += 1;
+    }
+    let tracked_count = compass.tracking.tracked.len().to_string();
+    side_link(
+        &mut pen,
+        (x, r, right),
+        ("All projects", &tracked_count),
+        Hit::All,
+    );
+    r += 2;
+
+    // What was decided or changed lately.
+    pen.heading((x, r), "Recent", None, right);
+    r += 1;
+    let now = crate::compass::now_ms();
+    let recent: Vec<(usize, &Event)> = project
+        .events
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, e)| e.kind.is_change())
+        .take(RECENT)
+        .collect();
+    if recent.is_empty() {
+        pen.para(
+            (x, r),
+            "No decisions or changes of plan recorded yet.",
+            (quiet, NOTE),
+            right,
+        );
+    }
+    for (index, event) in recent {
+        let when = when_words(event.at, now);
+        let wide = when.chars().count() as u16;
+        let hit = Hit::Open(folder.clone(), View::Map, Some(index));
+        let on = pen.spot((x, r), (right - x, 1), hit);
+        if on {
+            let hover = theme.row_hover;
+            pen.band((x, r), (right - x, 1), hover);
+        }
+        if let Some(y) = pen.y(r) {
+            pen.mark((x, y), Mark::of(event));
+        }
+        // The mark says what kind it is, so the row keeps its room for the words.
+        let words = event
+            .title
+            .split_once(": ")
+            .map_or(event.title.as_str(), |(_, rest)| rest);
+        let words = upper_first(words);
+        pen.words(
+            (x + 2, r),
+            &words,
+            (text, false, 100),
+            right.saturating_sub(wide + 1),
+        );
+        pen.words_right((right, r), &when, (quiet, NOTE));
+        r += 1;
+    }
+    pen.spots
+}
+
+/// The same words, starting with a capital.
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |c| {
+        c.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+/// How many rows the sidebar's view takes, for scrolling: laid out without drawing.
+pub fn side_rows(
+    area: Rect,
+    compass: &Compass,
+    root: &Path,
+    measure: &dyn Measure,
+    theme: &Theme,
+) -> u16 {
+    let tall = Rect::new(area.x, area.y, area.w, 1000);
+    let spots = side(
+        None,
+        tall,
+        (compass, root, &Side::default()),
+        (None, theme, measure),
+    );
+    spots
+        .iter()
+        .map(|(rect, _)| rect.bottom())
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(area.y)
+        + 2
+}
+
+/// A row that opens something: its name, and a quiet note at its end.
+fn side_link(pen: &mut Pen, (x, r, right): (u16, u16, u16), (name, note): (&str, &str), hit: Hit) {
+    let on = pen.spot((x, r), (right - x, 1), hit);
+    let theme = pen.theme;
+    if on {
+        pen.band((x, r), (right - x, 1), theme.row_hover);
+    }
+    let quiet = theme.secondary_words();
+    let wide = note.chars().count() as u16;
+    pen.words(
+        (x, r),
+        name,
+        (theme.text.fg, false, 100),
+        right.saturating_sub(wide + 1),
+    );
+    if !note.is_empty() {
+        pen.words_right((right, r), note, (quiet, NOTE));
+    }
+}
+
+/// A box that's ticked or not, as a to-do's is.
+fn draw_box(pen: &mut Pen, (x, r): (u16, u16), on: bool) {
+    let Some(y) = pen.y(r) else {
+        return;
+    };
+    let theme = pen.theme;
+    let ground = pen.ground;
+    let style = Style {
+        painted: true,
+        ..pen.style(theme.text.fg, false)
+    };
+    let Some(grid) = pen.grid.as_deref_mut() else {
+        return;
+    };
+    grid.put_str(x, y, if on { "☑" } else { "☐" }, style, x + 1);
+    // A to-do's box: 16 px square on the canvas's 17 by 37 px cell.
+    let (wide, tall) = (16.0 / 17.0, 16.0 / 37.0);
+    let bounds = Bounds::cells(
+        f32::from(x) + 0.5 - wide / 2.0,
+        f32::from(y) + (1.0 - tall) / 2.0,
+        wide,
+        tall,
+    );
+    if on {
+        grid.panel(bounds, 8, Some(theme.accent), None);
+        grid.paint.push(Paint::Icon {
+            bounds,
+            icon: Icon::Check,
+            color: theme.button_text,
+        });
+    } else {
+        grid.panel(bounds, 8, Some(ground), Some(theme.secondary_words()));
+    }
+}
+
+/// An agent's note as a card the person answers: what kind of thing it says, its sentence,
+/// why, who wrote it, and Yes and No. Gives the rows it took.
+fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, event: &Event) -> u16 {
+    let theme = pen.theme;
+    let inset = if pen.cells() { 1 } else { 2 };
+    let x = left + inset;
+    let inner = right.saturating_sub(inset);
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    // Laid out first, to know how tall the card is.
+    let sentence = event
+        .title
+        .split_once(": ")
+        .map_or(event.title.as_str(), |(_, rest)| rest);
+    let sentence = {
+        let mut chars = sentence.chars();
+        chars.next().map_or(String::new(), |c| {
+            c.to_uppercase().collect::<String>() + chars.as_str()
+        })
+    };
+    let lead = match event.kind {
+        EventKind::Change => "A change of plan",
+        EventKind::Decision => "A decision",
+        EventKind::Reversed => "A change back",
+        EventKind::Dropped => "Something dropped",
+        EventKind::Paused => "Something paused",
+        EventKind::Added => "Something added",
+        EventKind::Paper => "The paper is behind",
+        _ => "A note",
+    };
+    let said = pen.wrap(&sentence, inner - x, 100).len() as u16;
+    let why = if event.why.is_empty() {
+        0
+    } else {
+        pen.wrap(
+            &cellix_review::compass::sentence(&event.why),
+            inner - x,
+            NOTE,
+        )
+        .len() as u16
+    };
+    let by = format!("Written by {} · shown once you say yes", event.by);
+    let by_rows = pen.wrap(&by, inner - x, 80).len() as u16;
+    let yes = "Yes, record it";
+    let no = "Not a decision";
+    let gap = crate::measures::BUTTON_GAP;
+    let both = pen.button_width(yes) + gap + pen.button_width(no) <= inner - x;
+    let buttons = if both { 1 } else { 2 };
+    let rows = 1 + said + why + by_rows + buttons;
+    // The card: the sheet's colour on the frame, with its line.
+    if pen.y(r).is_some() || pen.y(r + rows - 1).is_some() {
+        let ground = theme.text.bg;
+        let line = theme.border;
+        let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+        let height = f32::from(rows) + 0.3;
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            let card = Bounds::cells(
+                f32::from(left),
+                first - 0.15,
+                f32::from(right - left),
+                height,
+            );
+            grid.panel(card, 24, Some(ground), Some(line));
+        }
+    }
+    let saved = pen.ground;
+    pen.ground = theme.text.bg;
+    let mut at = r;
+    if let Some(y) = pen.y(at)
+        && let Some(grid) = pen.grid.as_deref_mut()
+    {
+        let ground = theme.text.bg;
+        let style = Style {
+            fg: theme.attention,
+            bg: ground,
+            ..theme.text
+        };
+        grid.glyph(f32::from(x), y, Icon::Compass, theme.attention, "◈", style);
+    }
+    pen.words((x + 2, at), lead, (text, true, NOTE), inner);
+    at += 1;
+    at += pen.para((x, at), &sentence, (text, 100), inner);
+    if !event.why.is_empty() {
+        at += pen.para(
+            (x, at),
+            &cellix_review::compass::sentence(&event.why),
+            (quiet, NOTE),
+            inner,
+        );
+    }
+    at += pen.para((x, at), &by, (quiet, 80), inner);
+    let after = pen.button(
+        (x, at),
+        yes,
+        true,
+        Hit::Confirm(root.to_path_buf(), event.id.clone()),
+    );
+    if both {
+        pen.button(
+            (after + gap, at),
+            no,
+            false,
+            Hit::Dismiss(root.to_path_buf(), event.id.clone()),
+        );
+    } else {
+        pen.button(
+            (x, at + 1),
+            no,
+            false,
+            Hit::Dismiss(root.to_path_buf(), event.id.clone()),
+        );
+    }
+    pen.ground = saved;
+    rows
+}
+
+// ---------------------------------------------------------------------------------------
+// The page
+
+/// The page's text column: a margin in from each side, and no wider than a reading width.
+fn column(area: Rect) -> (u16, u16) {
+    let x = area.x + MARGIN;
+    let right = area.right().saturating_sub(MARGIN).min(x + PAGE_MOST);
+    (x, right.max(x + 10))
+}
+
+/// Draws the Compass page, and gives where its controls are; with no grid, only where they
+/// are. `here` is the workspace's folder, for tracking it from the page.
+pub fn page(
+    grid: Option<&mut Grid>,
+    area: Rect,
+    (compass, page, here): (&Compass, &Page, &Path),
+    (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
+) -> (Vec<(Rect, Hit)>, u16) {
+    let mut grid = grid;
+    if let Some(grid) = grid.as_deref_mut() {
+        grid.fill(area, theme.text);
+    }
+    let mut pen = Pen {
+        grid,
+        theme,
+        measure,
+        hover,
+        ground: theme.text.bg,
+        area,
+        top: page.top,
+        spots: Vec::new(),
+    };
+    let rows = match page
+        .project
+        .as_deref()
+        .and_then(|root| compass.project(root))
+    {
+        Some(project) => project_page(&mut pen, compass, page, project),
+        None => all_projects(&mut pen, compass, page, here),
+    };
+    (pen.spots, rows)
+}
+
+/// All projects: what changed since the person last looked, then a lane for each project
+/// over one span of weeks.
+fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, here: &Path) -> u16 {
+    let theme = pen.theme;
+    let (x, right) = column(pen.area);
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    let mut r = 1;
+    let tracked = compass.tracking.tracked.len();
+    pen.words((x, r), "All projects", (theme.heading, true, TITLE), right);
+    if tracked > 0 {
+        let label = format!("{tracked} tracked · Manage");
+        let wide = pen.button_width(&label);
+        pen.button((right.saturating_sub(wide), r), &label, false, Hit::Manage);
+    }
+    r += 1;
+    if tracked == 0 {
+        r += 1;
+        r += pen.para(
+            (x, r),
+            "Compass keeps where each of your projects stands in one place. Nothing is tracked \
+             yet: track this workspace to start.",
+            (quiet, 100),
+            right,
+        );
+        r += 1;
+        let after = pen.button((x, r), "Track this workspace", true, Hit::Track);
+        pen.button(
+            (after + 2, r),
+            "Track as research",
+            false,
+            Hit::TrackResearch,
+        );
+        return r + 2;
+    }
+    pen.words(
+        (x, r),
+        "Read from each project's commits, changelog, decision and progress files. What an \
+         agent wrote waits for your yes.",
+        (quiet, false, NOTE),
+        right,
+    );
+    r += 2;
+    if page.managing {
+        r = manage(pen, compass, (x, r, right), here);
+    }
+    if compass.projects.is_empty() || !compass.fresh && compass.projects.len() != tracked {
+        pen.words((x, r), "Reading each project…", (quiet, false, 100), right);
+        return r + 1;
+    }
+
+    // What changed since the person last looked, a project a line.
+    pen.heading((x, r), "Since you last looked", None, right);
+    r += 1;
+    let mut any = false;
+    for project in &compass.projects {
+        let Some(Some(seen)) = page.seen_before.get(&project.root) else {
+            continue;
+        };
+        any = true;
+        let said = cellix_review::compass::since(project, *seen).join(" ");
+        let names = 18.min(right - x);
+        pen.words((x, r), &project.name, (text, true, 100), x + names - 1);
+        r += pen.para((x + names, r), &said, (text, 100), right);
+    }
+    if !any {
+        pen.words(
+            (x, r),
+            "Your first look: from now on, what changes in each project shows here.",
+            (quiet, false, 100),
+            right,
+        );
+        r += 1;
+    }
+    r += 1;
+
+    // Where each one is.
+    pen.heading((x, r), "Where each one is", None, right);
+    legend(pen, (x, r, right));
+    r += 1;
+    let projects: Vec<&Project> = compass.projects.iter().collect();
+    let now = crate::compass::now_ms();
+    let span = Span::over(&projects, now, (x + NAMES, right));
+    draw_axis(pen, r, span);
+    r += 1;
+    for project in projects {
+        r = project_row(pen, (x, r, right), span, project);
+    }
+    r + 1
+}
+
+/// The legend for lanes, at the right of the heading's row.
+fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let items = [
+        (Mark::Release, "Release"),
+        (Mark::Decision, "Decision"),
+        (Mark::Change, "Change of plan"),
+        (Mark::Waiting, "Waits on you"),
+    ];
+    let wide: u16 = items
+        .iter()
+        .map(|(_, w)| w.chars().count() as u16 + 4)
+        .sum::<u16>()
+        + 8;
+    if right < x + 24 + wide {
+        return;
+    }
+    let mut at = right - wide;
+    for (mark, words) in items {
+        if let Some(y) = pen.y(r) {
+            pen.mark((at, y), mark);
+        }
+        pen.words((at + 2, r), words, (quiet, false, 80), right);
+        at += words.chars().count() as u16 + 4;
+    }
+    if let Some(y) = pen.y(r) {
+        pen.line((at, at + 2), y, true, quiet);
+    }
+    pen.words((at + 3, r), "Quiet", (quiet, false, 80), right);
+}
+
+/// One project on All projects: its name and status beside its lane, where it stands, and
+/// what needs the person. The whole block opens its page. Gives the row after it.
+fn project_row(
+    pen: &mut Pen,
+    (x, r, right): (u16, u16, u16),
+    span: Span,
+    project: &Project,
+) -> u16 {
+    let theme = pen.theme;
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    let rows = 4;
+    let hit = Hit::Open(project.root.clone(), View::Map, None);
+    let on = pen.spot((x, r), (right - x, rows), hit);
+    if on {
+        pen.band((x, r), (right - x, rows), theme.page_hover);
+    }
+    let end = pen.words((x, r), &project.name, (text, true, 100), x + NAMES - 2);
+    let status = status_words(project.status, project);
+    pen.chip(
+        (end + 0.8, r),
+        &status,
+        status_colour(project.status, theme),
+    );
+    let shown = |e: &Event| e.kind != EventKind::Progress;
+    draw_lane(pen, r, span, project, (&shown, None, false));
+    // What it has, counted, as far as its side paths leave room: they share the row.
+    let first_path = project
+        .side_paths
+        .iter()
+        .filter_map(|p| span.column(p.at.saturating_sub(3 * DAY).max(span.from)))
+        .min();
+    let counts_end = first_path.map_or(right, |at| at.saturating_sub(2));
+    pen.words((x, r + 1), &counts(project), (quiet, false, 80), counts_end);
+    side_paths(pen, r + 1, span, project);
+    pen.words(
+        (x, r + 2),
+        &project.where_it_stands,
+        (text, false, 100),
+        right,
+    );
+    match project.needs_you.as_slice() {
+        [] => {
+            let next = match project.flags.first() {
+                Some(flag) => flag.plain.clone(),
+                None => "Nothing waiting on you.".to_string(),
+            };
+            pen.words((x, r + 3), &next, (quiet, false, NOTE), right);
+        }
+        [one, rest @ ..] => {
+            // The dot and the colour say it needs the person; the words say what.
+            let mut said = one.title.clone();
+            if !rest.is_empty() {
+                said.push_str(&format!(" And {} more.", rest.len()));
+            }
+            if let Some(y) = pen.y(r + 3) {
+                let grid_spin = crate::measures::WAIT_SPIN;
+                let color = theme.attention;
+                let style = pen.style(color, false);
+                if let Some(grid) = pen.grid.as_deref_mut() {
+                    grid.dot(f32::from(x) - 0.1, y, grid_spin, color, style);
+                }
+            }
+            pen.words((x + 2, r + 3), &said, (theme.attention, false, NOTE), right);
+        }
+    }
+    pen.rule((x, r + rows), right, 0.5);
+    r + rows + 1
+}
+
+/// Branches not merged, each a short dashed stretch ending at its last commit.
+fn side_paths(pen: &mut Pen, r: u16, span: Span, project: &Project) {
+    let Some(y) = pen.y(r) else {
+        return;
+    };
+    let color = mix(pen.ground, pen.theme.warning(), 0.8);
+    for path in &project.side_paths {
+        let Some(end) = span.column(path.at) else {
+            continue;
+        };
+        let start = span
+            .column(path.at.saturating_sub(3 * DAY).max(span.from))
+            .unwrap_or(end);
+        pen.line((start, end + 1), y, true, color);
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            let style = Style {
+                fg: color,
+                bg: pen.ground,
+                painted: true,
+                ..pen.theme.text
+            };
+            grid.dot_in((f32::from(end) - 0.5, end), y, 0.36, color, style);
+            grid.put_str(end, y, "╯", style, end + 1);
+        }
+    }
+}
+
+/// Manage, under All projects' title: each project with its kind and a way to stop tracking
+/// it, and this workspace's own way in when it isn't tracked. Gives the row after it.
+fn manage(pen: &mut Pen, compass: &Compass, (x, r, right): (u16, u16, u16), here: &Path) -> u16 {
+    let theme = pen.theme;
+    let mut r = r;
+    pen.heading((x, r), "Tracked", None, right);
+    r += 1;
+    for tracked in &compass.tracking.tracked {
+        let name = folder_name(&tracked.folder);
+        pen.words((x, r), &name, (theme.text.fg, true, 100), x + 24);
+        let (kind, other) = match tracked.kind {
+            Kind::Product => ("Product", "Make it research"),
+            Kind::Research => ("Research", "Make it a product"),
+        };
+        pen.words(
+            (x + 24, r),
+            kind,
+            (theme.secondary_words(), false, NOTE),
+            x + 36,
+        );
+        let stop = "Stop tracking";
+        let stop_wide = pen.button_width(stop);
+        let other_wide = pen.button_width(other);
+        let at = right.saturating_sub(stop_wide + 2 + other_wide);
+        let after = pen.button(
+            (at, r),
+            other,
+            false,
+            Hit::SwitchKind(tracked.folder.clone()),
+        );
+        pen.button(
+            (after + 2, r),
+            stop,
+            false,
+            Hit::Untrack(tracked.folder.clone()),
+        );
+        r += 2;
+    }
+    if compass.tracked(here).is_none() {
+        let after = pen.button((x, r), "Track this workspace", true, Hit::Track);
+        pen.button(
+            (after + 2, r),
+            "Track as research",
+            false,
+            Hit::TrackResearch,
+        );
+        r += 2;
+    }
+    r + 1
+}
+
+/// A project's page: its name, status and where it stands, the switch between its views,
+/// and the view.
+fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project) -> u16 {
+    let theme = pen.theme;
+    let (x, right) = column(pen.area);
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    let mut r = 1;
+    let back = "← All projects";
+    let wide = back.chars().count() as u16;
+    let on = pen.spot((x, r), (wide, 1), Hit::Back);
+    let color = if on { text } else { quiet };
+    pen.words((x, r), back, (color, false, NOTE), x + wide + 1);
+    r += 1;
+    let end = pen.words((x, r), &project.name, (theme.heading, true, NAME), right);
+    let status = status_words(project.status, project);
+    // Its kind leads the counts under where it stands.
+    pen.chip(
+        (end + 1.2, r),
+        &status,
+        status_colour(project.status, theme),
+    );
+    r += 1;
+    r += pen.para((x, r), &project.where_it_stands, (text, 100), right);
+    pen.words((x, r), &counts(project), (quiet, false, NOTE), right);
+    r += 2;
+    // The views, as tabs along a line.
+    let mut at = x;
+    for view in View::of(project.kind).iter().copied() {
+        let name = view.name();
+        let wide = pen.measure.width(name, Font::default()).ceil() as u16 + 1;
+        let on = pen.spot((at, r), (wide + 1, 1), Hit::View(view));
+        let chosen = page.view == view;
+        let color = if chosen || on { text } else { quiet };
+        pen.words((at, r), name, (color, chosen, 100), at + wide + 1);
+        if chosen
+            && let Some(y) = pen.y(r)
+            && let Some(grid) = pen.grid.as_deref_mut()
+        {
+            let line = Bounds::cells(
+                f32::from(at),
+                f32::from(y) + 0.9,
+                f32::from(wide) - 0.6,
+                0.08,
+            );
+            grid.panel(line, 0, Some(theme.accent), None);
+        }
+        at += wide + 3;
+    }
+    pen.rule((x, r), right, 1.0);
+    r += 2;
+    match page.view {
+        View::Map => map(pen, page, project, (x, r, right)),
+        View::Decisions => decisions(pen, page, project, (x, r, right)),
+        View::Plan => plan(pen, compass, page, project, (x, r, right)),
+        View::Research => research(pen, compass, page, project, (x, r, right)),
+    }
+}
+
+/// Where the detail goes beside a view: its left column and the view's right edge, or none
+/// where the page is too narrow and it goes under.
+fn beside(x: u16, right: u16) -> Option<(u16, u16)> {
+    (right >= x + DETAIL + 50).then(|| (right - DETAIL, right - DETAIL - 3))
+}
+
+/// The map: a lane for decisions and changes, one for releases, and the side paths, over
+/// weeks; a press on a mark shows it in detail beside them.
+fn map(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, u16)) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let (detail_x, lanes_right) = beside(x, right).unwrap_or((x, right));
+    let mut r = r;
+    let top = r;
+    pen.words(
+        (x, r),
+        "Press a mark to read it.",
+        (quiet, false, NOTE),
+        lanes_right,
+    );
+    r += 2;
+    let now = crate::compass::now_ms();
+    let span = Span::over(&[project], now, (x + LANE_NAMES, lanes_right));
+    draw_axis(pen, r, span);
+    r += 1;
+    let picked = page.selected;
+    pen.words((x, r), "Decisions", (text, false, NOTE), x + LANE_NAMES - 1);
+    draw_lane(
+        pen,
+        r,
+        span,
+        project,
+        (&|e: &Event| e.kind.is_change(), picked, true),
+    );
+    r += 2;
+    pen.words((x, r), "Releases", (text, false, NOTE), x + LANE_NAMES - 1);
+    draw_lane(
+        pen,
+        r,
+        span,
+        project,
+        (
+            &|e: &Event| matches!(e.kind, EventKind::Release | EventKind::Milestone),
+            picked,
+            true,
+        ),
+    );
+    r += 2;
+    pen.words(
+        (x, r),
+        "Side paths",
+        (text, false, NOTE),
+        x + LANE_NAMES - 1,
+    );
+    if project.side_paths.is_empty() {
+        pen.words(
+            (x + LANE_NAMES, r),
+            "None open.",
+            (quiet, false, NOTE),
+            lanes_right,
+        );
+        r += 1;
+    } else {
+        for path in project.side_paths.iter().take(4) {
+            side_paths(
+                pen,
+                r,
+                span,
+                &Project {
+                    side_paths: vec![path.clone()],
+                    ..project_shell(project)
+                },
+            );
+            let label_x = span.column(path.at).map_or(x + LANE_NAMES, |end| end + 2);
+            if label_x + 6 < lanes_right {
+                pen.words((label_x, r), &path.name, (quiet, false, 80), lanes_right);
+            }
+            r += 1;
+        }
+    }
+    r += 1;
+    legend(pen, (x, r, lanes_right));
+    r += 2;
+    match beside(x, right) {
+        Some(_) => {
+            let end = detail(pen, page, project, (detail_x, top, right));
+            r.max(end)
+        }
+        None => detail(pen, page, project, (x, r, right)),
+    }
+}
+
+/// A project with nothing but what a lane of side paths needs, to draw one path at a time.
+fn project_shell(project: &Project) -> Project {
+    Project {
+        events: Vec::new(),
+        releases: Vec::new(),
+        decisions: Vec::new(),
+        activity_by_day: Vec::new(),
+        side_paths: Vec::new(),
+        flags: Vec::new(),
+        needs_you: Vec::new(),
+        commit_times: Vec::new(),
+        research: None,
+        ..project.clone()
+    }
+}
+
+/// Every decision and change, newest first, in groups: what waits on the person, what was
+/// changed back, what an agent wrote that isn't confirmed, and the rest.
+fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, u16)) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let (detail_x, list_right) = beside(x, right).unwrap_or((x, right));
+    let top = r;
+    let mut r = r;
+    let now = crate::compass::now_ms();
+    let all: Vec<(usize, &Event)> = project
+        .events
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, e)| e.kind.is_change())
+        .collect();
+    let groups: [(&str, Keep); 4] = [
+        ("Waiting on you", &|e: &Event| e.confirmed && waits(e)),
+        ("Changed back", &|e: &Event| {
+            e.kind == EventKind::Reversed && e.confirmed
+        }),
+        ("Not confirmed", &|e: &Event| !e.confirmed),
+        ("Recent", &|e: &Event| {
+            e.confirmed && !waits(e) && e.kind != EventKind::Reversed
+        }),
+    ];
+    if all.is_empty() {
+        pen.para(
+            (x, r),
+            "No decisions or changes of plan yet. Compass reads them from the decision file, \
+             and agents note what can't be read anywhere.",
+            (quiet, NOTE),
+            list_right,
+        );
+        r += 2;
+    }
+    for (name, keep) in groups {
+        let rows: Vec<&(usize, &Event)> = all.iter().filter(|(_, e)| keep(e)).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let n = rows.len().to_string();
+        pen.heading((x, r), name, Some(&n), list_right);
+        r += 1;
+        for (index, event) in rows {
+            let picked = page.selected == Some(*index);
+            let on = pen.spot((x, r), (list_right - x, 1), Hit::Event(*index));
+            if picked {
+                pen.band((x, r), (list_right - x, 1), theme.tint);
+            } else if on {
+                pen.band((x, r), (list_right - x, 1), theme.page_hover);
+            }
+            if let Some(y) = pen.y(r) {
+                pen.mark((x, y), Mark::of(event));
+            }
+            let mut meta = when_words(event.at, now);
+            if !event.by.is_empty() {
+                meta = format!("{} · {meta}", event.by);
+            }
+            let wide = meta.chars().count() as u16;
+            pen.words(
+                (x + 2, r),
+                &event.title,
+                (text, false, 100),
+                list_right.saturating_sub(wide + 2),
+            );
+            pen.words_right((list_right, r), &meta, (quiet, NOTE));
+            r += 1;
+        }
+        r += 1;
+    }
+    match beside(x, right) {
+        Some(_) => r.max(detail(pen, page, project, (detail_x, top, right))),
+        None => detail(pen, page, project, (x, r, right)),
+    }
+}
+
+/// The event picked, in three layers: its line, the plain words, and before and now; a
+/// warning when it isn't confirmed or its reason is missing; and the evidence, folded. Gives
+/// the row after it.
+fn detail(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, u16)) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let Some(event) = page.selected.and_then(|i| project.events.get(i)) else {
+        pen.words((x, r), "Nothing recorded yet.", (quiet, false, NOTE), right);
+        return r + 1;
+    };
+    let now = crate::compass::now_ms();
+    let inset = if pen.cells() { 1 } else { 2 };
+    let (left, inner) = (x + inset, right.saturating_sub(inset));
+    let mut at = r + 1;
+    // Laid out once without drawing, to size the panel behind it.
+    let rows = {
+        let mut ghost = Pen {
+            grid: None,
+            theme,
+            measure: pen.measure,
+            hover: None,
+            ground: pen.ground,
+            area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
+            top: 0,
+            spots: Vec::new(),
+        };
+        detail_body(&mut ghost, page, project, event, (left, 1, inner), now) + 1
+    };
+    if let Some(grid) = pen.grid.as_deref_mut() {
+        let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+        // As much under its last words as over its first.
+        let panel = Bounds::cells(
+            f32::from(x),
+            first + 0.4,
+            f32::from(right - x),
+            f32::from(rows) - 0.8,
+        );
+        grid.panel(panel, 24, Some(theme.popup), Some(theme.border));
+    }
+    let saved = pen.ground;
+    pen.ground = theme.popup;
+    at = detail_body(pen, page, project, event, (left, at, inner), now);
+    pen.ground = saved;
+    at + 1
+}
+
+fn detail_body(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    event: &Event,
+    (x, r, right): (u16, u16, u16),
+    now: u64,
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    let kind = kind_words(event);
+    let color = match Mark::of(event) {
+        Mark::Waiting => theme.attention,
+        Mark::Change => theme.warning(),
+        Mark::Release => theme.accent,
+        _ => theme.secondary_words(),
+    };
+    pen.chip((f32::from(x), r), kind, color);
+    pen.words_right((right, r), &when_words(event.at, now), (quiet, NOTE));
+    r += 2;
+    // The line.
+    r += pen.para((x, r), &event.title, (text, 105), right);
+    // The plain words, and the reason.
+    let plain = [event.plain.as_str(), event.why.as_str()]
+        .iter()
+        .filter(|w| !w.is_empty())
+        .map(|w| cellix_review::compass::sentence(w))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !plain.is_empty() {
+        r += 1;
+        r += pen.para((x, r), &plain, (text, NOTE), right);
+    }
+    // Before and now.
+    if event.before.is_some() || event.after.is_some() {
+        r += 1;
+        for (label, words) in [("Before", &event.before), ("Now", &event.after)] {
+            if let Some(words) = words {
+                pen.words((x, r), label, (quiet, true, 80), x + 8);
+                r += pen.para((x + 8, r), words, (text, NOTE), right);
+            }
+        }
+    }
+    // What to watch for.
+    let warning = if !event.confirmed {
+        Some(format!(
+            "{} wrote this, and you haven't said yes to it: it isn't on the record yet.",
+            if event.by.is_empty() {
+                "An agent"
+            } else {
+                &event.by
+            }
+        ))
+    } else if event.kind.is_change() && event.why.is_empty() && event.plain.is_empty() {
+        Some("Why isn't written down anywhere Compass reads.".to_string())
+    } else {
+        None
+    };
+    if let Some(warning) = warning {
+        r += 1;
+        r += pen.para((x, r), &warning, (theme.attention, NOTE), right);
+    }
+    if !event.confirmed && !event.id.is_empty() {
+        r += 1;
+        let root = project.root.clone();
+        let after = pen.button(
+            (x, r),
+            "Yes, record it",
+            true,
+            Hit::Confirm(root.clone(), event.id.clone()),
+        );
+        pen.button(
+            (after + 2, r),
+            "Not a decision",
+            false,
+            Hit::Dismiss(root, event.id.clone()),
+        );
+        r += 1;
+    }
+    // The evidence.
+    r += 1;
+    let fold = if page.more { "⌄" } else { "›" };
+    let label = format!("{fold} More detail: where this comes from");
+    let wide = label.chars().count() as u16;
+    let on = pen.spot((x, r), (wide.min(right - x), 1), Hit::More);
+    pen.words(
+        (x, r),
+        &label,
+        (if on { text } else { quiet }, false, NOTE),
+        right,
+    );
+    r += 1;
+    if page.more {
+        let mut rows = vec![(
+            source_words(event.source.kind),
+            event.source.reference.clone(),
+        )];
+        if !event.by.is_empty() {
+            rows.push(("Written by", event.by.clone()));
+        }
+        if !event.id.is_empty() && event.source.kind != SourceKind::Note {
+            rows.push(("Note", event.id.clone()));
+        }
+        rows.push(("When", date_words(event.at)));
+        for (name, reference) in rows {
+            pen.words((x + 2, r), name, (quiet, false, 80), x + 16);
+            pen.words((x + 16, r), &reference, (text, false, NOTE), right);
+            r += 1;
+        }
+    }
+    r
+}
+
+/// The plan then and now: compared from the start or from when the person last looked, its
+/// headings kept, added and gone, and the changes between with their reasons.
+fn plan(
+    pen: &mut Pen,
+    compass: &Compass,
+    page: &Page,
+    project: &Project,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    // The point it's compared from.
+    pen.words((x, r), "Compare", (quiet, false, NOTE), x + 9);
+    let mut at = x + 9;
+    let seen = page.seen_before.get(&project.root).copied().flatten();
+    let mut points = vec![(Since::Start, "The start".to_string())];
+    if let Some(seen) = seen {
+        points.push((
+            Since::Time(seen),
+            format!("Last time you looked, {}", date_words(seen)),
+        ));
+    }
+    for (since, label) in points {
+        let primary = page.since == since;
+        at = pen.button((at, r), &label, primary, Hit::Since(since)) + 2;
+    }
+    pen.words((at, r), "with now", (quiet, false, NOTE), right);
+    r += 2;
+    let Some(found) = compass.drifts.get(&(project.root.clone(), page.since)) else {
+        pen.words((x, r), "Reading the plan…", (quiet, false, 100), right);
+        return r + 1;
+    };
+    let Some(drift) = found else {
+        r += pen.para(
+            (x, r),
+            "There's no plan file to compare: Compass looks for docs/PLAN.md, PLAN.md, \
+             docs/ROADMAP.md, ROADMAP.md or docs/DESIGN.md.",
+            (quiet, 100),
+            right,
+        );
+        return r + 1;
+    };
+    plan_body(pen, drift, (x, r, right), (text, quiet))
+}
+
+fn plan_body(
+    pen: &mut Pen,
+    drift: &Drift,
+    (x, r, right): (u16, u16, u16),
+    (text, quiet): (Rgb, Rgb),
+) -> u16 {
+    let theme = pen.theme;
+    let mut r = r;
+    r += pen.para((x, r), &drift.summary, (text, 105), right);
+    let from = format!(
+        "{}, as it was on {}, and as it is now.",
+        drift.file,
+        date_words(drift.then)
+    );
+    pen.words((x, r), &from, (quiet, false, NOTE), right);
+    r += 2;
+    let (list_right, events_x) = match beside(x, right) {
+        Some((detail_x, list_right)) => (list_right, Some(detail_x)),
+        None => (right, None),
+    };
+    let top = r;
+    for (name, items, mark, color) in [
+        ("Added", &drift.added, "+", theme.git_added),
+        ("Gone", &drift.gone, "−", theme.deleted()),
+        ("Kept", &drift.kept, "=", quiet),
+    ] {
+        let n = items.len().to_string();
+        pen.heading((x, r), name, Some(&n), list_right);
+        r += 1;
+        if items.is_empty() {
+            pen.words((x + 2, r), "None.", (quiet, false, NOTE), list_right);
+            r += 1;
+        }
+        for item in items {
+            pen.words((x, r), mark, (color, true, 100), x + 2);
+            pen.words((x + 2, r), item, (text, false, 100), list_right);
+            r += 1;
+        }
+        r += 1;
+    }
+    let (ex, mut er) = match events_x {
+        Some(ex) => (ex, top),
+        None => (x, r),
+    };
+    let n = drift.events.len().to_string();
+    pen.heading((ex, er), "Changes in between", Some(&n), right);
+    er += 1;
+    if drift.events.is_empty() {
+        pen.words(
+            (ex, er),
+            "No changes of plan recorded.",
+            (quiet, false, NOTE),
+            right,
+        );
+        er += 1;
+    }
+    for event in drift.events.iter().rev() {
+        if let Some(y) = pen.y(er) {
+            pen.mark((ex, y), Mark::of(event));
+        }
+        er += pen.para((ex + 2, er), &event.title, (text, 100), right);
+        if !event.why.is_empty() {
+            er += pen.para(
+                (ex + 2, er),
+                &cellix_review::compass::sentence(&event.why),
+                (quiet, NOTE),
+                right,
+            );
+        }
+        if !event.confirmed {
+            pen.words(
+                (ex + 2, er),
+                "Not confirmed by you",
+                (theme.attention, false, NOTE),
+                right,
+            );
+            er += 1;
+        }
+        er += 1;
+    }
+    r.max(er)
+}
+
+// ---------------------------------------------------------------------------------------
+// Research
+
+/// The widest a figure's picture is drawn, in columns, and the tallest, in rows.
+pub const FIGURE_SIZE: (f32, f32) = (64.0, 12.0);
+
+/// A metric's value as a paper's table writes it: four places under one, two under a hundred.
+fn number(value: f64) -> String {
+    let size = value.abs();
+    if size == 0.0 {
+        "0".to_string()
+    } else if size < 1.0 {
+        format!("{value:.4}")
+    } else if size < 100.0 {
+        format!("{value:.2}")
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+/// A row of the results table.
+enum Row<'a> {
+    Published(&'a Reference),
+    Run(&'a Run),
+}
+
+/// What a run's status says in the table's last column.
+fn run_state(run: &Run) -> String {
+    match (run.status, run.progress) {
+        (Some(RunStatus::Running), Some(progress)) => {
+            format!("Running · {}%", (progress * 100.0).round())
+        }
+        (Some(RunStatus::Running), None) => "Running".to_string(),
+        (Some(RunStatus::Finished), _) => match run.finished {
+            Some(at) => format!("Done {}", date_words(at)),
+            None => "Done".to_string(),
+        },
+        (Some(status), _) => status.words().to_string(),
+        (None, _) => format!("Read {}", date_words(run.at)),
+    }
+}
+
+/// A section's state as its chip says it, and the chip's colour.
+fn section_state(section: &Section, theme: &Theme) -> (&'static str, Rgb) {
+    if section.out_of_date {
+        return ("Out of date", theme.attention);
+    }
+    match section.state() {
+        SectionState::Written => ("Written", theme.accent),
+        SectionState::Draft => ("Draft", theme.warning()),
+        SectionState::NotStarted => ("Not started", theme.secondary_words()),
+    }
+}
+
+/// What lays out a box's inside: given the pen and its columns and first row, its next row.
+type Body<'a> = &'a dyn Fn(&mut Pen, (u16, u16, u16)) -> u16;
+
+/// Draws what `body` lays out on a panel of the popup's colour, sized to it by laying it out
+/// once without drawing. Gives the row after it.
+fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
+    let theme = pen.theme;
+    let inset = if pen.cells() { 1 } else { 2 };
+    let (left, inner) = (x + inset, right.saturating_sub(inset));
+    let rows = {
+        let mut ghost = Pen {
+            grid: None,
+            theme,
+            measure: pen.measure,
+            hover: None,
+            ground: theme.popup,
+            area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
+            top: 0,
+            spots: Vec::new(),
+        };
+        body(&mut ghost, (left, 1, inner)) - 1
+    };
+    if let Some(grid) = pen.grid.as_deref_mut() {
+        let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+        let panel = Bounds::cells(
+            f32::from(x),
+            first + 0.4,
+            f32::from(right - x),
+            f32::from(rows) + 1.2,
+        );
+        grid.panel(panel, 24, Some(theme.popup), Some(theme.border));
+    }
+    let saved = pen.ground;
+    pen.ground = theme.popup;
+    let end = body(pen, (left, r + 1, inner));
+    pen.ground = saved;
+    end + 1
+}
+
+/// A research project's view: whatever says the paper is behind, the results table, the
+/// manuscript's sections and its figures.
+fn research(
+    pen: &mut Pen,
+    compass: &Compass,
+    page: &Page,
+    project: &Project,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let Some(research) = &project.research else {
+        pen.words(
+            (x, r),
+            "Only a research project has results, a paper and figures.",
+            (quiet, false, 100),
+            right,
+        );
+        return r + 1;
+    };
+    let mut r = r;
+    for why in &research.out_of_date {
+        if let Some(y) = pen.y(r) {
+            let color = theme.attention;
+            let style = pen.style(color, false);
+            if let Some(grid) = pen.grid.as_deref_mut() {
+                grid.dot(
+                    f32::from(x) - 0.1,
+                    y,
+                    crate::measures::WAIT_SPIN,
+                    color,
+                    style,
+                );
+            }
+        }
+        let said = format!("The paper is behind the work: {}", lower_start(why));
+        pen.words((x + 2, r), &said, (theme.attention, false, NOTE), right);
+        r += 1;
+    }
+    if !research.out_of_date.is_empty() {
+        r += 1;
+    }
+    r = results_table(pen, page, project, research, (x, r, right));
+    r += 1;
+    r = paper_sections(pen, research, (x, r, right));
+    r += 1;
+    figures(pen, compass, project, research, (x, r, right))
+}
+
+/// The same words, starting in lower case unless they start with a name.
+fn lower_start(text: &str) -> String {
+    let mut chars = text.chars();
+    match (chars.next(), chars.clone().next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && !second.is_uppercase() => {
+            first.to_lowercase().collect::<String>() + chars.as_str()
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// The results table, as a paper's Table 1: the published rows and then the person's runs,
+/// a column for each metric, the best of each in bold, and where each row is from. A row
+/// pressed shows its detail under the table.
+fn results_table(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    pen.words((x, r), "Table 1 · Results", (text, true, 100), right);
+    r += 1;
+    if research.reference.is_empty() && research.runs.is_empty() {
+        r += pen.para(
+            (x, r),
+            "No results yet. Each run writes runs/<name>/results.json, and published numbers \
+             to compare with go in runs/reference.json.",
+            (quiet, NOTE),
+            right,
+        );
+        return r;
+    }
+    let rows: Vec<Row> = (research.reference.iter().map(Row::Published))
+        .chain(research.runs.iter().map(Row::Run))
+        .collect();
+    // The widths: names as wide as the widest, each metric as its name or a number, and
+    // the rest for where each row is from. Columns that don't fit are left for the detail.
+    let longest = rows
+        .iter()
+        .map(|row| match row {
+            Row::Published(p) => p.name.chars().count(),
+            Row::Run(run) => run.name.chars().count(),
+        })
+        .max()
+        .unwrap_or(0) as u16;
+    let names = (longest + 2).clamp(14, 32);
+    let mut columns: Vec<(&String, u16)> = Vec::new();
+    let mut at = x + names;
+    // Every metric's column as wide as the widest needs, so they stand evenly apart.
+    let wide = research
+        .columns
+        .iter()
+        .map(|m| m.chars().count() as u16 + if lower_is_better(m) { 2 } else { 0 })
+        .max()
+        .unwrap_or(0)
+        .max(8)
+        + 3;
+    for metric in &research.columns {
+        if at + wide + 16 > right {
+            break;
+        }
+        at += wide;
+        columns.push((metric, at));
+    }
+    let from = at + 3;
+    let hidden = research.columns.len() - columns.len();
+    // The header, and a line under it.
+    pen.words((x, r), "Model", (quiet, true, 85), x + names);
+    for (metric, end) in &columns {
+        let label = if lower_is_better(metric) {
+            format!("{metric} ↓")
+        } else {
+            (*metric).clone()
+        };
+        pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+    }
+    let where_from = if hidden > 0 {
+        format!("Where from · {hidden} more in the detail")
+    } else {
+        "Where from".to_string()
+    };
+    pen.words((from, r), &where_from, (quiet, true, 85), right);
+    pen.rule((x, r), right, 1.0);
+    r += 1;
+    let published = research.reference.len();
+    for (index, row) in rows.iter().enumerate() {
+        if index == 0 && published > 0 {
+            pen.words((x, r), "FROM THE PAPERS", (quiet, true, 75), right);
+            r += 1;
+        }
+        if index == published {
+            if published > 0 {
+                // A line across the row between the two, so the gap reads as a divide.
+                pen.rule((x, r), right, 0.5);
+                r += 1;
+            }
+            pen.words((x, r), "YOUR RUNS", (theme.accent, true, 75), right);
+            r += 1;
+        }
+        let on = pen.spot((x, r), (right - x, 1), Hit::Row(index));
+        if page.row == Some(index) {
+            pen.band((x, r), (right - x, 1), theme.tint);
+        } else if on {
+            pen.band((x, r), (right - x, 1), theme.page_hover);
+        }
+        let (name, metrics, going) = match row {
+            Row::Published(p) => (&p.name, &p.metrics, false),
+            Row::Run(run) => (&run.name, &run.metrics, run.going()),
+        };
+        pen.words((x, r), name, (text, false, 100), x + names - 1);
+        for (metric, end) in &columns {
+            match metrics.get(*metric) {
+                Some(value) => {
+                    let best = !going && research.best(metric) == Some(*value);
+                    let color = if going { quiet } else { text };
+                    pen.words_right_bold((*end, r), &number(*value), (color, best, 100));
+                }
+                None => pen.words_right((*end, r), "—", (quiet, 100)),
+            }
+        }
+        match row {
+            Row::Published(p) => {
+                let source = if p.source.is_empty() {
+                    "Published"
+                } else {
+                    &p.source
+                };
+                pen.words((from, r), source, (quiet, false, NOTE), right);
+            }
+            Row::Run(run) => {
+                let state = run_state(run);
+                let color = match run.status {
+                    // Under way in the keywords' violet, as the board has it: not the accent a
+                    // written section's chip and the picked row's band have.
+                    Some(RunStatus::Running) => theme.keyword,
+                    Some(RunStatus::Failed) => theme.attention,
+                    _ => quiet,
+                };
+                if run.going() {
+                    pen.chip((f32::from(from) - 0.7, r), &state, color);
+                } else {
+                    pen.words((from, r), &state, (color, false, NOTE), right);
+                }
+            }
+        }
+        r += 1;
+        // The row pressed has its detail right under it.
+        if page.row == Some(index) {
+            let root = project.root.clone();
+            let columns = research.columns.clone();
+            r = boxed(pen, (x, r, right), &move |pen: &mut Pen, at| {
+                row_detail(pen, row, &columns, &root, at)
+            });
+        }
+    }
+    r += 1;
+    // A line of reading width, as a page keeps.
+    r += pen.para(
+        (x, r),
+        "Published rows are copied with their source; your rows are read from each run's \
+         results file, so nothing in them is typed by hand. A run still going isn't counted \
+         for the best.",
+        (quiet, 85),
+        right.min(x + 100),
+    );
+    r
+}
+
+/// A row of the table in plain words: what it is, when it ran, its note, every number it
+/// has, and the file it's read from, with what can be done with it.
+fn row_detail(
+    pen: &mut Pen,
+    row: &Row,
+    columns: &[String],
+    _root: &Path,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    let (name, metrics) = match row {
+        Row::Published(p) => (&p.name, &p.metrics),
+        Row::Run(run) => (&run.name, &run.metrics),
+    };
+    pen.words((x, r), name, (text, true, 105), right);
+    r += 1;
+    let said = match row {
+        Row::Published(p) => {
+            let mut said = "Published numbers".to_string();
+            if let Some(dataset) = &p.dataset {
+                said.push_str(&format!(" on {dataset}"));
+            }
+            if !p.source.is_empty() {
+                said.push_str(&format!(", copied from {}", p.source));
+            }
+            said.push('.');
+            said
+        }
+        Row::Run(run) => {
+            let mut said = match run.status {
+                Some(RunStatus::Running) => match run.progress {
+                    Some(p) => format!("Your run, {}% of the way", (p * 100.0).round()),
+                    None => "Your run, still going".to_string(),
+                },
+                Some(RunStatus::Queued) => "Your run, waiting to start".to_string(),
+                Some(RunStatus::Failed) => "Your run, which failed".to_string(),
+                Some(RunStatus::Finished) => "Your run, finished".to_string(),
+                None => "Your run".to_string(),
+            };
+            if let Some(dataset) = &run.dataset {
+                said.push_str(&format!(", on {dataset}"));
+            }
+            said.push('.');
+            if let Some(started) = run.started {
+                said.push_str(&format!(" Started {}", date_words(started)));
+                match run.finished {
+                    Some(finished) => {
+                        said.push_str(&format!(", finished {}.", date_words(finished)))
+                    }
+                    None => said.push('.'),
+                }
+            } else if let Some(finished) = run.finished {
+                said.push_str(&format!(" Finished {}.", date_words(finished)));
+            }
+            said
+        }
+    };
+    r += pen.para((x, r), &said, (text, NOTE), right);
+    if let Row::Run(run) = row
+        && !run.note.is_empty()
+    {
+        r += pen.para(
+            (x, r),
+            &cellix_review::compass::sentence(&run.note),
+            (text, NOTE),
+            right,
+        );
+    }
+    // Every number, the ones the table had no room for too.
+    let numbers: Vec<String> = columns
+        .iter()
+        .filter_map(|c| metrics.get(c).map(|v| format!("{c} {}", number(*v))))
+        .collect();
+    if !numbers.is_empty() {
+        r += pen.para((x, r), &numbers.join(" · "), (quiet, NOTE), right);
+    }
+    let file = match row {
+        Row::Published(_) => "runs/reference.json".to_string(),
+        Row::Run(run) => run.file.clone(),
+    };
+    pen.words(
+        (x, r),
+        &format!("Read from {file}"),
+        (quiet, false, 85),
+        right,
+    );
+    r += 1;
+    let name = Path::new(&file)
+        .file_name()
+        .map_or_else(|| file.clone(), |n| n.to_string_lossy().into_owned());
+    let after = pen.button(
+        (x, r),
+        &format!("Open {name}"),
+        false,
+        Hit::OpenAt(file, None),
+    );
+    if let Row::Run(run) = row
+        && run.going()
+    {
+        let words = format!("Check the run \"{}\" once it finishes", run.name);
+        pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
+    }
+    r + 1
+}
+
+/// The manuscript's sections, each with how far it has got; a press opens its file at its
+/// heading, and a draft or one not started offers a to-do for it.
+fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, u16)) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    let written = research
+        .manuscript
+        .iter()
+        .filter(|s| s.state() == SectionState::Written && !s.out_of_date)
+        .count();
+    let n = research.manuscript.len().to_string();
+    pen.words((x, r), "The manuscript", (text, true, 100), right);
+    r += 1;
+    let Some(paper) = &research.paper else {
+        r += pen.para(
+            (x, r),
+            "No paper yet: Compass reads paper/main.tex, and what it brings in with \\input \
+             and \\include.",
+            (quiet, NOTE),
+            right,
+        );
+        return r;
+    };
+    let about = format!("{paper} · {written} of {n} sections written");
+    pen.words((x, r), &about, (quiet, false, NOTE), right);
+    r += 1;
+    let titles = 34.min(right.saturating_sub(x + 40));
+    for section in &research.manuscript {
+        let (state, color) = section_state(section, theme);
+        let wanted = match section.state() {
+            SectionState::NotStarted => Some(format!("Write the {} section", section.title)),
+            SectionState::Draft => Some(format!("Finish the {} section", section.title)),
+            SectionState::Written => None,
+        };
+        let button = "Add a To-do";
+        // A fixed way after the words, near what it acts on, not at the far edge.
+        let words_at = x + titles + 16;
+        let button_x = (words_at + 26).min(right.saturating_sub(pen.button_width(button)));
+        let hit = Hit::OpenAt(section.file.clone(), Some(section.line));
+        let on = pen.spot((x, r), (right - x, 1), hit);
+        if on {
+            pen.band((x, r), (right - x, 1), theme.page_hover);
+        }
+        pen.words((x, r), &section.title, (text, false, 100), x + titles);
+        let end = pen.chip((f32::from(x + titles + 1), r), state, color);
+        let words = match section.words {
+            0 if section.todo => "a TODO, no words yet".to_string(),
+            0 => String::new(),
+            1 => "1 word".to_string(),
+            n => format!("{n} words"),
+        };
+        let words = if section.todo && section.words > 0 {
+            format!("{words}, and a TODO")
+        } else {
+            words
+        };
+        let words_x = (end.ceil() as u16 + 2).max(x + titles + 16);
+        pen.words(
+            (words_x, r),
+            &words,
+            (quiet, false, NOTE),
+            button_x.saturating_sub(2),
+        );
+        if let Some(wanted) = wanted {
+            pen.button((button_x, r), button, false, Hit::Todo(wanted));
+        }
+        r += 1;
+    }
+    r
+}
+
+/// The paper's figures: each picture where there are pixels, else its caption and a way to
+/// open it, and its caption under it either way.
+fn figures(
+    pen: &mut Pen,
+    compass: &Compass,
+    project: &Project,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    pen.words((x, r), "Figures", (text, true, 100), right);
+    r += 1;
+    if research.figures.is_empty() {
+        pen.words(
+            (x, r),
+            "No figures in the paper yet.",
+            (quiet, false, NOTE),
+            right,
+        );
+        return r + 1;
+    }
+    for (index, figure) in research.figures.iter().enumerate() {
+        let caption = if figure.caption.is_empty() {
+            format!("Figure {}", index + 1)
+        } else {
+            format!("Figure {} · {}", index + 1, figure.caption)
+        };
+        let Some(path) = &figure.path else {
+            r += pen.para((x, r), &caption, (text, 100), right);
+            let missing = format!(
+                "No picture found for {} in paper/: looked for it as named, and with .png, \
+                 .pdf and .jpg.",
+                figure.named
+            );
+            r += pen.para((x, r), &missing, (quiet, NOTE), right);
+            r += 1;
+            continue;
+        };
+        let picture = compass
+            .pictures
+            .get(&project.root.join(path))
+            .and_then(Option::as_ref)
+            .filter(|_| !pen.cells());
+        match picture {
+            Some(picture) => {
+                let room = f32::from(right - x);
+                let scale = (room / picture.width).min(1.0);
+                let (wide, tall) = (picture.width * scale, picture.height * scale);
+                let rows = tall.ceil() as u16;
+                let on = pen.spot(
+                    (x, r),
+                    (wide.ceil() as u16, rows),
+                    Hit::OpenAt(path.clone(), None),
+                );
+                let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+                let area = pen.area;
+                let border = if on { theme.accent } else { theme.border };
+                if let Some(grid) = pen.grid.as_deref_mut() {
+                    let clip = Bounds::cells(
+                        f32::from(area.x),
+                        f32::from(area.y),
+                        f32::from(area.w),
+                        f32::from(area.h),
+                    );
+                    let bounds = Bounds::cells(f32::from(x), first, wide, tall);
+                    grid.paint.push(Paint::Image {
+                        bounds,
+                        clip,
+                        bitmap: picture.bitmap.clone(),
+                        color: text,
+                    });
+                    // Its frame only while all of it is in view: a panel isn't clipped, and
+                    // one cut by the pane's foot ran on over the bar under it.
+                    let whole =
+                        first >= f32::from(area.y) && first + tall <= f32::from(area.bottom());
+                    if whole {
+                        grid.panel(bounds, 0, None, Some(border));
+                    }
+                }
+                r += rows;
+                r += pen.para((x, r), &caption, (text, 95), right);
+            }
+            None => {
+                r += pen.para((x, r), &caption, (text, 95), right);
+                pen.words((x, r), path, (quiet, false, 85), right);
+                r += 1;
+                pen.button((x, r), "Open", false, Hit::OpenAt(path.clone(), None));
+                r += 1;
+            }
+        }
+        r += 1;
+    }
+    r
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_read_as_a_day_and_a_month() {
+        // 2 December 2026, at noon.
+        let at = 20_789 * DAY + DAY / 2;
+        assert_eq!(date_words(at), "2 Dec");
+        assert_eq!(when_words(at, at + 3_600_000), "today");
+        assert_eq!(when_words(at, at + DAY), "yesterday");
+        assert_eq!(when_words(at, at + 3 * DAY), "2 Dec");
+        assert_eq!(date_words(0), "1 Jan");
+    }
+}

@@ -265,6 +265,13 @@ pub enum Command {
     ShowTodos,
     /// Lists the to-dos to open one's dialog, for the keyboard.
     OpenTodoList,
+    /// Shows Compass in the sidebar: where this workspace's project stands.
+    ShowCompass,
+    /// Opens Compass's All projects page in the main area.
+    CompassAllProjects,
+    /// Tracks this workspace in Compass, and stops tracking it.
+    CompassTrack,
+    CompassUntrack,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,
     /// Starts another terminal in the pane.

@@ -8986,5 +8986,180 @@
     "title": "An agent starting in the pane is told what's left on the to-do list",
     "test": "an_agent_starting_is_told_what_is_left_to_do",
     "passes": true
+  },
+  {
+    "id": "compass-read-product",
+    "milestone": 19,
+    "title": "Compass reads a product's releases, milestones, decisions and their dates, progress, stale status page, side paths, to-dos and notes",
+    "test": "a_product_is_read_from_what_it_keeps",
+    "passes": true
+  },
+  {
+    "id": "compass-status",
+    "milestone": 19,
+    "title": "A project needs you on an open decision or an unconfirmed note, else is moving, quiet or finished",
+    "test": "the_status_follows_what_needs_you_and_the_last_commit",
+    "passes": true
+  },
+  {
+    "id": "compass-where-it-stands",
+    "milestone": 19,
+    "title": "Where a project stands is one sentence from its latest release, progress entry or commit",
+    "test": "where_it_stands_is_one_sentence_from_the_freshest_source",
+    "passes": true
+  },
+  {
+    "id": "compass-since",
+    "milestone": 19,
+    "title": "Compass says what changed since a time in a few plain sentences",
+    "test": "since_says_what_changed_in_a_few_sentences",
+    "passes": true
+  },
+  {
+    "id": "compass-research",
+    "milestone": 19,
+    "title": "A research project's runs, reference rows and manuscript sections are read from their files",
+    "test": "a_research_project_reads_its_runs_and_paper",
+    "passes": true
+  },
+  {
+    "id": "compass-cache",
+    "milestone": 19,
+    "title": "A Compass read is kept until HEAD, the refs or a file it read changes",
+    "test": "the_cache_keeps_a_read_until_its_sources_change",
+    "passes": true
+  },
+  {
+    "id": "compass-cli",
+    "milestone": 19,
+    "title": "cellix compass tracks projects, shows where they stand and holds agents' notes for the person",
+    "test": "compass_tracks_projects_and_holds_agents_notes_for_the_person",
+    "passes": true
+  },
+  {
+    "id": "compass-tracking-settings",
+    "milestone": 19,
+    "title": "What Compass tracks is kept in the settings file beside the person's other picks",
+    "test": "tracking_is_kept_beside_the_other_settings",
+    "passes": true
+  },
+  {
+    "id": "compass-skill",
+    "milestone": 19,
+    "title": "cellix compass --skill prints the agents' skill's Compass section",
+    "test": "the_guide_is_the_skills_compass_section",
+    "passes": true
+  },
+  {
+    "id": "compass-agent-told",
+    "milestone": 19,
+    "title": "An agent in a tracked project is told what to record for Compass, and what not to",
+    "test": "an_agent_in_a_tracked_project_is_told_what_to_record",
+    "passes": true
+  },
+  {
+    "id": "compass-where-no-ids",
+    "milestone": 19,
+    "title": "Where a project stands, quoted from a commit's subject, leaves out the ids it ends with",
+    "test": "a_commit_subject_loses_the_ids_it_ends_with",
+    "passes": true
+  },
+  {
+    "id": "compass-drift-model",
+    "milestone": 19,
+    "title": "A plan is compared then and now: its headings kept, added and gone, and the changes between",
+    "test": "a_plan_is_compared_then_and_now",
+    "passes": true
+  },
+  {
+    "id": "compass-sidebar-track",
+    "milestone": 19,
+    "title": "The sidebar's Compass view tracks this workspace and shows where it stands, what needs you and what changed",
+    "test": "a_workspace_is_tracked_from_the_sidebar",
+    "passes": true
+  },
+  {
+    "id": "compass-note-answered",
+    "milestone": 19,
+    "title": "An agent's note is answered from its card in the sidebar, written to the log, and leaves what needs you",
+    "test": "an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "compass-bar-item",
+    "milestone": 19,
+    "title": "Compass's item in the bar at the foot counts what needs you across projects and opens All projects",
+    "test": "the_bar_item_counts_what_needs_you_and_opens_all_projects",
+    "passes": true
+  },
+  {
+    "id": "compass-project-map",
+    "milestone": 19,
+    "title": "A project's row opens its page, whose map's marks show each event's detail and evidence",
+    "test": "a_project_row_opens_its_map_and_a_mark_shows_its_detail",
+    "passes": true
+  },
+  {
+    "id": "compass-plan-view",
+    "milestone": 19,
+    "title": "Plan then and now lists the plan's headings kept, added and gone, and the changes between",
+    "test": "the_plan_then_and_now_lists_headings_kept_added_and_gone",
+    "passes": true
+  },
+  {
+    "id": "compass-research-model",
+    "milestone": 19,
+    "title": "A research project's runs, published rows, columns, best values, sections and figures are read from its files as written",
+    "test": "a_research_table_paper_and_figures_are_read_as_written",
+    "passes": true
+  },
+  {
+    "id": "compass-research-json",
+    "milestone": 19,
+    "title": "cellix compass --json carries a research project's table, paper and figures",
+    "test": "compass_json_carries_a_research_projects_table_paper_and_figures",
+    "passes": true
+  },
+  {
+    "id": "compass-research-told",
+    "milestone": 19,
+    "title": "An agent in a research project is told the results files' formats and to note when the paper is behind",
+    "test": "an_agent_in_a_research_project_is_told_the_results_formats",
+    "passes": true
+  },
+  {
+    "id": "compass-research-view",
+    "milestone": 19,
+    "title": "Only a research project's page has a Research view, with its row in the sidebar; the page scrolls",
+    "test": "only_a_research_project_has_a_research_view",
+    "passes": true
+  },
+  {
+    "id": "compass-research-table",
+    "milestone": 19,
+    "title": "The results table bolds each column's best final number, shows running rows' progress, and a row's detail offers a to-do",
+    "test": "the_results_table_bolds_the_best_and_a_row_shows_its_detail",
+    "passes": true
+  },
+  {
+    "id": "compass-research-manuscript",
+    "milestone": 19,
+    "title": "The manuscript lists each section's state, opens a section at its heading, and offers a to-do for unfinished ones",
+    "test": "the_manuscript_shows_each_sections_state_and_opens_it_at_its_line",
+    "passes": true
+  },
+  {
+    "id": "compass-research-figures",
+    "milestone": 19,
+    "title": "A paper's figures show their captions and open their pictures",
+    "test": "a_figure_shows_its_caption_and_opens_its_picture",
+    "passes": true
+  },
+  {
+    "id": "compass-all-counts-room",
+    "milestone": 19,
+    "title": "All projects gives a project's counts the row's room",
+    "test": "all_projects_gives_a_projects_counts_their_room",
+    "passes": true
   }
 ]

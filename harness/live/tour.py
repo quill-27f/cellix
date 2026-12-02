@@ -250,7 +250,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 365
+SCENES_IN_ALL = 376
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1919,6 +1919,221 @@ def task_scenes(scratch):
     shoot("154-task-wide-light", show, cwd=root, size="150x44", background="eff1f5", **cache)
 
 
+def compass_projects(scratch):
+    """Three projects for Compass, made with dates counted back from today so their status is
+    what it says: atlas, worked on yesterday, with an open decision and an agent's note for
+    the person's yes; harbor, quiet for two weeks; lumen, research with a run going."""
+    now = int(time.time())
+    day = 86_400
+
+    def commit(root, files, subject, days_ago):
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(f"{root}/{name}") or root, exist_ok=True)
+            with open(f"{root}/{name}", "w") as f:
+                f.write(text)
+        at = f"@{now - days_ago * day - 3600} +0000"
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", subject, env={"GIT_AUTHOR_DATE": at, "GIT_COMMITTER_DATE": at})
+
+    def date(days_ago):
+        return time.strftime("%Y-%m-%d", time.gmtime(now - days_ago * day))
+
+    atlas = f"{scratch}/atlas"
+    os.makedirs(atlas)
+    git(atlas, "init", "-q", "-b", "main")
+    plan = ("# Atlas plan\n\n## Scope\n\nMaps for walkers, on a phone.\n\n## Offline maps\n\n"
+            "## Sync over SSH\n\n## Sharing a route\n")
+    commit(atlas, {".gitignore": ".cellix/\n", "docs/PLAN.md": plan}, "Plan the first version", 40)
+    decisions = "# Decisions\n\n### D1 Tiles as vector data [resolved]\n\nVector tiles are a tenth of the size and stay sharp at every zoom.\n"
+    commit(atlas, {"docs/DECISIONS.md": decisions}, "Decide how tiles are kept", 36)
+    for days_ago, words in [(33, "Draw the base map"), (31, "Cache tiles on the phone"), (29, "Search for a place")]:
+        commit(atlas, {"src/map.txt": words + "\n"}, words, days_ago)
+    changelog = f"# Changelog\n\n## [0.1.0] - {date(28)}\n\nA map you can pan and search.\n"
+    commit(atlas, {"CHANGELOG.md": changelog}, "Release 0.1.0", 28)
+    decisions += "\n### D2 One sync server per team [resolved]\n\nA team shares one server, so routes don't fork between people.\n"
+    commit(atlas, {"docs/DECISIONS.md": decisions}, "Decide where sync lives", 21)
+    for days_ago, words in [(19, "Sync routes between phones"), (17, "Keep both sides of a conflict")]:
+        commit(atlas, {"src/sync.txt": words + "\n"}, words, days_ago)
+    changelog = (f"# Changelog\n\n## [0.2.0] - {date(15)}\n\nRoutes sync between your phones.\n\n"
+                 f"## [0.1.0] - {date(28)}\n\nA map you can pan and search.\n")
+    commit(atlas, {"CHANGELOG.md": changelog}, "Release 0.2.0", 15)
+    plan = ("# Atlas plan\n\n## Scope\n\nMaps for walkers, on a phone.\n\n## Offline maps\n\n"
+            "## Sync over HTTP\n\n### Conflicts kept side by side\n\n## Sharing a route\n")
+    commit(atlas, {"docs/PLAN.md": plan}, "Sync goes over HTTP (D2)", 12)
+    git(atlas, "branch", "try-crdt")
+    git(atlas, "checkout", "-q", "try-crdt")
+    commit(atlas, {"src/crdt.txt": "merge\n"}, "Try merging routes as a CRDT", 9)
+    git(atlas, "checkout", "-q", "main")
+    for days_ago, words in [(7, "Download a region for offline use"), (5, "Show what's saved offline")]:
+        commit(atlas, {"src/offline.txt": words + "\n"}, words, days_ago)
+    changelog = (f"# Changelog\n\n## [0.3.0] - {date(3)}\n\nOffline maps work with no connection at all.\n\n"
+                 f"## [0.2.0] - {date(15)}\n\nRoutes sync between your phones.\n\n"
+                 f"## [0.1.0] - {date(28)}\n\nA map you can pan and search.\n")
+    commit(atlas, {"CHANGELOG.md": changelog}, "Release 0.3.0", 3)
+    decisions += "\n### D3 How long a shared link lasts [open]\n\nA week is safe; for ever is simpler for the people it's sent to.\n"
+    commit(atlas, {"docs/DECISIONS.md": decisions}, "Ask how long a shared link lasts", 2)
+    commit(atlas, {"src/share.txt": "share\n"}, "Share a route as a link", 1)
+    os.makedirs(f"{atlas}/.cellix", exist_ok=True)
+    note = {"kind": "change", "at": (now - 3600) * 1000, "id": "c4f1a2b3",
+            "title": "Sharing waits until offline maps are solid",
+            "why": "People lose signal on most walks, so a shared route has to open offline first",
+            "by": "Claude Code", "confirmed": False,
+            "before": "Sharing in 0.3.0", "after": "Sharing after offline maps, in 0.4.0"}
+    with open(f"{atlas}/.cellix/compass.jsonl", "w") as f:
+        f.write(json.dumps(note) + "\n")
+
+    harbor = f"{scratch}/harbor"
+    os.makedirs(harbor)
+    git(harbor, "init", "-q", "-b", "main")
+    commit(harbor, {"README.md": "# Harbor\n"}, "Start the booking page", 60)
+    for days_ago, words in [(44, "Take a booking"), (38, "Send a reminder the day before"), (30, "Let people cancel")]:
+        commit(harbor, {"src/book.txt": words + "\n"}, words, days_ago)
+    changelog = f"# Changelog\n\n## [1.2.0] - {date(20)}\n\nBookings can be moved to another day.\n"
+    commit(harbor, {"CHANGELOG.md": changelog}, "Release 1.2.0", 20)
+    commit(harbor, {"src/book.txt": "fix\n"}, "Fix the reminder's time zone", 14)
+
+    lumen = f"{scratch}/lumen"
+    os.makedirs(lumen)
+    git(lumen, "init", "-q", "-b", "main")
+    commit(lumen, {"docs/PLAN.md": "# Plan\n\n## Question\n\n## Baselines\n", ".gitignore": ".cellix/\n"},
+           "Write down the question", 26)
+    progress = (f"# Progress\n\n## {date(20)}: baselines reproduced\n\n- ok\n\n"
+                f"## {date(4)}: the first full run started\n\n- going\n")
+    commit(lumen, {"docs/PROGRESS.md": progress}, "Note progress", 4)
+    # Its results: two rows copied from papers, and three runs, two done and one at 40%.
+    reference = [
+        {"name": "SASRec", "source": "Kang and McAuley 2018",
+         "metrics": {"Recall@5": 0.0387, "NDCG@5": 0.0249, "Recall@10": 0.0605, "NDCG@10": 0.0318}},
+        {"name": "TIGER", "source": "Rajput et al. 2023",
+         "metrics": {"Recall@5": 0.0454, "NDCG@5": 0.0321, "Recall@10": 0.0648, "NDCG@10": 0.0384}},
+    ]
+    runs = {
+        "a-reproduce": {"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "done",
+                        "metrics": {"Recall@5": 0.0441, "NDCG@5": 0.0309, "Recall@10": 0.0633,
+                                    "NDCG@10": 0.0371},
+                        "started": date(9) + "T09:00", "finished": date(6) + "T18:40",
+                        "note": "Three numbers per ID, as in the paper"},
+        "b-item-text": {"method": "Our item text", "dataset": "Amazon Beauty", "status": "done",
+                        "metrics": {"Recall@5": 0.0472, "NDCG@5": 0.0330, "Recall@10": 0.0659,
+                                    "NDCG@10": 0.0391},
+                        "started": date(5) + "T08:30", "finished": date(3) + "T21:10"},
+        "c-user-token": {"method": "With a user token", "dataset": "Amazon Beauty",
+                         "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.0702},
+                         "started": date(1) + "T07:15"},
+    }
+    files = {"runs/reference.json": json.dumps(reference, indent=1)}
+    for name, run in runs.items():
+        files[f"runs/{name}/results.json"] = json.dumps(run, indent=1)
+    # Its paper: five sections, written, a draft with a TODO, short, and not started, one
+    # in a file of its own, and a figure with its caption.
+    words = lambda n: " ".join(["the model reads each item as a short code"] * (n // 9)) + "\n"
+    main = ("\\documentclass{article}\n\\begin{document}\n"
+            "\\section{Introduction}\n" + words(260) +
+            "\\section{Related work}\n" + words(180) +
+            "\\input{method}\n"
+            "\\section{Results}\n"
+            "\\begin{figure}\n\\includegraphics[width=\\linewidth]{figs/recall}\n"
+            "\\caption{Recall at ten as training goes on}\n\\end{figure}\n"
+            "\\section{Conclusion}\n\\end{document}\n")
+    files["paper/main.tex"] = main
+    files["paper/method.tex"] = "\\section{Method}\n" + words(90) + "% TODO: say IDs have three numbers\n"
+    os.makedirs(f"{lumen}/paper/figs", exist_ok=True)
+    chart(f"{lumen}/paper/figs/recall.png", 900, 500)
+    commit(lumen, files, "Write the first runs and the paper's draft", 1)
+    commit(lumen, {"notes.md": "loss looks fine\n"}, "Watch the first run", 0)
+    os.makedirs(f"{lumen}/.cellix", exist_ok=True)
+    note = {"kind": "paper", "at": (now - 1800) * 1000, "id": "p7e2a9c1",
+            "title": "Method still says IDs have four numbers",
+            "why": "The model has three since the reproduction", "by": "Claude Code",
+            "confirmed": False}
+    with open(f"{lumen}/.cellix/compass.jsonl", "w") as f:
+        f.write(json.dumps(note) + "\n")
+    return atlas, harbor, lumen
+
+
+def compass_home(projects, seen_days=6, track=True):
+    """What the throwaway home tracks: these projects, last looked at a few days ago, so
+    "Since you last looked" has something to say. Written before each scene, since a scene
+    that opens All projects marks them looked at."""
+    settings = f"{HOME}/.config/cellix/settings.json"
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+    try:
+        with open(settings) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    if track:
+        then = (int(time.time()) - seen_days * 86_400) * 1000
+        kinds = {"lumen": "research"}
+        kept["compass"] = {
+            "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
+            "seen": {p: then for p in projects if not p.endswith("lumen")},
+        }
+    else:
+        kept.pop("compass", None)
+    with open(settings, "w") as f:
+        json.dump(kept, f)
+
+
+def compass_scenes(scratch):
+    """Compass: the sidebar's view of a workspace not tracked and of one that is, with an
+    agent's note to answer; All projects from the bar at the foot; a project's map with a mark
+    in detail, its decisions, and its plan then and now; and the bar's item in a narrow
+    window. The home's tracking is taken out again after, so no other scene has the item."""
+    names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
+             "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
+             "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
+             "210-compass-research-narrow"]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(name in only.split(",") for name in names):
+        return
+    atlas, harbor, lumen = compass_projects(scratch)
+    tracked = [atlas, harbor, lumen]
+    show = [*command("Show Compass"), ["wait", 0.8]]
+    side = [*show, ["until", "THIS PROJECT"], ["wait", 0.5]]
+
+    compass_home(tracked)
+    shoot("200-compass-side-untracked", show, CODE_FILE, size="150x44", expect="Track this workspace")
+    compass_home(tracked)
+    shoot("201-compass-side-tracked", side, cwd=atlas, size="150x44", expect="Yes, record it")
+    compass_home(tracked)
+    shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                              ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
+          cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
+    compass_home(tracked)
+    shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
+          cwd=atlas, size="160x48", expect="Press a mark")
+    compass_home(tracked)
+    shoot("204-compass-decisions", [*side, ["click", *ON("Decisions")], ["until", "WAITING ON YOU"],
+                                    ["wait", 0.6]],
+          cwd=atlas, size="160x48", expect="WAITING ON YOU")
+    compass_home(tracked)
+    shoot("205-compass-plan", [*side, ["click", *ON("Plan then and now")], ["until", "ADDED"],
+                               ["wait", 0.6]],
+          cwd=atlas, size="160x48", expect="ADDED")
+    compass_home(tracked)
+    shoot("206-compass-bar-narrow", [["until", "◈"], ["wait", 1.0]], cwd=atlas,
+          size="72x30", expect="◈")
+    # The research project's view, from its row under This project: the table, the
+    # manuscript and the figure, drawn as a picture, in a tall window; a running row's
+    # detail; scrolled to the figure in a shorter one; and narrow.
+    research = [*side, ["click", *ON("of 3 runs")], ["until", "Table 1"], ["wait", 1.0]]
+    compass_home(tracked)
+    shoot("207-compass-research-table", research, cwd=lumen, size="170x52", expect="YOUR RUNS")
+    compass_home(tracked)
+    shoot("208-compass-research-paper",
+          [*research, ["click", *ON("With a user token")], ["until", "Read from runs/"],
+           ["wheel", *ON("YOUR RUNS"), 3], ["until", "The manuscript"], ["wait", 0.6]],
+          cwd=lumen, size="170x44", expect="The manuscript")
+    compass_home(tracked)
+    shoot("209-compass-research-figure",
+          [*research, ["wheel", *ON("YOUR RUNS"), 8], ["until", "Figure 1"], ["wait", 1.5]],
+          cwd=lumen, size="170x36", expect="Figure 1")
+    compass_home(tracked)
+    shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
+    compass_home(tracked, track=False)
+
+
 with tempfile.TemporaryDirectory() as made:
     # The projects are in a stand-in home's dev folder, so a path on screen is ~/dev/queue and
     # never the machine's own temporary folders: the resolved path, as Cellix resolves it.
@@ -1945,9 +2160,9 @@ with tempfile.TemporaryDirectory() as made:
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
     OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (98, 7), (126, 10), (144, 6)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
-    # Settings, at the end of the views' row over a sidebar 28 columns wide, before the button
+    # Settings, at the end of the views' row over a sidebar 29 columns wide, before the button
     # that hides the sidebar.
-    GEAR, HIDE_SIDEBAR = (22, 0), (25, 0)
+    GEAR, HIDE_SIDEBAR = (23, 0), (26, 0)
     settings = [["click", *GEAR], ["until", "Changes apply"]]
 
     workspaces(scratch)
@@ -3109,6 +3324,8 @@ with tempfile.TemporaryDirectory() as made:
            ["click", ["Accept Rewrite"]], ["wait", 0.8],
            *command("agent task"), ["until", "Accepted the rewrite"], ["wait", 0.6]],
           size="150x46")
+
+    compass_scenes(scratch)
 
 if FAILED:
     print(f"{len(FAILED)} of {len(SHOT) + len(FAILED)} scenes failed: {', '.join(FAILED)}", flush=True)

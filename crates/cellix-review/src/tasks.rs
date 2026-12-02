@@ -17,7 +17,7 @@ use crate::history::{Turn, checkpoint};
 const FILE: &str = ".cellix/tasks.jsonl";
 /// What `.cellix/.gitignore` holds, so nothing Cellix keeps there shows as a change.
 pub const IGNORED: &str =
-    "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\n.gitignore\n";
+    "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\n";
 /// Longest prompt kept. A pasted log can be megabytes; the start says what was asked.
 const PROMPT_LENGTH: usize = 4000;
 /// Longest test output kept, from the end, where failures are.

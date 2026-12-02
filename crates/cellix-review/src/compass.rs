@@ -1,0 +1,3450 @@
+//! Compass: where each of the person's projects stands, read from what a project already
+//! keeps (its commits and tags, changelog, decision, progress and status files, to-dos, and a
+//! research project's runs and paper), with the reasons agents add in `.cellix/compass.jsonl`.
+//! Every source is optional, and one that can't be read costs only itself. Nothing guessed is
+//! shown as fact: what an agent wrote waits, unconfirmed, for the person's yes. Numbers come
+//! only from results files. Times are milliseconds since the epoch, as in the to-dos.
+//!
+//! `read` is a plain function, for a background thread; `Cache` keeps a read until the
+//! project's HEAD, its refs or one of the files read changes.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use crate::git::git;
+use crate::todos;
+
+/// The log of what agents and the person said, one event a line, under the project.
+pub const LOG: &str = ".cellix/compass.jsonl";
+/// The person's own name, as a note's `by`.
+pub const YOU: &str = "you";
+/// The key in Cellix's settings file that holds what's tracked and when it was last looked at.
+pub const SETTINGS_KEY: &str = "compass";
+/// A day, in milliseconds.
+pub const DAY: u64 = 86_400_000;
+/// A project with commits this recent is moving.
+pub const MOVING_DAYS: u64 = 3;
+/// A release this close to the last commit still says where the project stands.
+const RECENT_RELEASE_DAYS: u64 = 7;
+/// Longest words kept from a note or a file's paragraph.
+const TEXT_LENGTH: usize = 2000;
+/// The most commits read: enough for years of a busy project, and a bound on a huge one.
+const MOST_COMMITS: &str = "--max-count=20000";
+
+const CHANGELOGS: [&str; 2] = ["CHANGELOG.md", "docs/CHANGELOG.md"];
+const DECISIONS: [&str; 2] = ["docs/DECISIONS.md", "DECISIONS.md"];
+const PROGRESS: [&str; 2] = ["docs/PROGRESS.md", "PROGRESS.md"];
+const STATUS: [&str; 2] = ["docs/STATUS.md", "STATUS.md"];
+const PLANS: [&str; 7] = [
+    "docs/PLAN.md",
+    "PLAN.md",
+    "docs/ROADMAP.md",
+    "ROADMAP.md",
+    "docs/DESIGN.md",
+    "DESIGN.md",
+    "docs/PRODUCT-PLAN.md",
+];
+const RUNS: &str = "runs";
+const REFERENCE: &str = "runs/reference.json";
+const PAPER: &str = "paper";
+
+// ---------------------------------------------------------------------------------------
+// What's tracked
+
+/// What a project is: a product ships releases; a research project also has runs and a paper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Product,
+    Research,
+}
+
+/// One tracked project: its folder, as the person gave it, made whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracked {
+    pub folder: PathBuf,
+    #[serde(default)]
+    pub kind: Kind,
+    /// The person said it's done: it stays in the list, finished, and needs nothing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub finished: bool,
+}
+
+impl Tracked {
+    pub fn new(folder: impl Into<PathBuf>, kind: Kind) -> Self {
+        Self {
+            folder: folder.into(),
+            kind,
+            finished: false,
+        }
+    }
+}
+
+/// Machine-wide, in Cellix's settings file under `compass`: the projects tracked, and when the
+/// person last looked at each (folder → time).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tracking {
+    pub tracked: Vec<Tracked>,
+    pub seen: BTreeMap<String, u64>,
+}
+
+/// Cellix's own settings file, `~/.config/cellix/settings.json`.
+pub fn settings_file() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(home.join(".config/cellix/settings.json"))
+}
+
+impl Tracking {
+    /// What a settings file says. Nothing tracked when it, or its `compass` key, can't be read.
+    pub fn from_settings(file: &Path) -> Self {
+        let Ok(text) = fs::read_to_string(file) else {
+            return Self::default();
+        };
+        let Ok(serde_json::Value::Object(mut all)) = serde_json::from_str(&text) else {
+            return Self::default();
+        };
+        all.remove(SETTINGS_KEY)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
+    }
+
+    /// The person's own, from their settings file.
+    pub fn load() -> Self {
+        settings_file().map_or_else(Self::default, |file| Self::from_settings(&file))
+    }
+
+    /// The tracked project `folder` is, or is inside.
+    pub fn find(&self, folder: &Path) -> Option<&Tracked> {
+        self.tracked
+            .iter()
+            .filter(|t| folder.starts_with(&t.folder))
+            .max_by_key(|t| t.folder.components().count())
+    }
+
+    /// Tracks a folder, or changes how it's tracked.
+    pub fn track(&mut self, tracked: Tracked) {
+        match self.tracked.iter_mut().find(|t| t.folder == tracked.folder) {
+            Some(known) => *known = tracked,
+            None => self.tracked.push(tracked),
+        }
+    }
+
+    /// Stops tracking a folder, and forgets when it was looked at. False if it wasn't tracked.
+    pub fn untrack(&mut self, folder: &Path) -> bool {
+        let before = self.tracked.len();
+        self.tracked.retain(|t| t.folder != folder);
+        self.seen.remove(&key(folder));
+        self.tracked.len() != before
+    }
+
+    /// The person looked at a project.
+    pub fn look(&mut self, folder: &Path, at: u64) {
+        self.seen.insert(key(folder), at);
+    }
+
+    /// When the person last looked at a project.
+    pub fn seen(&self, folder: &Path) -> Option<u64> {
+        self.seen.get(&key(folder)).copied()
+    }
+}
+
+fn key(folder: &Path) -> String {
+    folder.display().to_string()
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+// ---------------------------------------------------------------------------------------
+// The log: what agents and the person said
+
+/// What a note says happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteKind {
+    /// The plan changed.
+    Change,
+    /// A decision was made.
+    Decision,
+    /// A decision was reversed.
+    Reversed,
+    /// An approach was dropped.
+    Dropped,
+    /// An approach was paused.
+    Paused,
+    /// Something was added to the plan.
+    Added,
+    /// The manuscript is out of date.
+    Paper,
+    /// A run started or finished.
+    Run,
+}
+
+impl NoteKind {
+    pub const ALL: [NoteKind; 8] = [
+        NoteKind::Change,
+        NoteKind::Decision,
+        NoteKind::Reversed,
+        NoteKind::Dropped,
+        NoteKind::Paused,
+        NoteKind::Added,
+        NoteKind::Paper,
+        NoteKind::Run,
+    ];
+
+    /// The kind the CLI writes.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Change => "change",
+            Self::Decision => "decision",
+            Self::Reversed => "reversed",
+            Self::Dropped => "dropped",
+            Self::Paused => "paused",
+            Self::Added => "added",
+            Self::Paper => "paper",
+            Self::Run => "run",
+        }
+    }
+
+    /// The words a sentence about one starts with.
+    pub fn lead(self) -> &'static str {
+        match self {
+            Self::Change => "Plan changed",
+            Self::Decision => "Decided",
+            Self::Reversed => "Reversed",
+            Self::Dropped => "Dropped",
+            Self::Paused => "Paused",
+            Self::Added => "Added",
+            Self::Paper => "Paper out of date",
+            Self::Run => "Run",
+        }
+    }
+
+    fn event(self) -> EventKind {
+        match self {
+            Self::Change => EventKind::Change,
+            Self::Decision => EventKind::Decision,
+            Self::Reversed => EventKind::Reversed,
+            Self::Dropped => EventKind::Dropped,
+            Self::Paused => EventKind::Paused,
+            Self::Added => EventKind::Added,
+            Self::Paper => EventKind::Paper,
+            Self::Run => EventKind::Run,
+        }
+    }
+}
+
+/// One line of the log. `kind` is a note's kind, or `confirm`, `dismiss` or `edit`, which
+/// name the note they're about by its `id`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    pub kind: String,
+    pub at: u64,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub confirmed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// A note after the log is replayed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Note {
+    pub id: String,
+    pub kind: NoteKind,
+    pub at: u64,
+    /// One plain sentence.
+    pub title: String,
+    pub why: String,
+    /// `you`, or the agent's name.
+    pub by: String,
+    /// The person's own are confirmed as written; an agent's wait for their yes.
+    pub confirmed: bool,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// The log's path under a project.
+pub fn log_file(root: &Path) -> PathBuf {
+    root.join(LOG)
+}
+
+/// Adds a line to the project's log, in one short append, as the to-dos do.
+pub fn record(root: &Path, line: &Line) -> io::Result<()> {
+    let path = log_file(root);
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+        crate::tasks::ignore_own_files(folder)?;
+    }
+    let mut text = serde_json::to_string(line)?;
+    text.push('\n');
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// Every line of the log, in the order written; one that can't be read is skipped alone.
+pub fn load(root: &Path) -> Vec<Line> {
+    fs::read(log_file(root))
+        .unwrap_or_default()
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect()
+}
+
+/// The notes a run of lines leaves, in the order written: dismissed ones gone, confirmed and
+/// edited ones as they now are.
+pub fn replay(lines: &[Line]) -> Vec<Note> {
+    let mut notes: Vec<Note> = Vec::new();
+    for line in lines {
+        let at = notes.iter().position(|note| note.id == line.id);
+        match (line.kind.as_str(), at) {
+            ("confirm", Some(at)) => notes[at].confirmed = true,
+            ("dismiss", Some(at)) => {
+                notes.remove(at);
+            }
+            ("edit", Some(at)) => {
+                if !line.title.is_empty() {
+                    notes[at].title = line.title.clone();
+                }
+                if !line.why.is_empty() {
+                    notes[at].why = line.why.clone();
+                }
+            }
+            (kind, None) => {
+                let Some(kind) = NoteKind::parse(kind) else {
+                    continue;
+                };
+                notes.push(Note {
+                    id: line.id.clone(),
+                    kind,
+                    at: line.at,
+                    title: line.title.clone(),
+                    why: line.why.clone(),
+                    by: if line.by.is_empty() {
+                        YOU.to_string()
+                    } else {
+                        line.by.clone()
+                    },
+                    confirmed: line.confirmed,
+                    before: line.before.clone(),
+                    after: line.after.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    notes
+}
+
+/// The project's notes.
+pub fn notes(root: &Path) -> Vec<Note> {
+    replay(&load(root))
+}
+
+/// What a new note says.
+#[derive(Clone, Debug, Default)]
+pub struct NewNote {
+    pub title: String,
+    pub why: String,
+    pub by: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// Writes a note, and returns its id. The person's own is confirmed as written; an agent's
+/// waits for the person.
+pub fn note(root: &Path, kind: NoteKind, new: NewNote) -> io::Result<String> {
+    let id = todos::mint_id();
+    let by = if new.by.trim().is_empty() {
+        YOU.to_string()
+    } else {
+        new.by.trim().to_string()
+    };
+    record(
+        root,
+        &Line {
+            kind: kind.name().to_string(),
+            at: todos::now(),
+            id: id.clone(),
+            title: clip(new.title.trim()),
+            why: clip(new.why.trim()),
+            confirmed: by == YOU,
+            by,
+            before: new.before.map(|text| clip(text.trim())),
+            after: new.after.map(|text| clip(text.trim())),
+        },
+    )?;
+    Ok(id)
+}
+
+/// The note `key` names: its id, or a prefix of one that names no other.
+pub fn find_note<'a>(notes: &'a [Note], key: &str) -> Option<&'a Note> {
+    if let Some(note) = notes.iter().find(|note| note.id == key) {
+        return Some(note);
+    }
+    let mut found = notes.iter().filter(|note| note.id.starts_with(key));
+    match (found.next(), found.next()) {
+        (Some(note), None) if !key.is_empty() => Some(note),
+        _ => None,
+    }
+}
+
+fn answer(root: &Path, key: &str, kind: &str, title: &str, why: &str) -> io::Result<String> {
+    let notes = notes(root);
+    let Some(note) = find_note(&notes, key) else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no note matches {key:?}"),
+        ));
+    };
+    record(
+        root,
+        &Line {
+            kind: kind.to_string(),
+            at: todos::now(),
+            id: note.id.clone(),
+            title: clip(title.trim()),
+            why: clip(why.trim()),
+            by: YOU.to_string(),
+            ..Line::default()
+        },
+    )?;
+    Ok(note.id.clone())
+}
+
+/// The person's yes to a note. Returns the note's whole id.
+pub fn confirm(root: &Path, key: &str) -> io::Result<String> {
+    answer(root, key, "confirm", "", "")
+}
+
+/// The person's no: the note is gone from what Compass shows.
+pub fn dismiss(root: &Path, key: &str) -> io::Result<String> {
+    answer(root, key, "dismiss", "", "")
+}
+
+/// The person's own words for a note, its sentence or its reason; an empty one stays.
+pub fn edit(root: &Path, key: &str, title: &str, why: &str) -> io::Result<String> {
+    answer(root, key, "edit", title, why)
+}
+
+fn clip(text: &str) -> String {
+    match text.char_indices().nth(TEXT_LENGTH) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The read model
+
+/// Where a project is, in a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    /// An open decision, or a note waiting for the person's yes.
+    NeedsYou,
+    /// Commits in the last three days.
+    Moving,
+    /// Nothing for this many days.
+    Quiet { days: u64 },
+    /// The person said it's done.
+    Finished,
+}
+
+impl Status {
+    /// As the person reads it: "needs you", "moving", "quiet for 4 days", "finished".
+    pub fn words(self) -> String {
+        match self {
+            Self::NeedsYou => "needs you".to_string(),
+            Self::Moving => "moving".to_string(),
+            Self::Quiet { days: 0 } => "quiet".to_string(),
+            Self::Quiet { days: 1 } => "quiet for a day".to_string(),
+            Self::Quiet { days } => format!("quiet for {days} days"),
+            Self::Finished => "finished".to_string(),
+        }
+    }
+}
+
+/// What happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Release,
+    /// A branch merged that says it's a milestone.
+    Milestone,
+    /// An entry in the progress file.
+    Progress,
+    /// From the decision file, or a note.
+    Decision,
+    Change,
+    Reversed,
+    Dropped,
+    Paused,
+    Added,
+    Paper,
+    Run,
+}
+
+/// Where something was read: the evidence behind it, for the layer that shows identifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    Commit,
+    Tag,
+    Changelog,
+    Decisions,
+    Progress,
+    Status,
+    Note,
+    Todos,
+    Results,
+    Manuscript,
+    Branch,
+    Plan,
+}
+
+/// The evidence: its kind and a reference (a hash, a file and heading, a note's id).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Source {
+    pub kind: SourceKind,
+    pub reference: String,
+}
+
+impl Source {
+    fn new(kind: SourceKind, reference: impl Into<String>) -> Self {
+        Self {
+            kind,
+            reference: reference.into(),
+        }
+    }
+}
+
+/// One thing that happened, in time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Event {
+    pub kind: EventKind,
+    pub at: u64,
+    /// The takeaway, one plain sentence, with no identifiers.
+    pub title: String,
+    /// More plain words, such as a release's summary; empty when there's nothing more.
+    pub plain: String,
+    /// The reason, where one was given.
+    pub why: String,
+    /// Who said so: empty for what was read from the project, else `you` or an agent.
+    pub by: String,
+    /// False for what an agent wrote and the person hasn't confirmed.
+    pub confirmed: bool,
+    /// A note's id, to confirm or dismiss it by; empty otherwise.
+    pub id: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub source: Source,
+}
+
+impl Event {
+    fn read(kind: EventKind, at: u64, title: String, plain: String, source: Source) -> Self {
+        Self {
+            kind,
+            at,
+            title,
+            plain,
+            why: String::new(),
+            by: String::new(),
+            confirmed: true,
+            id: String::new(),
+            before: None,
+            after: None,
+            source,
+        }
+    }
+}
+
+/// Why the project needs the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedKind {
+    /// A decision the decision file has open.
+    Decide,
+    /// An agent's note, for a yes or a no.
+    Confirm,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Need {
+    pub kind: NeedKind,
+    /// One plain sentence.
+    pub title: String,
+    /// The decision's id (`D4`) or the note's.
+    pub id: String,
+    pub at: u64,
+    pub source: Source,
+}
+
+/// A release, from a release commit, a `v` tag or a changelog section, matched by version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Release {
+    pub version: String,
+    pub at: u64,
+    /// The changelog section's first paragraph, plain; empty without one.
+    pub summary: String,
+    pub commit: Option<String>,
+    pub tag: Option<String>,
+}
+
+/// Commits on one day, the committer's date in the local zone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Day {
+    /// `yyyy-mm-dd`.
+    pub date: String,
+    pub commits: u32,
+}
+
+/// A local branch not merged into the current HEAD: a path tried beside the main one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SidePath {
+    pub name: String,
+    pub at: u64,
+    pub subject: String,
+}
+
+/// The workspace's to-dos, counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TodoCount {
+    pub open: usize,
+    pub urgent: usize,
+}
+
+/// A decision from the decision file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Decision {
+    /// `D4`.
+    pub id: String,
+    pub title: String,
+    /// The word in its brackets, as written: resolved, open…
+    pub status: String,
+    pub open: bool,
+    /// When its heading first appeared in the file's history, else the file's own time.
+    pub at: u64,
+    /// The first paragraph under it, plain.
+    pub plain: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagKind {
+    /// The status page's date is older than the last commit.
+    StatusBehind,
+    NoPlan,
+    NoDecisions,
+    /// A run finished after the paper last changed.
+    PaperBehindRuns,
+}
+
+/// Something about how the project is kept that the person may want to know.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Flag {
+    pub kind: FlagKind,
+    /// One plain sentence.
+    pub plain: String,
+    pub source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Queued,
+    Running,
+    Finished,
+    Failed,
+}
+
+impl RunStatus {
+    /// The word a results file says it with, in any of the ways people write it.
+    fn parse(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "done" | "finished" | "complete" | "completed" | "success" | "succeeded" | "ok" => {
+                Some(Self::Finished)
+            }
+            "running" | "training" | "started" | "in progress" | "in_progress" | "evaluating" => {
+                Some(Self::Running)
+            }
+            "queued" | "pending" | "planned" | "waiting" | "scheduled" => Some(Self::Queued),
+            "failed" | "error" | "crashed" | "killed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    /// As the person reads it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Running => "Running",
+            Self::Finished => "Done",
+            Self::Failed => "Failed",
+        }
+    }
+}
+
+/// A run, from `runs/<folder>/results.json`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Run {
+    /// Its `method`, else its `name`, else its folder's name.
+    pub name: String,
+    pub folder: String,
+    /// The results file, from the project's folder.
+    pub file: String,
+    pub dataset: Option<String>,
+    pub status: Option<RunStatus>,
+    /// 0 to 1.
+    pub progress: Option<f64>,
+    /// Metric name to number, as the file has them.
+    pub metrics: BTreeMap<String, f64>,
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
+    /// The person's or the agent's words about it, from the file.
+    pub note: String,
+    /// When the file last changed.
+    pub at: u64,
+}
+
+impl Run {
+    /// Still going, or not started: its numbers aren't final.
+    pub fn going(&self) -> bool {
+        matches!(self.status, Some(RunStatus::Running | RunStatus::Queued))
+    }
+}
+
+/// A row copied from a paper, from `runs/reference.json`: published numbers and where from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reference {
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub dataset: Option<String>,
+    #[serde(default)]
+    pub metrics: BTreeMap<String, f64>,
+}
+
+/// How far a section of the manuscript has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionState {
+    Written,
+    /// It has a TODO, or under `DRAFT_WORDS` words.
+    Draft,
+    NotStarted,
+}
+
+/// A section of the manuscript.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Section {
+    pub title: String,
+    pub file: String,
+    /// Its heading's line in its file, from one.
+    pub line: usize,
+    pub words: usize,
+    /// It has a TODO, FIXME or `\todo` in it.
+    pub todo: bool,
+    pub empty: bool,
+    /// An agent's note, not yet confirmed, says the paper no longer matches the work here.
+    pub out_of_date: bool,
+}
+
+/// Under this many words, a section is a draft.
+pub const DRAFT_WORDS: usize = 150;
+
+impl Section {
+    pub fn state(&self) -> SectionState {
+        if self.empty || self.words == 0 {
+            SectionState::NotStarted
+        } else if self.todo || self.words < DRAFT_WORDS {
+            SectionState::Draft
+        } else {
+            SectionState::Written
+        }
+    }
+}
+
+/// A figure in the paper: what it draws and its caption.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PaperFigure {
+    /// As `\includegraphics` names it.
+    pub named: String,
+    /// The picture found for it, from the project's folder, as LaTeX finds it: from `paper/`,
+    /// as named or with `.png`, `.pdf`, `.jpg` or `.jpeg`.
+    pub path: Option<String>,
+    pub caption: String,
+    pub file: String,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Research {
+    pub runs: Vec<Run>,
+    pub reference: Vec<Reference>,
+    /// Every metric a row has, the reference file's in its order first, then the runs'.
+    pub columns: Vec<String>,
+    pub manuscript: Vec<Section>,
+    pub figures: Vec<PaperFigure>,
+    /// The paper's first file, from the project's folder.
+    pub paper: Option<String>,
+    /// Why the paper as a whole is behind the work, a plain sentence each.
+    pub out_of_date: Vec<String>,
+}
+
+impl Research {
+    /// The best value of a metric over the rows whose numbers are final: the published ones
+    /// and the runs that finished. Lower is better for a loss, an error, perplexity or time.
+    pub fn best(&self, metric: &str) -> Option<f64> {
+        let values = self
+            .reference
+            .iter()
+            .filter_map(|r| r.metrics.get(metric))
+            .chain(
+                self.runs
+                    .iter()
+                    .filter(|r| !r.going())
+                    .filter_map(|r| r.metrics.get(metric)),
+            )
+            .copied()
+            .filter(|v| v.is_finite());
+        if lower_is_better(metric) {
+            values.reduce(f64::min)
+        } else {
+            values.reduce(f64::max)
+        }
+    }
+}
+
+/// Whether a smaller number is the better one, by the metric's name.
+pub fn lower_is_better(metric: &str) -> bool {
+    let name = metric.to_ascii_lowercase();
+    [
+        "loss",
+        "error",
+        "err",
+        "perplexity",
+        "ppl",
+        "latency",
+        "time",
+        "seconds",
+        "mse",
+        "mae",
+        "rmse",
+        "wer",
+        "cer",
+        "fid",
+        "memory",
+    ]
+    .iter()
+    .any(|word| {
+        name.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == *word || (word.len() > 3 && part.starts_with(word)))
+    })
+}
+
+/// One project, as Compass reads it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Project {
+    pub root: PathBuf,
+    pub name: String,
+    pub kind: Kind,
+    pub status: Status,
+    /// One plain sentence.
+    pub where_it_stands: String,
+    pub needs_you: Vec<Need>,
+    /// Oldest first.
+    pub events: Vec<Event>,
+    /// Oldest first.
+    pub releases: Vec<Release>,
+    pub decisions: Vec<Decision>,
+    pub last_commit: Option<u64>,
+    /// Oldest first, only days with commits.
+    pub activity_by_day: Vec<Day>,
+    pub side_paths: Vec<SidePath>,
+    pub todos: TodoCount,
+    pub flags: Vec<Flag>,
+    pub research: Option<Research>,
+    /// Every commit's time, newest first, for `since`.
+    #[serde(skip)]
+    pub commit_times: Vec<u64>,
+}
+
+/// One commit, as the log gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Commit {
+    hash: String,
+    at: u64,
+    /// The committer's date in the local zone, `yyyy-mm-dd`.
+    day: String,
+    parents: usize,
+    subject: String,
+}
+
+/// What's read from git that only a new HEAD changes: the slow part, kept by `Cache`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct History {
+    head: Option<String>,
+    commits: Vec<Commit>,
+    /// Decision id → when its heading first appeared.
+    decided: HashMap<String, u64>,
+    /// The decision file this was read for.
+    decisions_file: Option<String>,
+}
+
+impl History {
+    fn read(root: &Path, head: Option<String>, decisions_file: Option<&str>) -> Self {
+        let Some(head) = head else {
+            return Self::default();
+        };
+        let format = "--format=%H%x1f%ct%x1f%cd%x1f%P%x1f%s";
+        let log = git(
+            root,
+            &[
+                "log",
+                format,
+                "--date=format-local:%Y-%m-%d",
+                MOST_COMMITS,
+                &head,
+            ],
+        )
+        .unwrap_or_default();
+        let commits = log.lines().filter_map(parse_commit).collect();
+        let decided = decisions_file.map_or_else(HashMap::new, |file| first_seen(root, file));
+        Self {
+            head: Some(head),
+            commits,
+            decided,
+            decisions_file: decisions_file.map(str::to_string),
+        }
+    }
+}
+
+fn parse_commit(line: &str) -> Option<Commit> {
+    let mut fields = line.split('\x1f');
+    let hash = fields.next()?.to_string();
+    let at = fields.next()?.parse::<u64>().ok()? * 1000;
+    let day = fields.next()?.to_string();
+    let parents = fields.next()?.split_whitespace().count();
+    let subject = fields.next().unwrap_or("").to_string();
+    Some(Commit {
+        hash,
+        at,
+        day,
+        parents,
+        subject,
+    })
+}
+
+/// When each decision heading first appeared in the file, from one pass over its history.
+fn first_seen(root: &Path, file: &str) -> HashMap<String, u64> {
+    let mut seen = HashMap::new();
+    let Some(patches) = git(
+        root,
+        &[
+            "log",
+            "--reverse",
+            "--format=%x1e%ct",
+            "--unified=0",
+            "--no-color",
+            "--no-ext-diff",
+            "-p",
+            MOST_COMMITS,
+            "--",
+            file,
+        ],
+    ) else {
+        return seen;
+    };
+    let mut at = 0;
+    for line in patches.lines() {
+        if let Some(time) = line.strip_prefix('\x1e') {
+            at = time.trim().parse::<u64>().unwrap_or(0) * 1000;
+        } else if let Some(added) = line.strip_prefix('+')
+            && let Some(heading) = parse_decision_heading(added)
+        {
+            seen.entry(heading.0).or_insert(at);
+        }
+    }
+    seen
+}
+
+/// `### D4 Title [status]` → (`D4`, title, status).
+fn parse_decision_heading(line: &str) -> Option<(String, String, String)> {
+    let rest = line.strip_prefix("### ")?.trim();
+    let (id, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let number = id.strip_prefix('D')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let rest = rest.trim();
+    let (title, status) = match rest.rfind('[') {
+        Some(open) if rest.ends_with(']') => (
+            rest[..open].trim(),
+            rest[open + 1..rest.len() - 1].trim().to_string(),
+        ),
+        _ => (rest, String::new()),
+    };
+    Some((id.to_string(), title.to_string(), status))
+}
+
+/// A status word that leaves a decision for the person.
+fn is_open(status: &str) -> bool {
+    let status = status.to_ascii_lowercase();
+    status.starts_with("open")
+        || matches!(
+            status.as_str(),
+            "pending" | "proposed" | "unresolved" | "undecided" | "question" | "needs you"
+        )
+}
+
+/// Reads one project. Everything optional; nothing written anywhere.
+pub fn read(tracked: &Tracked, now: u64) -> Project {
+    let head = head(&tracked.folder);
+    let decisions_file = first_file(&tracked.folder, &DECISIONS);
+    let history = History::read(&tracked.folder, head, decisions_file);
+    build(tracked, now, &history)
+}
+
+fn head(root: &Path) -> Option<String> {
+    git(root, &["rev-parse", "--verify", "-q", "HEAD"]).map(|text| text.trim().to_string())
+}
+
+fn first_file(root: &Path, names: &[&'static str]) -> Option<&'static str> {
+    names.iter().copied().find(|name| root.join(name).is_file())
+}
+
+fn read_first(root: &Path, names: &[&'static str]) -> Option<(&'static str, String)> {
+    let name = first_file(root, names)?;
+    Some((name, fs::read_to_string(root.join(name)).ok()?))
+}
+
+fn modified(path: &Path) -> Option<u64> {
+    let time = fs::metadata(path).ok()?.modified().ok()?;
+    let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
+    let root = &tracked.folder;
+    let name = root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    );
+    let mut events = Vec::new();
+    let mut flags = Vec::new();
+    let last = history.commits.first();
+    let last_commit = last.map(|c| c.at);
+
+    // Releases: commits, tags and the changelog, by version.
+    let changelog = read_first(root, &CHANGELOGS);
+    let releases = releases(root, history, changelog.as_ref().map(|(_, t)| t.as_str()));
+    for release in &releases {
+        let source = match (&release.commit, &release.tag) {
+            (Some(hash), _) => Source::new(SourceKind::Commit, hash.clone()),
+            (None, Some(tag)) => Source::new(SourceKind::Tag, tag.clone()),
+            (None, None) => Source::new(
+                SourceKind::Changelog,
+                format!(
+                    "{} [{}]",
+                    changelog.as_ref().map_or("CHANGELOG.md", |(n, _)| n),
+                    release.version
+                ),
+            ),
+        };
+        events.push(Event::read(
+            EventKind::Release,
+            release.at,
+            format!("Released {}.", release.version),
+            release.summary.clone(),
+            source,
+        ));
+    }
+
+    // Milestones: merges that say so.
+    for commit in &history.commits {
+        if commit.parents > 1
+            && commit.subject.starts_with("Merge")
+            && commit.subject.to_ascii_lowercase().contains("milestone")
+        {
+            events.push(Event::read(
+                EventKind::Milestone,
+                commit.at,
+                format!("Merged {}.", merged_name(&commit.subject)),
+                String::new(),
+                Source::new(SourceKind::Commit, commit.hash.clone()),
+            ));
+        }
+    }
+
+    // Activity.
+    let mut by_day: BTreeMap<&str, u32> = BTreeMap::new();
+    for commit in &history.commits {
+        *by_day.entry(commit.day.as_str()).or_default() += 1;
+    }
+    let activity_by_day = by_day
+        .into_iter()
+        .map(|(date, commits)| Day {
+            date: date.to_string(),
+            commits,
+        })
+        .collect();
+
+    // Decisions.
+    let mut decisions = Vec::new();
+    match read_first(root, &DECISIONS) {
+        Some((file, text)) => {
+            let fallback = modified(&root.join(file)).unwrap_or(now);
+            decisions = parse_decisions(&text, |id| {
+                history.decided.get(id).copied().unwrap_or(fallback)
+            });
+            for decision in &decisions {
+                let title = if decision.open {
+                    format!("Open question: {}", sentence(&decision.title))
+                } else {
+                    format!("Decided: {}", sentence(&decision.title))
+                };
+                events.push(Event::read(
+                    EventKind::Decision,
+                    decision.at,
+                    title,
+                    decision.plain.clone(),
+                    Source::new(SourceKind::Decisions, format!("{file} {}", decision.id)),
+                ));
+            }
+        }
+        None => flags.push(Flag {
+            kind: FlagKind::NoDecisions,
+            plain: "No decision file found, so the only decisions here are the ones noted."
+                .to_string(),
+            source: Source::new(SourceKind::Decisions, DECISIONS.join(" or ")),
+        }),
+    }
+    if first_file(root, &PLANS).is_none() {
+        flags.push(Flag {
+            kind: FlagKind::NoPlan,
+            plain: "No plan file found, so there's nothing to measure progress against."
+                .to_string(),
+            source: Source::new(SourceKind::Plan, PLANS.join(" or ")),
+        });
+    }
+
+    // Progress.
+    let mut latest_progress: Option<(u64, String)> = None;
+    if let Some((file, text)) = read_first(root, &PROGRESS) {
+        for (title, at) in parse_progress(&text) {
+            if latest_progress.as_ref().is_none_or(|(when, _)| at >= *when) {
+                latest_progress = Some((at, title.clone()));
+            }
+            events.push(Event::read(
+                EventKind::Progress,
+                at,
+                sentence(&title),
+                String::new(),
+                Source::new(SourceKind::Progress, format!("{file} {title}")),
+            ));
+        }
+    }
+
+    // The status page.
+    if let (Some((file, text)), Some(last)) = (read_first(root, &STATUS), last)
+        && let Some(updated) = status_date(&text)
+        && let Some(worked) = day_number(&last.day)
+    {
+        let behind = worked - updated;
+        if behind > 0 {
+            let days = if behind == 1 {
+                "a day".to_string()
+            } else {
+                format!("{behind} days")
+            };
+            flags.push(Flag {
+                kind: FlagKind::StatusBehind,
+                plain: format!("The status page is {days} behind the work."),
+                source: Source::new(SourceKind::Status, file),
+            });
+        }
+    }
+
+    // Notes.
+    let mut needs = Vec::new();
+    for note in notes(root) {
+        if !note.confirmed {
+            needs.push(Need {
+                kind: NeedKind::Confirm,
+                title: format!(
+                    "{} noted, for your yes: {}",
+                    note.by,
+                    lower_first(&sentence(&note.title))
+                ),
+                id: note.id.clone(),
+                at: note.at,
+                source: Source::new(SourceKind::Note, note.id.clone()),
+            });
+        }
+        events.push(Event {
+            kind: note.kind.event(),
+            at: note.at,
+            title: format!(
+                "{}: {}",
+                note.kind.lead(),
+                lower_first(&sentence(&note.title))
+            ),
+            plain: String::new(),
+            why: note.why.clone(),
+            by: note.by.clone(),
+            confirmed: note.confirmed,
+            id: note.id.clone(),
+            before: note.before.clone(),
+            after: note.after.clone(),
+            source: Source::new(SourceKind::Note, note.id),
+        });
+    }
+    for decision in decisions.iter().filter(|d| d.open) {
+        needs.push(Need {
+            kind: NeedKind::Decide,
+            title: format!("Decide: {}", sentence(&decision.title)),
+            id: decision.id.clone(),
+            at: decision.at,
+            source: Source::new(
+                SourceKind::Decisions,
+                format!(
+                    "{} {}",
+                    first_file(root, &DECISIONS).unwrap_or(""),
+                    decision.id
+                ),
+            ),
+        });
+    }
+    needs.sort_by_key(|need| need.at);
+
+    // To-dos.
+    let items = todos::list(root);
+    let mut count = TodoCount::default();
+    for item in &items {
+        if todos::effective(item, &items) != todos::State::Done {
+            count.open += 1;
+            if item.priority == todos::Priority::Urgent {
+                count.urgent += 1;
+            }
+        }
+    }
+
+    let side_paths = side_paths(root, history.head.is_some());
+    let mut research = (tracked.kind == Kind::Research).then(|| research(root));
+    if let Some(research) = &mut research {
+        // An agent's note that the paper no longer matches the work: on the section it
+        // names, else on the paper as a whole, until the person answers it.
+        for event in events
+            .iter()
+            .filter(|e| e.kind == EventKind::Paper && !e.confirmed)
+        {
+            let said = format!("{} {}", event.title, event.why).to_lowercase();
+            let mut named = false;
+            for section in &mut research.manuscript {
+                if !section.title.is_empty() && said.contains(&section.title.to_lowercase()) {
+                    section.out_of_date = true;
+                    named = true;
+                }
+            }
+            if !named {
+                research.out_of_date.push(event.title.clone());
+            }
+        }
+        let finished = research
+            .runs
+            .iter()
+            .filter(|run| run.status == Some(RunStatus::Finished))
+            .map(|run| run.at)
+            .max();
+        let written = paper_files(root)
+            .iter()
+            .filter_map(|file| modified(file))
+            .max();
+        if let (Some(finished), Some(written)) = (finished, written)
+            && finished > written
+        {
+            research
+                .out_of_date
+                .push("A run finished after the paper last changed.".to_string());
+            flags.push(Flag {
+                kind: FlagKind::PaperBehindRuns,
+                plain: "A run finished after the paper last changed.".to_string(),
+                source: Source::new(SourceKind::Results, RUNS),
+            });
+        }
+    }
+
+    events.sort_by_key(|event| event.at);
+    let status = if tracked.finished {
+        Status::Finished
+    } else if !needs.is_empty() {
+        Status::NeedsYou
+    } else {
+        match last_commit {
+            Some(at) if now.saturating_sub(at) < MOVING_DAYS * DAY => Status::Moving,
+            Some(at) => Status::Quiet {
+                days: now.saturating_sub(at) / DAY,
+            },
+            None => Status::Quiet { days: 0 },
+        }
+    };
+    let where_it_stands = where_it_stands(&releases, latest_progress, last);
+    Project {
+        root: root.clone(),
+        name,
+        kind: tracked.kind,
+        status,
+        where_it_stands,
+        needs_you: needs,
+        events,
+        releases,
+        decisions,
+        last_commit,
+        activity_by_day,
+        side_paths,
+        todos: count,
+        flags,
+        research,
+        commit_times: history.commits.iter().map(|c| c.at).collect(),
+    }
+}
+
+/// The latest release's summary while the work hasn't gone far past it, else the latest
+/// progress entry, else the last commit's subject: one sentence, always.
+fn where_it_stands(
+    releases: &[Release],
+    progress: Option<(u64, String)>,
+    last: Option<&Commit>,
+) -> String {
+    if let Some(release) = releases.last()
+        && last.is_none_or(|c| c.at.saturating_sub(release.at) <= RECENT_RELEASE_DAYS * DAY)
+    {
+        return if release.summary.is_empty() {
+            format!("Released {}.", release.version)
+        } else {
+            format!(
+                "Released {}: {}",
+                release.version,
+                lower_first(&sentence(&release.summary))
+            )
+        };
+    }
+    if let Some((_, title)) = progress {
+        return sentence(&title);
+    }
+    if let Some(commit) = last {
+        return sentence(&without_ids(&commit.subject));
+    }
+    "Nothing recorded yet.".to_string()
+}
+
+/// A commit's subject without the identifiers it ends with, which belong to the evidence:
+/// "Native phone apps first (D31, D14)" and "More ad formats, D39" are the words before them.
+fn without_ids(subject: &str) -> String {
+    let mut text = subject.trim();
+    loop {
+        let before = text;
+        if let Some(inside) = text.strip_suffix(')')
+            && let Some(open) = inside.rfind('(')
+            && is_id_list(&inside[open + 1..])
+        {
+            text = inside[..open].trim_end();
+        }
+        if let Some(at) = text.rfind([',', ';', ':', '-', '\u{2013}', '\u{2014}'])
+            && is_id_list(&text[at + 1..])
+        {
+            text = text[..at].trim_end();
+        }
+        if text == before {
+            break;
+        }
+    }
+    if text.is_empty() {
+        subject.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// Words that are only identifiers: `D14`, `M8.5`, `#12`, by commas or spaces.
+fn is_id_list(text: &str) -> bool {
+    let mut any = false;
+    for word in text.split([',', ' ']).filter(|w| !w.is_empty()) {
+        if !is_id(word) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// `D14`, `M8.5`, `ADR12` or `#12`: a few capitals or a hash, then a number.
+fn is_id(word: &str) -> bool {
+    let digits = match word.strip_prefix('#') {
+        Some(rest) => rest,
+        None => {
+            let letters = word.bytes().take_while(u8::is_ascii_uppercase).count();
+            if !(1..=3).contains(&letters) {
+                return false;
+            }
+            &word[letters..]
+        }
+    };
+    !digits.is_empty()
+        && digits.as_bytes()[0].is_ascii_digit()
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && !digits.ends_with('.')
+}
+
+fn releases(root: &Path, history: &History, changelog: Option<&str>) -> Vec<Release> {
+    fn entry<'a>(
+        all: &'a mut BTreeMap<String, Release>,
+        version: &str,
+        at: u64,
+    ) -> &'a mut Release {
+        all.entry(version.to_string()).or_insert_with(|| Release {
+            version: version.to_string(),
+            at,
+            summary: String::new(),
+            commit: None,
+            tag: None,
+        })
+    }
+    let mut by_version: BTreeMap<String, Release> = BTreeMap::new();
+    if let Some(text) = changelog {
+        for (version, at, summary) in parse_changelog(text) {
+            entry(&mut by_version, &version, at.unwrap_or(0)).summary = summary;
+        }
+    }
+    let tags = if history.head.is_some() {
+        git(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)%1f%(creatordate:unix)",
+                "refs/tags/v*",
+            ],
+        )
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    for line in tags.lines() {
+        let Some((tag, at)) = line.split_once('\x1f') else {
+            continue;
+        };
+        let version = tag.trim_start_matches('v');
+        if !is_version(version) {
+            continue;
+        }
+        let at = at.trim().parse::<u64>().unwrap_or(0) * 1000;
+        let release = entry(&mut by_version, version, at);
+        release.tag = Some(tag.to_string());
+        if release.commit.is_none() {
+            release.at = at;
+        }
+    }
+    // Oldest first, so a version released twice keeps its first commit.
+    for commit in history.commits.iter().rev() {
+        if let Some(version) = release_version(&commit.subject) {
+            let release = entry(&mut by_version, version, commit.at);
+            if release.commit.is_none() {
+                release.commit = Some(commit.hash.clone());
+                release.at = commit.at;
+            }
+        }
+    }
+    let mut all: Vec<Release> = by_version.into_values().collect();
+    all.sort_by_key(|release| release.at);
+    all
+}
+
+/// `Release 0.23.0` or `Release v1.2.3 …` → the version.
+fn release_version(subject: &str) -> Option<&str> {
+    let rest = subject.strip_prefix("Release ")?;
+    let rest = rest.strip_prefix('v').unwrap_or(rest);
+    let version = rest.split_whitespace().next()?;
+    let version = version.trim_end_matches([':', ',', '.']);
+    is_version(version).then_some(version)
+}
+
+/// `x.y.z`, with anything after a `-` or `+`.
+fn is_version(text: &str) -> bool {
+    let core = text.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Each `## [x.y.z] - date` section: its version, date, and first paragraph, plain.
+fn parse_changelog(text: &str) -> Vec<(String, Option<u64>, String)> {
+    let mut sections = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(heading) = line.strip_prefix("## ") else {
+            continue;
+        };
+        let heading = heading.trim();
+        let version = heading
+            .trim_start_matches('[')
+            .split([']', ' '])
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('v');
+        if !is_version(version) {
+            continue;
+        }
+        let at = find_date(heading).map(day_ms);
+        let mut paragraph = Vec::new();
+        while let Some(next) = lines.peek() {
+            if next.starts_with("## ") {
+                break;
+            }
+            let next = lines.next().unwrap_or("").trim();
+            if next.starts_with('#') || next.starts_with("- ") || next.starts_with("* ") {
+                if paragraph.is_empty() {
+                    continue;
+                }
+                break;
+            }
+            if next.is_empty() {
+                if paragraph.is_empty() {
+                    continue;
+                }
+                break;
+            }
+            paragraph.push(next);
+        }
+        sections.push((version.to_string(), at, plain(&paragraph.join(" "))));
+    }
+    sections
+}
+
+/// Each decision heading, with the first paragraph under it.
+fn parse_decisions(text: &str, at: impl Fn(&str) -> u64) -> Vec<Decision> {
+    let mut decisions: Vec<Decision> = Vec::new();
+    let mut paragraph: Option<Vec<&str>> = None;
+    let finish = |decisions: &mut Vec<Decision>, paragraph: &mut Option<Vec<&str>>| {
+        if let (Some(lines), Some(last)) = (paragraph.take(), decisions.last_mut()) {
+            last.plain = plain(&lines.join(" "));
+        }
+    };
+    for line in text.lines() {
+        if let Some((id, title, status)) = parse_decision_heading(line) {
+            finish(&mut decisions, &mut paragraph);
+            decisions.push(Decision {
+                at: at(&id),
+                id,
+                title,
+                open: is_open(&status),
+                status,
+                plain: String::new(),
+            });
+            paragraph = Some(Vec::new());
+            continue;
+        }
+        if line.starts_with('#') {
+            finish(&mut decisions, &mut paragraph);
+            continue;
+        }
+        if let Some(lines) = paragraph.as_mut() {
+            let line = line.trim();
+            if line.is_empty() {
+                if !lines.is_empty() {
+                    finish(&mut decisions, &mut paragraph);
+                }
+            } else {
+                lines.push(line);
+            }
+        }
+    }
+    finish(&mut decisions, &mut paragraph);
+    decisions
+}
+
+/// `## Title (yyyy-mm-dd)` and `## yyyy-mm-dd: Title` headings: title and day.
+fn parse_progress(text: &str) -> Vec<(String, u64)> {
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let Some(heading) = line.strip_prefix("## ") else {
+            continue;
+        };
+        let heading = heading.trim();
+        if let Some(open) = heading.rfind('(')
+            && heading.ends_with(')')
+            && let Some(day) = whole_date(&heading[open + 1..heading.len() - 1])
+        {
+            entries.push((heading[..open].trim().to_string(), day_ms(day)));
+        } else if let Some(day) = heading.get(..10).and_then(whole_date) {
+            let title = heading[10..].trim_start_matches([':', ' ', '-', '—', '–']);
+            entries.push((title.trim().to_string(), day_ms(day)));
+        }
+    }
+    entries
+}
+
+/// The date on a status page's "Last updated" line, as a day number.
+fn status_date(text: &str) -> Option<i64> {
+    text.lines()
+        .find(|line| line.to_ascii_lowercase().contains("last updated"))
+        .and_then(find_date)
+}
+
+/// `Merge branch 'milestone-3-review'` → `milestone 3 review`.
+fn merged_name(subject: &str) -> String {
+    let name = subject
+        .split('\'')
+        .nth(1)
+        .or_else(|| {
+            subject
+                .split(" from ")
+                .nth(1)
+                .and_then(|from| from.split_whitespace().next())
+                .map(|from| from.rsplit('/').next().unwrap_or(from))
+        })
+        .unwrap_or(subject);
+    name.replace(['-', '_'], " ")
+}
+
+fn side_paths(root: &Path, repository: bool) -> Vec<SidePath> {
+    if !repository {
+        return Vec::new();
+    }
+    let listed = git(
+        root,
+        &[
+            "for-each-ref",
+            "--no-merged=HEAD",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%1f%(committerdate:unix)%1f%(subject)",
+            "refs/heads",
+        ],
+    )
+    .unwrap_or_default();
+    listed
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\x1f');
+            Some(SidePath {
+                name: fields.next()?.to_string(),
+                at: fields.next()?.trim().parse::<u64>().ok()? * 1000,
+                subject: fields.next().unwrap_or("").to_string(),
+            })
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// Research
+
+/// The most runs read, and the largest results file: enough for a study, a bound on a sweep.
+const MOST_RUNS: usize = 200;
+const MOST_RESULTS_BYTES: u64 = 1_000_000;
+/// Numbers in a results file that say where a run is, not how it did.
+const NOT_METRICS: [&str; 10] = [
+    "progress", "started", "finished", "start", "end", "epoch", "epochs", "step", "steps", "seed",
+];
+
+fn research(root: &Path) -> Research {
+    let mut folders: Vec<PathBuf> = fs::read_dir(root.join(RUNS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    let mut runs = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    for folder in folders {
+        if runs.len() >= MOST_RUNS {
+            break;
+        }
+        let file = folder.join("results.json");
+        let Ok(meta) = fs::metadata(&file) else {
+            continue;
+        };
+        if meta.len() > MOST_RESULTS_BYTES {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&text) else {
+            continue;
+        };
+        let name = folder
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into());
+        let path = file
+            .strip_prefix(root)
+            .unwrap_or(&file)
+            .display()
+            .to_string();
+        runs.push(parse_run(fields, name, path, modified(&file).unwrap_or(0)));
+        texts.push(text);
+    }
+    let reference_text = fs::read(root.join(REFERENCE))
+        .ok()
+        .filter(|bytes| bytes.len() as u64 <= MOST_RESULTS_BYTES)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    let reference = serde_json::from_str(&reference_text)
+        .ok()
+        .map(parse_reference)
+        .unwrap_or_default();
+    // The columns: as the reference file has them, then as each run adds more.
+    let mut columns: Vec<String> = Vec::new();
+    let mut add = |names: Vec<&String>, text: &str| {
+        let mut names: Vec<&String> = names
+            .into_iter()
+            .filter(|name| !columns.contains(name))
+            .collect();
+        names.sort_by_key(|name| text.find(&format!("\"{name}\"")).unwrap_or(usize::MAX));
+        for name in names {
+            if !columns.contains(name) {
+                columns.push(name.clone());
+            }
+        }
+    };
+    for row in &reference {
+        add(row.metrics.keys().collect(), &reference_text);
+    }
+    for (run, text) in runs.iter().zip(&texts) {
+        add(run.metrics.keys().collect(), text);
+    }
+    let lines = paper_lines(root);
+    let paper = lines.first().map(|(file, ..)| {
+        file.strip_prefix(root)
+            .unwrap_or(file)
+            .display()
+            .to_string()
+    });
+    Research {
+        runs,
+        reference,
+        columns,
+        manuscript: manuscript(root, &lines),
+        figures: figures(root, &lines),
+        paper,
+        out_of_date: Vec::new(),
+    }
+}
+
+/// A run from its results file, taking what's there in the shapes people write: its metrics
+/// under `metrics` (or `results`), or as numbers at the top, as the first runs had them.
+fn parse_run(
+    fields: serde_json::Map<String, serde_json::Value>,
+    folder: String,
+    file: String,
+    at: u64,
+) -> Run {
+    use serde_json::Value;
+    let mut run = Run {
+        name: folder.clone(),
+        folder,
+        file,
+        dataset: None,
+        status: None,
+        progress: None,
+        metrics: BTreeMap::new(),
+        started: None,
+        finished: None,
+        note: String::new(),
+        at,
+    };
+    let mut method = None;
+    for (key, value) in fields {
+        match (key.to_ascii_lowercase().as_str(), value) {
+            ("method", Value::String(name)) => method = Some(name),
+            ("name", Value::String(name)) => run.name = name,
+            ("dataset", Value::String(name)) => run.dataset = Some(name),
+            ("status" | "state", Value::String(word)) => run.status = RunStatus::parse(&word),
+            ("progress", Value::Number(n)) => {
+                run.progress = n
+                    .as_f64()
+                    .map(|p| if p > 1.0 { p / 100.0 } else { p }.clamp(0.0, 1.0));
+            }
+            ("started" | "start", value) => run.started = time_of(&value),
+            ("finished" | "end" | "ended", value) => run.finished = time_of(&value),
+            ("note" | "notes", Value::String(words)) => run.note = clip(&words),
+            ("metrics" | "results", Value::Object(metrics)) => {
+                for (name, value) in metrics {
+                    if let Some(n) = value.as_f64() {
+                        run.metrics.insert(name, n);
+                    }
+                }
+            }
+            (lower, Value::Number(n)) if !NOT_METRICS.contains(&lower) => {
+                if let Some(n) = n.as_f64() {
+                    run.metrics.insert(key, n);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(method) = method {
+        run.name = method;
+    }
+    if run.status.is_none() {
+        run.status = if run.finished.is_some() || run.progress == Some(1.0) {
+            Some(RunStatus::Finished)
+        } else if run.progress.is_some() {
+            Some(RunStatus::Running)
+        } else {
+            None
+        };
+    }
+    run
+}
+
+/// A time as a results file gives it: seconds or milliseconds since the epoch, or a date,
+/// with or without its time of day.
+fn time_of(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Number(n) => {
+            let n = n.as_f64()?;
+            (n > 0.0).then_some(if n < 1e11 { n * 1000.0 } else { n } as u64)
+        }
+        serde_json::Value::String(text) => {
+            let day = whole_date(text.get(..10)?)?;
+            let mut at = day_ms(day);
+            let clock = text.get(11..16).unwrap_or("");
+            if let Some((hours, minutes)) = clock.split_once(':')
+                && let (Ok(h), Ok(m)) = (hours.parse::<u64>(), minutes.parse::<u64>())
+            {
+                at += (h * 60 + m) * 60_000;
+            }
+            Some(at)
+        }
+        _ => None,
+    }
+}
+
+/// The published rows, from a list of them or an object holding the list under `rows`; each
+/// named by `name` or `method`, its source as `source` or `from`, its metrics as `metrics`
+/// or as numbers beside its name.
+fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
+    use serde_json::Value;
+    let rows = match value {
+        Value::Array(rows) => rows,
+        Value::Object(mut fields) => match ["rows", "reference", "references", "papers"]
+            .iter()
+            .find_map(|key| fields.remove(*key))
+        {
+            Some(Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let mut found = Vec::new();
+    for row in rows {
+        let Value::Object(fields) = row else {
+            continue;
+        };
+        let mut reference = Reference {
+            name: String::new(),
+            source: String::new(),
+            dataset: None,
+            metrics: BTreeMap::new(),
+        };
+        for (key, value) in fields {
+            match (key.to_ascii_lowercase().as_str(), value) {
+                ("name" | "method" | "model", Value::String(name)) => reference.name = name,
+                ("source" | "from" | "citation" | "paper", Value::String(words)) => {
+                    reference.source = words;
+                }
+                ("dataset", Value::String(name)) => reference.dataset = Some(name),
+                ("metrics" | "results", Value::Object(metrics)) => {
+                    for (name, value) in metrics {
+                        if let Some(n) = value.as_f64() {
+                            reference.metrics.insert(name, n);
+                        }
+                    }
+                }
+                (_, Value::Number(n)) => {
+                    if let Some(n) = n.as_f64() {
+                        reference.metrics.insert(key, n);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !reference.name.is_empty() {
+            found.push(reference);
+        }
+    }
+    found
+}
+
+/// The paper's lines, each with its file and its line number there: `paper/main.tex` with
+/// what `\input` and `\include` bring in, where they bring it, else every `paper/*.tex` in
+/// turn.
+fn paper_lines(root: &Path) -> Vec<(PathBuf, usize, String)> {
+    let folder = root.join(PAPER);
+    let main = folder.join("main.tex");
+    let mut lines = Vec::new();
+    if main.is_file() {
+        let mut seen = vec![main.clone()];
+        taken_in(&folder, &main, &mut seen, &mut lines, 0);
+        return lines;
+    }
+    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "tex"))
+        .collect();
+    files.sort();
+    for file in files {
+        if let Ok(text) = fs::read_to_string(&file) {
+            let numbered = text.lines().enumerate();
+            lines.extend(numbered.map(|(at, line)| (file.clone(), at + 1, line.to_string())));
+        }
+    }
+    lines
+}
+
+/// The paper's files, for when it last changed.
+fn paper_files(root: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for (file, ..) in paper_lines(root) {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// A file's lines, with those of the files it takes in at their places, a few levels down.
+fn taken_in(
+    folder: &Path,
+    file: &Path,
+    seen: &mut Vec<PathBuf>,
+    lines: &mut Vec<(PathBuf, usize, String)>,
+    depth: usize,
+) {
+    let Ok(text) = fs::read_to_string(file) else {
+        return;
+    };
+    for (at, line) in text.lines().enumerate() {
+        lines.push((file.to_path_buf(), at + 1, line.to_string()));
+        if depth >= 4 {
+            continue;
+        }
+        for name in commands(line, &["\\input{", "\\include{"]) {
+            let mut path = folder.join(&name);
+            if path.extension().is_none() {
+                path.set_extension("tex");
+            }
+            if path.is_file() && !seen.contains(&path) {
+                seen.push(path.clone());
+                taken_in(folder, &path, seen, lines, depth + 1);
+            }
+        }
+    }
+}
+
+/// The braced argument of each of `names` in a line, outside its comment.
+fn commands(line: &str, names: &[&str]) -> Vec<String> {
+    let line = uncommented(line);
+    let mut found = Vec::new();
+    for name in names {
+        let mut rest = line;
+        while let Some(at) = rest.find(name) {
+            rest = &rest[at + name.len()..];
+            if let Some(arg) = braced(rest) {
+                found.push(arg.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// The words up to the brace that closes one already open.
+fn braced(text: &str) -> Option<&str> {
+    let mut depth = 1;
+    for (at, ch) in text.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[..at]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A line of TeX up to its first unescaped `%`.
+fn uncommented(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte == b'%' && (at == 0 || bytes[at - 1] != b'\\') {
+            return &line[..at];
+        }
+    }
+    line
+}
+
+/// TeX made plain: its commands' names, braces and ties gone, their words kept.
+fn tex_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                // A command's name goes; an escaped letter stays as itself.
+                if chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                    while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                        chars.next();
+                    }
+                } else if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '{' | '}' => {}
+            '~' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    clip(&out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The manuscript's sections, in the order the paper has them. Words in commands, and before
+/// `\begin{document}`, aren't counted; a TODO in a comment still marks a section.
+fn manuscript(root: &Path, lines: &[(PathBuf, usize, String)]) -> Vec<Section> {
+    let starts = lines
+        .iter()
+        .position(|(_, _, line)| uncommented(line).contains("\\begin{document}"))
+        .unwrap_or(0);
+    let mut sections: Vec<Section> = Vec::new();
+    for (file, number, line) in &lines[starts..] {
+        let marked = line.contains("TODO") || line.contains("FIXME") || line.contains("\\todo");
+        let code = uncommented(line);
+        let heading = ["\\section{", "\\section*{"]
+            .iter()
+            .find_map(|cmd| code.find(cmd).map(|at| &code[at + cmd.len()..]))
+            .and_then(braced);
+        if let Some(title) = heading {
+            sections.push(Section {
+                title: tex_plain(title),
+                file: file
+                    .strip_prefix(root)
+                    .unwrap_or(file)
+                    .display()
+                    .to_string(),
+                line: *number,
+                words: 0,
+                todo: marked,
+                empty: true,
+                out_of_date: false,
+            });
+            continue;
+        }
+        let Some(section) = sections.last_mut() else {
+            continue;
+        };
+        section.todo |= marked;
+        section.words += code
+            .split_whitespace()
+            .filter(|word| !word.starts_with('\\') && word.chars().any(char::is_alphabetic))
+            .count();
+        section.empty = section.words == 0;
+    }
+    sections
+}
+
+/// The paper's figures: each `\includegraphics`, with the `\caption` of the figure it's in.
+fn figures(root: &Path, lines: &[(PathBuf, usize, String)]) -> Vec<PaperFigure> {
+    let folder = root.join(PAPER);
+    let mut found: Vec<PaperFigure> = Vec::new();
+    // The first figure of the environment the lines are in, for its caption.
+    let mut first_here: Option<usize> = None;
+    for (file, number, line) in lines {
+        let code = uncommented(line);
+        if code.contains("\\begin{figure") {
+            first_here = Some(found.len());
+        }
+        let mut rest = code;
+        while let Some(at) = rest.find("\\includegraphics") {
+            rest = &rest[at + "\\includegraphics".len()..];
+            // Past its options, in brackets, to its braced name.
+            let after = rest
+                .trim_start()
+                .strip_prefix('[')
+                .and_then(|r| r.find(']').map(|end| &r[end + 1..]))
+                .unwrap_or(rest);
+            let Some(named) = after.trim_start().strip_prefix('{').and_then(braced) else {
+                continue;
+            };
+            let named = named.trim().to_string();
+            let path = picture_of(&folder, &named)
+                .map(|p| p.strip_prefix(root).unwrap_or(&p).display().to_string());
+            found.push(PaperFigure {
+                named,
+                path,
+                caption: String::new(),
+                file: file
+                    .strip_prefix(root)
+                    .unwrap_or(file)
+                    .display()
+                    .to_string(),
+                line: *number,
+            });
+        }
+        for caption in commands(line, &["\\caption{"]) {
+            let from = first_here.unwrap_or(found.len().saturating_sub(1));
+            let from = from.min(found.len());
+            if let Some(figure) = found[from..].iter_mut().find(|f| f.caption.is_empty()) {
+                figure.caption = tex_plain(&caption);
+            }
+        }
+        if code.contains("\\end{figure") {
+            first_here = None;
+        }
+    }
+    found
+}
+
+/// The picture a name in `\includegraphics` stands for, as LaTeX looks for it.
+fn picture_of(folder: &Path, named: &str) -> Option<PathBuf> {
+    let base = folder.join(named);
+    if base.is_file() {
+        return Some(base);
+    }
+    ["png", "pdf", "jpg", "jpeg"]
+        .iter()
+        .map(|extension| {
+            let mut path = base.clone().into_os_string();
+            path.push(".");
+            path.push(extension);
+            PathBuf::from(path)
+        })
+        .find(|path| path.is_file())
+}
+
+// ---------------------------------------------------------------------------------------
+// Since
+
+/// What changed after `t`, as a few plain sentences: commits, releases, milestones,
+/// decisions and changes of plan, and what needs the person now.
+pub fn since(project: &Project, t: u64) -> Vec<String> {
+    let mut said = Vec::new();
+    let commits = project.commit_times.iter().filter(|at| **at > t).count();
+    match commits {
+        0 => {}
+        1 => said.push("One commit.".to_string()),
+        n => said.push(format!("{n} commits.")),
+    }
+    let released: Vec<&Release> = project.releases.iter().filter(|r| r.at > t).collect();
+    match released.as_slice() {
+        [] => {}
+        [one] if one.summary.is_empty() => said.push(format!("Released {}.", one.version)),
+        [one] => said.push(format!(
+            "Released {}: {}",
+            one.version,
+            lower_first(&sentence(&one.summary))
+        )),
+        [first, .., last] => said.push(format!(
+            "Released {} to {}, {} releases.",
+            first.version,
+            last.version,
+            released.len()
+        )),
+    }
+    let merged: Vec<String> = project
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Milestone && e.at > t)
+        .map(|e| {
+            e.title
+                .trim_start_matches("Merged ")
+                .trim_end_matches('.')
+                .to_string()
+        })
+        .collect();
+    if !merged.is_empty() {
+        said.push(format!("Merged {}.", merged.join(", ")));
+    }
+    let changed: Vec<&Event> = project
+        .events
+        .iter()
+        .filter(|e| {
+            e.at > t
+                && !matches!(
+                    e.kind,
+                    EventKind::Release | EventKind::Milestone | EventKind::Progress
+                )
+        })
+        .collect();
+    for event in changed.iter().rev().take(3) {
+        let mut line = event.title.clone();
+        if !event.confirmed {
+            line = format!("{} (unconfirmed)", line.trim_end_matches('.'));
+            line.push('.');
+        }
+        said.push(line);
+    }
+    if changed.len() > 3 {
+        said.push(format!(
+            "And {} more changes and decisions.",
+            changed.len() - 3
+        ));
+    }
+    match project.needs_you.as_slice() {
+        [] => {}
+        [one] => said.push(format!("Needs you: {}", lower_first(&one.title))),
+        many => said.push(format!(
+            "{} things need you, the first: {}",
+            many.len(),
+            lower_first(&many[0].title)
+        )),
+    }
+    if said.is_empty() {
+        said.push("Nothing has changed since then.".to_string());
+    }
+    said
+}
+
+// ---------------------------------------------------------------------------------------
+// The plan then and now
+
+/// The plan file compared over time: the first of these the project has now.
+pub const PLAN_FILES: [&str; 5] = [
+    "docs/PLAN.md",
+    "PLAN.md",
+    "docs/ROADMAP.md",
+    "ROADMAP.md",
+    "docs/DESIGN.md",
+];
+
+/// The point a plan is compared from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Since {
+    /// The plan as it was first committed.
+    Start,
+    /// The plan as it was at this time: the last time the person looked.
+    Time(u64),
+}
+
+/// A plan then and now: its headings kept, added and gone, and the changes and decisions
+/// between, with their reasons.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Drift {
+    /// The plan file, as the project names it.
+    pub file: String,
+    /// When the version compared was committed, or the time asked for where there was none.
+    pub then: u64,
+    /// Headings as they're written now, in the order they stand.
+    pub kept: Vec<String>,
+    pub added: Vec<String>,
+    /// Headings as they were written then.
+    pub gone: Vec<String>,
+    /// Changes of plan and decisions after `then`, oldest first.
+    pub events: Vec<Event>,
+    /// "4 kept, 2 added, 1 gone; 1 change not confirmed."
+    pub summary: String,
+}
+
+/// The project's plan as it was at `from`, against the file as it is now. None without a
+/// plan file.
+pub fn drift(project: &Project, from: Since) -> Option<Drift> {
+    let root = &project.root;
+    let file = first_file(root, &PLAN_FILES)?;
+    let now_text = fs::read_to_string(root.join(file)).ok()?;
+    let found = match from {
+        Since::Start => git(
+            root,
+            &[
+                "log",
+                "--reverse",
+                "--format=%H%x1f%ct",
+                MOST_COMMITS,
+                "--",
+                file,
+            ],
+        )
+        .and_then(|log| log.lines().next().map(str::to_string)),
+        Since::Time(t) => {
+            let before = format!("--before={}", t / 1000);
+            git(
+                root,
+                &["log", "-1", "--format=%H%x1f%ct", &before, "--", file],
+            )
+            .and_then(|log| log.lines().next().map(str::to_string))
+        }
+    };
+    let (then_text, then) = match found.as_deref().and_then(|line| line.split_once('\x1f')) {
+        Some((rev, at)) => {
+            let shown = git(root, &["show", &format!("{rev}:{file}")]).unwrap_or_default();
+            (shown, at.trim().parse::<u64>().unwrap_or(0) * 1000)
+        }
+        // Not committed by then: everything in it now came after.
+        None => (
+            String::new(),
+            match from {
+                Since::Time(t) => t,
+                Since::Start => 0,
+            },
+        ),
+    };
+    let before = plan_headings(&then_text);
+    let after = plan_headings(&now_text);
+    let known = |list: &[String], heading: &str| {
+        let key = heading_key(heading);
+        list.iter().any(|h| heading_key(h) == key)
+    };
+    let kept: Vec<String> = after
+        .iter()
+        .filter(|h| known(&before, h))
+        .cloned()
+        .collect();
+    let added: Vec<String> = after
+        .iter()
+        .filter(|h| !known(&before, h))
+        .cloned()
+        .collect();
+    let gone: Vec<String> = before
+        .iter()
+        .filter(|h| !known(&after, h))
+        .cloned()
+        .collect();
+    let events: Vec<Event> = project
+        .events
+        .iter()
+        .filter(|e| e.at > then && e.kind.is_change())
+        .cloned()
+        .collect();
+    let unconfirmed = events.iter().filter(|e| !e.confirmed).count();
+    let tail = match unconfirmed {
+        0 if events.is_empty() => "no changes of plan recorded.".to_string(),
+        0 => "every change confirmed.".to_string(),
+        1 => "1 change not confirmed.".to_string(),
+        n => format!("{n} changes not confirmed."),
+    };
+    let summary = format!(
+        "{} kept, {} added, {} gone; {tail}",
+        kept.len(),
+        added.len(),
+        gone.len()
+    );
+    Some(Drift {
+        file: file.to_string(),
+        then,
+        kept,
+        added,
+        gone,
+        events,
+        summary,
+    })
+}
+
+impl EventKind {
+    /// A decision or a change of plan: what the plan's story is made of, as against what was
+    /// shipped or logged.
+    pub fn is_change(self) -> bool {
+        matches!(
+            self,
+            Self::Decision
+                | Self::Change
+                | Self::Reversed
+                | Self::Dropped
+                | Self::Paused
+                | Self::Added
+        )
+    }
+}
+
+/// A plan's section headings, `##` and `###`, plain, in order: not its title, and nothing in
+/// a fenced block of code.
+pub fn plan_headings(text: &str) -> Vec<String> {
+    let mut headings = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let Some(rest) = line
+            .strip_prefix("### ")
+            .or_else(|| line.strip_prefix("## "))
+        else {
+            continue;
+        };
+        let words = plain(rest.trim().trim_end_matches('#').trim());
+        if !words.is_empty() {
+            headings.push(words);
+        }
+    }
+    headings
+}
+
+/// A heading as two versions of a plan are matched by: its words in lower case, without a
+/// number before them or a stop after.
+fn heading_key(heading: &str) -> String {
+    let words = heading
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+        .trim()
+        .trim_end_matches(['.', ':']);
+    words.to_lowercase()
+}
+
+// ---------------------------------------------------------------------------------------
+// The cache
+
+/// What a read depends on: HEAD, the refs, the files read, and the hour (status counts days).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stamp {
+    head: Option<String>,
+    times: Vec<Option<(SystemTime, u64)>>,
+    hour: u64,
+    tracked: Tracked,
+}
+
+fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+impl Stamp {
+    fn of(tracked: &Tracked, now: u64) -> Self {
+        let root = &tracked.folder;
+        let found = git(root, &["rev-parse", "--git-common-dir", "HEAD"]).unwrap_or_default();
+        let mut lines = found.lines();
+        let common = lines.next().map(|dir| root.join(dir));
+        let head = lines.next().map(str::to_string);
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(common) = common {
+            for name in ["packed-refs", "refs/heads", "refs/tags", "HEAD"] {
+                paths.push(common.join(name));
+            }
+        }
+        for name in CHANGELOGS
+            .iter()
+            .chain(&DECISIONS)
+            .chain(&PROGRESS)
+            .chain(&STATUS)
+            .chain(&PLANS)
+        {
+            paths.push(root.join(name));
+        }
+        paths.push(log_file(root));
+        paths.push(root.join(".cellix/todos.jsonl"));
+        if tracked.kind == Kind::Research {
+            paths.push(root.join(REFERENCE));
+            paths.push(root.join(RUNS));
+            paths.push(root.join(PAPER));
+            if let Ok(folders) = fs::read_dir(root.join(RUNS)) {
+                paths.extend(folders.flatten().map(|f| f.path().join("results.json")));
+            }
+            paths.extend(paper_files(root));
+        }
+        Self {
+            head,
+            times: paths.iter().map(|p| stamp_of(p)).collect(),
+            hour: now / 3_600_000,
+            tracked: tracked.clone(),
+        }
+    }
+}
+
+/// Reads kept until what they were read from changes. One per window, or per thread.
+#[derive(Default)]
+pub struct Cache {
+    kept: HashMap<PathBuf, (Stamp, History, Project)>,
+}
+
+impl Cache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A project as `read` gives it: the last read while nothing it came from has changed,
+    /// and git's history kept while HEAD is the same.
+    pub fn read(&mut self, tracked: &Tracked, now: u64) -> Project {
+        let stamp = Stamp::of(tracked, now);
+        if let Some((kept, _, project)) = self.kept.get(&tracked.folder)
+            && *kept == stamp
+        {
+            return project.clone();
+        }
+        let decisions_file = first_file(&tracked.folder, &DECISIONS);
+        let history = match self.kept.remove(&tracked.folder) {
+            Some((_, history, _))
+                if history.head == stamp.head
+                    && history.decisions_file.as_deref() == decisions_file =>
+            {
+                history
+            }
+            _ => History::read(&tracked.folder, stamp.head.clone(), decisions_file),
+        };
+        let project = build(tracked, now, &history);
+        self.kept
+            .insert(tracked.folder.clone(), (stamp, history, project.clone()));
+        project
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Words and dates
+
+/// Markdown made plain: no emphasis, code marks or link targets, one space between words.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' | '`' => {}
+            ']' if chars.peek() == Some(&'(') => {
+                for skipped in chars.by_ref() {
+                    if skipped == ')' {
+                        break;
+                    }
+                }
+            }
+            '[' => {}
+            _ => out.push(ch),
+        }
+    }
+    clip(&out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The first sentence of some words, plain, capitalised and ended with a full stop.
+pub fn sentence(text: &str) -> String {
+    let text = plain(text);
+    let mut end = text.len();
+    let bytes = text.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if matches!(byte, b'.' | b'!' | b'?') && bytes.get(at + 1).is_none_or(|b| *b == b' ') {
+            end = at + 1;
+            break;
+        }
+    }
+    let mut first = text[..end].trim().to_string();
+    if first.is_empty() {
+        return first;
+    }
+    if let Some(ch) = first.chars().next()
+        && ch.is_lowercase()
+    {
+        first = ch.to_uppercase().collect::<String>() + &first[ch.len_utf8()..];
+    }
+    if !first.ends_with(['.', '!', '?']) {
+        first.push('.');
+    }
+    first
+}
+
+/// The same words, starting in lower case unless they start with a name or an acronym.
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && !second.is_uppercase() => {
+            first.to_lowercase().collect::<String>() + &text[first.len_utf8()..]
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + of_cycle - 719_468
+}
+
+/// `yyyy-mm-dd` and nothing else, as a day number.
+fn whole_date(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let bytes = text.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let year: i64 = text[..4].parse().ok()?;
+    let month: i64 = text[5..7].parse().ok()?;
+    let day: i64 = text[8..].parse().ok()?;
+    ((1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| days_from_civil(year, month, day))
+}
+
+/// The first `yyyy-mm-dd` in some words, as a day number.
+fn find_date(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    (0..bytes.len().saturating_sub(9)).find_map(|at| {
+        let window = text.get(at..at + 10)?;
+        let digits = |range: std::ops::Range<usize>| {
+            bytes[at + range.start..at + range.end]
+                .iter()
+                .all(u8::is_ascii_digit)
+        };
+        let before = at.checked_sub(1).map(|b| bytes[b]);
+        (digits(0..4)
+            && digits(5..7)
+            && digits(8..10)
+            && before.is_none_or(|b| !b.is_ascii_digit()))
+        .then(|| whole_date(window))
+        .flatten()
+    })
+}
+
+/// A day number written `yyyy-mm-dd`.
+fn day_number(date: &str) -> Option<i64> {
+    whole_date(date)
+}
+
+/// The start of a day, in milliseconds since the epoch.
+fn day_ms(day: i64) -> u64 {
+    u64::try_from(day).unwrap_or(0) * DAY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    const NOW_DAY: &str = "2026-12-02";
+
+    fn run(root: &Path, args: &[&str], date: &str) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn commit(root: &Path, file: &str, text: &str, subject: &str, date: &str) {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        run(root, &["add", "-A"], date);
+        run(root, &["commit", "-q", "-m", subject], date);
+    }
+
+    fn ms(date: &str) -> u64 {
+        day_ms(whole_date(date).unwrap())
+    }
+
+    /// A product with two releases, a changelog, an open decision added after the first,
+    /// progress headings in both styles, a status page a week old, a milestone merged and a
+    /// branch left aside, and an agent's note waiting for the person.
+    fn product() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["init", "-q", "-b", "main"], "2026-11-01T12:00:00Z");
+        run(
+            root,
+            &["config", "user.email", "t@example.com"],
+            "2026-11-01T12:00:00Z",
+        );
+        run(root, &["config", "user.name", "T"], "2026-11-01T12:00:00Z");
+        commit(
+            root,
+            "docs/PLAN.md",
+            "# Plan\n",
+            "Plan the work",
+            "2026-11-01T12:00:00Z",
+        );
+        commit(
+            root,
+            "docs/DECISIONS.md",
+            "# Decisions\n\n### D1 Use SQLite [resolved]\n\nOne file is enough for one person.\n",
+            "Decide the store",
+            "2026-11-02T12:00:00Z",
+        );
+        commit(
+            root,
+            "CHANGELOG.md",
+            "# Changelog\n\n## [0.1.0] - 2026-11-03\n\nThe first useful release.\n\n### Added\n- A thing.\n",
+            "Release 0.1.0",
+            "2026-11-03T12:00:00Z",
+        );
+        run(root, &["tag", "v0.1.0"], "2026-11-03T12:00:00Z");
+        run(
+            root,
+            &["checkout", "-q", "-b", "milestone-2-sync"],
+            "2026-11-04T12:00:00Z",
+        );
+        commit(root, "sync.txt", "sync\n", "Sync", "2026-11-04T12:00:00Z");
+        run(root, &["checkout", "-q", "main"], "2026-11-05T12:00:00Z");
+        commit(
+            root,
+            "other.txt",
+            "x\n",
+            "Other work",
+            "2026-11-05T12:00:00Z",
+        );
+        run(
+            root,
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "milestone-2-sync",
+                "-m",
+                "Merge branch 'milestone-2-sync'",
+            ],
+            "2026-11-06T12:00:00Z",
+        );
+        commit(
+            root,
+            "docs/DECISIONS.md",
+            "# Decisions\n\n### D1 Use SQLite [resolved]\n\nOne file is enough for one person.\n\n### D2 Sync over HTTP or SSH [open]\n\nBoth work; SSH needs no server.\n",
+            "Ask about sync",
+            "2026-11-20T12:00:00Z",
+        );
+        commit(
+            root,
+            "docs/PROGRESS.md",
+            "# Progress\n\n## 2026-11-01: started\n\n- x\n\n## Sync works offline (2026-11-21)\n\n- y\n",
+            "Progress",
+            "2026-11-21T12:00:00Z",
+        );
+        commit(
+            root,
+            "docs/STATUS.md",
+            "# Status\n\nLast updated: 2026-11-21.\n",
+            "Status",
+            "2026-11-21T13:00:00Z",
+        );
+        commit(
+            root,
+            "CHANGELOG.md",
+            "# Changelog\n\n## [0.2.0] - 2026-11-28\n\n**Sync** works offline. And more.\n\n## [0.1.0] - 2026-11-03\n\nThe first useful release.\n",
+            "Release 0.2.0",
+            "2026-11-28T12:00:00Z",
+        );
+        run(
+            root,
+            &["checkout", "-q", "-b", "try-crdt"],
+            "2026-11-29T12:00:00Z",
+        );
+        commit(
+            root,
+            "crdt.txt",
+            "c\n",
+            "Try a CRDT",
+            "2026-11-29T12:00:00Z",
+        );
+        run(root, &["checkout", "-q", "main"], "2026-11-29T12:00:00Z");
+        commit(
+            root,
+            "late.txt",
+            "l\n",
+            "Fix a typo",
+            "2026-11-29T12:00:00Z",
+        );
+        dir
+    }
+
+    /// Everything Compass reads from a product, each from its own file, and what it makes of
+    /// it: its releases and their summaries, the milestone, the decision left open and the
+    /// day it was asked, progress, the stale status page, the branch left aside, and the
+    /// agent's note that, with the open decision, makes it need the person.
+    #[test]
+    fn a_product_is_read_from_what_it_keeps() {
+        let dir = product();
+        let root = dir.path();
+        let id = note(
+            root,
+            NoteKind::Dropped,
+            NewNote {
+                title: "dropped the CRDT approach".into(),
+                why: "Merges were too slow for big files".into(),
+                by: "claude".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        let mine = note(
+            root,
+            NoteKind::Change,
+            NewNote {
+                title: "Sync comes before search".into(),
+                by: YOU.into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        todos::add(root, "Fix the crash", YOU, YOU, None, "").unwrap();
+
+        let now = ms(NOW_DAY);
+        let project = read(&Tracked::new(root, Kind::Product), now);
+
+        let versions: Vec<(&str, Option<&str>)> = project
+            .releases
+            .iter()
+            .map(|r| (r.version.as_str(), r.tag.as_deref()))
+            .collect();
+        assert_eq!(versions, [("0.1.0", Some("v0.1.0")), ("0.2.0", None)]);
+        assert_eq!(project.releases[1].summary, "Sync works offline. And more.");
+        assert!(project.releases.iter().all(|r| r.commit.is_some()));
+        assert_eq!(
+            project.where_it_stands,
+            "Released 0.2.0: sync works offline."
+        );
+
+        let open: Vec<&Decision> = project.decisions.iter().filter(|d| d.open).collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, "D2");
+        assert_eq!(open[0].title, "Sync over HTTP or SSH");
+        assert_eq!(open[0].plain, "Both work; SSH needs no server.");
+        let asked = open[0].at;
+        assert!(
+            asked >= ms("2026-11-20") && asked < ms("2026-11-21"),
+            "first seen when its heading was committed: {asked}"
+        );
+        assert!(project.decisions[0].at < ms("2026-11-03"), "D1 earlier");
+
+        assert_eq!(project.status, Status::NeedsYou);
+        let needs: Vec<(NeedKind, &str)> = project
+            .needs_you
+            .iter()
+            .map(|n| (n.kind, n.title.as_str()))
+            .collect();
+        assert_eq!(
+            needs,
+            [
+                (NeedKind::Decide, "Decide: Sync over HTTP or SSH."),
+                (
+                    NeedKind::Confirm,
+                    "claude noted, for your yes: dropped the CRDT approach."
+                ),
+            ]
+        );
+        let dropped = project
+            .events
+            .iter()
+            .find(|e| e.kind == EventKind::Dropped)
+            .unwrap();
+        assert!(!dropped.confirmed && dropped.by == "claude" && dropped.id == id);
+        assert_eq!(dropped.why, "Merges were too slow for big files");
+        let changed = project
+            .events
+            .iter()
+            .find(|e| e.kind == EventKind::Change)
+            .unwrap();
+        assert!(changed.confirmed, "the person's own note is confirmed");
+        assert_eq!(changed.id, mine);
+
+        let milestone = project
+            .events
+            .iter()
+            .find(|e| e.kind == EventKind::Milestone)
+            .unwrap();
+        assert_eq!(milestone.title, "Merged milestone 2 sync.");
+        assert_eq!(milestone.source.kind, SourceKind::Commit);
+
+        let progress: Vec<&str> = project
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::Progress)
+            .map(|e| e.title.as_str())
+            .collect();
+        assert_eq!(progress, ["Started.", "Sync works offline."]);
+        assert!(
+            project.events.windows(2).all(|w| w[0].at <= w[1].at),
+            "in time"
+        );
+        // Identifiers stay in the evidence, out of the sentences.
+        for event in &project.events {
+            assert!(
+                !event.title.contains(&event.source.reference) || event.source.reference.is_empty(),
+                "{event:?}"
+            );
+        }
+
+        let flags: Vec<(FlagKind, &str)> = project
+            .flags
+            .iter()
+            .map(|f| (f.kind, f.plain.as_str()))
+            .collect();
+        assert_eq!(
+            flags,
+            [(
+                FlagKind::StatusBehind,
+                "The status page is 8 days behind the work."
+            )]
+        );
+        let side: Vec<&str> = project.side_paths.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(side, ["try-crdt"]);
+        assert_eq!(project.todos, TodoCount { open: 1, urgent: 0 });
+        assert_eq!(project.last_commit, Some(ms("2026-11-29") + 12 * 3_600_000));
+        let commits: u32 = project.activity_by_day.iter().map(|d| d.commits).sum();
+        assert_eq!(commits as usize, project.commit_times.len());
+        assert!(project.research.is_none());
+    }
+
+    /// Once the person answers the note and the decision is resolved, nothing needs them:
+    /// a project with commits in three days is moving, then quiet, and finished when marked.
+    #[test]
+    fn the_status_follows_what_needs_you_and_the_last_commit() {
+        let dir = product();
+        let root = dir.path();
+        let id = note(
+            root,
+            NoteKind::Paused,
+            NewNote {
+                title: "Paused search".into(),
+                by: "codex".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        let tracked = Tracked::new(root, Kind::Product);
+        let now = ms(NOW_DAY);
+        assert_eq!(read(&tracked, now).status, Status::NeedsYou);
+        confirm(root, &id[..6]).unwrap();
+        fs::write(
+            root.join("docs/DECISIONS.md"),
+            "### D2 Sync over HTTP or SSH [resolved]\n",
+        )
+        .unwrap();
+        let project = read(&tracked, now);
+        assert!(project.needs_you.is_empty(), "{:?}", project.needs_you);
+        assert_eq!(project.status, Status::Moving);
+        assert_eq!(
+            read(&tracked, now + 10 * DAY).status,
+            Status::Quiet { days: 12 }
+        );
+        let finished = Tracked {
+            finished: true,
+            ..tracked.clone()
+        };
+        assert_eq!(read(&finished, now).status, Status::Finished);
+
+        // A dismissed note is gone; an edit gives it the person's words.
+        let other = note(
+            root,
+            NoteKind::Added,
+            NewNote {
+                title: "Added export".into(),
+                by: "codex".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        edit(root, &other, "Added export to CSV", "").unwrap();
+        assert_eq!(notes(root).last().unwrap().title, "Added export to CSV");
+        dismiss(root, &other).unwrap();
+        assert!(notes(root).iter().all(|n| n.id != other));
+        assert!(confirm(root, "zzzz").is_err());
+    }
+
+    /// A subject's trailing identifiers go, whatever joins them on; words that only look like
+    /// one, or a subject that is nothing but ids, stay.
+    #[test]
+    fn a_commit_subject_loses_the_ids_it_ends_with() {
+        for (subject, plain) in [
+            (
+                "Native phone apps first (D31, D14)",
+                "Native phone apps first",
+            ),
+            ("A lean look like Muse's (D30)", "A lean look like Muse's"),
+            ("More ad formats, D39", "More ad formats"),
+            ("Merge the sync work (M8.5) (#12)", "Merge the sync work"),
+            ("Ship it: D4", "Ship it"),
+            ("Bump to 2.0 (beta)", "Bump to 2.0 (beta)"),
+            ("Use HTTP/2 everywhere", "Use HTTP/2 everywhere"),
+            ("Fix the Q4 report, D9", "Fix the Q4 report"),
+            ("D14", "D14"),
+        ] {
+            assert_eq!(without_ids(subject), plain, "{subject}");
+        }
+    }
+
+    /// Where it stands falls back to the progress file once a release is far behind the
+    /// work, then to the last commit.
+    #[test]
+    fn where_it_stands_is_one_sentence_from_the_freshest_source() {
+        let dir = product();
+        let root = dir.path();
+        commit(
+            root,
+            "more.txt",
+            "m\n",
+            "fix the sync retry loop",
+            "2026-12-20T12:00:00Z",
+        );
+        let tracked = Tracked::new(root, Kind::Product);
+        let now = ms("2026-12-21");
+        assert_eq!(read(&tracked, now).where_it_stands, "Sync works offline.");
+        fs::remove_file(root.join("docs/PROGRESS.md")).unwrap();
+        assert_eq!(
+            read(&tracked, now).where_it_stands,
+            "Fix the sync retry loop."
+        );
+        // The subject's own identifiers belong to the evidence, not the sentence.
+        commit(
+            root,
+            "more.txt",
+            "n\n",
+            "Native phone apps first (D31, D14)",
+            "2026-12-20T13:00:00Z",
+        );
+        assert_eq!(
+            read(&tracked, now).where_it_stands,
+            "Native phone apps first."
+        );
+        let empty = tempfile::tempdir().unwrap();
+        let nothing = read(&Tracked::new(empty.path(), Kind::Product), now);
+        assert_eq!(nothing.where_it_stands, "Nothing recorded yet.");
+        assert_eq!(nothing.status, Status::Quiet { days: 0 });
+        let kinds: Vec<FlagKind> = nothing.flags.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [FlagKind::NoDecisions, FlagKind::NoPlan]);
+    }
+
+    /// What changed since a time: commits counted, releases as a range, the milestone, the
+    /// decisions and notes, and what needs the person.
+    #[test]
+    fn since_says_what_changed_in_a_few_sentences() {
+        let dir = product();
+        let root = dir.path();
+        note(
+            root,
+            NoteKind::Dropped,
+            NewNote {
+                title: "Dropped the CRDT approach".into(),
+                by: "claude".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        let project = read(&Tracked::new(root, Kind::Product), ms(NOW_DAY));
+        let said = since(&project, ms("2026-11-02") + 13 * 3_600_000);
+        assert_eq!(
+            said,
+            [
+                "9 commits.",
+                "Released 0.1.0 to 0.2.0, 2 releases.",
+                "Merged milestone 2 sync.",
+                "Dropped: dropped the CRDT approach (unconfirmed).",
+                "Open question: Sync over HTTP or SSH.",
+                "2 things need you, the first: decide: Sync over HTTP or SSH.",
+            ]
+        );
+        let later = since(&project, ms("2026-11-27"));
+        assert_eq!(later[0], "2 commits.");
+        assert_eq!(later[1], "Released 0.2.0: sync works offline.");
+        let empty = Project {
+            needs_you: Vec::new(),
+            ..project.clone()
+        };
+        assert_eq!(
+            since(&empty, ms(NOW_DAY) + DAY),
+            ["Nothing has changed since then."]
+        );
+    }
+
+    /// A research project's runs, the rows copied from papers, and its manuscript's sections
+    /// with their words and TODOs; a run finished after the paper changed is flagged.
+    #[test]
+    fn a_research_project_reads_its_runs_and_paper() {
+        let dir = product();
+        let root = dir.path();
+        fs::create_dir_all(root.join("paper")).unwrap();
+        fs::write(
+            root.join("paper/main.tex"),
+            "\\documentclass{article}\n\\title{Ignored words here}\n\\begin{document}\n\\section{Introduction}\nWe study sync in three short words.\n\\input{method}\n\\section*{Results} % TODO numbers\n\\end{document}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("paper/method.tex"),
+            "\\section{Method}\nOur method is \\emph{simple}. % 100%\n",
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for (folder, text) in [
+            (
+                "base",
+                r#"{"name": "Baseline", "status": "finished", "accuracy": 0.81, "loss": 0.4, "note": "x"}"#,
+            ),
+            (
+                "big",
+                r#"{"status": "running", "progress": 0.5, "accuracy": 0.7}"#,
+            ),
+            ("broken", "not json"),
+        ] {
+            fs::create_dir_all(root.join("runs").join(folder)).unwrap();
+            fs::write(root.join("runs").join(folder).join("results.json"), text).unwrap();
+        }
+        fs::write(
+            root.join("runs/reference.json"),
+            r#"[{"name": "Prior work", "source": "Smith 2024", "metrics": {"accuracy": 0.78}}]"#,
+        )
+        .unwrap();
+        let project = read(&Tracked::new(root, Kind::Research), ms(NOW_DAY));
+        let research = project.research.as_ref().unwrap();
+        let runs: Vec<(&str, Option<RunStatus>, Option<f64>, usize)> = research
+            .runs
+            .iter()
+            .map(|r| (r.name.as_str(), r.status, r.progress, r.metrics.len()))
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                ("Baseline", Some(RunStatus::Finished), None, 2),
+                ("big", Some(RunStatus::Running), Some(0.5), 1),
+            ]
+        );
+        assert_eq!(research.runs[0].metrics["accuracy"], 0.81);
+        assert_eq!(research.reference[0].name, "Prior work");
+        assert_eq!(research.reference[0].metrics["accuracy"], 0.78);
+        let sections: Vec<(&str, usize, bool, bool)> = research
+            .manuscript
+            .iter()
+            .map(|s| (s.title.as_str(), s.words, s.todo, s.empty))
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                ("Introduction", 7, false, false),
+                ("Method", 3, false, false),
+                ("Results", 0, true, true),
+            ]
+        );
+        assert!(
+            project
+                .flags
+                .iter()
+                .any(|f| f.kind == FlagKind::PaperBehindRuns),
+            "{:?}",
+            project.flags
+        );
+    }
+
+    /// A research project's table, paper and figures, from the files in the shapes people
+    /// write them: runs with their metrics nested or flat, their status in words, progress as
+    /// a share or a percentage and dates as text or seconds; published rows listed or under
+    /// `rows`; the columns in the reference file's order; the best number of each column
+    /// over the rows that are final, lower for a loss; sections by how far they've got; a
+    /// figure found as LaTeX finds it, with its caption; and an agent's paper note on the
+    /// section it names, or on the paper.
+    #[test]
+    fn a_research_table_paper_and_figures_are_read_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |file: &str, text: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "runs/reference.json",
+            r#"{"rows": [
+                {"method": "SASRec", "from": "Kang and McAuley 2018",
+                 "metrics": {"Recall@10": 0.0605, "NDCG@10": 0.0318}},
+                {"name": "TIGER", "source": "Rajput et al. 2023", "Recall@10": 0.0648, "NDCG@10": 0.0384}
+            ]}"#,
+        );
+        write(
+            "runs/a-ours/results.json",
+            r#"{"method": "Ours", "dataset": "Beauty", "status": "done",
+                "metrics": {"Recall@10": 0.0701, "NDCG@10": 0.0350, "loss": 1.2},
+                "started": "2026-11-30T10:00", "finished": 1764590400, "note": "Three numbers per ID"}"#,
+        );
+        write(
+            "runs/b-bigger/results.json",
+            r#"{"method": "Bigger", "status": "Training", "progress": 40, "metrics": {"Recall@10": 0.09, "loss": 0.9}}"#,
+        );
+        write(
+            "runs/c-huge/results.json",
+            &format!(
+                "{{\"method\": \"Huge\", \"pad\": \"{}\"}}",
+                "x".repeat(1_100_000)
+            ),
+        );
+        let long = "word ".repeat(160);
+        write(
+            "paper/main.tex",
+            &format!(
+                "\\begin{{document}}\n\\section{{Introduction}}\n{long}\n\\input{{method}}\n\\section{{Results}}\n\\begin{{figure}}\n\\includegraphics[width=\\linewidth]{{figs/arch}}\n\\caption{{The model \\emph{{as built}}}}\n\\end{{figure}}\n\\section{{Conclusion}}\n\\end{{document}}\n"
+            ),
+        );
+        write(
+            "paper/method.tex",
+            "\\section{Method}\nIDs have four numbers. % TODO\n",
+        );
+        write("paper/figs/arch.png", "not really a picture");
+        for title in [
+            "The method section still says four numbers",
+            "The paper is behind",
+        ] {
+            note(
+                root,
+                NoteKind::Paper,
+                NewNote {
+                    title: title.into(),
+                    by: "claude".into(),
+                    ..NewNote::default()
+                },
+            )
+            .unwrap();
+        }
+        let project = read(&Tracked::new(root, Kind::Research), ms(NOW_DAY));
+        let research = project.research.unwrap();
+
+        let names: Vec<&str> = research.reference.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["SASRec", "TIGER"]);
+        assert_eq!(research.reference[0].source, "Kang and McAuley 2018");
+        assert_eq!(research.reference[1].metrics["NDCG@10"], 0.0384);
+        assert_eq!(research.columns, ["Recall@10", "NDCG@10", "loss"]);
+
+        let ours = &research.runs[0];
+        assert_eq!(
+            (ours.name.as_str(), ours.folder.as_str()),
+            ("Ours", "a-ours")
+        );
+        assert_eq!(ours.file, "runs/a-ours/results.json");
+        assert_eq!(ours.dataset.as_deref(), Some("Beauty"));
+        assert_eq!(ours.status, Some(RunStatus::Finished));
+        assert_eq!(ours.started, Some(ms("2026-11-30") + 10 * 3_600_000));
+        assert_eq!(ours.finished, Some(1_764_590_400_000));
+        assert_eq!(ours.note, "Three numbers per ID");
+        let bigger = &research.runs[1];
+        assert_eq!(bigger.status, Some(RunStatus::Running));
+        assert_eq!(bigger.progress, Some(0.4));
+        assert!(bigger.going());
+        assert_eq!(
+            research.runs.len(),
+            2,
+            "the file over a megabyte is left out"
+        );
+
+        // The running row's better numbers aren't final, so they aren't the best.
+        assert_eq!(research.best("Recall@10"), Some(0.0701));
+        assert_eq!(research.best("loss"), Some(1.2));
+        assert!(lower_is_better("val_loss") && lower_is_better("Perplexity"));
+        assert!(lower_is_better("latency_ms") && !lower_is_better("Recall@10"));
+
+        let sections: Vec<(&str, SectionState, usize, bool)> = research
+            .manuscript
+            .iter()
+            .map(|s| (s.title.as_str(), s.state(), s.line, s.out_of_date))
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                ("Introduction", SectionState::Written, 2, false),
+                ("Method", SectionState::Draft, 1, true),
+                ("Results", SectionState::Draft, 5, false),
+                ("Conclusion", SectionState::NotStarted, 10, false),
+            ]
+        );
+        assert_eq!(research.manuscript[1].file, "paper/method.tex");
+        assert_eq!(research.paper.as_deref(), Some("paper/main.tex"));
+        assert_eq!(
+            research.out_of_date,
+            ["Paper out of date: the paper is behind."]
+        );
+
+        assert_eq!(research.figures.len(), 1);
+        let figure = &research.figures[0];
+        assert_eq!(figure.named, "figs/arch");
+        assert_eq!(figure.path.as_deref(), Some("paper/figs/arch.png"));
+        assert_eq!(figure.caption, "The model as built");
+        assert_eq!((figure.file.as_str(), figure.line), ("paper/main.tex", 7));
+    }
+
+    /// The plan as first committed, and as it was at a time, against the file now: its
+    /// headings kept (matched without their numbers), added and gone, the changes and
+    /// decisions after then, and a line that sums it up.
+    #[test]
+    fn a_plan_is_compared_then_and_now() {
+        let dir = product();
+        let root = dir.path();
+        commit(
+            root,
+            "docs/PLAN.md",
+            "# Plan\n\n## 1. Scope\n\nOne person.\n\n## Store\n\n## Sync over SSH\n\n```\n## not a heading\n```\n",
+            "Plan the store and sync",
+            "2026-11-02T09:00:00Z",
+        );
+        commit(
+            root,
+            "docs/PLAN.md",
+            "# Plan\n\n## Scope\n\n## Sync over HTTP\n\n### Offline first\n",
+            "Change the plan",
+            "2026-11-25T09:00:00Z",
+        );
+        note(
+            root,
+            NoteKind::Change,
+            NewNote {
+                title: "Sync goes over HTTP".into(),
+                why: "SSH keys are a hurdle for most people".into(),
+                by: "claude".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        let project = read(&Tracked::new(root, Kind::Product), ms(NOW_DAY));
+
+        // From the start, the plan was only its title.
+        let start = drift(&project, Since::Start).unwrap();
+        assert_eq!(start.file, "docs/PLAN.md");
+        assert_eq!(start.then, ms("2026-11-01") + 12 * 3_600_000);
+        assert!(start.kept.is_empty() && start.gone.is_empty(), "{start:?}");
+        assert_eq!(start.added, ["Scope", "Sync over HTTP", "Offline first"]);
+
+        // From a time after the second version: the scope kept without its number.
+        let mid = drift(&project, Since::Time(ms("2026-11-10"))).unwrap();
+        assert_eq!(mid.then, ms("2026-11-02") + 9 * 3_600_000);
+        assert_eq!(mid.kept, ["Scope"]);
+        assert_eq!(mid.added, ["Sync over HTTP", "Offline first"]);
+        assert_eq!(mid.gone, ["Store", "Sync over SSH"]);
+        let titles: Vec<&str> = mid.events.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                // Decided at noon on the day the plan was written, at nine.
+                "Decided: Use SQLite.",
+                "Open question: Sync over HTTP or SSH.",
+                "Plan changed: sync goes over HTTP.",
+            ]
+        );
+        assert_eq!(mid.events[2].why, "SSH keys are a hurdle for most people");
+        assert_eq!(
+            mid.summary,
+            "1 kept, 2 added, 2 gone; 1 change not confirmed."
+        );
+
+        // Before the file was committed at all, everything in it came after.
+        let before = drift(&project, Since::Time(ms("2026-10-01"))).unwrap();
+        assert_eq!(before.then, ms("2026-10-01"));
+        assert_eq!(before.added.len(), 3);
+
+        // Without a plan file there's nothing to compare.
+        fs::remove_file(root.join("docs/PLAN.md")).unwrap();
+        assert!(drift(&project, Since::Start).is_none());
+    }
+
+    /// A cached read is the same as a fresh one, and a new commit or a changed file is seen.
+    #[test]
+    fn the_cache_keeps_a_read_until_its_sources_change() {
+        let dir = product();
+        let root = dir.path();
+        let tracked = Tracked::new(root, Kind::Product);
+        let now = ms(NOW_DAY);
+        let mut cache = Cache::new();
+        let first = cache.read(&tracked, now);
+        assert_eq!(first, read(&tracked, now));
+        assert_eq!(cache.read(&tracked, now), first);
+        note(
+            root,
+            NoteKind::Decision,
+            NewNote {
+                title: "Chose SSH".into(),
+                by: "claude".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cache.read(&tracked, now).needs_you.len(), 2);
+        commit(
+            root,
+            "z.txt",
+            "z\n",
+            "Release 0.3.0",
+            "2026-12-01T12:00:00Z",
+        );
+        let after = cache.read(&tracked, now);
+        assert_eq!(after.releases.last().unwrap().version, "0.3.0");
+        assert_eq!(after, read(&tracked, now));
+    }
+
+    #[test]
+    fn tracking_lives_in_the_settings_file_beside_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        assert_eq!(Tracking::from_settings(&file), Tracking::default());
+        fs::write(
+            &file,
+            r#"{"theme":"dark","compass":{"tracked":[{"folder":"/a/b","kind":"research"}],"seen":{"/a/b":5}}}"#,
+        )
+        .unwrap();
+        let tracking = Tracking::from_settings(&file);
+        let found = tracking.find(Path::new("/a/b/c")).unwrap();
+        assert_eq!(found.kind, Kind::Research);
+        assert!(tracking.find(Path::new("/a")).is_none());
+        assert_eq!(tracking.seen(Path::new("/a/b")), Some(5));
+        let mut changed = tracking.clone();
+        assert!(changed.untrack(Path::new("/a/b")));
+        assert!(changed.seen.is_empty() && changed.tracked.is_empty());
+    }
+
+    #[test]
+    fn words_and_dates() {
+        assert_eq!(sentence("the `cache` works. Then more"), "The cache works.");
+        assert_eq!(sentence("v1.2 is out"), "V1.2 is out.");
+        assert_eq!(whole_date("1970-01-02"), Some(1));
+        assert_eq!(
+            find_date("Last updated: **2026-11-24**."),
+            whole_date("2026-11-24")
+        );
+        assert_eq!(find_date("12026-11-24"), None);
+        assert_eq!(release_version("Release v1.2.3: notes"), Some("1.2.3"));
+        assert_eq!(release_version("Release notes"), None);
+        assert!(is_version("1.0.0-rc.1"));
+        assert_eq!(
+            parse_decision_heading("### D12 Meta development mode [resolved]"),
+            Some((
+                "D12".into(),
+                "Meta development mode".into(),
+                "resolved".into()
+            ))
+        );
+        assert_eq!(parse_decision_heading("### Decisions"), None);
+        assert_eq!(
+            merged_name("Merge pull request #4 from me/milestone-3"),
+            "milestone 3"
+        );
+    }
+}

@@ -1,6 +1,6 @@
 ---
 name: cellix-agents
-description: Start other coding agents in Cellix's side pane, give them work, wait for them and read their results with `cellix agent`, and keep the workspace's shared to-do list with `cellix todo`. Use when a helper would do part of a task (a reviewer, a second implementer), when another agent started you and you must report back, or when work has several steps the person should see.
+description: Start other coding agents in Cellix's side pane, give them work, wait for them and read their results with `cellix agent`, keep the workspace's shared to-do list with `cellix todo`, and record for Compass why a plan changed with `cellix compass note`. Use when a helper would do part of a task (a reviewer, a second implementer), when another agent started you and you must report back, or when work has several steps the person should see.
 ---
 
 # Working with other agents in Cellix
@@ -102,6 +102,49 @@ cellix todo list [--json]   # each line starts with its number, #12
   present tense; update the list as you go, rather than writing it once and leaving it.
 - It's written to the project's log directly, so it works with no Cellix open; a running
   Cellix shows it on its next tick.
+
+## Record why, for Compass
+
+Compass is the person's view of where each of their projects stands. It reads commits,
+releases, the changelog, decision and progress files, the status page and the to-dos by
+itself, so never record progress, tests passing or releases. Record only what can't be read
+from the code, the commits or the files, at the moment it happens, as one plain sentence with
+its reason:
+
+```sh
+cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs block the beta"
+cellix compass note --kind decision "Store notes in SQLite" --why "One file is enough for one person"
+cellix compass note --kind dropped "Dropped the CRDT approach" --why "Merges were too slow on big files"
+cellix compass note --kind reversed "Back to plain HTTP" --before "SSH only" --after "HTTP and SSH"
+cellix compass note --kind paused|added|paper|run "<one plain sentence>" --why "<the reason>"
+```
+
+- Kinds: `change` (the plan changed), `decision`, `reversed`, `dropped`, `paused`, `added`,
+  `paper` (the manuscript is out of date), `run` (a run started or finished).
+- Lead with the takeaway, in plain words; leave hashes, ids and file names out of it.
+- Numbers come only from files. Never type a number into a note.
+- Your note waits, unconfirmed, until the person says yes. Don't confirm or dismiss notes:
+  only the person can (`cellix compass confirm|dismiss <id>`).
+- `cellix compass` shows the tracked projects; `cellix compass --json` the same as JSON.
+
+In a research project (tracked with `--research`), Compass shows a results table like a
+paper's Table 1, the manuscript's sections and its figures. Each run writes its own
+`runs/<name>/results.json`, rewritten as it goes, and the table fills in from them:
+
+```json
+{"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "running",
+ "progress": 0.62, "metrics": {"Recall@10": 0.0512, "NDCG@10": 0.0270},
+ "started": "2026-12-02T09:30", "finished": null, "note": "Three numbers per ID"}
+```
+
+- `status` is `queued`, `running`, `done` or `failed`; `progress` is 0 to 1; times are a date
+  (`2026-12-02T09:30`) or seconds since 1970. A running row's numbers are shown but never
+  counted as the best.
+- Published numbers to compare with go in `runs/reference.json`, copied with their source:
+  `[{"name": "TIGER", "source": "Rajput et al. 2023", "metrics": {"Recall@10": 0.0648}}]`.
+  Use the same metric names as the runs; the table's columns follow this file's order.
+- When the manuscript in `paper/` no longer matches the work, say so, naming the section:
+  `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 
 ## Clean up
 

@@ -871,3 +871,276 @@ fn todo_verbs_write_the_workspace_list() {
         String::from_utf8_lossy(&missing.stderr)
     );
 }
+
+/// Compass end to end, with no Cellix running: a project is tracked in the person's settings
+/// file; it's read from its commits, changelog, decision and status files; an agent's note
+/// waits for the person, who alone can confirm it; looking is remembered, and what changed
+/// since is said; a research project's runs and paper are read; and untracking forgets it.
+#[test]
+fn compass_json_carries_a_research_projects_table_paper_and_figures() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    git(&root, &["init", "-q"]);
+    write(
+        "runs/reference.json",
+        r#"[{"name": "TIGER", "source": "Rajput et al. 2023", "metrics": {"Recall@10": 0.0648}}]"#,
+    );
+    write(
+        "runs/ours/results.json",
+        r#"{"method": "Ours", "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.05}}"#,
+    );
+    write(
+        "paper/main.tex",
+        "\\begin{document}\n\\section{Method}\nWords.\n\\includegraphics{fig}\n\\caption{The model}\n\\end{document}\n",
+    );
+    write("paper/fig.png", "x");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", home.path())
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(&["compass", "track", "--research"]);
+    let projects: Vec<serde_json::Value> =
+        serde_json::from_str(&run(&["compass", "--json"])).unwrap();
+    let research = &projects[0]["research"];
+    assert_eq!(research["columns"], serde_json::json!(["Recall@10"]));
+    assert_eq!(research["reference"][0]["source"], "Rajput et al. 2023");
+    assert_eq!(research["runs"][0]["name"], "Ours");
+    assert_eq!(research["runs"][0]["status"], "running");
+    assert_eq!(research["runs"][0]["file"], "runs/ours/results.json");
+    assert_eq!(research["manuscript"][0]["title"], "Method");
+    assert_eq!(research["manuscript"][0]["line"], 2);
+    assert_eq!(research["figures"][0]["path"], "paper/fig.png");
+    assert_eq!(research["figures"][0]["caption"], "The model");
+}
+
+#[test]
+fn compass_tracks_projects_and_holds_agents_notes_for_the_person() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "T"]);
+    write("docs/PLAN.md", "# Plan\n");
+    write(
+        "docs/DECISIONS.md",
+        "# Decisions\n\n### D1 Sync over HTTP or SSH [open]\n\nBoth work.\n",
+    );
+    write("docs/STATUS.md", "# Status\n\nLast updated: 2020-01-01.\n");
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "Start"]);
+    write(
+        "CHANGELOG.md",
+        "# Changelog\n\n## [0.1.0] - 2026-12-01\n\nThe first useful release. More words.\n",
+    );
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "Release 0.1.0"]);
+
+    let run = |args: &[&str], agent: Option<&str>, cwd: &std::path::Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .args(args)
+            .current_dir(cwd)
+            .env("HOME", home.path())
+            .env_remove("CELLIX_AGENT");
+        if let Some(agent) = agent {
+            command.env("CELLIX_AGENT", agent);
+        }
+        command.output().unwrap()
+    };
+    let done = |args: &[&str], agent: Option<&str>| {
+        let output = run(args, agent, &root);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let projects = || -> Vec<serde_json::Value> {
+        serde_json::from_str(&done(&["compass", "--json"], None)).unwrap()
+    };
+    let settings = || -> serde_json::Value {
+        let file = home.path().join(".config/cellix/settings.json");
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    };
+
+    // Nothing is tracked until the person says, and the words say how.
+    let empty = done(&["compass"], None);
+    assert!(empty.contains("cellix compass track"), "{empty}");
+    assert_eq!(projects().len(), 0);
+
+    // Tracked from a subfolder, it's the repository that's tracked, in the settings file.
+    std::fs::create_dir_all(root.join("docs/deep")).unwrap();
+    let tracked = run(&["compass", "track"], None, &root.join("docs/deep"));
+    assert!(tracked.status.success());
+    let saved = settings();
+    assert_eq!(
+        saved["compass"]["tracked"][0]["folder"],
+        root.display().to_string(),
+        "{saved}"
+    );
+    assert_eq!(saved["compass"]["tracked"][0]["kind"], "product");
+
+    // An agent's note waits for the person; the agent can't confirm it.
+    let noted = done(
+        &[
+            "compass",
+            "note",
+            "--kind",
+            "dropped",
+            "Dropped",
+            "the",
+            "CRDT",
+            "approach",
+            "--why",
+            "Merges were too slow",
+        ],
+        Some("claude"),
+    );
+    let id = noted.lines().next().unwrap().trim().to_string();
+    assert!(noted.contains("waits for the person's yes"), "{noted}");
+    let refused = run(&["compass", "confirm", &id], Some("claude"), &root);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("only the person"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    let unknown = run(&["compass", "note", "--kind", "progress", "x"], None, &root);
+    assert!(!unknown.status.success(), "progress is read, not noted");
+
+    let all = projects();
+    let project = &all[0];
+    assert_eq!(project["status"]["state"], "needs_you", "{project}");
+    assert_eq!(
+        project["where_it_stands"],
+        "Released 0.1.0: the first useful release."
+    );
+    let needs = project["needs_you"].as_array().unwrap();
+    assert_eq!(needs.len(), 2, "{project}");
+    assert!(needs.iter().any(|n| n["kind"] == "decide"
+        && n["title"] == "Decide: Sync over HTTP or SSH."
+        && n["id"] == "D1"));
+    assert!(
+        needs
+            .iter()
+            .any(|n| n["kind"] == "confirm" && n["id"] == id.as_str())
+    );
+    let dropped = project["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "dropped")
+        .unwrap();
+    assert_eq!(dropped["confirmed"], false);
+    assert_eq!(dropped["by"], "claude");
+    assert_eq!(dropped["why"], "Merges were too slow");
+    assert!(
+        project["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "status_behind"),
+        "{project}"
+    );
+    assert_eq!(project["since_you_looked"], serde_json::Value::Null);
+
+    // The person looks: one block, what needs them, and the look is kept.
+    let words = done(&["compass"], None);
+    let name = root.file_name().unwrap().to_string_lossy().to_string();
+    assert!(
+        words.starts_with(&format!("{name} · needs you\n")),
+        "{words}"
+    );
+    assert!(
+        words.contains("  Released 0.1.0: the first useful release.\n"),
+        "{words}"
+    );
+    assert!(
+        words.contains("- Decide: Sync over HTTP or SSH."),
+        "{words}"
+    );
+    assert!(
+        words.contains("claude noted, for your yes: dropped the CRDT approach.")
+            && words.contains(&format!("cellix compass confirm {}", &id[..6])),
+        "{words}"
+    );
+    assert!(words.contains("status page is"), "{words}");
+    let seen = &settings()["compass"]["seen"][root.display().to_string()];
+    assert!(seen.as_u64().is_some(), "{}", settings());
+    // An agent reading it doesn't count as the person looking.
+    let before = settings();
+    done(&["compass"], Some("claude"));
+    assert_eq!(settings(), before);
+
+    // Confirmed by the person, and the decision settled, nothing needs them: it's moving.
+    done(&["compass", "confirm", &id[..6]], None);
+    write(
+        "docs/DECISIONS.md",
+        "# Decisions\n\n### D1 Sync over HTTP or SSH [resolved]\n\nSSH.\n",
+    );
+    let project = &projects()[0];
+    assert_eq!(project["status"]["state"], "moving", "{project}");
+    assert_eq!(project["needs_you"].as_array().unwrap().len(), 0);
+    assert!(project["since_you_looked"].is_array(), "{project}");
+    // A commit's time is in whole seconds: one after the look is a second later.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    git(&root, &["commit", "-qam", "Settle sync"]);
+    let since = projects()[0]["since_you_looked"].clone();
+    assert_eq!(since[0], "One commit.", "{since}");
+
+    // A research project: its runs' numbers come from their files, and its paper's sections.
+    let paper = tempfile::tempdir().unwrap();
+    let paper_root = dunce::canonicalize(paper.path()).unwrap();
+    git(&paper_root, &["init", "-q"]);
+    std::fs::create_dir_all(paper_root.join("runs/base")).unwrap();
+    std::fs::write(
+        paper_root.join("runs/base/results.json"),
+        r#"{"status": "finished", "accuracy": 0.9}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(paper_root.join("paper")).unwrap();
+    std::fs::write(
+        paper_root.join("paper/main.tex"),
+        "\\begin{document}\n\\section{Results}\nTODO\n\\end{document}\n",
+    )
+    .unwrap();
+    let paper_dir = paper_root.display().to_string();
+    done(&["compass", "track", &paper_dir, "--research"], None);
+    let all = projects();
+    let research = all
+        .iter()
+        .find(|p| p["kind"] == "research")
+        .unwrap_or_else(|| panic!("{all:?}"));
+    assert_eq!(research["research"]["runs"][0]["metrics"]["accuracy"], 0.9);
+    assert_eq!(research["research"]["manuscript"][0]["title"], "Results");
+    assert_eq!(research["research"]["manuscript"][0]["todo"], true);
+
+    // The guide for agents, and untracking.
+    let guide = done(&["compass", "--skill"], None);
+    assert!(guide.contains("cellix compass note --kind"), "{guide}");
+    assert!(guide.contains("runs/<name>/results.json"), "{guide}");
+    done(&["compass", "untrack", &paper_dir], None);
+    assert_eq!(projects().len(), 1);
+    let again = run(&["compass", "untrack", &paper_dir], None, &root);
+    assert!(!again.status.success(), "no longer tracked");
+}
