@@ -2,6 +2,17 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.23.0] - 2026-12-02
+
+terminal-browser opens its pages in Cellix, and "needs you" says so when an agent asks and only then.
+
+### Added
+- **terminal-browser opens its pages in Cellix's browser tab.** An agent following a terminal-browser skill runs `terminal-browser open <url> --split right`, which asks the terminal it runs in for a new pane. Run in Cellix's side pane, it asked the terminal outside Cellix, or found none. Cellix now answers terminal-browser's terminal socket for the programs its side pane starts, and the page opens in the browser tab, as `cellix open <url>` does. Only terminal-browser opening a page is run this way, and nothing is offered that would type into a pane.
+
+### Fixed
+- **An agent shows "needs you" as soon as it asks.** Cellix heard of a Claude Code question or permission dialog from Claude Code's notification, which comes six seconds after it shows, so the agent read "working" while its question waited. It's heard as the dialog shows now.
+- **And until the one that asked goes on.** Any tool finishing marked the agent working again, a subagent's too, so a question waiting while subagents worked read as answered, and a subagent's question read as the whole agent's. Cellix now keeps track of which of the agent's workers asked: the agent needs you until that one goes on or ends, or the turn ends.
+
 ## [0.22.0] - 2026-12-02
 
 Agents that know where they run, can read your terminal and show you a page, and a few things fixed from a day's use.

@@ -518,7 +518,8 @@ sends the problem with the lines around it to the agent to act on; inside Claude
 Claude's prompt.
 
 When an agent needs you, Cellix says so once and drops it when you've answered: an agent asking, a
-plan to review, a finished turn, a reply to your comment, or a failed test run. The bell at the right
+question or a permission dialog in Claude Code from the moment it shows, and until the agent or
+helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, a finished turn, a reply to your comment, or a failed test run. The bell at the right
 of the status bar opens the Inbox with every workspace's, newest first. While Cellix is behind another
 window, the terminal shows each as a notification, through tmux too; `notify: false` turns that
 off. An agent's tab shows how full its context is, against its model's window (a million tokens for
