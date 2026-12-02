@@ -33,6 +33,25 @@
             "timeout": 86400
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cellix hook asks 2>/dev/null || \"$CELLIX_BIN\" hook asks 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cellix hook asks 2>/dev/null || \"$CELLIX_BIN\" hook asks 2>/dev/null || true"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -91,6 +110,16 @@
           {
             "type": "command",
             "command": "cellix hook session-end 2>/dev/null || \"$CELLIX_BIN\" hook session-end 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cellix hook helper-ended 2>/dev/null || \"$CELLIX_BIN\" hook helper-ended 2>/dev/null || true"
           }
         ]
       }

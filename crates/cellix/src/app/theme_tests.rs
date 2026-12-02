@@ -74,6 +74,7 @@ fn said(state: AgentState) -> Request {
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     })
 }
 

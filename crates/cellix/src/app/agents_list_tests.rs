@@ -53,6 +53,7 @@ fn the_agents_list_puts_who_needs_you_first() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     };
     // Each with a tab here: the list shows no agent running outside Cellix.
@@ -136,6 +137,7 @@ fn the_agents_lists_times_stand_in_one_column() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     };
     for (agent, session) in [
@@ -298,6 +300,7 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     }));
     app.run(cellix_input::Command::ListAgents);
     let grid = screen(&app);
@@ -456,6 +459,7 @@ fn a_lists_lines_end_where_its_rows_end() {
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     }));
     app.run(cellix_input::Command::ListAgents);
     let px = |units: i32| units as f32 / UNIT as f32 * 17.0;
@@ -610,6 +614,7 @@ fn a_chips_words_read_at_four_and_a_half_to_one_in_every_theme() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         }));
         app.run(cellix_input::Command::ListAgents);
         let (ink, ground) = chip(&screen(&app), "needs you");
@@ -644,6 +649,7 @@ fn a_rows_band_has_the_same_air_either_side_of_what_it_holds() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     };
     // Done behind another tab, so its row ends in the green dot.
@@ -695,4 +701,80 @@ fn a_rows_band_has_the_same_air_either_side_of_what_it_holds() {
         left.abs_diff(right) <= 2,
         "{left} px from the band's start to its mark, {right} from its end to the dot"
     );
+}
+
+/// An agent whose question waits stays under "NEEDS YOU" while its helpers' tools finish, and
+/// goes back to working only when the one that asked goes on. A helper that ends answers what
+/// it asked; one that asked nothing changes nothing, and a turn's end answers everything.
+#[test]
+fn an_agent_needs_you_until_the_one_that_asked_goes_on() {
+    let (_dir, mut app) = project();
+    app.turn_at = Some(2);
+    let event = |state: AgentState, detail: &str, by: Option<&str>| {
+        Request::Agent(AgentEvent {
+            session: "a".into(),
+            agent: "Claude Code".into(),
+            state,
+            detail: detail.into(),
+            folder: "/w".into(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: by.map(str::to_string),
+        })
+    };
+    app.tab_for("Claude Code", "a");
+    app.run(cellix_input::Command::ListAgents);
+    let shows = |app: &App, words: &str| screen(app).text().contains(words);
+    app.serve(event(AgentState::Working, "Working", None));
+    let question = "Claude Code asks: Which database?";
+    app.serve(event(AgentState::NeedsYou, question, Some("")));
+    assert!(shows(&app, "NEEDS YOU") && shows(&app, "Which database?"));
+    // Claude Code's own notification, six seconds on, keeps what it asks.
+    app.serve(event(
+        AgentState::NeedsYou,
+        "Claude needs your permission",
+        None,
+    ));
+    assert!(shows(&app, "Which database?"), "{}", screen(&app).text());
+
+    // Its helpers go on working: their tools finishing don't answer it.
+    app.serve(event(AgentState::Working, "Working", Some("a1")));
+    app.serve(event(AgentState::Working, "Working", Some("a2")));
+    assert!(shows(&app, "NEEDS YOU"), "{}", screen(&app).text());
+    assert!(shows(&app, "Which database?"));
+    // A helper that asked nothing ends, and nothing changes.
+    app.serve(event(
+        AgentState::Working,
+        cellix_agent::hook::HELPER_ENDED,
+        Some("a2"),
+    ));
+    assert!(shows(&app, "NEEDS YOU"));
+
+    // Answered: the agent's own next tool.
+    app.serve(event(AgentState::Working, "Working", Some("")));
+    assert!(!shows(&app, "NEEDS YOU"), "{}", screen(&app).text());
+    assert!(shows(&app, "WORKING"));
+
+    // A helper asks, and ends without a tool once denied: the asking ends with it.
+    app.serve(event(
+        AgentState::NeedsYou,
+        "Claude Code asks to run rm -r build",
+        Some("a1"),
+    ));
+    assert!(shows(&app, "NEEDS YOU"));
+    app.serve(event(
+        AgentState::Working,
+        cellix_agent::hook::HELPER_ENDED,
+        Some("a1"),
+    ));
+    assert!(!shows(&app, "NEEDS YOU") && shows(&app, "WORKING"));
+
+    // Asking when the turn ends, as after an interrupt: the end of the turn answers it.
+    app.serve(event(AgentState::NeedsYou, question, Some("")));
+    app.serve(event(AgentState::Idle, "Waiting for you", None));
+    assert!(!shows(&app, "NEEDS YOU"), "{}", screen(&app).text());
+    app.serve(event(AgentState::Working, "Working", Some("a3")));
+    assert!(shows(&app, "WORKING"));
 }

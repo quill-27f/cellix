@@ -70,6 +70,8 @@ pub fn remember(held: &Path, agent: &str, session: &str, transcript: &str) {
 }
 /// What an agent reports while its plan is with the reviewer.
 pub const PLAN_WAITING: &str = "Plan waiting for review";
+/// Word that one of an agent's helpers ended, which answers whatever it was asking.
+pub const HELPER_ENDED: &str = "Helper ended";
 /// How long the prompt hook waits for its checkpoint. An agent gives a hook a fixed time and
 /// drops what it says after that, comments included, and a first checkpoint of a large tree
 /// can take longer; past this it finishes on its own.
@@ -171,11 +173,36 @@ fn log(roots: &[PathBuf], event: &Event) {
 }
 
 fn tell(roots: &[PathBuf], input: &Value, state: AgentState, detail: &str) {
-    tell_asked(roots, input, state, detail, String::new());
+    tell_asked(roots, input, state, detail, String::new(), None);
+}
+
+/// `tell`, about the one worker the hook fired in: the agent itself, or a helper it started.
+fn tell_by(roots: &[PathBuf], input: &Value, state: AgentState, detail: &str) {
+    tell_asked(
+        roots,
+        input,
+        state,
+        detail,
+        String::new(),
+        Some(worker_of(input)),
+    );
+}
+
+/// Which of the agent's workers a hook fired in: Claude Code names a subagent by its
+/// `agent_id`, and the agent itself goes by `""`.
+fn worker_of(input: &Value) -> String {
+    input["agent_id"].as_str().unwrap_or("").to_string()
 }
 
 /// `tell`, with what the person asked: the prompt's words a tab can be named by.
-fn tell_asked(roots: &[PathBuf], input: &Value, state: AgentState, detail: &str, asked: String) {
+fn tell_asked(
+    roots: &[PathBuf],
+    input: &Value,
+    state: AgentState,
+    detail: &str,
+    asked: String,
+    by: Option<String>,
+) {
     let event = AgentEvent {
         session: session_of(input),
         agent: agent_of(input),
@@ -191,6 +218,7 @@ fn tell_asked(roots: &[PathBuf], input: &Value, state: AgentState, detail: &str,
         // same kind. Cellix checks it against the session's own process.
         name: std::env::var(crate::team::NAME_VAR).unwrap_or_default(),
         prompt: asked,
+        by,
     };
     if let Ok(json) = serde_json::to_string(&event) {
         ask(roots, &format!("event {json}"));
@@ -354,6 +382,13 @@ fn failure_words(input: &Value) -> String {
 /// What a request says: its own words, or for Codex and Kiro CLI, which ask through a
 /// permission hook with none, the command it wants to run, or else the tool and what it's on.
 fn request_words(input: &Value, agent: &str) -> String {
+    // Claude Code's question: what it asks first.
+    if let Some(question) = input["tool_input"]["questions"][0]["question"]
+        .as_str()
+        .filter(|q| !q.is_empty())
+    {
+        return format!("{agent} asks: {question}");
+    }
     if let Some(message) = input["message"].as_str().filter(|m| !m.is_empty()) {
         return message.to_string();
     }
@@ -445,7 +480,14 @@ fn on_prompt(roots: &[PathBuf], input: &Value) -> Option<String> {
         checkpoint_briefly(root, &label(prompt), event);
     }
     let prompt = input["prompt"].as_str().unwrap_or("");
-    tell_asked(roots, input, AgentState::Working, "Working", asked(prompt));
+    tell_asked(
+        roots,
+        input,
+        AgentState::Working,
+        "Working",
+        asked(prompt),
+        None,
+    );
     if !takes_context(&agent_of(input)) {
         return None;
     }
@@ -813,8 +855,9 @@ fn mirror_todos(roots: &[PathBuf], input: &Value) {
 }
 
 fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
-    // A tool ran, so whatever the agent asked leave for has been answered.
-    tell(roots, input, AgentState::Working, "Working");
+    // A tool ran, so whatever this worker asked leave for has been answered. What another
+    // asked still waits: Cellix keeps that.
+    tell_by(roots, input, AgentState::Working, "Working");
     // Claude Code's own to-do list is the workspace's, as it stands after this call. Its newer
     // TaskCreate and TaskUpdate tools have no schema here yet; follow them when one shows.
     if passed {
@@ -964,6 +1007,18 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         "working" => tell(&roots, &input, AgentState::Working, "Working"),
         "plan" if agent == "Gemini" => return on_gemini_plan(&roots, &input),
         "plan" => return on_plan(&roots, &input),
+        // A permission dialog or a question on screen now: Claude Code's own notification of
+        // one comes six seconds after it shows, and only if it's still there. Its plan has
+        // its own hook.
+        "asks" if input["tool_name"] == "ExitPlanMode" => {}
+        "asks" => {
+            let detail = request_words(&input, agent);
+            tell_by(&roots, &input, AgentState::NeedsYou, &detail);
+        }
+        // A helper ended, which answers whatever it asked: denied, it may stop without a tool.
+        "helper-ended" if !worker_of(&input).is_empty() => {
+            tell_by(&roots, &input, AgentState::Working, HELPER_ENDED);
+        }
         "notify" if asks(&input) => {
             let detail = request_words(&input, agent);
             tell(&roots, &input, AgentState::NeedsYou, &detail);
@@ -2051,6 +2106,62 @@ mod tests {
             news(),
             ("OpenCode".into(), "oc-1".into(), Working, "Working".into())
         );
+    }
+
+    /// Claude Code says it's asking as the dialog or question shows, from the worker that
+    /// asks, and each tool finishing says which worker it was: Cellix holds "needs you" until
+    /// the one that asked goes on. Its own notification comes six seconds later, if at all.
+    #[test]
+    fn claude_code_says_who_asks_as_it_asks() {
+        use AgentState::{NeedsYou, Working};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let server = start(&root, Arc::default()).unwrap();
+        let news = || {
+            let event = next_event(&server, Duration::from_secs(5)).unwrap();
+            (event.state, event.detail, event.by)
+        };
+        let claude = |extra: Value| {
+            let mut value = json!({"cwd": root, "session_id": "cc-1"});
+            let fields = extra.as_object().unwrap().clone();
+            value.as_object_mut().unwrap().extend(fields);
+            value.to_string()
+        };
+        let question = json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": [{"question": "Which database?", "options": []}]}});
+        assert_eq!(handle("asks", &claude(question)), None);
+        let asked = "Claude Code asks: Which database?".to_string();
+        assert_eq!(news(), (NeedsYou, asked, Some(String::new())));
+
+        // A helper's permission dialog, said by the helper.
+        let edit = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+            "tool_input": {"command": "rm -r build"}, "agent_id": "a1"});
+        assert_eq!(handle("asks", &claude(edit)), None);
+        let words = "Claude Code asks to run rm -r build".to_string();
+        assert_eq!(news(), (NeedsYou, words, Some("a1".into())));
+
+        // A tool finishing says whose it was.
+        let done = json!({"hook_event_name": "PostToolUse", "tool_name": "Read",
+            "tool_input": {}, "tool_response": {}, "agent_id": "a2"});
+        handle("tool-done", &claude(done));
+        assert_eq!(news(), (Working, "Working".into(), Some("a2".into())));
+
+        // A helper ending says so; the agent's own end of a turn is the whole session's.
+        let ended = json!({"hook_event_name": "SubagentStop", "agent_id": "a1"});
+        handle("helper-ended", &claude(ended));
+        assert_eq!(news(), (Working, HELPER_ENDED.into(), Some("a1".into())));
+        handle("stop", &claude(json!({"hook_event_name": "Stop"})));
+        assert_eq!(news().2, None);
+
+        // The plan has its own hook, and the main agent's SubagentStop has no helper.
+        let plan = json!({"hook_event_name": "PermissionRequest", "tool_name": "ExitPlanMode",
+            "tool_input": {"plan": "x"}});
+        handle("asks", &claude(plan));
+        handle(
+            "helper-ended",
+            &claude(json!({"hook_event_name": "SubagentStop"})),
+        );
+        assert!(next_event(&server, Duration::from_millis(300)).is_none());
     }
 
     /// Kiro CLI's hooks, each sent what its docs say it sends: the hook's event, `cwd` and

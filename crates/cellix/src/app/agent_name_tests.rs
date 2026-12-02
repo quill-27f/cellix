@@ -114,6 +114,7 @@ fn news(session: &str, pid: Option<u32>, state: AgentState, detail: &str) -> Req
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     })
 }
 
@@ -213,6 +214,7 @@ fn a_new_conversation_in_a_tab_is_named_afresh() {
             transcript: transcript.display().to_string(),
             name: String::new(),
             prompt: prompt.into(),
+            by: None,
         })
     };
     let first = dir.path().join("s1.jsonl");

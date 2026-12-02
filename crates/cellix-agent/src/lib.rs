@@ -70,6 +70,12 @@ pub struct AgentEvent {
     /// whose agent's own title is only its program's name goes by the first one it hears.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prompt: String,
+    /// Which of the agent's workers this is about, where its hooks tell them apart: `""` for
+    /// the agent itself, a helper's id for one it started (Claude Code's subagents), and
+    /// nothing for news about the whole session, such as a prompt or the end of a turn. One
+    /// worker's tool finishing doesn't answer what another is asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// A test command an agent ran.

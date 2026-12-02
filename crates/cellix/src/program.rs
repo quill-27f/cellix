@@ -190,6 +190,7 @@ pub fn event(report: &Report, session: &str, name: &str, folder: &str) -> AgentE
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     }
 }
 

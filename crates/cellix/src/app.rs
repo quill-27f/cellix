@@ -17014,6 +17014,9 @@ impl App {
             Request::Agent(mut event) => {
                 // Hooks name an agent as its tab is named.
                 event.agent = crate::agents::tab_name(&event.agent).to_string();
+                if !self.agents.settle(&mut event) {
+                    return;
+                }
                 self.heard_from(&event);
                 // A new session in the same process ends the old one, and what it asked.
                 let replaced = self.agents.running.iter().filter(|a| {
@@ -32181,6 +32184,7 @@ mod tests {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         }
     }
 

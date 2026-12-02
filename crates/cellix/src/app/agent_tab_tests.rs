@@ -76,6 +76,7 @@ fn said(state: AgentState, detail: &str) -> Request {
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     })
 }
 
@@ -267,6 +268,7 @@ fn the_tile_says_what_the_most_urgent_tab_says() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     };
     app.serve(news(
@@ -315,6 +317,7 @@ fn the_agents_list_shows_only_agents_with_a_tab_here() {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     };
     // In other terminals: Codex idle and Gemini CLI asking, by their hooks, and OpenCode,
@@ -450,6 +453,7 @@ fn agents_tabs_with_no_title_go_by_their_topic_or_what_was_asked() {
             transcript: transcript.display().to_string(),
             name: String::new(),
             prompt: prompt.into(),
+            by: None,
         })
     };
     let nowhere = Path::new("");

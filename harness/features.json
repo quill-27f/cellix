@@ -8951,5 +8951,19 @@
     "title": "A narrow to-do dialog offers every priority, its segments narrower and all alike",
     "test": "a_narrow_to_do_dialog_offers_every_priority",
     "passes": true
+  },
+  {
+    "id": "asking-held-by-who-asked",
+    "milestone": 15,
+    "title": "An agent needs you until the worker that asked goes on; its helpers' tools don't answer it",
+    "test": "an_agent_needs_you_until_the_one_that_asked_goes_on",
+    "passes": true
+  },
+  {
+    "id": "claude-says-it-asks-at-once",
+    "milestone": 15,
+    "title": "Claude Code's hooks say it asks as its dialog or question shows, and which worker asks",
+    "test": "claude_code_says_who_asks_as_it_asks",
+    "passes": true
   }
 ]

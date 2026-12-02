@@ -653,6 +653,7 @@ fn with_the_agents_conversation_asks_in_a_copy_of_it() {
         transcript: String::new(),
         name: String::new(),
         prompt: String::new(),
+        by: None,
     }));
     select(&mut app, "ICL");
     app.run(Command::AskAgent);

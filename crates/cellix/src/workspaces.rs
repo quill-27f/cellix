@@ -1760,6 +1760,7 @@ mod tests {
             transcript: String::new(),
             name: String::new(),
             prompt: String::new(),
+            by: None,
         })
     }
 

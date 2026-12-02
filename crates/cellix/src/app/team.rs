@@ -690,6 +690,7 @@ mod tests {
             transcript: String::new(),
             name: name.into(),
             prompt: String::new(),
+            by: None,
         }));
     }
 
@@ -1420,6 +1421,7 @@ mod tests {
             transcript: String::new(),
             name: "ds".into(),
             prompt: String::new(),
+            by: None,
         }));
         let answer = answered(&mut app, &started);
         assert_eq!(answer.out["kind"], "claude", "{answer:?}");

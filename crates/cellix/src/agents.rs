@@ -408,6 +408,9 @@ pub struct Agents {
     pub since: std::collections::HashMap<String, Instant>,
     /// Agents that finished a turn nobody has looked at since, by their session's id.
     pub unseen: std::collections::HashSet<String>,
+    /// What each session's workers are asking and haven't been answered, by session id: who
+    /// asked, and what. Its agent needs the person while any of these waits.
+    asking: std::collections::HashMap<String, Vec<(String, String)>>,
 }
 
 /// Whether a process is still there.
@@ -445,6 +448,48 @@ fn agents_in(output: &str, root: &Path) -> Vec<String> {
 }
 
 impl Agents {
+    /// Squares news with what the session's workers are asking. One asking holds the session
+    /// at "needs you" until that worker goes on, whatever the others finish meanwhile: a
+    /// helper's tool finishing read as the question answered, and the agent showed working
+    /// while its question waited. News of the whole session, as a prompt or the end of a
+    /// turn, answers them all. Says whether the news is to be taken at all: word that a
+    /// helper ended matters only if it was asking.
+    pub fn settle(&mut self, event: &mut AgentEvent) -> bool {
+        let asks = self.asking.entry(event.session.clone()).or_default();
+        let mut take = true;
+        match (&event.by, event.state) {
+            (Some(by), AgentState::NeedsYou) => {
+                asks.retain(|(who, _)| who != by);
+                asks.push((by.clone(), event.detail.clone()));
+            }
+            (Some(by), _) => {
+                let was = asks.len();
+                asks.retain(|(who, _)| who != by);
+                if event.detail == cellix_agent::hook::HELPER_ENDED {
+                    take = asks.len() < was;
+                    event.detail = "Working".to_string();
+                }
+                if let Some((_, asked)) = asks.last() {
+                    event.state = AgentState::NeedsYou;
+                    event.detail.clone_from(asked);
+                }
+            }
+            // Asking, with no word of who, as Claude Code's notification six seconds after
+            // its dialog shows: what the worker said it asks says more than its "Claude needs
+            // your permission".
+            (None, AgentState::NeedsYou) => {
+                if let Some((_, asked)) = asks.last() {
+                    event.detail.clone_from(asked);
+                }
+            }
+            (None, _) => asks.clear(),
+        }
+        if asks.is_empty() {
+            self.asking.remove(&event.session);
+        }
+        take
+    }
+
     pub fn update(&mut self, event: AgentEvent) {
         match event.state {
             AgentState::Working | AgentState::NeedsYou => self.finished = None,
