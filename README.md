@@ -241,6 +241,12 @@ reason behind a change that can't be read anywhere else, and what they add waits
   from), its **Decisions**, grouped by what waits on you, and its **Plan then and now**: the plan
   file's headings kept, added and gone since the start or since you last looked, with the
   changes in between.
+- A research project's page has **Research** too: a results table like a paper's Table 1, the
+  published numbers from `runs/reference.json` with their sources and your runs from each
+  `runs/<name>/results.json`, the best of each column in bold and a running row's progress; the
+  manuscript's sections from `paper/main.tex`, each written, a draft, not started or out of
+  date, opened at its heading with a press; and the paper's figures with their captions. A
+  running row or an unfinished section can become a to-do with **Add a To-do**.
 
 ```bash
 cellix compass                 # every tracked project, in the terminal

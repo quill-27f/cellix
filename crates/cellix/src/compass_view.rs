@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style};
 use cellix_review::compass::{
-    DAY, Drift, Event, EventKind, Kind, NeedKind, Project, Since, SourceKind, Status,
+    DAY, Drift, Event, EventKind, Kind, NeedKind, Project, Reference, Research, Run, RunStatus,
+    Section, SectionState, Since, SourceKind, Status, lower_is_better,
 };
 
 use crate::compass::Compass;
@@ -46,16 +47,27 @@ pub enum View {
     Map,
     Decisions,
     Plan,
+    /// A research project's results, manuscript and figures.
+    Research,
 }
 
 impl View {
-    pub const ALL: [View; 3] = [View::Map, View::Decisions, View::Plan];
+    pub const ALL: [View; 4] = [View::Map, View::Decisions, View::Plan, View::Research];
 
     pub fn name(self) -> &'static str {
         match self {
             View::Map => "Map",
             View::Decisions => "Decisions",
             View::Plan => "Plan then and now",
+            View::Research => "Research",
+        }
+    }
+
+    /// The views a project of this kind has: Research only for research.
+    pub fn of(kind: Kind) -> &'static [View] {
+        match kind {
+            Kind::Research => &Self::ALL,
+            Kind::Product => &Self::ALL[..3],
         }
     }
 }
@@ -87,6 +99,13 @@ pub enum Hit {
     /// The evidence under the detail, shown or put away.
     More,
     Since(Since),
+    /// A row of the results table, picked for its detail: the published rows first, then
+    /// the runs.
+    Row(usize),
+    /// A file of the project's, from its folder, opened in a tab: at a line, for a section.
+    OpenAt(String, Option<usize>),
+    /// A to-do made in the project, its words naming what it's about.
+    Todo(String),
 }
 
 /// The Compass page, in the main area as Settings is: All projects, or one project's.
@@ -101,6 +120,8 @@ pub struct Page {
     /// Where the plan is compared from.
     pub since: Since,
     pub managing: bool,
+    /// The results table's row shown in detail.
+    pub row: Option<usize>,
     /// Rows scrolled past.
     pub top: u16,
     /// When the person had last looked at each project before this page opened: what
@@ -117,6 +138,7 @@ impl Page {
             more: false,
             since: Since::Start,
             managing: false,
+            row: None,
             top: 0,
             seen_before,
         }
@@ -412,10 +434,20 @@ impl Pen<'_> {
 
     /// Words whose right edge is at `right`.
     fn words_right(&mut self, (right, r): (u16, u16), text: &str, (fg, size): (Rgb, u8)) {
+        self.words_right_bold((right, r), text, (fg, false, size));
+    }
+
+    /// The same, bold where asked: the best number in a column of the results table.
+    fn words_right_bold(
+        &mut self,
+        (right, r): (u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+    ) {
         let Some(y) = self.y(r) else {
             return;
         };
-        let style = self.style(fg, false);
+        let style = self.style(fg, bold);
         if let Some(grid) = self.grid.as_deref_mut() {
             grid.label_right(right, y, text, style, size);
         }
@@ -963,11 +995,19 @@ pub fn side(
     pen.heading((x, r), "This project", None, right);
     r += 1;
     let changes = project.events.iter().filter(|e| e.kind.is_change()).count();
-    for (view, note) in [
-        (View::Map, String::new()),
-        (View::Decisions, changes.to_string()),
-        (View::Plan, String::new()),
-    ] {
+    for view in View::of(project.kind) {
+        let view = *view;
+        let note = match view {
+            View::Decisions => changes.to_string(),
+            View::Research => project
+                .research
+                .as_ref()
+                .map_or_else(String::new, |research| {
+                    let done = research.runs.iter().filter(|r| !r.going()).count();
+                    format!("{done} of {} runs", research.runs.len())
+                }),
+            _ => String::new(),
+        };
         side_link(
             &mut pen,
             (x, r, right),
@@ -1149,6 +1189,7 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
         EventKind::Dropped => "Something dropped",
         EventKind::Paused => "Something paused",
         EventKind::Added => "Something added",
+        EventKind::Paper => "The paper is behind",
         _ => "A note",
     };
     let said = pen.wrap(&sentence, inner - x, 100).len() as u16;
@@ -1429,12 +1470,14 @@ fn project_row(
     );
     let shown = |e: &Event| e.kind != EventKind::Progress;
     draw_lane(pen, r, span, project, (&shown, None, false));
-    pen.words(
-        (x, r + 1),
-        &counts(project),
-        (quiet, false, 80),
-        x + NAMES - 1,
-    );
+    // What it has, counted, as far as its side paths leave room: they share the row.
+    let first_path = project
+        .side_paths
+        .iter()
+        .filter_map(|p| span.column(p.at.saturating_sub(3 * DAY).max(span.from)))
+        .min();
+    let counts_end = first_path.map_or(right, |at| at.saturating_sub(2));
+    pen.words((x, r + 1), &counts(project), (quiet, false, 80), counts_end);
     side_paths(pen, r + 1, span, project);
     pen.words(
         (x, r + 2),
@@ -1577,7 +1620,7 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
     r += 2;
     // The views, as tabs along a line.
     let mut at = x;
-    for view in View::ALL {
+    for view in View::of(project.kind).iter().copied() {
         let name = view.name();
         let wide = pen.measure.width(name, Font::default()).ceil() as u16 + 1;
         let on = pen.spot((at, r), (wide + 1, 1), Hit::View(view));
@@ -1604,6 +1647,7 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
         View::Map => map(pen, page, project, (x, r, right)),
         View::Decisions => decisions(pen, page, project, (x, r, right)),
         View::Plan => plan(pen, compass, page, project, (x, r, right)),
+        View::Research => research(pen, compass, page, project, (x, r, right)),
     }
 }
 
@@ -2085,6 +2129,599 @@ fn plan_body(
     r.max(er)
 }
 
+// ---------------------------------------------------------------------------------------
+// Research
+
+/// The widest a figure's picture is drawn, in columns, and the tallest, in rows.
+pub const FIGURE_SIZE: (f32, f32) = (64.0, 12.0);
+
+/// A metric's value as a paper's table writes it: four places under one, two under a hundred.
+fn number(value: f64) -> String {
+    let size = value.abs();
+    if size == 0.0 {
+        "0".to_string()
+    } else if size < 1.0 {
+        format!("{value:.4}")
+    } else if size < 100.0 {
+        format!("{value:.2}")
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+/// A row of the results table.
+enum Row<'a> {
+    Published(&'a Reference),
+    Run(&'a Run),
+}
+
+/// What a run's status says in the table's last column.
+fn run_state(run: &Run) -> String {
+    match (run.status, run.progress) {
+        (Some(RunStatus::Running), Some(progress)) => {
+            format!("Running · {}%", (progress * 100.0).round())
+        }
+        (Some(RunStatus::Running), None) => "Running".to_string(),
+        (Some(RunStatus::Finished), _) => match run.finished {
+            Some(at) => format!("Done {}", date_words(at)),
+            None => "Done".to_string(),
+        },
+        (Some(status), _) => status.words().to_string(),
+        (None, _) => format!("Read {}", date_words(run.at)),
+    }
+}
+
+/// A section's state as its chip says it, and the chip's colour.
+fn section_state(section: &Section, theme: &Theme) -> (&'static str, Rgb) {
+    if section.out_of_date {
+        return ("Out of date", theme.attention);
+    }
+    match section.state() {
+        SectionState::Written => ("Written", theme.accent),
+        SectionState::Draft => ("Draft", theme.warning()),
+        SectionState::NotStarted => ("Not started", theme.secondary_words()),
+    }
+}
+
+/// What lays out a box's inside: given the pen and its columns and first row, its next row.
+type Body<'a> = &'a dyn Fn(&mut Pen, (u16, u16, u16)) -> u16;
+
+/// Draws what `body` lays out on a panel of the popup's colour, sized to it by laying it out
+/// once without drawing. Gives the row after it.
+fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
+    let theme = pen.theme;
+    let inset = if pen.cells() { 1 } else { 2 };
+    let (left, inner) = (x + inset, right.saturating_sub(inset));
+    let rows = {
+        let mut ghost = Pen {
+            grid: None,
+            theme,
+            measure: pen.measure,
+            hover: None,
+            ground: theme.popup,
+            area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
+            top: 0,
+            spots: Vec::new(),
+        };
+        body(&mut ghost, (left, 1, inner)) - 1
+    };
+    if let Some(grid) = pen.grid.as_deref_mut() {
+        let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+        let panel = Bounds::cells(
+            f32::from(x),
+            first + 0.4,
+            f32::from(right - x),
+            f32::from(rows) + 1.2,
+        );
+        grid.panel(panel, 24, Some(theme.popup), Some(theme.border));
+    }
+    let saved = pen.ground;
+    pen.ground = theme.popup;
+    let end = body(pen, (left, r + 1, inner));
+    pen.ground = saved;
+    end + 1
+}
+
+/// A research project's view: whatever says the paper is behind, the results table, the
+/// manuscript's sections and its figures.
+fn research(
+    pen: &mut Pen,
+    compass: &Compass,
+    page: &Page,
+    project: &Project,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let Some(research) = &project.research else {
+        pen.words(
+            (x, r),
+            "Only a research project has results, a paper and figures.",
+            (quiet, false, 100),
+            right,
+        );
+        return r + 1;
+    };
+    let mut r = r;
+    for why in &research.out_of_date {
+        if let Some(y) = pen.y(r) {
+            let color = theme.attention;
+            let style = pen.style(color, false);
+            if let Some(grid) = pen.grid.as_deref_mut() {
+                grid.dot(
+                    f32::from(x) - 0.1,
+                    y,
+                    crate::measures::WAIT_SPIN,
+                    color,
+                    style,
+                );
+            }
+        }
+        let said = format!("The paper is behind the work: {}", lower_start(why));
+        pen.words((x + 2, r), &said, (theme.attention, false, NOTE), right);
+        r += 1;
+    }
+    if !research.out_of_date.is_empty() {
+        r += 1;
+    }
+    r = results_table(pen, page, project, research, (x, r, right));
+    r += 1;
+    r = paper_sections(pen, research, (x, r, right));
+    r += 1;
+    figures(pen, compass, project, research, (x, r, right))
+}
+
+/// The same words, starting in lower case unless they start with a name.
+fn lower_start(text: &str) -> String {
+    let mut chars = text.chars();
+    match (chars.next(), chars.clone().next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && !second.is_uppercase() => {
+            first.to_lowercase().collect::<String>() + chars.as_str()
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// The results table, as a paper's Table 1: the published rows and then the person's runs,
+/// a column for each metric, the best of each in bold, and where each row is from. A row
+/// pressed shows its detail under the table.
+fn results_table(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    pen.words((x, r), "Table 1 · Results", (text, true, 100), right);
+    r += 1;
+    if research.reference.is_empty() && research.runs.is_empty() {
+        r += pen.para(
+            (x, r),
+            "No results yet. Each run writes runs/<name>/results.json, and published numbers \
+             to compare with go in runs/reference.json.",
+            (quiet, NOTE),
+            right,
+        );
+        return r;
+    }
+    let rows: Vec<Row> = (research.reference.iter().map(Row::Published))
+        .chain(research.runs.iter().map(Row::Run))
+        .collect();
+    // The widths: names as wide as the widest, each metric as its name or a number, and
+    // the rest for where each row is from. Columns that don't fit are left for the detail.
+    let longest = rows
+        .iter()
+        .map(|row| match row {
+            Row::Published(p) => p.name.chars().count(),
+            Row::Run(run) => run.name.chars().count(),
+        })
+        .max()
+        .unwrap_or(0) as u16;
+    let names = (longest + 2).clamp(14, 32);
+    let mut columns: Vec<(&String, u16)> = Vec::new();
+    let mut at = x + names;
+    // Every metric's column as wide as the widest needs, so they stand evenly apart.
+    let wide = research
+        .columns
+        .iter()
+        .map(|m| m.chars().count() as u16 + if lower_is_better(m) { 2 } else { 0 })
+        .max()
+        .unwrap_or(0)
+        .max(8)
+        + 3;
+    for metric in &research.columns {
+        if at + wide + 16 > right {
+            break;
+        }
+        at += wide;
+        columns.push((metric, at));
+    }
+    let from = at + 3;
+    let hidden = research.columns.len() - columns.len();
+    // The header, and a line under it.
+    pen.words((x, r), "Model", (quiet, true, 85), x + names);
+    for (metric, end) in &columns {
+        let label = if lower_is_better(metric) {
+            format!("{metric} ↓")
+        } else {
+            (*metric).clone()
+        };
+        pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+    }
+    let where_from = if hidden > 0 {
+        format!("Where from · {hidden} more in the detail")
+    } else {
+        "Where from".to_string()
+    };
+    pen.words((from, r), &where_from, (quiet, true, 85), right);
+    pen.rule((x, r), right, 1.0);
+    r += 1;
+    let published = research.reference.len();
+    for (index, row) in rows.iter().enumerate() {
+        if index == 0 && published > 0 {
+            pen.words((x, r), "FROM THE PAPERS", (quiet, true, 75), right);
+            r += 1;
+        }
+        if index == published {
+            if published > 0 {
+                // A line across the row between the two, so the gap reads as a divide.
+                pen.rule((x, r), right, 0.5);
+                r += 1;
+            }
+            pen.words((x, r), "YOUR RUNS", (theme.accent, true, 75), right);
+            r += 1;
+        }
+        let on = pen.spot((x, r), (right - x, 1), Hit::Row(index));
+        if page.row == Some(index) {
+            pen.band((x, r), (right - x, 1), theme.tint);
+        } else if on {
+            pen.band((x, r), (right - x, 1), theme.page_hover);
+        }
+        let (name, metrics, going) = match row {
+            Row::Published(p) => (&p.name, &p.metrics, false),
+            Row::Run(run) => (&run.name, &run.metrics, run.going()),
+        };
+        pen.words((x, r), name, (text, false, 100), x + names - 1);
+        for (metric, end) in &columns {
+            match metrics.get(*metric) {
+                Some(value) => {
+                    let best = !going && research.best(metric) == Some(*value);
+                    let color = if going { quiet } else { text };
+                    pen.words_right_bold((*end, r), &number(*value), (color, best, 100));
+                }
+                None => pen.words_right((*end, r), "—", (quiet, 100)),
+            }
+        }
+        match row {
+            Row::Published(p) => {
+                let source = if p.source.is_empty() {
+                    "Published"
+                } else {
+                    &p.source
+                };
+                pen.words((from, r), source, (quiet, false, NOTE), right);
+            }
+            Row::Run(run) => {
+                let state = run_state(run);
+                let color = match run.status {
+                    // Under way in the keywords' violet, as the board has it: not the accent a
+                    // written section's chip and the picked row's band have.
+                    Some(RunStatus::Running) => theme.keyword,
+                    Some(RunStatus::Failed) => theme.attention,
+                    _ => quiet,
+                };
+                if run.going() {
+                    pen.chip((f32::from(from) - 0.7, r), &state, color);
+                } else {
+                    pen.words((from, r), &state, (color, false, NOTE), right);
+                }
+            }
+        }
+        r += 1;
+        // The row pressed has its detail right under it.
+        if page.row == Some(index) {
+            let root = project.root.clone();
+            let columns = research.columns.clone();
+            r = boxed(pen, (x, r, right), &move |pen: &mut Pen, at| {
+                row_detail(pen, row, &columns, &root, at)
+            });
+        }
+    }
+    r += 1;
+    // A line of reading width, as a page keeps.
+    r += pen.para(
+        (x, r),
+        "Published rows are copied with their source; your rows are read from each run's \
+         results file, so nothing in them is typed by hand. A run still going isn't counted \
+         for the best.",
+        (quiet, 85),
+        right.min(x + 100),
+    );
+    r
+}
+
+/// A row of the table in plain words: what it is, when it ran, its note, every number it
+/// has, and the file it's read from, with what can be done with it.
+fn row_detail(
+    pen: &mut Pen,
+    row: &Row,
+    columns: &[String],
+    _root: &Path,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    let (name, metrics) = match row {
+        Row::Published(p) => (&p.name, &p.metrics),
+        Row::Run(run) => (&run.name, &run.metrics),
+    };
+    pen.words((x, r), name, (text, true, 105), right);
+    r += 1;
+    let said = match row {
+        Row::Published(p) => {
+            let mut said = "Published numbers".to_string();
+            if let Some(dataset) = &p.dataset {
+                said.push_str(&format!(" on {dataset}"));
+            }
+            if !p.source.is_empty() {
+                said.push_str(&format!(", copied from {}", p.source));
+            }
+            said.push('.');
+            said
+        }
+        Row::Run(run) => {
+            let mut said = match run.status {
+                Some(RunStatus::Running) => match run.progress {
+                    Some(p) => format!("Your run, {}% of the way", (p * 100.0).round()),
+                    None => "Your run, still going".to_string(),
+                },
+                Some(RunStatus::Queued) => "Your run, waiting to start".to_string(),
+                Some(RunStatus::Failed) => "Your run, which failed".to_string(),
+                Some(RunStatus::Finished) => "Your run, finished".to_string(),
+                None => "Your run".to_string(),
+            };
+            if let Some(dataset) = &run.dataset {
+                said.push_str(&format!(", on {dataset}"));
+            }
+            said.push('.');
+            if let Some(started) = run.started {
+                said.push_str(&format!(" Started {}", date_words(started)));
+                match run.finished {
+                    Some(finished) => {
+                        said.push_str(&format!(", finished {}.", date_words(finished)))
+                    }
+                    None => said.push('.'),
+                }
+            } else if let Some(finished) = run.finished {
+                said.push_str(&format!(" Finished {}.", date_words(finished)));
+            }
+            said
+        }
+    };
+    r += pen.para((x, r), &said, (text, NOTE), right);
+    if let Row::Run(run) = row
+        && !run.note.is_empty()
+    {
+        r += pen.para(
+            (x, r),
+            &cellix_review::compass::sentence(&run.note),
+            (text, NOTE),
+            right,
+        );
+    }
+    // Every number, the ones the table had no room for too.
+    let numbers: Vec<String> = columns
+        .iter()
+        .filter_map(|c| metrics.get(c).map(|v| format!("{c} {}", number(*v))))
+        .collect();
+    if !numbers.is_empty() {
+        r += pen.para((x, r), &numbers.join(" · "), (quiet, NOTE), right);
+    }
+    let file = match row {
+        Row::Published(_) => "runs/reference.json".to_string(),
+        Row::Run(run) => run.file.clone(),
+    };
+    pen.words(
+        (x, r),
+        &format!("Read from {file}"),
+        (quiet, false, 85),
+        right,
+    );
+    r += 1;
+    let name = Path::new(&file)
+        .file_name()
+        .map_or_else(|| file.clone(), |n| n.to_string_lossy().into_owned());
+    let after = pen.button(
+        (x, r),
+        &format!("Open {name}"),
+        false,
+        Hit::OpenAt(file, None),
+    );
+    if let Row::Run(run) = row
+        && run.going()
+    {
+        let words = format!("Check the run \"{}\" once it finishes", run.name);
+        pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
+    }
+    r + 1
+}
+
+/// The manuscript's sections, each with how far it has got; a press opens its file at its
+/// heading, and a draft or one not started offers a to-do for it.
+fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, u16)) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    let written = research
+        .manuscript
+        .iter()
+        .filter(|s| s.state() == SectionState::Written && !s.out_of_date)
+        .count();
+    let n = research.manuscript.len().to_string();
+    pen.words((x, r), "The manuscript", (text, true, 100), right);
+    r += 1;
+    let Some(paper) = &research.paper else {
+        r += pen.para(
+            (x, r),
+            "No paper yet: Compass reads paper/main.tex, and what it brings in with \\input \
+             and \\include.",
+            (quiet, NOTE),
+            right,
+        );
+        return r;
+    };
+    let about = format!("{paper} · {written} of {n} sections written");
+    pen.words((x, r), &about, (quiet, false, NOTE), right);
+    r += 1;
+    let titles = 34.min(right.saturating_sub(x + 40));
+    for section in &research.manuscript {
+        let (state, color) = section_state(section, theme);
+        let wanted = match section.state() {
+            SectionState::NotStarted => Some(format!("Write the {} section", section.title)),
+            SectionState::Draft => Some(format!("Finish the {} section", section.title)),
+            SectionState::Written => None,
+        };
+        let button = "Add a To-do";
+        // A fixed way after the words, near what it acts on, not at the far edge.
+        let words_at = x + titles + 16;
+        let button_x = (words_at + 26).min(right.saturating_sub(pen.button_width(button)));
+        let hit = Hit::OpenAt(section.file.clone(), Some(section.line));
+        let on = pen.spot((x, r), (right - x, 1), hit);
+        if on {
+            pen.band((x, r), (right - x, 1), theme.page_hover);
+        }
+        pen.words((x, r), &section.title, (text, false, 100), x + titles);
+        let end = pen.chip((f32::from(x + titles + 1), r), state, color);
+        let words = match section.words {
+            0 if section.todo => "a TODO, no words yet".to_string(),
+            0 => String::new(),
+            1 => "1 word".to_string(),
+            n => format!("{n} words"),
+        };
+        let words = if section.todo && section.words > 0 {
+            format!("{words}, and a TODO")
+        } else {
+            words
+        };
+        let words_x = (end.ceil() as u16 + 2).max(x + titles + 16);
+        pen.words(
+            (words_x, r),
+            &words,
+            (quiet, false, NOTE),
+            button_x.saturating_sub(2),
+        );
+        if let Some(wanted) = wanted {
+            pen.button((button_x, r), button, false, Hit::Todo(wanted));
+        }
+        r += 1;
+    }
+    r
+}
+
+/// The paper's figures: each picture where there are pixels, else its caption and a way to
+/// open it, and its caption under it either way.
+fn figures(
+    pen: &mut Pen,
+    compass: &Compass,
+    project: &Project,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let mut r = r;
+    pen.words((x, r), "Figures", (text, true, 100), right);
+    r += 1;
+    if research.figures.is_empty() {
+        pen.words(
+            (x, r),
+            "No figures in the paper yet.",
+            (quiet, false, NOTE),
+            right,
+        );
+        return r + 1;
+    }
+    for (index, figure) in research.figures.iter().enumerate() {
+        let caption = if figure.caption.is_empty() {
+            format!("Figure {}", index + 1)
+        } else {
+            format!("Figure {} · {}", index + 1, figure.caption)
+        };
+        let Some(path) = &figure.path else {
+            r += pen.para((x, r), &caption, (text, 100), right);
+            let missing = format!(
+                "No picture found for {} in paper/: looked for it as named, and with .png, \
+                 .pdf and .jpg.",
+                figure.named
+            );
+            r += pen.para((x, r), &missing, (quiet, NOTE), right);
+            r += 1;
+            continue;
+        };
+        let picture = compass
+            .pictures
+            .get(&project.root.join(path))
+            .and_then(Option::as_ref)
+            .filter(|_| !pen.cells());
+        match picture {
+            Some(picture) => {
+                let room = f32::from(right - x);
+                let scale = (room / picture.width).min(1.0);
+                let (wide, tall) = (picture.width * scale, picture.height * scale);
+                let rows = tall.ceil() as u16;
+                let on = pen.spot(
+                    (x, r),
+                    (wide.ceil() as u16, rows),
+                    Hit::OpenAt(path.clone(), None),
+                );
+                let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+                let area = pen.area;
+                let border = if on { theme.accent } else { theme.border };
+                if let Some(grid) = pen.grid.as_deref_mut() {
+                    let clip = Bounds::cells(
+                        f32::from(area.x),
+                        f32::from(area.y),
+                        f32::from(area.w),
+                        f32::from(area.h),
+                    );
+                    let bounds = Bounds::cells(f32::from(x), first, wide, tall);
+                    grid.paint.push(Paint::Image {
+                        bounds,
+                        clip,
+                        bitmap: picture.bitmap.clone(),
+                        color: text,
+                    });
+                    // Its frame only while all of it is in view: a panel isn't clipped, and
+                    // one cut by the pane's foot ran on over the bar under it.
+                    let whole =
+                        first >= f32::from(area.y) && first + tall <= f32::from(area.bottom());
+                    if whole {
+                        grid.panel(bounds, 0, None, Some(border));
+                    }
+                }
+                r += rows;
+                r += pen.para((x, r), &caption, (text, 95), right);
+            }
+            None => {
+                r += pen.para((x, r), &caption, (text, 95), right);
+                pen.words((x, r), path, (quiet, false, 85), right);
+                r += 1;
+                pen.button((x, r), "Open", false, Hit::OpenAt(path.clone(), None));
+                r += 1;
+            }
+        }
+        r += 1;
+    }
+    r
+}
 #[cfg(test)]
 mod tests {
     use super::*;

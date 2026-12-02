@@ -250,7 +250,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 372
+SCENES_IN_ALL = 376
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2000,10 +2000,54 @@ def compass_projects(scratch):
     progress = (f"# Progress\n\n## {date(20)}: baselines reproduced\n\n- ok\n\n"
                 f"## {date(4)}: the first full run started\n\n- going\n")
     commit(lumen, {"docs/PROGRESS.md": progress}, "Note progress", 4)
-    os.makedirs(f"{lumen}/runs/full", exist_ok=True)
-    with open(f"{lumen}/runs/full/results.json", "w") as f:
-        json.dump({"name": "Full run", "status": "running", "progress": 0.62, "recall@10": 0.41}, f)
+    # Its results: two rows copied from papers, and three runs, two done and one at 40%.
+    reference = [
+        {"name": "SASRec", "source": "Kang and McAuley 2018",
+         "metrics": {"Recall@5": 0.0387, "NDCG@5": 0.0249, "Recall@10": 0.0605, "NDCG@10": 0.0318}},
+        {"name": "TIGER", "source": "Rajput et al. 2023",
+         "metrics": {"Recall@5": 0.0454, "NDCG@5": 0.0321, "Recall@10": 0.0648, "NDCG@10": 0.0384}},
+    ]
+    runs = {
+        "a-reproduce": {"method": "TIGER, reproduced", "dataset": "Amazon Beauty", "status": "done",
+                        "metrics": {"Recall@5": 0.0441, "NDCG@5": 0.0309, "Recall@10": 0.0633,
+                                    "NDCG@10": 0.0371},
+                        "started": date(9) + "T09:00", "finished": date(6) + "T18:40",
+                        "note": "Three numbers per ID, as in the paper"},
+        "b-item-text": {"method": "Our item text", "dataset": "Amazon Beauty", "status": "done",
+                        "metrics": {"Recall@5": 0.0472, "NDCG@5": 0.0330, "Recall@10": 0.0659,
+                                    "NDCG@10": 0.0391},
+                        "started": date(5) + "T08:30", "finished": date(3) + "T21:10"},
+        "c-user-token": {"method": "With a user token", "dataset": "Amazon Beauty",
+                         "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.0702},
+                         "started": date(1) + "T07:15"},
+    }
+    files = {"runs/reference.json": json.dumps(reference, indent=1)}
+    for name, run in runs.items():
+        files[f"runs/{name}/results.json"] = json.dumps(run, indent=1)
+    # Its paper: five sections, written, a draft with a TODO, short, and not started, one
+    # in a file of its own, and a figure with its caption.
+    words = lambda n: " ".join(["the model reads each item as a short code"] * (n // 9)) + "\n"
+    main = ("\\documentclass{article}\n\\begin{document}\n"
+            "\\section{Introduction}\n" + words(260) +
+            "\\section{Related work}\n" + words(180) +
+            "\\input{method}\n"
+            "\\section{Results}\n"
+            "\\begin{figure}\n\\includegraphics[width=\\linewidth]{figs/recall}\n"
+            "\\caption{Recall at ten as training goes on}\n\\end{figure}\n"
+            "\\section{Conclusion}\n\\end{document}\n")
+    files["paper/main.tex"] = main
+    files["paper/method.tex"] = "\\section{Method}\n" + words(90) + "% TODO: say IDs have three numbers\n"
+    os.makedirs(f"{lumen}/paper/figs", exist_ok=True)
+    chart(f"{lumen}/paper/figs/recall.png", 900, 500)
+    commit(lumen, files, "Write the first runs and the paper's draft", 1)
     commit(lumen, {"notes.md": "loss looks fine\n"}, "Watch the first run", 0)
+    os.makedirs(f"{lumen}/.cellix", exist_ok=True)
+    note = {"kind": "paper", "at": (now - 1800) * 1000, "id": "p7e2a9c1",
+            "title": "Method still says IDs have four numbers",
+            "why": "The model has three since the reproduction", "by": "Claude Code",
+            "confirmed": False}
+    with open(f"{lumen}/.cellix/compass.jsonl", "w") as f:
+        f.write(json.dumps(note) + "\n")
     return atlas, harbor, lumen
 
 
@@ -2037,7 +2081,9 @@ def compass_scenes(scratch):
     in detail, its decisions, and its plan then and now; and the bar's item in a narrow
     window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
-             "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow"]
+             "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
+             "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
+             "210-compass-research-narrow"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2051,7 +2097,7 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("201-compass-side-tracked", side, cwd=atlas, size="150x44", expect="Yes, record it")
     compass_home(tracked)
-    shoot("202-compass-all", [["until", "2 need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+    shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                               ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
     compass_home(tracked)
@@ -2068,6 +2114,23 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("206-compass-bar-narrow", [["until", "◈"], ["wait", 1.0]], cwd=atlas,
           size="72x30", expect="◈")
+    # The research project's view, from its row under This project: the table, the
+    # manuscript and the figure, drawn as a picture, in a tall window; a running row's
+    # detail; scrolled to the figure in a shorter one; and narrow.
+    research = [*side, ["click", *ON("of 3 runs")], ["until", "Table 1"], ["wait", 1.0]]
+    compass_home(tracked)
+    shoot("207-compass-research-table", research, cwd=lumen, size="170x52", expect="YOUR RUNS")
+    compass_home(tracked)
+    shoot("208-compass-research-paper",
+          [*research, ["click", *ON("With a user token")], ["until", "Read from runs/"],
+           ["wheel", *ON("YOUR RUNS"), 3], ["until", "The manuscript"], ["wait", 0.6]],
+          cwd=lumen, size="170x44", expect="The manuscript")
+    compass_home(tracked)
+    shoot("209-compass-research-figure",
+          [*research, ["wheel", *ON("YOUR RUNS"), 8], ["until", "Figure 1"], ["wait", 1.5]],
+          cwd=lumen, size="170x36", expect="Figure 1")
+    compass_home(tracked)
+    shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
     compass_home(tracked, track=False)
 
 

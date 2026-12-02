@@ -45,6 +45,8 @@ impl App {
         let hit = self
             .compass_side_spots()
             .into_iter()
+            // What was drawn last is on top: a button in a row is its own.
+            .rev()
             .find(|(rect, _)| rect.contains(x, y))
             .map(|(_, hit)| hit);
         if let Some(hit) = hit {
@@ -175,6 +177,7 @@ impl App {
             page.selected = picked;
             page.more = false;
             page.managing = false;
+            page.row = None;
             page.top = 0;
         }
         if let Err(e) = self.compass.look(std::slice::from_ref(&root)) {
@@ -251,6 +254,75 @@ impl App {
                     page.since = since;
                 }
             }
+            CompassHit::Row(index) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.row = (page.row != Some(index)).then_some(index);
+                }
+            }
+            CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
+            CompassHit::Todo(words) => self.compass_todo(&words),
+        }
+    }
+
+    /// The project the page shows, else this workspace's.
+    fn compass_root(&self) -> PathBuf {
+        self.compass_page
+            .as_ref()
+            .and_then(|page| page.project.clone())
+            .or_else(|| {
+                self.compass
+                    .tracked(self.workspace.root())
+                    .map(|t| t.folder.clone())
+            })
+            .unwrap_or_else(|| self.workspace.root().to_path_buf())
+    }
+
+    /// Opens a file of the project's in a tab, at a line where one's given: a section of the
+    /// paper at its heading, a run's results, a figure.
+    fn open_in_project(&mut self, file: &str, line: Option<usize>) {
+        let path = self.compass_root().join(file);
+        if let Err(e) = self.open(&path) {
+            self.say(format!("Couldn't open {file}: {e}"));
+            return;
+        }
+        if let Some(line) = line {
+            self.go_to(crate::palette::Place { line, column: None });
+        }
+    }
+
+    /// Makes a to-do in the project that names what it's about. The link goes one way: the
+    /// to-do is the person's from then on, and nothing keeps the two in step.
+    fn compass_todo(&mut self, words: &str) {
+        let root = self.compass_root();
+        let you = cellix_review::compass::YOU;
+        match cellix_review::todos::add(&root, words, you, you, None, "") {
+            Ok(_) => self.say(format!("Added a to-do: {words}")),
+            Err(e) => self.say(format!("Couldn't add the to-do: {e}")),
+        }
+    }
+
+    /// The paper's figures the page shows, asked for small enough for it, where there are
+    /// pixels to draw them with.
+    fn want_pictures(&mut self, root: &Path) {
+        let Some(cell) = self
+            .measure
+            .cell_pixels()
+            .filter(|_| !self.measure.in_cells())
+        else {
+            return;
+        };
+        let paths: Vec<PathBuf> = self
+            .compass
+            .project(root)
+            .and_then(|p| p.research.as_ref())
+            .map(|research| {
+                (research.figures.iter())
+                    .filter_map(|f| f.path.as_ref().map(|p| root.join(p)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for path in paths {
+            self.compass.picture(&path, cell, view::FIGURE_SIZE);
         }
     }
 
@@ -385,6 +457,7 @@ impl App {
                     .compass_page_spots()
                     .0
                     .into_iter()
+                    .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
                     .map(|(_, hit)| hit);
                 if let Some(hit) = hit {
@@ -451,6 +524,9 @@ impl App {
         if let Some((root, which, since, selected)) = shown {
             if which == CompassView::Plan {
                 self.compass.drift(&root, since);
+            }
+            if which == CompassView::Research {
+                self.want_pictures(&root);
             }
             if selected.is_none() {
                 let picked = self.compass.project(&root).and_then(view::default_event);

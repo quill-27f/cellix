@@ -9112,5 +9112,40 @@
     "title": "An agent in a research project is told the results files' formats and to note when the paper is behind",
     "test": "an_agent_in_a_research_project_is_told_the_results_formats",
     "passes": true
+  },
+  {
+    "id": "compass-research-view",
+    "milestone": 19,
+    "title": "Only a research project's page has a Research view, with its row in the sidebar; the page scrolls",
+    "test": "only_a_research_project_has_a_research_view",
+    "passes": true
+  },
+  {
+    "id": "compass-research-table",
+    "milestone": 19,
+    "title": "The results table bolds each column's best final number, shows running rows' progress, and a row's detail offers a to-do",
+    "test": "the_results_table_bolds_the_best_and_a_row_shows_its_detail",
+    "passes": true
+  },
+  {
+    "id": "compass-research-manuscript",
+    "milestone": 19,
+    "title": "The manuscript lists each section's state, opens a section at its heading, and offers a to-do for unfinished ones",
+    "test": "the_manuscript_shows_each_sections_state_and_opens_it_at_its_line",
+    "passes": true
+  },
+  {
+    "id": "compass-research-figures",
+    "milestone": 19,
+    "title": "A paper's figures show their captions and open their pictures",
+    "test": "a_figure_shows_its_caption_and_opens_its_picture",
+    "passes": true
+  },
+  {
+    "id": "compass-all-counts-room",
+    "milestone": 19,
+    "title": "All projects gives a project's counts the row's room",
+    "test": "all_projects_gives_a_projects_counts_their_room",
+    "passes": true
   }
 ]

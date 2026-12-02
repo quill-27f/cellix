@@ -415,3 +415,300 @@ fn the_plan_then_and_now_lists_headings_kept_added_and_gone() {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
 }
+
+/// A research project: a question for a plan, published rows, three runs (two done, one
+/// running at 40% with a better number that isn't final), a paper of five sections in every
+/// state with one in a file of its own, a figure, and an agent's note that one section is
+/// behind the work.
+fn research_project() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let start = now_secs() - 12 * DAY_SECS;
+    git(root, &["init", "-q", "-b", "main"], start);
+    git(root, &["config", "user.email", "t@example.com"], start);
+    git(root, &["config", "user.name", "T"], start);
+    let write = |file: &str, text: &str| {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/reference.json",
+        r#"[{"name": "SASRec", "source": "Kang and McAuley 2018", "metrics": {"Recall@10": 0.0605, "NDCG@10": 0.0318}},
+            {"name": "TIGER", "source": "Rajput et al. 2023", "metrics": {"Recall@10": 0.0648, "NDCG@10": 0.0384}}]"#,
+    );
+    write(
+        "runs/a-tiger/results.json",
+        r#"{"method": "TIGER, reproduced", "status": "done", "metrics": {"Recall@10": 0.0701, "NDCG@10": 0.0350, "loss": 1.25}, "note": "three numbers per ID"}"#,
+    );
+    write(
+        "runs/b-text/results.json",
+        r#"{"method": "Item text IDs", "status": "done", "metrics": {"Recall@10": 0.0612, "NDCG@10": 0.0401, "loss": 1.5}}"#,
+    );
+    write(
+        "runs/c-big/results.json",
+        r#"{"method": "Bigger IDs", "status": "running", "progress": 0.4, "metrics": {"Recall@10": 0.09, "loss": 0.9}}"#,
+    );
+    let words = |n: usize| "word ".repeat(n);
+    write(
+        "paper/main.tex",
+        &format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\section{{Introduction}}\n{}\n\\section{{Related work}}\n{}\n\\input{{method}}\n\\section{{Results}}\n\\begin{{figure}}\n\\includegraphics[width=\\linewidth]{{figs/arch}}\n\\caption{{The model as built}}\n\\end{{figure}}\n\\section{{Conclusion}}\n\\end{{document}}\n",
+            words(200),
+            words(170)
+        ),
+    );
+    write(
+        "paper/method.tex",
+        "\\section{Method}\nIDs have three numbers. % TODO\n",
+    );
+    write("paper/figs/arch.png", "a picture");
+    write("docs/PLAN.md", "# Plan\n\n## Question\n");
+    write(".gitignore", ".cellix/\n");
+    commit(root, "notes.txt", "n\n", "Start the study", 2);
+    model::note(
+        root,
+        NoteKind::Paper,
+        NewNote {
+            title: "Related work still cites last year's numbers".into(),
+            by: "claude".into(),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    dir
+}
+
+/// Tracks the workspace as research from the sidebar: the box, then the button.
+fn track_research(app: &mut App) -> Grid {
+    app.run(Command::ShowCompass);
+    let grid = screen(app);
+    click(app, place(&grid, "It's research", false));
+    let grid = screen(app);
+    click(app, place(&grid, "Track this workspace", false));
+    until(app, "read the research project", |t| {
+        t.contains("THIS PROJECT")
+    })
+}
+
+/// Opens the Research view from the sidebar's link to it.
+fn open_research(app: &mut App) -> Grid {
+    let grid = screen(app);
+    let (x, y) = (0..grid.height())
+        .rev()
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            row.find("Research ")
+                .filter(|_| row.contains("runs"))
+                .map(|at| (row[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no Research link:\n{}", grid.text()));
+    click(app, (x, y));
+    screen(app)
+}
+
+/// Only a research project has the Research view, as a tab on its page and a row under
+/// This project; a product has neither.
+#[test]
+fn only_a_research_project_has_a_research_view() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    let grid = track_research(&mut app);
+    assert!(grid.text().contains("2 of 3 runs"), "{}", grid.text());
+    let grid = open_research(&mut app);
+    let text = grid.text();
+    for words in ["Map", "Decisions", "Plan then and now", "Table 1 · Results"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+
+    // In a window too short for all of it, the wheel over the page scrolls it.
+    app.handle(Event::Resize(170, 30));
+    let grid = screen(&app);
+    let (x, y) = place(&grid, "Table 1", false);
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::ScrollDown,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+    let top = app.compass_page.as_ref().map_or(0, |page| page.top);
+    assert!(top > 0, "scrolled: {top}");
+
+    let product = project();
+    let mut app = App::new(product.path().to_path_buf(), (170, 70));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the product", |t| t.contains("THIS PROJECT"));
+    assert!(!grid.text().contains(" runs"), "{}", grid.text());
+    click(&mut app, place(&grid, "Map", false));
+    let text = screen(&app).text();
+    assert!(text.contains("Plan then and now"), "{text}");
+    assert!(!text.contains("Research"), "{text}");
+}
+
+/// The results table: the published rows with their sources, then the runs; a column a
+/// metric, the reference file's first; the best final number of each column in bold, lower
+/// for the loss; a running row's progress and no bold for its better numbers; a dash where
+/// a row has no number. A row pressed shows its detail, and a running one offers a to-do.
+#[test]
+fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    let text = grid.text();
+    for words in [
+        "FROM THE PAPERS",
+        "SASRec",
+        "Kang and McAuley 2018",
+        "Rajput et al. 2023",
+        "YOUR RUNS",
+        "TIGER, reproduced",
+        "Done",
+        "Running · 40%",
+        "loss ↓",
+        "—",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    let header = place(&grid, "Recall@10", true).1;
+    let row = grid.row_text(header);
+    let (recall, ndcg, loss) = (
+        row.find("Recall@10").unwrap(),
+        row.find("NDCG@10").unwrap(),
+        row.find("loss").unwrap(),
+    );
+    assert!(
+        recall < ndcg && ndcg < loss,
+        "the reference file's order: {row}"
+    );
+    let bold = |words: &str| {
+        let (x, y) = place(&grid, words, true);
+        grid.cell(x, y).style.bold
+    };
+    assert!(bold("0.0701"), "the best final Recall@10 is bold");
+    assert!(bold("0.0401"), "the best NDCG@10 is bold");
+    assert!(bold("1.25"), "the lowest loss is bold");
+    assert!(!bold("0.0900"), "a running row's number isn't final");
+    assert!(!bold("0.0648"), "a published row that isn't best");
+
+    click(&mut app, place(&grid, "Bigger IDs", true));
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Your run, 40% of the way.",
+        "Read from runs/c-big/results.json",
+        "Open results.json",
+        "Add a To-do",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    click(&mut app, place(&grid, "Add a To-do", false));
+    let items = cellix_review::todos::list(dir.path());
+    assert!(
+        items
+            .iter()
+            .any(|i| i.text == "Check the run \"Bigger IDs\" once it finishes"),
+        "{items:?}"
+    );
+}
+
+/// The manuscript: every section with how far it has got, one an agent said is behind; a
+/// press opens a section's file at its heading, and a draft or one not started offers a
+/// to-do naming it.
+#[test]
+fn the_manuscript_shows_each_sections_state_and_opens_it_at_its_line() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    let text = grid.text();
+    for words in [
+        "The manuscript",
+        "paper/main.tex · 1 of 5 sections written",
+        "Introduction",
+        "Written",
+        "Out of date",
+        "Draft",
+        "Not started",
+        "200 words",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    let state = |name: &str| {
+        let y = place(&grid, name, true).1;
+        grid.row_text(y)
+    };
+    assert!(state("Related work").contains("Out of date"));
+    assert!(state("Method").contains("Draft"));
+    assert!(state("Conclusion").contains("Not started"));
+    assert!(state("Conclusion").contains("Add a To-do"));
+    assert!(!state("Introduction").contains("Add a To-do"));
+
+    // A to-do for the conclusion, from its row's button.
+    let y = place(&grid, "Conclusion", true).1;
+    let row = grid.row_text(y);
+    let x = row[..row.find("Add a To-do").unwrap()].chars().count() as u16;
+    click(&mut app, (x, y));
+    let items = cellix_review::todos::list(dir.path());
+    assert!(
+        items
+            .iter()
+            .any(|i| i.text == "Write the Conclusion section"),
+        "{items:?}"
+    );
+
+    // The method opens in its own file, at its heading.
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Method", true));
+    let editor = &app.editors[app.active()];
+    let path = editor.buffer.path().unwrap().to_path_buf();
+    assert!(path.ends_with("paper/method.tex"), "{path:?}");
+    let head = editor.selections.primary().head;
+    assert_eq!(editor.buffer.rope().char_to_line(head), 0);
+}
+
+/// A figure: its caption, and where there are no pixels a button that opens its picture,
+/// found as LaTeX finds it.
+#[test]
+fn a_figure_shows_its_caption_and_opens_its_picture() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    let text = grid.text();
+    for words in [
+        "Figures",
+        "Figure 1 · The model as built",
+        "paper/figs/arch.png",
+        "[Open]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    click(&mut app, place(&grid, "[Open]", true));
+    let shown = app.dock.pdf.as_ref().map(|view| view.path.clone());
+    assert!(
+        shown
+            .as_ref()
+            .is_some_and(|p| p.ends_with("paper/figs/arch.png")),
+        "{shown:?}"
+    );
+}
+
+/// On All projects, what a project has, counted, runs as far as the row has room, where it
+/// was cut at the name's column.
+#[test]
+fn all_projects_gives_a_projects_counts_their_room() {
+    let dir = project();
+    agent_note(dir.path(), "Sync goes over HTTP");
+    let mut app = App::new(dir.path().to_path_buf(), (170, 50));
+    app.run(Command::CompassTrack);
+    until(&mut app, "read the project", |t| t.contains("1 needs you"));
+    app.run(Command::CompassAllProjects);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Product · 1 release · 2 decisions and changes · 1 not confirmed"),
+        "{text}"
+    );
+}

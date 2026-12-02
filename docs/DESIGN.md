@@ -3823,7 +3823,8 @@ opened for as long as it stays open, so what it says doesn't empty while it's re
 project's page looks at that project. Then "Where each one is": one span of weeks for every
 project (enough for all their work, five to thirteen weeks, today at the right), with a date
 each week and Today, and for each project a block that opens its page: its name and status
-chip beside its lane, its kind and counts under them beside its side paths, where it stands,
+chip beside its lane, its kind and counts under them running as far as its side paths leave
+room (they were cut at the names' column, with most of the row empty), where it stands,
 and what needs it in the attention colour, else its first flag or "Nothing waiting on you."
 A lane is a line where it was worked on, dots from its last commit to today when it's gone quiet,
 and marks: ◆ a release, ● a decision, ▲ a change of plan, ○ what waits on the person. Nothing
@@ -3852,6 +3853,33 @@ on its tab close it, as Settings'.
   then Added, Gone and Kept with their headings, and beside them Changes in between, each with
   its reason and "Not confirmed by you" where it isn't. Without a plan file, it says which files
   it looks for.
+- Research, a fourth view a research project's page has and a product's never does, with its
+  row under This project in the sidebar ("2 of 3 runs"), as board 6 has it. First whatever says
+  the paper is behind the work, in the attention colour. Then Table 1, as a paper's: a header
+  of the model, a column for each metric that fits (the reference file's order first; a lower-
+  is-better one marked ↓; those that don't fit are named in the last column's header and shown
+  in the detail) and where each row is from, under a line; the published rows, under "From the
+  papers", with their source, then "Your runs", with their state: "Done 29 Nov", or a chip,
+  "Running · 40%", in the accent. The best number of each column over the final rows is bold;
+  a running row's numbers are quiet and never bold; a missing one is "—". A sentence under it
+  says where the numbers come from. A row pressed shows its detail on a panel under the table:
+  what it is and its state in plain words, its dataset, when it started and finished, its note,
+  every number it has, the file it's read from, Open the File, and for a run still going Add a
+  To-do. Then the manuscript: its file and how many sections are written, and a row each with
+  its title, its state as a chip (Written in the accent, Draft in the warning's amber, Not
+  started quiet, Out of date in the attention colour), its words, and for a draft or one not
+  started Add a To-do at the row's end; a press on the row opens its `.tex` at its heading, in a
+  tab. Then the figures: the picture itself where there are pixels, no wider than the column,
+  read small on Compass's thread with what draws a comment's pictures (`rendered::thumbnail`,
+  so a PDF figure's first page too), a press on it opening it; on cells, its path and an Open
+  button; its caption under it either way. The architecture drawn from the project's model
+  config, on the board, is for later.
+- A to-do made from the table or the manuscript is an ordinary one in the project's list,
+  its words naming what it's about ("Check the run "With a user token" once it finishes",
+  "Write the Conclusion section"). The link goes one way: nothing keeps the two in step.
+- A press on a Compass surface goes to what was drawn last where it lands, so a button in a
+  row is its own and not the row's.
+
 
 Every surface is reached from the command palette too: View: Show Compass, Compass: All
 projects, Compass: Track this workspace, Compass: Stop tracking this workspace.

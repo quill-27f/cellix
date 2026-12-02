@@ -83,6 +83,9 @@ enum Ask {
     Read(Tracking),
     /// Compare a project's plan as it was with now.
     Drift(Tracked, Since),
+    /// Read a paper's figure small enough for its page: a cell's pixels, and the columns
+    /// and rows it may take.
+    Picture(PathBuf, (u32, u32), (f32, f32)),
 }
 
 /// What the thread hands back.
@@ -90,6 +93,7 @@ enum Answer {
     /// What's tracked, and each project in that order.
     Read(Tracking, Vec<Project>),
     Drift(PathBuf, Since, Option<Drift>),
+    Picture(PathBuf, Option<crate::rendered::Figure>),
 }
 
 /// The thread that reads tracked projects for a window.
@@ -174,6 +178,14 @@ fn work(
                     }
                     continue;
                 }
+                Ok(Ask::Picture(path, cell, size)) => {
+                    // Decoded here, as a PDF's first page may take a while to draw.
+                    let figure = crate::rendered::thumbnail(&path, cell, size);
+                    if tell.send(Answer::Picture(path, figure)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -221,6 +233,10 @@ pub struct Compass {
     /// Plans compared, by project and point, as they come.
     pub drifts: HashMap<(PathBuf, Since), Option<Drift>>,
     asked: HashSet<(PathBuf, Since)>,
+    /// A research paper's figures, read small for its page, by path: None where it couldn't
+    /// be read. Each is asked for once, with the size of a cell it was asked at.
+    pub pictures: HashMap<PathBuf, Option<crate::rendered::Figure>>,
+    pictured: HashSet<(PathBuf, (u32, u32))>,
     /// Notes the person answered here, by id (yes or no), shown so at once and over any read
     /// that hasn't caught up with the log.
     answered: HashMap<String, bool>,
@@ -292,6 +308,9 @@ impl Compass {
                 }
                 Answer::Drift(root, since, drift) => {
                     self.drifts.insert((root, since), drift);
+                }
+                Answer::Picture(path, figure) => {
+                    self.pictures.insert(path, figure);
                 }
             }
             changed = true;
@@ -411,6 +430,20 @@ impl Compass {
     /// How many things need the person across every tracked project.
     pub fn needs_count(&self) -> usize {
         self.projects.iter().map(|p| p.needs_you.len()).sum()
+    }
+
+    /// Asks for a figure's picture, once for each size of cell, read off this thread.
+    pub fn picture(&mut self, path: &Path, cell: (u32, u32), size: (f32, f32)) {
+        let key = (path.to_path_buf(), cell);
+        if self.pictured.contains(&key) {
+            return;
+        }
+        if let Some(worker) = &self.worker {
+            let _ = worker
+                .asks
+                .send(Ask::Picture(path.to_path_buf(), cell, size));
+            self.pictured.insert(key);
+        }
     }
 
     /// A plan compared, asking for it when it hasn't been: None while it's on its way.
