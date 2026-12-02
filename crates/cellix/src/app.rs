@@ -35239,6 +35239,64 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
     }
 
+    /// A link too long for a card's row breaks inside the card, after a `/` or another of an
+    /// address's marks, and each of its rows is the link: in the accent, underlined, and a
+    /// click on any of them opens it whole. It ran past the card's edge.
+    #[test]
+    fn a_long_link_in_a_comment_breaks_inside_the_card_and_opens_whole() {
+        let (dir, mut app) = project();
+        app.show_sidebar = false;
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        let log = dir.path().join("opened.txt");
+        let script = format!("printf %s \"$1\" > '{}'", log.display());
+        app.settings.browser = None;
+        app.system_browser = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            script,
+            "browser".to_string(),
+        ];
+        let url = "https://example.com/builds/2026/12/02/cellix-nightly/artifacts/\
+                   reports/lint-and-format/summary.html?run=1842&step=lint&view=full";
+        let text = format!("The logs are at {url} if you want them.");
+        let fields =
+            format!(r#""id":4,"file":"alpha.txt","line":1,"quote":"first","text":"{text}""#);
+        app.threads = vec![serde_json::from_str(&format!("{{{fields}}}")).unwrap()];
+        app.run(Command::ShowComments);
+        let panel = app.dock_panel().expect("the comments pane");
+        let grid = screen(&app);
+        let (x, y) = find(&grid, "https://example.com/");
+        // Every row of the address is in the pane, and together they're the whole of it.
+        let mut rows = Vec::new();
+        for row in y..panel.bottom() {
+            let line: String = (panel.x..panel.right())
+                .map(|x| grid.cell(x, row).symbol.to_string())
+                .collect();
+            let linked: Vec<u16> = (panel.x..panel.right())
+                .filter(|&x| grid.cell(x, row).style.underline)
+                .collect();
+            let Some((&first, &last)) = linked.first().zip(linked.last()) else {
+                break;
+            };
+            assert!(last < panel.right(), "row {row} runs past the pane: {line}");
+            assert_eq!(grid.cell(first, row).style.fg, app.theme.accent);
+            let piece: String = (first..=last)
+                .map(|x| grid.cell(x, row).symbol.to_string())
+                .collect();
+            rows.push((first, row, piece));
+        }
+        assert!(rows.len() >= 2, "broken over rows: {}", grid.text());
+        assert_eq!(rows[0].0, x);
+        let whole: String = rows.iter().map(|(.., piece)| piece.as_str()).collect();
+        assert_eq!(whole, url);
+        // A click on its last row opens it whole.
+        let (lx, ly, _) = rows.last().cloned().unwrap();
+        app.handle(mouse(MouseKind::Left, lx + 1, ly));
+        app.handle(mouse(MouseKind::Up, lx + 1, ly));
+        assert_eq!(wait_for_file(&log), url);
+        assert_eq!(app.lit_thread, None, "a link's click isn't the comment's");
+    }
+
     /// With no file in view the pane lists every file's comments, so each file's stand under
     /// a heading that names it and counts them, as in VS Code's Comments view. A click on a
     /// heading opens its file, and then the list is that file's alone, with no heading.

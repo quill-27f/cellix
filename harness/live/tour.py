@@ -180,6 +180,10 @@ EXPECT = {
     "50-comment-picture-light": "yours",
     "50-comment-link-menu": "Copy Link",
     "50-comment-mentions": "Comment 1",
+    "50-comment-long-link": "The run that shows",
+    "50-comment-long-link-narrow": "The run that shows",
+    "50-comment-long-link-light": "The run that shows",
+    "50-comment-long-link-typed": "36001239",
     "50-comment-selected": "same gap",
     "50-comment-copy-menu": "Copy Quote",
     "50-comment-copy-menu-light": "Copy Quote",
@@ -2559,6 +2563,30 @@ with tempfile.TemporaryDirectory() as made:
         json.dump(mentions, f)
     mentioned = [["wait", 1.0], *command("show comments", F1), ["until", "yours"], ["wait", 1.0]]
     shoot("50-comment-mentions", mentioned, NOTE_FILE, size="150x44", cellix=True)
+    # A link and a path too long for a card's row break inside the card, after a "/" or
+    # another of an address's marks, each of their rows still the link.
+    long_link = [
+        {"id": 1, "file": NOTE_FILE, "line": 3, "quote": "the weights sum to one",
+         "text": "The run that shows it: https://ci.example.com/quill/cellix/actions/runs/12884213417/"
+                 "job/36001239?pr=412&check_suite_focus=true#step:7:1180 in its seventh step.",
+         "replies": [{"author": "Claude",
+                      "text": "Agree: the numbers are in /home/runner/work/cellix/target/criterion/"
+                              "softmax_normalisation_benchmark/report/index.html, and "
+                              "supercalifragilisticexpialidociouslylongidentifier_without_breaks says so."}],
+         "resolved": False, "told": 1, "asked": False, "kind": "", "suggested_by": ""},
+    ]
+    with open(f"{ROOT}/.cellix/threads.json", "w") as f:
+        json.dump(long_link, f)
+    shoot("50-comment-long-link", mentioned, NOTE_FILE, size="150x44", cellix=True)
+    shoot("50-comment-long-link-narrow", mentioned, NOTE_FILE, size="110x44", cellix=True)
+    shoot("50-comment-long-link-light", mentioned, NOTE_FILE, size="150x44", background="eff1f5",
+          cellix=True)
+    # And one being written: the box breaks it where the card will, its caret at its end.
+    typed_link = [["wait", 3.0], ["click", 90, 5], ["wait", 1.5], *command("add comment", F1),
+                  ["until", "Enter sends"],
+                  ["keys", "See https://ci.example.com/quill/cellix/actions/runs/12884213417/job/36001239?pr=412"],
+                  ["wait", 0.8]]
+    shoot("50-comment-long-link-typed", typed_link, NOTE_FILE, size="150x44", cellix=True)
     # The reviewer's comment with what Validate said of it and Polish's words for it, each in
     # its box under the words, as they're kept with the comment.
     wordy = ("I wonder whether this needs to say which normaliser it assumes, since a reader "

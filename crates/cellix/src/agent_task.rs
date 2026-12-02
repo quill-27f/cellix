@@ -324,14 +324,14 @@ fn under_headings(lines: Vec<String>) -> Vec<String> {
     kept
 }
 
-/// Words broken into lines of at most `width` cells. A word longer than a line is cut.
+/// Words broken into lines of at most `width` cells. A word longer than a line goes on in the
+/// next: cut, a long address lost its end.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(8);
     let mut lines = Vec::new();
     for paragraph in text.lines() {
         let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let word: String = word.chars().take(width).collect();
+        for word in paragraph.split_whitespace().flat_map(|w| pieces(w, width)) {
             if !line.is_empty() && line.width() + 1 + word.width() > width {
                 lines.push(std::mem::take(&mut line));
             }
@@ -346,6 +346,22 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
         lines.pop();
     }
     lines
+}
+
+/// `word` in pieces no wider than `width` cells, broken between letters.
+fn pieces(word: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let mut out = vec![String::new()];
+    for letter in word.chars() {
+        let last = out.last().map_or(0, |piece| piece.width());
+        if last > 0 && last + letter.width().unwrap_or(0) > width {
+            out.push(String::new());
+        }
+        if let Some(piece) = out.last_mut() {
+            piece.push(letter);
+        }
+    }
+    out
 }
 
 /// Text cut to fit `room`, as `width` measures it, ending in "…" where it was cut, so
@@ -1907,6 +1923,15 @@ mod tests {
             under_headings(plan),
             ["Over it.", "", "# Bound the queue", "1. Refuse a push."]
         );
+    }
+
+    /// On cells a word wider than the line goes on in the next rather than lose its end.
+    #[test]
+    fn a_long_address_goes_on_in_the_next_line() {
+        let url = "https://example.com/builds/2026/12/02/nightly/report.html";
+        let lines = wrap(&format!("See {url} now"), 20);
+        assert!(lines.iter().all(|l| l.width() <= 20), "{lines:?}");
+        assert_eq!(lines.concat().replace(' ', ""), format!("See{url}now"));
     }
 
     #[test]

@@ -9168,5 +9168,19 @@
     "title": "The bell is yellow while only finished turns wait, red as soon as anything needs the person",
     "test": "the_bell_is_yellow_for_news_and_red_when_something_needs_you",
     "passes": true
+  },
+  {
+    "id": "long-words-break",
+    "milestone": 15,
+    "title": "A word or link wider than a card's row breaks inside it, after an address's marks where it can, and wrap and wrap_spans break alike",
+    "test": "wrap_and_wrap_spans_break_at_the_same_places",
+    "passes": true
+  },
+  {
+    "id": "long-link-opens-whole",
+    "milestone": 15,
+    "title": "A link broken over a card's rows is the link on each of them and opens whole",
+    "test": "a_long_link_in_a_comment_breaks_inside_the_card_and_opens_whole",
+    "passes": true
   }
 ]

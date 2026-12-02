@@ -626,6 +626,65 @@ pub fn verdict(text: &str) -> Option<(&'static str, &str, &str)> {
     Some((shown, kind, rest))
 }
 
+/// A row of a card's words, with the links on it: each as the bytes it takes of the row, and
+/// whether it goes on from the row before, where an address too wide for a row was broken.
+struct Worded {
+    text: String,
+    links: Vec<(usize, usize, bool)>,
+}
+
+impl std::ops::Deref for Worded {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Worded {
+    fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// How many links start on it, rather than go on from the row before.
+    fn starting(&self) -> usize {
+        self.links.iter().filter(|(.., on)| !on).count()
+    }
+}
+
+/// `words` broken into rows `width` wide, set at `size`, each with its links. They're found in the words
+/// whole, so an address broken across rows is a link on each of them, and opens whole.
+fn worded(words: &str, width: f32, size: u8, measure: &dyn Measure) -> Vec<Worded> {
+    let font = Font {
+        size,
+        ..Font::default()
+    };
+    let rows = wrap_in(words, width, font, measure);
+    let links = link_spans(words);
+    let texts: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let starts = row_starts(words, &texts);
+    rows.into_iter()
+        .zip(starts)
+        .map(|(text, at)| {
+            let links = match at {
+                Some(at) => {
+                    let end = at + text.len();
+                    (links.iter())
+                        .filter(|(start, stop)| *start < end && *stop > at)
+                        .map(|(start, stop)| {
+                            ((*start).max(at) - at, (*stop).min(end) - at, *start < at)
+                        })
+                        .collect()
+                }
+                None => (link_spans(&text).into_iter())
+                    .map(|(start, stop)| (start, stop, false))
+                    .collect(),
+            };
+            Worded { text, links }
+        })
+        .collect()
+}
+
 /// One row of the panel.
 enum Line {
     /// The order the comments are listed in, which a press changes, and how many comments
@@ -674,16 +733,16 @@ enum Line {
     /// A row of how those words changed since: each word or space, with whether it went (-1),
     /// stayed (0) or came (1).
     Diff(u32, Vec<(i8, String)>),
-    Text(u32, String),
+    Text(u32, Worded),
     /// Opens an answer, under a line across the card: its verdict if it gives one, and who
     /// wrote it.
     Answer(u32, Option<String>, String, usize, bool),
     /// A row of an answer, on the card's column. It stood in a box whose words were 10 px from
     /// its edge where the card's are 24 from its own.
-    Reply(u32, String),
+    Reply(u32, Worded),
     /// A row of the words an agent's rewrite puts in place of the comment's, in a box of their
     /// own, `BOX_PADDING` round them.
-    Proposed(u32, String),
+    Proposed(u32, Worded),
     Status(String),
     /// A row of what's being written, where the caret is on it, in bytes, when it is, what's
     /// selected of it, and where it starts in what's written.
@@ -945,7 +1004,10 @@ fn stretch(advances: &[f32], from: usize, count: usize) -> f32 {
     advances[from.min(end)..end].iter().sum()
 }
 
-/// Breaks text into rows no wider than `width`, at spaces.
+/// Breaks text into rows no wider than `width`, at spaces, and a word wider than a row
+/// between its letters: after a `/`, `?` or `&` where one fills at least half the row, else
+/// after a `=`, `-`, `_` or `.` that does, as an address or a path reads best, else where the
+/// row is full.
 ///
 /// A paragraph is measured once, whole, and its rows are sums of that. Measuring each row
 /// again as it grew by a word asked for a different string per word, and a long list of
@@ -956,40 +1018,91 @@ pub fn wrap(text: &str, width: f32, measure: &dyn Measure) -> Vec<String> {
 }
 
 /// The same for words set in `font`, as a quiet paragraph smaller than the interface's is.
+/// It breaks where `wrap_spans` does, without the spaces at a row's ends.
 pub fn wrap_in(text: &str, width: f32, font: Font, measure: &dyn Measure) -> Vec<String> {
     let mut rows = Vec::new();
     for paragraph in text.lines() {
         let advances = measure.advances(paragraph, font);
-        let mut row = String::new();
-        // How wide the row is so far, and how many of the paragraph's letters are behind.
-        let mut wide = 0.0;
-        let mut letters = 0;
-        for word in paragraph.split(' ') {
-            let count = word.chars().count();
-            let word_wide = stretch(&advances, letters, count);
-            // The space that parts it from the word before.
-            let space = stretch(
-                &advances,
-                letters.saturating_sub(1),
-                usize::from(letters > 0),
-            );
-            letters += count + 1;
-            if row.is_empty() {
-                row.push_str(word);
-                wide = word_wide;
-            } else if wide + space + word_wide > width {
-                rows.push(std::mem::take(&mut row));
-                row.push_str(word);
-                wide = word_wide;
-            } else {
-                row.push(' ');
-                row.push_str(word);
-                wide += space + word_wide;
-            }
+        let chars: Vec<char> = paragraph.chars().collect();
+        let mut from = 0;
+        for start in row_breaks(&chars, &advances, width)
+            .into_iter()
+            .chain([chars.len()])
+        {
+            let row: String = chars[from..start].iter().collect();
+            rows.push(row.trim_matches(' ').to_string());
+            from = start;
         }
-        rows.push(row);
     }
     rows
+}
+
+/// What a word wider than a row may break after: first what parts a path's or an address's
+/// pieces, then what parts the words inside them. With `_` as good as `/`, a path broke inside
+/// a folder's name with the folder's end in reach.
+const BREAK_AFTER: [&[char]; 2] = [&['/', '?', '&'], &['=', '-', '_', '.']];
+
+/// Where a paragraph's rows after its first start, as indices of its letters: at a word that
+/// doesn't fit beside those before it, the spaces before it staying at the row's end, and
+/// inside a word wider than the row. `advances` are its letters' widths.
+fn row_breaks(chars: &[char], advances: &[f32], width: f32) -> Vec<usize> {
+    let wide_of = |from: usize, to: usize| stretch(advances, from, to.saturating_sub(from));
+    let mut starts = Vec::new();
+    // Where the row starts, how wide it is so far with the spaces after its words, and where
+    // the word being placed starts.
+    let (mut row, mut wide, mut at) = (0, 0.0, 0);
+    while at <= chars.len() {
+        let end = (at..chars.len())
+            .find(|&i| chars[i] == ' ')
+            .unwrap_or(chars.len());
+        let worded = chars[row..at].iter().any(|c| *c != ' ');
+        if worded && wide + wide_of(at, end) > width {
+            starts.push(at);
+            (row, wide) = (at, 0.0);
+        }
+        // A word wider than what's left of the row fills it and goes on in the next.
+        let mut from = at;
+        while end - from > 1 && wide + wide_of(from, end) > width {
+            let cut = cut_word(chars, advances, (from, end), width - wide);
+            starts.push(cut);
+            (row, wide, from) = (cut, 0.0, cut);
+        }
+        wide += wide_of(from, end) + wide_of(end, end + 1);
+        at = end + 1;
+    }
+    starts
+}
+
+/// Where to break the letters from `from` to `end`, which don't fit in `room`: after the
+/// last of the first of `BREAK_AFTER` that fills at least half of what fits, then the second,
+/// not inside a run of them nor right after a `://`, else after the last letter that fits,
+/// and never before the first.
+fn cut_word(chars: &[char], advances: &[f32], (from, end): (usize, usize), room: f32) -> usize {
+    let mut fit = from;
+    let mut used = 0.0;
+    while fit < end {
+        let next = advances.get(fit).copied().unwrap_or(0.0);
+        if used + next > room {
+            break;
+        }
+        used += next;
+        fit += 1;
+    }
+    let fit = fit.clamp(from + 1, end - 1);
+    let mark = |c: char| BREAK_AFTER.iter().any(|marks| marks.contains(&c));
+    let allowed = |at: usize, marks: &[char]| {
+        marks.contains(&chars[at - 1])
+            && !mark(chars[at])
+            && !(at >= from + 3 && chars[at - 3..at] == [':', '/', '/'])
+    };
+    let half = from + (fit - from).div_ceil(2);
+    (BREAK_AFTER.iter())
+        .find_map(|marks| {
+            (half.max(from + 1)..=fit)
+                .rev()
+                .find(|&at| allowed(at, marks))
+        })
+        .unwrap_or(fit)
 }
 
 /// What a comment is about, with a stand-in for a blank line. Math reads without its
@@ -1275,34 +1388,23 @@ fn mix(a: cellix_render::Rgb, b: cellix_render::Rgb, amount: f32) -> cellix_rend
     cellix_render::Rgb(channel(a.0, b.0), channel(a.1, b.1), channel(a.2, b.2))
 }
 
-/// Breaks what's being written into rows at spaces, as `wrap` does, as byte ranges of it.
-/// Spaces stay where they were typed, at the end of a row, so a space moves the caret.
+/// Breaks what's being written into rows where `wrap` does, as byte ranges of it: at spaces,
+/// and inside a word wider than a row. Spaces stay where they were typed, at the end of a row,
+/// so a space moves the caret.
 pub fn wrap_spans(text: &str, width: f32, measure: &dyn Measure) -> Vec<(usize, usize)> {
     let font = Font::default();
     let mut rows = Vec::new();
     let mut start = 0;
     for paragraph in text.split('\n') {
-        // Measured once, as `wrap` does, so the two break a comment at the same words.
+        // Measured once, as `wrap` does, and broken by the same rule.
         let advances = measure.advances(paragraph, font);
+        let chars: Vec<char> = paragraph.chars().collect();
+        let bytes: Vec<usize> = paragraph.char_indices().map(|(at, _)| at).collect();
         let mut row = start;
-        let mut word = start;
-        // How wide the row is up to this word, and how many letters are behind.
-        let mut wide = 0.0;
-        let mut letters = 0;
-        for piece in paragraph.split(' ') {
-            let count = piece.chars().count();
-            let piece_wide = stretch(&advances, letters, count);
-            let end = word + piece.len();
-            let before = &text[row..word];
-            if !before.trim().is_empty() && wide + piece_wide > width {
-                rows.push((row, word));
-                row = word;
-                wide = 0.0;
-            }
-            // With the space after it, which stays at the row's end.
-            wide += piece_wide + stretch(&advances, letters + count, 1);
-            letters += count + 1;
-            word = end + 1;
+        for at in row_breaks(&chars, &advances, width) {
+            let cut = start + bytes.get(at).copied().unwrap_or(paragraph.len());
+            rows.push((row, cut));
+            row = cut;
         }
         let end = start + paragraph.len();
         rows.push((row, end));
@@ -2390,7 +2492,7 @@ pub fn words_mark(area: Rect, shown: Shown, measure: &dyn Measure) -> u64 {
 #[allow(clippy::too_many_arguments)]
 fn tint_selected(
     grid: &mut Grid,
-    (index, text): (usize, &str),
+    (index, text, links): (usize, &str, &[(usize, usize, bool)]),
     (from, cell, y): (f32, u16, u16),
     (size, right, over_line): (u8, u16, bool),
     view: View,
@@ -2458,16 +2560,15 @@ fn tint_selected(
             .map_or(text.len(), |(b, _)| b)
     };
     let (first, last) = (byte(start), byte(end));
-    let links = link_spans(text);
     let mut cuts = vec![first, last];
-    for (a, b) in &links {
+    for (a, b, _) in links {
         cuts.extend([*a, *b].into_iter().filter(|c| *c > first && *c < last));
     }
     cuts.sort_unstable();
     cuts.dedup();
     for piece in cuts.windows(2) {
         let (a, b) = (piece[0], piece[1]);
-        let linked = links.iter().any(|(s, e)| a >= *s && a < *e);
+        let linked = links.iter().any(|(s, e, _)| a >= *s && a < *e);
         let was = if linked { theme.accent } else { words };
         let ink = theme.on_selection(was, band);
         if ink == was {
@@ -2592,7 +2693,7 @@ pub fn links(thread: &Thread, view: View) -> Vec<String> {
 fn draw_linked(
     grid: &mut Grid,
     (x, cell, y): (f32, u16, u16),
-    text: &str,
+    text: &Worded,
     (style, size, right): (Style, u8, u16),
     (measure, theme): (&dyn Measure, &Theme),
 ) {
@@ -2601,7 +2702,7 @@ fn draw_linked(
         size,
         ..Font::default()
     };
-    for (start, end) in link_spans(text) {
+    for &(start, end, _) in &text.links {
         let before = &text[..start];
         let at = x + measure.width(before, font);
         let from = cell + before.chars().count() as u16;
@@ -2623,13 +2724,13 @@ fn draw_linked(
 
 /// Which of a row's links column `x` is on, counting from the row's first, where the row
 /// starts at `from` and is set at `size`.
-fn link_at(text: &str, (from, x): (f32, u16), size: u8, measure: &dyn Measure) -> Option<usize> {
+fn link_at(text: &Worded, (from, x): (f32, u16), size: u8, measure: &dyn Measure) -> Option<usize> {
     let font = Font {
         size,
         ..Font::default()
     };
     let x = f32::from(x) + 0.5;
-    link_spans(text).into_iter().position(|(start, end)| {
+    text.links.iter().position(|&(start, end, _)| {
         let left = from + measure.width(&text[..start], font);
         let right = from + measure.width(&text[..end], font);
         x >= left && x < right
@@ -3140,18 +3241,18 @@ fn lay_out(
             None if short => {
                 // Two rows of its words, the second ending "…" where there's more.
                 let (words, _) = shown(&thread.text, view);
-                let mut text = wrap(&words, width, measure);
+                let mut text = worded(&words, width, 100, measure);
                 if text.len() > SHORT_ROWS {
                     text.truncate(SHORT_ROWS);
                     if let Some(last) = text.last_mut() {
-                        last.push('\u{2026}');
+                        last.text.push('\u{2026}');
                     }
                 }
                 out.extend(text.into_iter().map(|row| Line::Text(id, row)));
             }
             None => {
                 let (words, pictures) = shown(&thread.text, view);
-                let text = wrap(&words, width, measure);
+                let text = worded(&words, width, 100, measure);
                 out.extend(text.into_iter().map(|row| Line::Text(id, row)));
                 picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             }
@@ -3267,11 +3368,14 @@ fn lay_out(
             // A rewrite still to be decided stands in a box of its own over its buttons.
             if deciding && n + 1 == answers {
                 let room = width - box_padding(measure) * 2.0;
-                let text = wrap(&words, room, measure);
+                // At the size they're set at, as an answer's are.
+                let text = worded(&words, room, SMALL, measure);
                 out.extend(text.into_iter().map(|row| Line::Proposed(id, row)));
                 continue;
             }
-            let text = wrap(&words, width, measure);
+            // At the size an answer is set at: measured at the card's own size, its rows ended
+            // a tenth of the card short, and a long word broke where it would have fitted.
+            let text = worded(&words, width, SMALL, measure);
             out.extend(text.into_iter().map(|row| Line::Reply(id, row)));
             picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             // Not on the doc yet: why a post failed, and the buttons that post it or copy it.
@@ -4019,12 +4123,14 @@ pub fn hit(
                     Line::Text(of, text) | Line::Reply(of, text) | Line::Proposed(of, text)
                         if of == id =>
                     {
-                        link_spans(text).len()
+                        text.starting()
                     }
                     _ => 0,
                 })
                 .sum();
-            Some(Hit::Link(*id, before + here))
+            // A link that goes on from the row before is the last one that started.
+            let started = text.links[..=here].iter().filter(|(.., on)| !on).count();
+            Some(Hit::Link(*id, (before + started).saturating_sub(1)))
         }
         Line::Pill(id, text, _) if text.starts_with(CHANGED_SINCE) => {
             let from = a.text;
@@ -4669,7 +4775,7 @@ pub fn draw(
                     let sizes = (100, right, over_answer(&all, index));
                     tint_selected(
                         grid,
-                        (index, text.as_str()),
+                        (index, text.as_str(), &text.links),
                         place,
                         sizes,
                         view,
@@ -4791,7 +4897,7 @@ pub fn draw(
                     let sizes = (SMALL, right, over_answer(&all, index));
                     tint_selected(
                         grid,
-                        (index, text.as_str()),
+                        (index, text.as_str(), &text.links),
                         place,
                         sizes,
                         view,
@@ -4819,7 +4925,7 @@ pub fn draw(
                     let sizes = (SMALL, right, over_answer(&all, index));
                     tint_selected(
                         grid,
-                        (index, text.as_str()),
+                        (index, text.as_str(), &text.links),
                         place,
                         sizes,
                         view,
@@ -5656,9 +5762,88 @@ mod tests {
         assert_eq!(rows, ["one two", "three", "four"]);
     }
 
+    /// A word wider than the row breaks: an address or a path after a `/`, `?` or `&` that
+    /// fills half the row or more, else a `=`, `-`, `_` or `.` that does, never just after its
+    /// `://`, and anything else between letters. It starts a row of its own, as a browser's does.
     #[test]
-    fn a_long_word_stays_whole() {
-        assert_eq!(wrap("abcdefghij", 4.0, &CellMeasure), ["abcdefghij"]);
+    fn a_word_wider_than_a_row_breaks_where_an_address_reads_best() {
+        assert_eq!(
+            wrap("abcdefghij", 4.0, &CellMeasure),
+            ["abcd", "efgh", "ij"]
+        );
+        let url = "see https://example.com/a/very/long/path?x=1&y=2 ok";
+        assert_eq!(
+            wrap(url, 20.0, &CellMeasure),
+            [
+                "see",
+                "https://example.com/",
+                "a/very/long/path?",
+                "x=1&y=2 ok"
+            ]
+        );
+        assert_eq!(
+            wrap("https://abcdefghijklmnop", 9.0, &CellMeasure),
+            ["https://a", "bcdefghij", "klmnop"],
+            "not right after the scheme"
+        );
+        // A mark too near the row's start leaves too much of it empty.
+        assert_eq!(
+            wrap("a-bcdefghijkl", 8.0, &CellMeasure),
+            ["a-bcdefg", "hijkl"]
+        );
+        // Never wider than the row, in pixels too, and nothing lost.
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let long = "Read https://example.com/quill/cellix/blob/main/crates/cellix/src/threads.rs#L954 \
+                    and /Users/someone/dev/a_really_long_folder_name/with-more-of-it/file.rs \
+                    supercalifragilisticexpialidocious";
+        for width in [12.0, 20.0, 31.5] {
+            let rows = wrap(long, width, &pixels);
+            for row in &rows {
+                assert!(
+                    pixels.width(row, Font::default()) <= width + 0.05,
+                    "{row:?} is wider than {width}"
+                );
+            }
+            let joined: String = rows.concat();
+            let letters: String = long.split_whitespace().collect();
+            assert_eq!(joined.replace(' ', ""), letters, "nothing lost at {width}");
+        }
+    }
+
+    /// What's written breaks where the card it becomes does, long words and all: the comment
+    /// box's caret stands on `wrap_spans`' rows, and the card's on `wrap`'s.
+    #[test]
+    fn wrap_and_wrap_spans_break_at_the_same_places() {
+        let texts = [
+            "one two three four five six seven eight",
+            "see https://example.com/a/very/long/path?x=1&y=2 ok",
+            "abcdefghijklmnopqrstuvwxyz and then some",
+            "a  doubled  space and  https://x.org/a_b-c.d/e?f=g&h=i trailing ",
+            "first paragraph with https://example.com/one/two/three\nsecond, its own: supercalifragilistic",
+            "  indented words that wrap around",
+        ];
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&CellMeasure, &pixels];
+        for measure in measures {
+            for text in texts {
+                for width in [6.0, 9.0, 13.0, 20.0, 27.5] {
+                    let rows = wrap(text, width, measure);
+                    let spans = wrap_spans(text, width, measure);
+                    let typed: Vec<&str> = spans
+                        .iter()
+                        .map(|(start, end)| text[*start..*end].trim_matches(' '))
+                        .collect();
+                    assert_eq!(typed, rows, "{text:?} at {width}");
+                    // The spans cover what's written, end to end, but for the new lines.
+                    let mut at = 0;
+                    for (start, end) in &spans {
+                        assert!(*start == at || *start == at + 1, "{text:?} at {width}");
+                        at = *end;
+                    }
+                    assert_eq!(at, text.len());
+                }
+            }
+        }
     }
 
     fn words_at<'t>(text: &'t str, spans: &[(usize, usize)]) -> Vec<&'t str> {

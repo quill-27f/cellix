@@ -7,6 +7,9 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 ### Changed
 - **The bell says whether anything needs you.** It's yellow while all that waits is news, such as an agent that finished its turn, and red as soon as something needs you: an agent asking, a plan to review, an answer to your comment, or a failed test run. A workspace's tile in the bar follows the same rule.
 
+### Fixed
+- **Long links and words stay inside a comment's card.** A web address, a path or a word wider than the card ran past its edge. It now breaks inside the card, after a `/`, `?`, `&`, `=`, `-`, `_` or `.` where it can, and between letters where it can't. A broken link is still one link: each of its rows is underlined, and a click on any of them opens the whole address. The same goes for agents' answers, the box you write a comment in, the Ask card, the to-do dialog and an agent's page in a terminal without pictures.
+
 ## [0.24.0] - 2026-12-02
 
 Compass: where every project you track stands, what changed and why, and what needs you.
