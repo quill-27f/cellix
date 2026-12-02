@@ -147,6 +147,13 @@ Usage: cellix [--wait] [files]
                             What it's about, as Markdown; N is its number, 12 or #12
   cellix todo list [--json]
                             What is left, as words or JSON
+  cellix compass [--json]   Where each tracked project stands, and what needs you
+  cellix compass track [<folder>] [--research]
+                            Tracks a project; untrack stops
+  cellix compass note --kind <kind> <sentence> [--why <reason>]
+                            Records why the plan changed, for the person to confirm
+  cellix compass confirm|dismiss <id>
+                            Your yes or no to an agent's note
   cellix review <link>      Reviews a doc that lives elsewhere, read through Claude Code
   cellix setup [claude|codex|gemini|opencode|copilot|cursor|kiro]
                             Connects an agent
@@ -735,6 +742,298 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
     }
 }
 
+const COMPASS_USAGE: &str = "\
+Usage: cellix compass [--json]
+       cellix compass track [<folder>] [--research] [--finished]
+       cellix compass untrack [<folder>]
+       cellix compass note --kind <kind> <one plain sentence> [--why <reason>]
+                           [--before <words> --after <words>]
+       cellix compass confirm <id>
+       cellix compass dismiss <id>
+       cellix compass --skill
+
+Compass shows where each tracked project stands: it reads commits, releases, the changelog,
+decision, progress and status files, to-dos, and a research project's runs and paper. A note
+records only what can't be read there, with its reason. Kinds: change, decision, reversed,
+dropped, paused, added, paper, run. An agent's note waits for the person's yes. Numbers come
+only from files: a run writes its metrics to runs/<name>/results.json, never into a note.
+";
+
+/// The folder a command is about: the one given, else this one; in a repository, its root.
+fn compass_folder(given: Option<&str>) -> std::io::Result<PathBuf> {
+    let folder = workspace_root(given)?;
+    let roots = cellix_agent::hook::workspaces(&folder);
+    Ok(roots.get(1).or(roots.first()).cloned().unwrap_or(folder))
+}
+
+/// The project a note is in, as `cellix todo` finds it: none outside a repository or a
+/// folder Cellix has open.
+fn compass_project() -> Result<PathBuf, String> {
+    let cwd = workspace_root(None).map_err(|e| e.to_string())?;
+    let roots = cellix_agent::hook::workspaces(&cwd);
+    cellix_agent::hook::project_root(&roots).ok_or_else(|| {
+        "not in a project: run it in a git repository, or in a folder Cellix has open".to_string()
+    })
+}
+
+/// `cellix compass …`: the tracked projects, read in parallel and printed plainly or as
+/// JSON; tracking, which lives in the person's settings file; and the notes in a project's
+/// `.cellix/compass.jsonl`, which an agent writes and only the person confirms or dismisses.
+fn compass(args: &[&str]) -> ExitCode {
+    use cellix_review::compass::{self, Kind, NewNote, NoteKind, Tracked};
+    let fail = |message: &str| {
+        eprintln!("cellix compass: {message}");
+        ExitCode::FAILURE
+    };
+    let agent = std::env::var("CELLIX_AGENT")
+        .ok()
+        .filter(|name| !name.trim().is_empty());
+    // Flags stand among the words, each with its value; `--json`, `--research` and
+    // `--finished` take none.
+    let (mut kind, mut why, mut before, mut after) = (None, None, None, None);
+    let (mut json, mut research, mut finished) = (false, false, false);
+    let mut rest = Vec::new();
+    let mut words = args.iter().copied();
+    while let Some(word) = words.next() {
+        let mut value = || words.next().map(str::to_string);
+        match word {
+            "--json" => json = true,
+            "--research" => research = true,
+            "--finished" => finished = true,
+            "--kind" | "--why" | "--before" | "--after" => {
+                let Some(given) = value() else {
+                    return fail(&format!("{word} wants a value"));
+                };
+                match word {
+                    "--kind" => kind = Some(given),
+                    "--why" => why = Some(given),
+                    "--before" => before = Some(given),
+                    _ => after = Some(given),
+                }
+            }
+            word => rest.push(word),
+        }
+    }
+    match rest.as_slice() {
+        ["--help" | "-h" | "help"] => {
+            print!("{COMPASS_USAGE}");
+            ExitCode::SUCCESS
+        }
+        ["--skill"] => {
+            print!("{}", cellix::compass::guide());
+            ExitCode::SUCCESS
+        }
+        [] => {
+            let mut tracking = cellix::compass::load();
+            if tracking.tracked.is_empty() {
+                if json {
+                    println!("[]");
+                } else {
+                    println!(
+                        "Nothing tracked yet. Track this project with `cellix compass track`, \
+                         or a research one with `cellix compass track --research`."
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
+            let now = cellix_review::todos::now();
+            let projects: Vec<compass::Project> = std::thread::scope(|scope| {
+                let reads: Vec<_> = tracking
+                    .tracked
+                    .iter()
+                    .map(|tracked| scope.spawn(move || compass::read(tracked, now)))
+                    .collect();
+                // A read that failed costs only its own project.
+                reads
+                    .into_iter()
+                    .filter_map(|read| read.join().ok())
+                    .collect()
+            });
+            if json {
+                let all: Vec<serde_json::Value> = projects
+                    .iter()
+                    .map(|project| {
+                        let mut value = serde_json::to_value(project).unwrap_or_default();
+                        let since = tracking
+                            .seen(&project.root)
+                            .map(|seen| compass::since(project, seen));
+                        value["since_you_looked"] = serde_json::json!(since);
+                        value
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&all).unwrap_or_default());
+                return ExitCode::SUCCESS;
+            }
+            for (at, project) in projects.iter().enumerate() {
+                if at > 0 {
+                    println!();
+                }
+                print_project(project, tracking.seen(&project.root));
+            }
+            // The person looked; an agent reading it didn't.
+            if agent.is_none() {
+                for project in &projects {
+                    tracking.look(&project.root, now);
+                }
+                if let Err(e) = cellix::compass::save(&tracking) {
+                    eprintln!("cellix compass: couldn't keep when you looked: {e}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        ["track", folder @ ..] if folder.len() <= 1 => {
+            let folder = match compass_folder(folder.first().copied()) {
+                Ok(folder) => folder,
+                Err(e) => return fail(&e.to_string()),
+            };
+            let kind = if research {
+                Kind::Research
+            } else {
+                Kind::Product
+            };
+            let mut tracking = cellix::compass::load();
+            tracking.track(Tracked {
+                folder: folder.clone(),
+                kind,
+                finished,
+            });
+            match cellix::compass::save(&tracking) {
+                Ok(()) => {
+                    let what = if research {
+                        "a research project"
+                    } else {
+                        "a project"
+                    };
+                    println!(
+                        "Tracking {} as {what}. `cellix compass` shows where it stands.",
+                        folder.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        ["untrack", folder @ ..] if folder.len() <= 1 => {
+            let folder = match compass_folder(folder.first().copied()) {
+                Ok(folder) => folder,
+                Err(e) => return fail(&e.to_string()),
+            };
+            let mut tracking = cellix::compass::load();
+            if !tracking.untrack(&folder) {
+                return fail(&format!("{} isn't tracked", folder.display()));
+            }
+            match cellix::compass::save(&tracking) {
+                Ok(()) => {
+                    println!("No longer tracking {}.", folder.display());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        ["note", sentence @ ..] => {
+            let Some(name) = kind else {
+                return fail(
+                    "a note wants --kind: change, decision, reversed, dropped, paused, added, \
+                     paper or run",
+                );
+            };
+            let Some(kind) = NoteKind::parse(&name) else {
+                return fail(&format!(
+                    "{name:?} isn't change, decision, reversed, dropped, paused, added, paper \
+                     or run"
+                ));
+            };
+            let title = sentence.join(" ");
+            if title.trim().is_empty() {
+                return fail("a note wants one plain sentence saying what happened");
+            }
+            let root = match compass_project() {
+                Ok(root) => root,
+                Err(e) => return fail(&e),
+            };
+            let new = NewNote {
+                title,
+                why: why.unwrap_or_default(),
+                by: agent.clone().unwrap_or_else(|| compass::YOU.to_string()),
+                before,
+                after,
+            };
+            match compass::note(&root, kind, new) {
+                Ok(id) if agent.is_some() => {
+                    println!("{id}");
+                    println!("Noted. It waits for the person's yes.");
+                    ExitCode::SUCCESS
+                }
+                Ok(id) => {
+                    println!("{id}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        [verb @ ("confirm" | "dismiss"), key] => {
+            if agent.is_some() {
+                return fail(&format!(
+                    "only the person can {verb} a note; ask them to run `cellix compass {verb} \
+                     {key}`"
+                ));
+            }
+            let root = match compass_project() {
+                Ok(root) => root,
+                Err(e) => return fail(&e),
+            };
+            let done = if *verb == "confirm" {
+                compass::confirm(&root, key)
+            } else {
+                compass::dismiss(&root, key)
+            };
+            match done {
+                Ok(_) if *verb == "confirm" => {
+                    println!("Confirmed.");
+                    ExitCode::SUCCESS
+                }
+                Ok(_) => {
+                    println!("Dismissed.");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        _ => {
+            eprint!("{COMPASS_USAGE}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// One project as words: its name and state, where it stands, what needs the person, what
+/// changed since they last looked, and what's off about how it's kept.
+fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
+    use cellix_review::compass::NeedKind;
+    println!("{} · {}", project.name, project.status.words());
+    println!("  {}", project.where_it_stands);
+    if !project.needs_you.is_empty() {
+        println!("  Needs you:");
+        for need in &project.needs_you {
+            match need.kind {
+                NeedKind::Confirm => println!(
+                    "  - {} (cellix compass confirm {} or dismiss it)",
+                    need.title,
+                    need.id.get(..6).unwrap_or(&need.id)
+                ),
+                NeedKind::Decide => println!("  - {}", need.title),
+            }
+        }
+    }
+    if let Some(seen) = seen {
+        let since = cellix_review::compass::since(project, seen);
+        println!("  Since you last looked: {}", since.join(" "));
+    }
+    for flag in &project.flags {
+        println!("  Note: {}", flag.plain);
+    }
+}
+
 fn main() -> ExitCode {
     // Settings and the agents' folders are found under HOME, which Windows sets only inside
     // Git Bash. Elsewhere it's the profile folder, which is where the agents keep theirs.
@@ -773,6 +1072,7 @@ fn main() -> ExitCode {
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),
         ["todo", rest @ ..] => return todo(rest),
+        ["compass", rest @ ..] => return compass(rest),
         ["ls"] => return list(),
         ["hook", kind] => return hook("Claude Code", kind),
         ["hook", "--agent", agent, kind] => return hook(agent, kind),

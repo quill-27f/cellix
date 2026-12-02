@@ -9,6 +9,7 @@ pub mod broker;
 #[cfg(unix)]
 mod browser_socket;
 mod clock;
+pub mod compass;
 mod conflicts;
 mod context;
 mod dock;

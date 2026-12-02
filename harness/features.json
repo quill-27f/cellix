@@ -9014,5 +9014,26 @@
     "title": "A Compass read is kept until HEAD, the refs or a file it read changes",
     "test": "the_cache_keeps_a_read_until_its_sources_change",
     "passes": true
+  },
+  {
+    "id": "compass-cli",
+    "milestone": 19,
+    "title": "cellix compass tracks projects, shows where they stand and holds agents' notes for the person",
+    "test": "compass_tracks_projects_and_holds_agents_notes_for_the_person",
+    "passes": true
+  },
+  {
+    "id": "compass-tracking-settings",
+    "milestone": 19,
+    "title": "What Compass tracks is kept in the settings file beside the person's other picks",
+    "test": "tracking_is_kept_beside_the_other_settings",
+    "passes": true
+  },
+  {
+    "id": "compass-skill",
+    "milestone": 19,
+    "title": "cellix compass --skill prints the agents' skill's Compass section",
+    "test": "the_guide_is_the_skills_compass_section",
+    "passes": true
   }
 ]

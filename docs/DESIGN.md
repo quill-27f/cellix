@@ -3672,6 +3672,26 @@ manuscript is out of date) or `run` (a run started or finished). Later lines `co
 gone, an edit gives it the person's words. Progress, tests and releases are never notes:
 Compass reads them.
 
+
+### Tracking and the CLI
+
+What's tracked is machine-wide, in the person's settings file under `compass`, beside their
+other picks: `tracked`, a list of `{folder, kind, finished?}`, and `seen`, folder to the last
+time the person looked. Nothing is tracked until the person says. A folder given, or the one
+`cellix compass track` runs in, is tracked as its repository's root.
+
+- `cellix compass [--json]`: each tracked project, read in parallel, as one block: name and
+  status, where it stands, what needs the person (an agent's note with the command that
+  confirms it), what changed since they last looked, and its flags. Printed for the person, it
+  remembers they looked; read by an agent (`CELLIX_AGENT` set), or as JSON, it doesn't. `--json`
+  is the `Project` with `since_you_looked`.
+- `cellix compass track [<folder>] [--research] [--finished]`, `untrack [<folder>]`.
+- `cellix compass note --kind <kind> "<one plain sentence>" [--why ...] [--before ... --after
+  ...]`: written by `$CELLIX_AGENT`, unconfirmed, or by `you`, confirmed. Prints its id.
+- `cellix compass confirm <id>` and `dismiss <id>` take an id or a prefix of one, and are
+  refused to an agent: only the person answers a note.
+- `cellix compass --skill`: the agents' skill's section on Compass.
+
 ## Crates (proposed)
 
 | Crate | Role |
