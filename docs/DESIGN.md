@@ -3692,6 +3692,18 @@ time the person looked. Nothing is tracked until the person says. A folder given
   refused to an agent: only the person answers a note.
 - `cellix compass --skill`: the agents' skill's section on Compass.
 
+
+### What agents are told
+
+An agent started in the side pane of a tracked project is told at SessionStart, after what
+Cellix offers it (`hook::in_cellix`), one paragraph: Compass reads commits, releases, the
+changelog, decision and progress files and to-dos itself, so don't record those or tests;
+record only what can't be read from code, commits or files, when it happens, as one plain
+sentence with its reason, with `cellix compass note --kind … --why`; a run writes its metrics
+to `runs/<name>/results.json`, and numbers never go in a note; notes wait for the person's
+yes. In a project that isn't tracked it hears nothing of Compass. The skill, `cellix-agents`,
+has the same in a section with examples.
+
 ## Crates (proposed)
 
 | Crate | Role |

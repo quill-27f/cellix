@@ -9035,5 +9035,12 @@
     "title": "cellix compass --skill prints the agents' skill's Compass section",
     "test": "the_guide_is_the_skills_compass_section",
     "passes": true
+  },
+  {
+    "id": "compass-agent-told",
+    "milestone": 19,
+    "title": "An agent in a tracked project is told what to record for Compass, and what not to",
+    "test": "an_agent_in_a_tracked_project_is_told_what_to_record",
+    "passes": true
   }
 ]
