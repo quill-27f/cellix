@@ -3603,8 +3603,10 @@ Three rules from the canvas, kept in the model rather than left to each view:
 
 - Every summary leads with the takeaway in one plain sentence: `where_it_stands`, an event's
   `title`, a need's `title`, a flag's `plain`. Identifiers (hashes, decision ids, file names,
-  note ids) go only in the evidence, `Source { kind, reference }`, and a note's `id`. The one
-  exception is the fallback that quotes the last commit's subject, which may carry its own.
+  note ids) go only in the evidence, `Source { kind, reference }`, and a note's `id`. The
+  fallback that quotes the last commit's subject drops the ids it ends with, in brackets or
+  after a comma or colon ("Native phone apps first (D31, D14)", "More ad formats, D39"): a
+  few capitals or a hash and a number. Ids inside a subject stay, as its own words.
 - Nothing guessed is shown as fact. Everything Compass reads from git and files is
   `confirmed`, as read; an agent's note is `confirmed: false` until the person confirms it, and
   a project with one needs them. The person's own notes are confirmed as written.

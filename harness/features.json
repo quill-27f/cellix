@@ -9042,5 +9042,12 @@
     "title": "An agent in a tracked project is told what to record for Compass, and what not to",
     "test": "an_agent_in_a_tracked_project_is_told_what_to_record",
     "passes": true
+  },
+  {
+    "id": "compass-where-no-ids",
+    "milestone": 19,
+    "title": "Where a project stands, quoted from a commit's subject, leaves out the ids it ends with",
+    "test": "a_commit_subject_loses_the_ids_it_ends_with",
+    "passes": true
   }
 ]

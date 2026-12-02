@@ -1192,9 +1192,67 @@ fn where_it_stands(
         return sentence(&title);
     }
     if let Some(commit) = last {
-        return sentence(&commit.subject);
+        return sentence(&without_ids(&commit.subject));
     }
     "Nothing recorded yet.".to_string()
+}
+
+/// A commit's subject without the identifiers it ends with, which belong to the evidence:
+/// "Native phone apps first (D31, D14)" and "More ad formats, D39" are the words before them.
+fn without_ids(subject: &str) -> String {
+    let mut text = subject.trim();
+    loop {
+        let before = text;
+        if let Some(inside) = text.strip_suffix(')')
+            && let Some(open) = inside.rfind('(')
+            && is_id_list(&inside[open + 1..])
+        {
+            text = inside[..open].trim_end();
+        }
+        if let Some(at) = text.rfind([',', ';', ':', '-', '\u{2013}', '\u{2014}'])
+            && is_id_list(&text[at + 1..])
+        {
+            text = text[..at].trim_end();
+        }
+        if text == before {
+            break;
+        }
+    }
+    if text.is_empty() {
+        subject.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// Words that are only identifiers: `D14`, `M8.5`, `#12`, by commas or spaces.
+fn is_id_list(text: &str) -> bool {
+    let mut any = false;
+    for word in text.split([',', ' ']).filter(|w| !w.is_empty()) {
+        if !is_id(word) {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// `D14`, `M8.5`, `ADR12` or `#12`: a few capitals or a hash, then a number.
+fn is_id(word: &str) -> bool {
+    let digits = match word.strip_prefix('#') {
+        Some(rest) => rest,
+        None => {
+            let letters = word.bytes().take_while(u8::is_ascii_uppercase).count();
+            if !(1..=3).contains(&letters) {
+                return false;
+            }
+            &word[letters..]
+        }
+    };
+    !digits.is_empty()
+        && digits.as_bytes()[0].is_ascii_digit()
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && !digits.ends_with('.')
 }
 
 fn releases(root: &Path, history: &History, changelog: Option<&str>) -> Vec<Release> {
@@ -2280,6 +2338,28 @@ mod tests {
         assert!(confirm(root, "zzzz").is_err());
     }
 
+    /// A subject's trailing identifiers go, whatever joins them on; words that only look like
+    /// one, or a subject that is nothing but ids, stay.
+    #[test]
+    fn a_commit_subject_loses_the_ids_it_ends_with() {
+        for (subject, plain) in [
+            (
+                "Native phone apps first (D31, D14)",
+                "Native phone apps first",
+            ),
+            ("A lean look like Muse's (D30)", "A lean look like Muse's"),
+            ("More ad formats, D39", "More ad formats"),
+            ("Merge the sync work (M8.5) (#12)", "Merge the sync work"),
+            ("Ship it: D4", "Ship it"),
+            ("Bump to 2.0 (beta)", "Bump to 2.0 (beta)"),
+            ("Use HTTP/2 everywhere", "Use HTTP/2 everywhere"),
+            ("Fix the Q4 report, D9", "Fix the Q4 report"),
+            ("D14", "D14"),
+        ] {
+            assert_eq!(without_ids(subject), plain, "{subject}");
+        }
+    }
+
     /// Where it stands falls back to the progress file once a release is far behind the
     /// work, then to the last commit.
     #[test]
@@ -2300,6 +2380,18 @@ mod tests {
         assert_eq!(
             read(&tracked, now).where_it_stands,
             "Fix the sync retry loop."
+        );
+        // The subject's own identifiers belong to the evidence, not the sentence.
+        commit(
+            root,
+            "more.txt",
+            "n\n",
+            "Native phone apps first (D31, D14)",
+            "2026-12-20T13:00:00Z",
+        );
+        assert_eq!(
+            read(&tracked, now).where_it_stands,
+            "Native phone apps first."
         );
         let empty = tempfile::tempdir().unwrap();
         let nothing = read(&Tracked::new(empty.path(), Kind::Product), now);
