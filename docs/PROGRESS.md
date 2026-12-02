@@ -5512,3 +5512,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Unverified: a PDF figure (only PNG seen); the light theme and hover states in a real terminal; Compass inside Claude Code's pane (the bar item is hidden there, as the bell is).
 - Later: the table header pinned while it scrolls, "›" on pressable rows, an Open for the whole paper, an Edit for a note, board 6's architecture figure drawn from a model's config.
 
+
+## The bell's colour says whether anything needs you (2026-12-02)
+
+- From real use: the bell at the foot was red whenever anything waited, a finished turn too. Now it's the yellow of what changed (`git_modified`, VS Code's modified yellow; amber in the light theme) while all that waits is news, and the attention colour as soon as anything needs the person: an agent asking, a plan to review, an answer to their comment, a failed test run, or a mix with any of these. `inbox::Kind::needs_you` is the rule and `inbox::bell_colour` the colour; on cells the bell's mark takes it as its count does.
+- Chosen: an agent's answer to a comment needs the person (someone answered them). A workspace's tile in the bar now uses the same rule (any inbox item but a finished turn marks it as needing you; it used to name only failed runs and answers besides the agents' own marks). Compass's bar item counts only notes that wait for the person's yes, so it stays in the attention colour; the Agents icon's dot counts only agents asking, so it agrees too.
+- Test: `the_bell_is_yellow_for_news_and_red_when_something_needs_you` (ledger `bell-news-yellow`), in both themes, reading the painted bell and the count's cell.
+- Tour: `143-bell-news`, `143-bell-news-light` (two finished turns, yellow), `144-bell-needs-you`, `144-bell-needs-you-light` (an agent asking beside a finished turn, red).
+- Unverified: in the light theme the attention colour is Latte's peach, so "red" there is a burnt orange beside the amber; they read apart in the pictures but less than in the dark theme. The Comments icon's dot still lights for any open comment, which is a count of comments, not of what needs the person.

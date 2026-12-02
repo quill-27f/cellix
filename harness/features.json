@@ -9161,5 +9161,12 @@
     "title": "All projects gives a project's counts the row's room",
     "test": "all_projects_gives_a_projects_counts_their_room",
     "passes": true
+  },
+  {
+    "id": "bell-news-yellow",
+    "milestone": 15,
+    "title": "The bell is yellow while only finished turns wait, red as soon as anything needs the person",
+    "test": "the_bell_is_yellow_for_news_and_red_when_something_needs_you",
+    "passes": true
   }
 ]

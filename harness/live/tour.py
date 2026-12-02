@@ -790,7 +790,8 @@ def workspaces(scratch):
     # landed fails rather than leave a picture of the welcome page: w0-infra's did once, and
     # passed.
     # Every later scene here stands on what these three leave, and they run for any of them.
-    group = ["100-workspaces", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
+    group = ["143-bell-news", "143-bell-news-light", "100-workspaces", "144-bell-needs-you",
+             "144-bell-needs-you-light", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
              "101-workspace-hover", "140-inbox", "141-inbox-hover", "142-inbox-find",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
@@ -816,7 +817,15 @@ def workspaces(scratch):
         hook("stop", others["infra"]),
         ["wait", 0.6],
     ]
+    # The bell at the foot's right end, yellow while all that waits is finished turns, red
+    # as soon as something needs the person: here an agent asking beside a finished turn.
+    # Taken before any scene leaves an ask or a failed run waiting.
+    news = [["wait", 1.0], hook("stop", others["api-server"]), hook("stop", others["infra"]), ["wait", 0.6]]
+    shoot("143-bell-news", news, CODE_FILE, size="150x44", **space)
+    shoot("143-bell-news-light", news, CODE_FILE, size="150x44", background="eff1f5", **space)
     shoot("100-workspaces", told, CODE_FILE, size="150x44", **space)
+    shoot("144-bell-needs-you", told, CODE_FILE, size="150x44", **space)
+    shoot("144-bell-needs-you-light", told, CODE_FILE, size="150x44", background="eff1f5", **space)
     # New Workspace stands after the four tiles. Where the tiles lead the status bar's row it's
     # a + alone, its words in its tip, so it's found by the + with a space after it: the
     # words were looked for, and the scenes never reached it.

@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [Unreleased]
+
+### Changed
+- **The bell says whether anything needs you.** It's yellow while all that waits is news, such as an agent that finished its turn, and red as soon as something needs you: an agent asking, a plan to review, an answer to your comment, or a failed test run. A workspace's tile in the bar follows the same rule.
+
 ## [0.24.0] - 2026-12-02
 
 Compass: where every project you track stands, what changed and why, and what needs you.

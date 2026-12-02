@@ -47,6 +47,13 @@ impl Kind {
         }
     }
 
+    /// Whether it waits on the person. A finished turn is news they can take when they like;
+    /// an agent asking, a plan to review, an answer to their comment and a failed run each
+    /// hold something up until they look.
+    pub fn needs_you(self) -> bool {
+        !matches!(self, Self::Finished)
+    }
+
     /// What a click on it does, said on the row under the pointer.
     fn action(self) -> &'static str {
         match self {
@@ -186,6 +193,19 @@ pub struct Listed {
     /// Whether it's the workspace in front.
     pub here: bool,
     pub item: Waiting,
+}
+
+/// The colour the bell takes for what's listed: the attention colour as soon as anything
+/// needs the person, the yellow of what changed while all that waits is news such as a
+/// finished turn, and none while nothing waits.
+pub fn bell_colour(rows: &[Listed], theme: &Theme) -> Option<Rgb> {
+    if rows.iter().any(|row| row.item.kind.needs_you()) {
+        Some(theme.attention)
+    } else if rows.is_empty() {
+        None
+    } else {
+        Some(theme.git_modified)
+    }
 }
 
 /// Newest first.

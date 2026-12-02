@@ -13370,8 +13370,8 @@ impl App {
         // names where the next step is: a failed test run, or an agent's answer to a comment.
         // api-server's tile had no mark while "1 of 14 tests failed" waited (the review of
         // `next` before 0.11.1, scene 140).
-        let unmarked = (self.inbox.items.iter())
-            .any(|item| matches!(item.kind, Waits::TestFailed | Waits::Reply));
+        // The rule the bell's red is: anything but a finished turn needs the person.
+        let unmarked = (self.inbox.items.iter()).any(|item| item.kind.needs_you());
         if self.needing_you() > 0 || unmarked {
             return TileState::NeedsYou;
         }
@@ -25524,7 +25524,8 @@ impl App {
     fn draw_status_bell(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
         let theme = &self.theme;
         let bar = theme.status;
-        let count = self.inbox_listed().len();
+        let rows = self.inbox_listed();
+        let count = rows.len();
         let showing = self.dock.showing(Front::Inbox);
         let hovered = self
             .hover
@@ -25555,16 +25556,18 @@ impl App {
             let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
             grid.panel(chip, 22, Some(fill), None);
         }
-        let lit = count > 0 && !showing;
-        let color = if lit {
-            theme.attention
+        // Red as soon as anything needs the person, yellow while all that waits is news.
+        let lit = crate::inbox::bell_colour(&rows, theme).filter(|_| !showing);
+        let color = if let Some(lit) = lit {
+            lit
         } else if hovered || showing {
             theme.text.fg
         } else {
             bar.fg
         };
         let style = Style { fg: color, ..bar };
-        grid.glyph(at as f32, y, Icon::Bell, color, "◬", bar);
+        // On cells the bell takes the colour as its count does.
+        grid.glyph(at as f32, y, Icon::Bell, color, "◬", style);
         if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
             *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
         }
@@ -40817,6 +40820,83 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             !screen(&app).paint_on_row(quit.y).any(shadowed),
             "and still none of it on the bar's"
         );
+    }
+
+    /// The bell is yellow while all that waits is a finished turn, and red as soon as
+    /// anything needs the person: an agent asking, a failed run, an answer to a comment, or
+    /// a mix with any of them. Its count on the cell tier says the same, in both themes.
+    #[test]
+    fn the_bell_is_yellow_for_news_and_red_when_something_needs_you() {
+        use cellix_agent::AgentState::{Idle, NeedsYou};
+        for light in [false, true] {
+            let (dir, mut app) = page_app("The cache goes first.\n");
+            app.follow_terminal_theme(Some(light));
+            let y = app.size().1 - 1;
+            let bell = |app: &App| {
+                let grid = screen(app);
+                let row = i32::from(y) * cellix_render::UNIT;
+                let painted = grid.paint.iter().find_map(|p| match p {
+                    Paint::Icon {
+                        icon: Icon::Bell,
+                        color,
+                        bounds,
+                    } if bounds.y >= row => Some(*color),
+                    _ => None,
+                });
+                let (at, end) = app.status_bell().unwrap();
+                let digit = (at..end)
+                    .find(|&x| {
+                        grid.cell(x, y)
+                            .symbol
+                            .starts_with(|c: char| c.is_ascii_digit())
+                    })
+                    .map(|x| grid.cell(x, y).style.fg);
+                (painted.expect("the bell"), digit)
+            };
+            let theme = app.theme;
+            let quiet = bell(&app).0;
+            assert_ne!(quiet, theme.attention, "nothing waits: quiet");
+            assert_ne!(quiet, theme.git_modified, "nothing waits: quiet");
+
+            // A turn finished: news, yellow.
+            app.tab_for("Claude Code", "s1");
+            app.serve(Request::Agent(agent(Idle, "Finished")));
+            assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
+
+            // A run failed beside it: red.
+            let run = |passed| {
+                Request::Test(TestRun {
+                    command: "cargo test".into(),
+                    passed,
+                    output: "test refunds ... FAILED".into(),
+                })
+            };
+            app.serve(run(false));
+            assert_eq!(bell(&app), (theme.attention, Some(theme.attention)));
+            app.serve(run(true));
+            assert_eq!(bell(&app).0, theme.git_modified, "back to news");
+
+            // An agent's answer to a comment needs the person too.
+            app.open(&dir.path().join("note.md")).unwrap();
+            comment_on(&mut app, "Why first");
+            let id = app.threads.iter().find(|t| !t.resolved).unwrap().id;
+            let (found, _known) = std::sync::mpsc::channel();
+            app.serve(Request::Reply {
+                id,
+                author: "Claude Code".into(),
+                text: "It saves a read.".into(),
+                found,
+            });
+            assert_eq!(bell(&app).0, theme.attention, "a reply");
+            app.thread_hit(ThreadHit::Resolve(id));
+            app.poll();
+            assert_eq!(bell(&app).0, theme.git_modified);
+
+            // An agent asking: red, and the yellow and the red differ in either theme.
+            app.serve(Request::Agent(agent(NeedsYou, "Needs your attention")));
+            assert_eq!(bell(&app).0, theme.attention, "asking");
+            assert_ne!(theme.attention, theme.git_modified);
+        }
     }
 
     #[test]
