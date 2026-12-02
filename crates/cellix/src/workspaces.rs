@@ -765,10 +765,10 @@ impl Workspaces {
     /// when it would reach the tiles, New Workspace or Resume: a long name, as some machines
     /// have, gives way rather than covering them.
     fn machine_x(&self) -> Option<f32> {
-        // In the status bar's row it stands before the bell.
+        // In the status bar's row it stands before Compass and the bell.
         let edge = f32::from(self.size.0) - 1.0;
-        let end = match self.app().status_bell() {
-            Some((bell, _)) if self.one_bar() => f32::from(bell) - 1.0,
+        let end = match self.app().status_tail() {
+            Some(tail) if self.one_bar() => f32::from(tail) - 1.0,
             _ => edge,
         };
         let x = end - self.text_width(&self.machine);

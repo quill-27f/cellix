@@ -39,7 +39,7 @@ fn page(text: &str) -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("note.md");
     fs::write(&path, text).unwrap();
-    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    let mut app = App::new(dir.path().to_path_buf(), (151, 40));
     app.open(&path).unwrap();
     (dir, app)
 }

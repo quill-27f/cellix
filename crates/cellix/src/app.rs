@@ -71,6 +71,7 @@ use crate::source::{Hit as SourceHit, Source as SourceControl};
 mod available;
 mod blink;
 mod checks;
+mod compass_ui;
 mod focus;
 mod gitops;
 mod glance;
@@ -159,13 +160,14 @@ const WELCOME_WIDTH: u16 = 44;
 const WELCOME_LEAD_ROWS: u16 = 4;
 const WELCOME_MIN_HEIGHT: u16 = 20;
 /// Activity bar buttons, with what each one runs.
-const ACTIVITY: [(Icon, Command); 7] = [
+const ACTIVITY: [(Icon, Command); 8] = [
     (Icon::Files, Command::ToggleSidebar),
     (Icon::Search, Command::FindInProject),
     (Icon::Outline, Command::ShowOutline),
     (Icon::Git, Command::ShowSourceControl),
     (Icon::Layers, Command::ShowAgentContext),
     (Icon::ListTodo, Command::ShowTodos),
+    (Icon::Compass, Command::ShowCompass),
     (Icon::Settings, Command::OpenSettings),
 ];
 /// Cells each activity icon spans.
@@ -378,25 +380,26 @@ const FIND_NAMES: [&str; 6] = [
     "Replace (Enter)",
     "Replace All (Alt+Enter)",
 ];
-const RAIL_NAMES: [&str; 7] = [
+const RAIL_NAMES: [&str; 8] = [
     "Files",
     "Search",
     "Outline",
     "Source Control",
     "Agent Context",
     "To-dos",
+    "Compass",
     "Settings",
 ];
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
 const CROWDED_WIDTH: u16 = 120;
-const SIDEBAR_WIDTH: u16 = 28;
+const SIDEBAR_WIDTH: u16 = 29;
 /// The narrowest sidebar: what holds every view's icon, with a column clear at each end.
 const SIDEBAR_MIN_WIDTH: u16 = VIEW_INSET * 2 + VIEW_STEP * ACTIVITY.len() as u16;
 /// The narrowest sidebar whose views' row ends with the button that hides it. In a window
-/// whose quarter is narrower, as at 72 columns, the sidebar keeps the views' 23 columns and
+/// whose quarter is narrower, as at 72 columns, the sidebar keeps the views' 26 columns and
 /// the button stands at the start of the tabs, where the one that brings it back stands: a
-/// sidebar 26 columns wide for it took another 50 px from the file there.
+/// sidebar 29 columns wide for it took another 50 px from the file there.
 const SIDEBAR_WITH_BUTTON: u16 = SIDEBAR_MIN_WIDTH + SIDEBAR_HIDE;
 /// The sidebar's own button, the side pane's mirrored: the window with its left part filled
 /// ends the views' row and hides it, and in outline it starts the tabs and brings it back.
@@ -640,6 +643,7 @@ enum SidebarView {
     Source,
     Context,
     Todos,
+    Compass,
 }
 
 /// Suggestions showing at the caret while typing.
@@ -1776,6 +1780,11 @@ pub struct App {
     last_toggle: Option<(std::time::Instant, PathBuf)>,
     /// The Settings page, when it stands in place of the file.
     settings_page: Option<SettingsPage>,
+    /// Compass: what's tracked and the projects as read, its page when it stands in place of
+    /// the file, and the sidebar view's own state.
+    compass: crate::compass::Compass,
+    compass_page: Option<crate::compass_view::Page>,
+    compass_side: crate::compass_view::Side,
     /// What the terminal said of itself, kept for when the theme changes.
     terminal_look: (Option<bool>, Option<(u8, u8, u8)>),
     /// Columns of the status bar's row that the bar of workspaces has, where the two share
@@ -2285,6 +2294,9 @@ impl App {
             maximized: None,
             tab_drag: None,
             settings_page: None,
+            compass: crate::compass::Compass::load(),
+            compass_page: None,
+            compass_side: crate::compass_view::Side::default(),
             terminal_look: (None, None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
@@ -2541,6 +2553,7 @@ impl App {
             return Ok(());
         }
         self.settings_page = None;
+        self.compass_page = None;
         if let Some(i) = self
             .editors
             .iter()
@@ -2764,7 +2777,11 @@ impl App {
 
     /// The language support to offer for what's on screen, as its name and server.
     fn offer(&self) -> Option<(&'static str, usize)> {
-        if self.settings_page.is_some() || self.review.is_some() || self.overlay_is_open() {
+        if self.settings_page.is_some()
+            || self.compass_page.is_some()
+            || self.review.is_some()
+            || self.overlay_is_open()
+        {
             return None;
         }
         let path = self.editors.get(self.active())?.buffer.path()?;
@@ -3035,7 +3052,10 @@ impl App {
 
     /// Whether the corner card is offering terminal-browser.
     fn offering_browser(&self) -> bool {
-        let busy = self.settings_page.is_some() || self.review.is_some() || self.overlay_is_open();
+        let busy = self.settings_page.is_some()
+            || self.compass_page.is_some()
+            || self.review.is_some()
+            || self.overlay_is_open();
         self.browser_offer && !busy
     }
 
@@ -4118,6 +4138,7 @@ impl App {
             | self.poll_side()
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
+            | self.poll_compass()
             | self.poll_checks();
         let mut events = Vec::new();
         for client in self.servers.values() {
@@ -5564,6 +5585,7 @@ impl App {
             Command::ShowOutline => shown && self.sidebar_view == SidebarView::Outline,
             Command::ShowAgentContext => shown && self.sidebar_view == SidebarView::Context,
             Command::ShowTodos => shown && self.sidebar_view == SidebarView::Todos,
+            Command::ShowCompass => shown && self.sidebar_view == SidebarView::Compass,
             Command::ShowSourceControl => {
                 self.review.is_some() || (shown && self.sidebar_view == SidebarView::Source)
             }
@@ -8504,6 +8526,9 @@ impl App {
         if self.settings_page.is_some() && self.settings_key(key) {
             return;
         }
+        if self.settings_page.is_none() && self.compass_key(key) {
+            return;
+        }
         // A helper looked at over the pane has the keyboard.
         if self.peek_key(key) {
             return;
@@ -10933,6 +10958,7 @@ impl App {
                 | Command::ShowSourceControl
                 | Command::ShowAgentContext
                 | Command::ShowTodos
+                | Command::ShowCompass
         );
         if sidebar && self.maximized.take().is_some() {
             self.fit_dock();
@@ -10971,6 +10997,7 @@ impl App {
             Command::Quit => self.quit_now(),
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
+            Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
             Command::CloseTab
@@ -11352,6 +11379,16 @@ impl App {
             }
             Command::ShowTodos => self.show_todos(),
             Command::OpenTodoList => self.open_todo_list(),
+            Command::ShowCompass if self.rail_on(Command::ShowCompass) => {
+                self.hide_sidebar();
+            }
+            Command::ShowCompass => self.show_compass(),
+            Command::CompassAllProjects => self.open_compass_all(),
+            Command::CompassTrack => {
+                self.track_workspace(cellix_review::compass::Kind::Product);
+                self.show_compass();
+            }
+            Command::CompassUntrack => self.untrack_workspace(),
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }
@@ -19039,6 +19076,12 @@ impl App {
             let on_bell = self
                 .status_bell()
                 .is_some_and(|(at, end)| x >= at && x < end);
+            let on_compass = self
+                .status_compass()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_compass {
+                self.run(Command::CompassAllProjects);
+            }
             if mouse.kind == MouseKind::Left && on_bell {
                 self.run(Command::ShowInbox);
             }
@@ -19061,6 +19104,9 @@ impl App {
         if wheel && !in_sidebar && self.tabs_area().contains(x, y) && !self.plan_in_view() {
             let on = matches!(mouse.kind, MouseKind::ScrollDown | MouseKind::ScrollRight);
             self.turn_tab_strip(on);
+            return;
+        }
+        if self.settings_page.is_none() && !in_sidebar && self.compass_mouse(mouse) {
             return;
         }
         if self.settings_page.is_some() && !in_sidebar {
@@ -19148,6 +19194,8 @@ impl App {
                     self.source.scroll_by(delta);
                 } else if in_sidebar && self.sidebar_view == SidebarView::Context {
                     self.context.scroll_by(delta);
+                } else if in_sidebar && self.sidebar_view == SidebarView::Compass {
+                    self.scroll_compass_side(delta);
                 } else if in_sidebar && self.sidebar_view == SidebarView::Todos {
                     self.todos.scroll_by(delta);
                 } else if in_sidebar {
@@ -19190,6 +19238,9 @@ impl App {
                 self.click_outline(y);
             }
             MouseKind::Right if in_sidebar && self.sidebar_view == SidebarView::Outline => {}
+            MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Compass => {
+                self.click_compass_side(mouse.x, mouse.y);
+            }
             MouseKind::Left if in_sidebar && self.sidebar_view == SidebarView::Todos => {
                 self.click_todos(mouse.x, mouse.y);
             }
@@ -21523,6 +21574,7 @@ impl App {
                     let root = self.workspace.root();
                     self.context.draw(grid, area, root, self.hover, theme);
                 }
+                SidebarView::Compass => self.draw_compass_side(grid, area, theme),
                 SidebarView::Todos => {
                     let measure = self.measure.clone();
                     self.todos
@@ -21605,6 +21657,14 @@ impl App {
             };
             let area = self.sheet_area();
             page.draw(grid, area, &values, (self.hover, &*self.measure), theme);
+            self.draw_sheet_edges(grid);
+            self.draw_status(grid);
+            self.draw_pane_actions(grid);
+            self.draw_overlay(grid);
+            self.draw_tooltip(grid);
+            return;
+        }
+        if self.draw_compass_page(grid) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -22922,8 +22982,8 @@ impl App {
             let changed = self.changed_count();
             // Source Control's changed files, and the to-dos under way: one mark says
             // something is waiting or moving wherever it stands.
-            // The To-dos count stands only where the views' row is at its widest: at 23 to
-            // 27 columns there is no room for it clear of the checklist's right lines and
+            // The To-dos count stands only where the views' row is at its widest: at 26 to
+            // 28 columns there is no room for it clear of the checklist's right lines and
             // the Settings icon, and the title and section counts carry it there.
             let todos_badge = *command == Command::ShowTodos
                 && self.todos.in_progress() > 0
@@ -22938,9 +22998,10 @@ impl App {
             if let Some(count) = badge {
                 // At the icon's top right corner. Its right edge stays where one digit's is,
                 // so two grow over the icon and not into the next view's. The To-dos count
-                // stands a little further right, clear of the checklist's own right lines.
+                // stands a little further right, clear of the checklist's own right lines, and as
+                // far short of Compass's icon after it, 8 px.
                 let inset = if *command == Command::ShowTodos {
-                    0.75
+                    0.1
                 } else {
                     0.0
                 };
@@ -25280,11 +25341,12 @@ impl App {
         let flagged = problems.as_ref().map_or(0, |p| p.chars().count() as u16);
         let bell = self.status_bell();
         let quit = self.quit_button();
-        // Short of the bell, or of the button that quits where there's no bell, and of the
-        // machine's name, where the bar of workspaces has put it before them.
+        // Short of Compass and the bell, or of the button that quits where there's neither,
+        // and of the machine's name, where the bar of workspaces has put it before them.
         let last = quit.map_or(width, |cell| cell.x.saturating_sub(QUIT_LEAD));
-        let end = bell
-            .map_or(last, |(at, _)| at.saturating_sub(1))
+        let end = self
+            .status_tail()
+            .map_or(last, |at| at.saturating_sub(1))
             .saturating_sub(self.status_room.get().1);
         let status_font = STATUS_FONT;
         let span = |words: &str| self.status_span(words);
@@ -25445,6 +25507,9 @@ impl App {
             );
         }
         grid.label_right(right_end, y, &right, bar, 90);
+        if let Some(spot) = self.status_compass() {
+            self.draw_status_compass(grid, spot, y);
+        }
         if let Some(spot) = bell {
             self.draw_status_bell(grid, spot, y);
         }
@@ -25619,6 +25684,9 @@ impl App {
                 || self
                     .status_bell()
                     .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .status_compass()
+                    .is_some_and(|(at, end)| x >= at && x < end)
                 || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
         let dock = self.dock_area().filter(|a| a.contains(x, y));
         let dock_title = dock.is_some_and(|a| y == a.y);
@@ -25668,7 +25736,10 @@ impl App {
         let branch = 1 + 2 + 4 + 1 + 1;
         let wait = self.status_span(FULL_WAIT) + WAIT_ROOM;
         let bell = 1 + BELL_WIDTH + 2;
-        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell
+        // Compass's item, when anything is tracked, as it is now: its count changes only as
+        // what needs the person does.
+        let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
+        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + compass
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where
@@ -26042,6 +26113,8 @@ mod card_copy_tests;
 mod cards_tests;
 #[cfg(test)]
 mod changes_tests;
+#[cfg(test)]
+mod compass_tests;
 #[cfg(test)]
 mod docflow_tests;
 #[cfg(test)]

@@ -10,6 +10,7 @@ pub mod broker;
 mod browser_socket;
 mod clock;
 pub mod compass;
+pub mod compass_view;
 mod conflicts;
 mod context;
 mod dock;

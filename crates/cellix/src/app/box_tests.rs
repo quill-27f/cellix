@@ -461,7 +461,7 @@ fn one_line() -> (TempDir, App) {
         assert!(done.status.success(), "git {args:?}");
     }
     let root = dunce::canonicalize(&root).unwrap();
-    let mut app = App::new(root.clone(), (130, 30));
+    let mut app = App::new(root.clone(), (131, 30));
     app.open(&root.join("one.txt")).unwrap();
     app.side_path = Some(root.join("bin").into_os_string());
     (dir, app)

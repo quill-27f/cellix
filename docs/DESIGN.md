@@ -1478,7 +1478,8 @@ with chips of two kinds were the first thing they called clutter). From the left
 each workspace, the one in front in the accent with its words in the colour that reads on
 it, the button that opens another as its mark alone, a rule, then what the status bar says:
 the branch, the count of problems, what was last done. At the far end the file's details,
-the machine's name, the bell, and the button that quits. `Workspaces` tells each `App` the columns it has taken
+the machine's name, Compass's item while anything is tracked (Compass, under In the window),
+the bell, and the button that quits. `Workspaces` tells each `App` the columns it has taken
 (`status_room`: the lead, and the room before the bell), and the status bar starts and stops
 short by them. A press on a workspace or Resume is the bar's; anywhere else in the row it's
 the status bar's. What the status bar painted is raised with the bar's own, so the two stand
@@ -1691,18 +1692,19 @@ Settings, in three columns as a view has: a window with its left part filled, th
 icons at the top right and on their chip when pointed at, named "Hide Sidebar" with Ctrl+B
 quieter after it. Hidden, the button at the start of the tabs is the same window with its left
 part in outline, "Show Sidebar". The narrowest sidebar is what holds every view with a column
-clear at each end, 23 columns (`SIDEBAR_MIN_WIDTH`: seven views since To-dos), and the button
-ends the views' row where the sidebar has the 26 that hold it too (`SIDEBAR_WITH_BUTTON`), a
-window of 104 columns or more. In a narrower one the sidebar keeps its 23 and the button stands
+clear at each end, 26 columns (`SIDEBAR_MIN_WIDTH`: eight views since Compass, 23 with the
+seven before it), and the button ends the views' row where the sidebar has the 29 that hold it
+too (`SIDEBAR_WITH_BUTTON`), a window of 116 columns or more, which is also the widest a
+quarter of the window gives it. In a narrower one the sidebar keeps its 26 and the button stands
 at the start of the tabs, filled, "Hide Sidebar", in the place where the button that brings it
 back stands once it's hidden (decided after 0.11.0's review: a minimum of 26 for the button at
 the views' row took a 72-column window's file 50 px, and the Task page's details were cut short
-for it; the 72-column window keeps 49 columns for the file). The edge between the sidebar and
+for it; the 72-column window kept 49 columns for the file, and keeps 46 since Compass's view made the narrowest sidebar 26). The edge between the sidebar and
 the file is dragged as the side pane's edge is, and what it's dragged to is the width both
 kinds of sidebar take from then on (the user, 27 November 2026: long to-do names couldn't be
 read in 23 columns). Only the width: its button and the views stay where they are. The edge
 stops leaving the file `MIN_MAIN` columns, and the side pane `MIN_WIDTH` of its own where it's
-open, and it never goes under the 23. Over SSH the sides are laid out once it's let go, as the
+open, and it never goes under the 26. Over SSH the sides are laid out once it's let go, as the
 pane's are, with a line in the accent where it would land. Without pictures the rail ends with it, ◧ under Settings at the rail's foot, and keeps it
 as ◫ while the sidebar is hidden, since there the tabs have no button. Ctrl+B does the same.
 Both themes are two surfaces: the frame (the views, the sidebar, the status bar) and the
@@ -2824,8 +2826,8 @@ progress and every row's owner — an agent's own mark, or a quiet "you" — end
 cells a parent's progress takes the owner's place. A Doing row with an active form is two cells
 tall, the form quiet under it. A list ends with a quiet "Add a To-do" and an empty one offers it
 as a chip; the row under the pointer shows + (add a child) and × (remove), and the views'
-checklist carries the count under way where there are pictures — at a 28-column views row or a
-drawer. At 23 to 27 columns the badge would sit on the checklist's right lines or the Settings
+checklist carries the count under way where there are pictures — at a 29-column views row or a
+drawer. At 26 to 28 columns the badge would sit on the checklist's right lines or the Settings
 icon, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
@@ -3596,8 +3598,8 @@ changed and why (changes of plan, decisions made or reversed, approaches dropped
 what needs them, and, for a research project, its runs and its manuscript. It reads what each
 project already keeps, so nobody keeps it up by hand. Agents add only the "why" that can't be
 read anywhere else, and what they add waits for the person's yes. The design is a Claude
-Design canvas; slice 1 is the read model, tracking, the CLI and what agents are told. The views
-come next, built on `cellix_review::compass`.
+Design canvas; slice 1 is the read model, tracking, the CLI and what agents are told, and slice
+2 the surfaces in the window (In the window, below), built on `cellix_review::compass`.
 
 Three rules from the canvas, kept in the model rather than left to each view:
 
@@ -3720,6 +3722,96 @@ they were. With them come the changes of plan and decisions after the point (`Ev
 is_change`: decision, change, reversed, dropped, paused, added), and one line: "1 kept, 2 added,
 1 gone; 1 change not confirmed." A plan is compared on Compass's thread when its view asks, and
 again after each read of the project.
+
+### In the window
+
+Compass has three surfaces, all drawn on the grid with cell characters where there are no
+pictures (`compass_view`): the sidebar's view of this workspace, a page in the main area with
+a tab of its own as Settings has, and an item in the bar at the foot. Each is laid out once by a
+pen that draws or only notes where its controls are, as the Task page's is, so what a press
+lands on is what was drawn there.
+
+**Reading.** A window keeps what's tracked and the projects as last read (`compass::Compass`),
+read on a thread of its own (`compass::Worker`), never on a frame: at once when the window
+tracks or untracks something, when a tracked project's notes, HEAD, HEAD's log or to-dos change
+(looked at every 5 s by their files' times and lengths), when the settings file changes (another
+window, or `cellix compass track`), and every minute for the rest, which `Cache` makes cheap.
+What it reads wakes the loop as other background work does (`wake::channel`). Each window has
+its own thread: windows are few, and a shared one would need the windows to agree on what's
+tracked. Nothing starts until something is tracked. Tests keep what's tracked to themselves: the
+settings file is neither read nor written under `cfg(test)`. A yes or no to a note is written
+to the project's log through the API (`confirm`, `dismiss`) and shown at once; it's laid over
+any read that hasn't caught up with the log until one has, so a read asked for before the
+answer can't bring the note back.
+
+**The views row.** Compass's view is the eighth across the top of the sidebar, after To-dos,
+its icon a ring with a needle through it (`Icon::Compass`; `◈` and a two-row piece on cells).
+Eight views need 26 columns, so the sidebar's widest by the window's quarter went from 28 to 29
+columns, the views and Settings with the button that hides the sidebar after them, as before.
+
+**The sidebar's view**, this workspace. Not tracked: one paragraph of what Compass is, an
+"It's research" box and the "Track this workspace" button it sets, and All projects when
+anything else is tracked. Tracked: the project's name and its status as a chip in the status's
+colour (needs you in the attention colour, moving in the accent, quiet in the quiet words',
+finished green), where it stands, then what needs the person: an agent's note as a card on the
+sheet's colour (what kind it is, its sentence, why, "Written by … · shown once you say yes",
+and "Yes, record it" and "Not a decision"), an open decision as a row with the waiting mark
+that opens Decisions at it. Then This project (Map, Decisions with its count, Plan then and now,
+All projects) and Recent: the four newest decisions and changes, each with its mark and its
+day, the mark saying the kind so the row keeps its room for the words. The view scrolls.
+
+**The bar's item.** At the right end of the bar at the foot, before the bell, on every screen
+while anything is tracked: the compass mark and "Compass", and what needs the person across
+every tracked project ("1 needs you", "3 need you") with the needs-you dot and in the attention
+colour, as the bar's "An agent needs you" has them, rather than a chip of a new kind; quiet
+when nothing does. Under 100 columns it's the mark and the count. A press opens All projects,
+or brings it to the front, closing Settings or Review over it; it's lit while All projects is in
+front. The status bar's words and the machine's name end before it (`status_tail`), and where
+the workspaces share the row it counts in the room the status bar needs (`status_full_room`),
+so with it the bar takes a row of its own sooner rather than pushing the workspaces off. In
+Claude Code's pane, which has no bell, it isn't shown.
+
+**All projects**, a page with a tab ("Compass"). Its title, and "N tracked · Manage" at the
+right; Manage lists each project with Make it research / Make it a product and Stop tracking,
+and offers this workspace when it isn't tracked. "Since you last looked": a line for each project
+the person has looked at before, `since` from that time. Opening the page is looking: each
+tracked project's time is set to now as it opens, and the page keeps the times from before it
+opened for as long as it stays open, so what it says doesn't empty while it's read; opening a
+project's page looks at that project. Then "Where each one is": one span of weeks for every
+project (enough for all their work, five to thirteen weeks, today at the right), with a date
+each week and Today, and for each project a block that opens its page: its name and status
+chip beside its lane, its kind and counts under them beside its side paths, where it stands,
+and what needs it in the attention colour, else its first flag or "Nothing waiting on you."
+A lane is a line where it was worked on, dots from its last commit to today when it's gone quiet,
+and marks: ◆ a release, ● a decision, ▲ a change of plan, ○ what waits on the person. Nothing
+tracked, the page says so in a line and offers "Track this workspace" and "Track as research".
+
+**A project's page**, the same tab ("Compass: atlas"): "← All projects", its name and status,
+its kind, where it stands, its counts, and the views as tabs along a line: Map, Decisions, Plan
+then and now. Escape goes back to All projects, then closes the page; Ctrl+W and a middle click
+on its tab close it, as Settings'.
+
+- Map: lanes for decisions and changes, releases and milestones, and up to four side paths (a
+  dotted stretch ending at the branch's last commit, its name after it), over the project's
+  weeks. Every mark on the first two takes a press. Beside them, where the page has room (else
+  under), the detail of the event picked, on a panel: its kind as a chip and its day; its line;
+  its plain words and its reason; before and now when known; a warning in the attention colour
+  when an agent wrote it and the person hasn't said yes (with Yes and Not a decision), or when a
+  change's reason isn't written anywhere Compass reads; and "More detail: where this comes
+  from", which opens the evidence: the source's kind and reference, who wrote it, the note's
+  id, the day. Identifiers stand only there. The page opens on the newest event that waits on
+  the person, else the newest decision or change, else the newest of all.
+- Decisions: every decision and change, newest first, in groups: Waiting on you (open
+  decisions), Changed back, Not confirmed (agents' notes), Recent. A row picks its event for the
+  same detail beside the list.
+- Plan then and now: compared from the start, or from the last time the person looked (the time
+  from before the page opened), with now. The summary line, the file and the day compared from,
+  then Added, Gone and Kept with their headings, and beside them Changes in between, each with
+  its reason and "Not confirmed by you" where it isn't. Without a plan file, it says which files
+  it looks for.
+
+Every surface is reached from the command palette too: View: Show Compass, Compass: All
+projects, Compass: Track this workspace, Compass: Stop tracking this workspace.
 
 ## Crates (proposed)
 

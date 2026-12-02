@@ -1,11 +1,21 @@
 //! Compass's tracked projects and when the person last looked at each, kept machine-wide in
 //! the person's settings file under `compass`, as other picks are. The read model is
 //! `cellix_review::compass`.
+//!
+//! A window keeps what's tracked and the projects as last read (`Compass`). They're read on a
+//! thread of its own (`Worker`), never on a frame: at once when tracking changes, when a
+//! tracked project's notes or HEAD change (looked at every few seconds), and once a minute
+//! for the rest, which `Cache` makes cheap while nothing changed.
 
+use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
 
-use cellix_review::compass::{SETTINGS_KEY, Tracking};
+use cellix_review::compass::{
+    self as model, Cache, Drift, Kind, Project, SETTINGS_KEY, Since, Status, Tracked, Tracking,
+};
 
 use crate::settings::Settings;
 
@@ -43,6 +53,379 @@ pub fn guide() -> &'static str {
 
 /// The heading of the skill's section on Compass.
 const GUIDE_HEADING: &str = "## Record why, for Compass";
+
+/// Now, in milliseconds since the epoch, as the read model's times are.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+/// The folder a workspace is tracked as: its repository's root, as `cellix compass track`
+/// takes it.
+pub fn project_folder(folder: &Path) -> PathBuf {
+    let roots = cellix_agent::hook::workspaces(folder);
+    roots
+        .get(1)
+        .or(roots.first())
+        .cloned()
+        .unwrap_or_else(|| folder.to_path_buf())
+}
+
+/// How often the thread looks for a tracked project's notes or HEAD changing.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How often it reads every project whether or not anything it looked at changed.
+const READ_EVERY: Duration = Duration::from_secs(60);
+
+/// What a window asks of its thread.
+enum Ask {
+    /// Read what's tracked now, at once.
+    Read(Tracking),
+    /// Compare a project's plan as it was with now.
+    Drift(Tracked, Since),
+}
+
+/// What the thread hands back.
+enum Answer {
+    /// What's tracked, and each project in that order.
+    Read(Tracking, Vec<Project>),
+    Drift(PathBuf, Since, Option<Drift>),
+}
+
+/// The thread that reads tracked projects for a window.
+struct Worker {
+    asks: mpsc::Sender<Ask>,
+    answers: Receiver<Answer>,
+}
+
+impl Worker {
+    fn start(file: Option<PathBuf>, tracking: Tracking) -> Self {
+        let (asks, asked) = mpsc::channel();
+        let (tell, answers) = crate::wake::channel();
+        let _ = std::thread::Builder::new()
+            .name("compass".into())
+            .spawn(move || work(file, tracking, &asked, &tell));
+        Self { asks, answers }
+    }
+}
+
+/// What says a project's notes, HEAD or to-dos changed, without reading them: their files'
+/// times and lengths.
+type Sign = Vec<Option<(SystemTime, u64)>>;
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Where a folder's git keeps its HEAD and the log of where HEAD went: `.git` itself, or
+/// what a worktree's `.git` file names.
+fn git_dir(root: &Path) -> PathBuf {
+    let dot = root.join(".git");
+    if let Ok(text) = std::fs::read_to_string(&dot)
+        && let Some(dir) = text.trim().strip_prefix("gitdir:")
+    {
+        return root.join(dir.trim());
+    }
+    dot
+}
+
+fn sign_of(tracking: &Tracking) -> Sign {
+    let mut sign = Vec::new();
+    for tracked in &tracking.tracked {
+        let git = git_dir(&tracked.folder);
+        sign.push(stamp(&model::log_file(&tracked.folder)));
+        sign.push(stamp(&git.join("HEAD")));
+        sign.push(stamp(&git.join("logs/HEAD")));
+        sign.push(stamp(&tracked.folder.join(".cellix/todos.jsonl")));
+    }
+    sign
+}
+
+fn work(
+    file: Option<PathBuf>,
+    mut tracking: Tracking,
+    asked: &Receiver<Ask>,
+    tell: &crate::wake::Sender<Answer>,
+) {
+    let mut cache = Cache::new();
+    let mut projects: Vec<Project> = Vec::new();
+    let mut read_at: Option<Instant> = None;
+    let mut signed: Option<Sign> = None;
+    let mut settings = file.as_deref().and_then(stamp);
+    let mut force = true;
+    loop {
+        // The first read goes at once; after it, the thread waits for an ask or its look.
+        if !force {
+            match asked.recv_timeout(LOOK_EVERY) {
+                Ok(Ask::Read(asked)) => {
+                    tracking = asked;
+                    force = true;
+                }
+                Ok(Ask::Drift(tracked, since)) => {
+                    let known = projects.iter().find(|p| p.root == tracked.folder).cloned();
+                    let project = known.unwrap_or_else(|| cache.read(&tracked, now_ms()));
+                    let drift = model::drift(&project, since);
+                    if tell
+                        .send(Answer::Drift(tracked.folder, since, drift))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+        // Another window, or `cellix compass track`, may have changed what's tracked.
+        if let Some(file) = &file {
+            let now = stamp(file);
+            if now != settings {
+                settings = now;
+                tracking = Tracking::from_settings(file);
+                force = true;
+            }
+        }
+        let sign = sign_of(&tracking);
+        let due = read_at.is_none_or(|at| at.elapsed() >= READ_EVERY);
+        if !force && !due && signed.as_ref() == Some(&sign) {
+            continue;
+        }
+        signed = Some(sign);
+        read_at = Some(Instant::now());
+        let now = now_ms();
+        let read: Vec<Project> = tracking
+            .tracked
+            .iter()
+            .map(|t| cache.read(t, now))
+            .collect();
+        if force || read != projects {
+            projects = read.clone();
+            if tell.send(Answer::Read(tracking.clone(), read)).is_err() {
+                return;
+            }
+        }
+        force = false;
+    }
+}
+
+/// A window's Compass: what's tracked, the projects as last read, and plans compared.
+#[derive(Default)]
+pub struct Compass {
+    pub tracking: Tracking,
+    /// In the order they're tracked; empty until the thread's first read comes.
+    pub projects: Vec<Project>,
+    /// Whether the projects are a read of what's tracked now.
+    pub fresh: bool,
+    /// Plans compared, by project and point, as they come.
+    pub drifts: HashMap<(PathBuf, Since), Option<Drift>>,
+    asked: HashSet<(PathBuf, Since)>,
+    /// Notes the person answered here, by id (yes or no), shown so at once and over any read
+    /// that hasn't caught up with the log.
+    answered: HashMap<String, bool>,
+    worker: Option<Worker>,
+    /// The first read, started at the first poll, once the loop can be woken by it.
+    pending: bool,
+    /// The settings file, outside tests: tests keep what's tracked to themselves.
+    file: Option<PathBuf>,
+}
+
+impl Compass {
+    /// What the person tracks, and a thread reading it when there's anything.
+    pub fn load() -> Self {
+        let file = if cfg!(test) {
+            None
+        } else {
+            Settings::user_file()
+        };
+        let tracking = file
+            .as_deref()
+            .map_or_else(Tracking::default, Tracking::from_settings);
+        Self {
+            pending: !tracking.tracked.is_empty(),
+            tracking,
+            file,
+            ..Self::default()
+        }
+    }
+
+    /// Reads again, at once, starting the thread if there isn't one.
+    pub fn read(&mut self) {
+        self.fresh = false;
+        match &self.worker {
+            Some(worker) => {
+                let _ = worker.asks.send(Ask::Read(self.tracking.clone()));
+            }
+            None => {
+                self.worker = Some(Worker::start(self.file.clone(), self.tracking.clone()));
+            }
+        }
+    }
+
+    /// Takes in what the thread has read. True when something changed.
+    pub fn poll(&mut self) -> bool {
+        // The first read waits for the loop: what the thread hands back before the loop can
+        // be woken would wait for its next look.
+        if self.pending {
+            self.pending = false;
+            self.read();
+        }
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        let answers: Vec<Answer> = worker.answers.try_iter().collect();
+        let mut changed = false;
+        for answer in answers {
+            match answer {
+                Answer::Read(tracking, projects) => {
+                    // A read of what was tracked before a change here is stale: the one
+                    // asked for after it is on its way.
+                    if self.file.is_some() || tracking == self.tracking {
+                        self.tracking = tracking;
+                        self.projects = projects;
+                        self.fresh = true;
+                        // A plan compared before is compared again when next shown.
+                        self.asked.clear();
+                        self.keep_answers();
+                    }
+                }
+                Answer::Drift(root, since, drift) => {
+                    self.drifts.insert((root, since), drift);
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Keeps what's tracked in the settings file, and reads it.
+    fn changed(&mut self) -> io::Result<()> {
+        let saved = match &self.file {
+            Some(file) => save_in(file, &self.tracking),
+            None => Ok(()),
+        };
+        self.read();
+        saved
+    }
+
+    /// Tracks a workspace, as its repository's root.
+    pub fn track(&mut self, folder: &Path, kind: Kind) -> io::Result<PathBuf> {
+        let root = project_folder(folder);
+        self.tracking.track(Tracked::new(root.clone(), kind));
+        // Tracked from here, the person has seen it as it is now.
+        self.tracking.look(&root, now_ms());
+        self.changed()?;
+        Ok(root)
+    }
+
+    /// Stops tracking the project a workspace is in. False if it wasn't tracked.
+    pub fn untrack(&mut self, folder: &Path) -> io::Result<bool> {
+        let Some(root) = self.tracked(folder).map(|t| t.folder.clone()) else {
+            return Ok(false);
+        };
+        self.tracking.untrack(&root);
+        self.projects.retain(|p| p.root != root);
+        self.changed()?;
+        Ok(true)
+    }
+
+    /// Shows a note answered at once: confirmed, it's on the record; dismissed, it's gone.
+    /// Either way it no longer needs the person, as the next read of the log will say.
+    pub fn answered(&mut self, id: &str, yes: bool) {
+        self.answered.insert(id.to_string(), yes);
+        self.keep_answers();
+    }
+
+    /// Lays the answers given here over what was read, and forgets each once a read has it.
+    fn keep_answers(&mut self) {
+        let waiting =
+            |project: &Project, id: &str| project.events.iter().any(|e| e.id == id && !e.confirmed);
+        let projects = &self.projects;
+        self.answered
+            .retain(|id, _| projects.iter().any(|p| waiting(p, id)));
+        for project in &mut self.projects {
+            let before = project.needs_you.len();
+            for (id, yes) in &self.answered {
+                project.needs_you.retain(|need| need.id != *id);
+                if *yes {
+                    for event in project.events.iter_mut().filter(|e| e.id == *id) {
+                        event.confirmed = true;
+                    }
+                } else {
+                    project.events.retain(|e| e.id != *id);
+                }
+            }
+            if before > 0 && project.needs_you.is_empty() && project.status == Status::NeedsYou {
+                project.status = match project.last_commit {
+                    Some(at) if now_ms().saturating_sub(at) < model::MOVING_DAYS * model::DAY => {
+                        Status::Moving
+                    }
+                    Some(at) => Status::Quiet {
+                        days: now_ms().saturating_sub(at) / model::DAY,
+                    },
+                    None => Status::Quiet { days: 0 },
+                };
+            }
+        }
+    }
+
+    /// Changes whether a tracked project is a product or research.
+    pub fn set_kind(&mut self, root: &Path, kind: Kind) -> io::Result<()> {
+        if let Some(tracked) = self.tracking.tracked.iter_mut().find(|t| t.folder == root) {
+            tracked.kind = kind;
+        }
+        self.changed()
+    }
+
+    /// Notes the person looked at these projects now.
+    pub fn look(&mut self, roots: &[PathBuf]) -> io::Result<()> {
+        let now = now_ms();
+        for root in roots {
+            self.tracking.look(root, now);
+        }
+        match &self.file {
+            Some(file) => save_in(file, &self.tracking),
+            None => Ok(()),
+        }
+    }
+
+    /// The tracked project a workspace is, or is in.
+    pub fn tracked(&self, folder: &Path) -> Option<&Tracked> {
+        self.tracking
+            .find(folder)
+            .or_else(|| self.tracking.find(&project_folder(folder)))
+    }
+
+    /// The project a workspace is, as last read.
+    pub fn project_of(&self, folder: &Path) -> Option<&Project> {
+        let tracked = self.tracked(folder)?;
+        self.projects.iter().find(|p| p.root == tracked.folder)
+    }
+
+    /// The project tracked at `root`, as last read.
+    pub fn project(&self, root: &Path) -> Option<&Project> {
+        self.projects.iter().find(|p| p.root == root)
+    }
+
+    /// How many things need the person across every tracked project.
+    pub fn needs_count(&self) -> usize {
+        self.projects.iter().map(|p| p.needs_you.len()).sum()
+    }
+
+    /// A plan compared, asking for it when it hasn't been: None while it's on its way.
+    pub fn drift(&mut self, root: &Path, since: Since) -> Option<Option<&Drift>> {
+        let key = (root.to_path_buf(), since);
+        if !self.asked.contains(&key) {
+            let tracked = self.tracking.tracked.iter().find(|t| t.folder == root);
+            if let (Some(tracked), Some(worker)) = (tracked, &self.worker) {
+                let _ = worker.asks.send(Ask::Drift(tracked.clone(), since));
+                self.asked.insert(key.clone());
+            }
+        }
+        self.drifts.get(&key).map(Option::as_ref)
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -9056,5 +9056,40 @@
     "title": "A plan is compared then and now: its headings kept, added and gone, and the changes between",
     "test": "a_plan_is_compared_then_and_now",
     "passes": true
+  },
+  {
+    "id": "compass-sidebar-track",
+    "milestone": 19,
+    "title": "The sidebar's Compass view tracks this workspace and shows where it stands, what needs you and what changed",
+    "test": "a_workspace_is_tracked_from_the_sidebar",
+    "passes": true
+  },
+  {
+    "id": "compass-note-answered",
+    "milestone": 19,
+    "title": "An agent's note is answered from its card in the sidebar, written to the log, and leaves what needs you",
+    "test": "an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "compass-bar-item",
+    "milestone": 19,
+    "title": "Compass's item in the bar at the foot counts what needs you across projects and opens All projects",
+    "test": "the_bar_item_counts_what_needs_you_and_opens_all_projects",
+    "passes": true
+  },
+  {
+    "id": "compass-project-map",
+    "milestone": 19,
+    "title": "A project's row opens its page, whose map's marks show each event's detail and evidence",
+    "test": "a_project_row_opens_its_map_and_a_mark_shows_its_detail",
+    "passes": true
+  },
+  {
+    "id": "compass-plan-view",
+    "milestone": 19,
+    "title": "Plan then and now lists the plan's headings kept, added and gone, and the changes between",
+    "test": "the_plan_then_and_now_lists_headings_kept_added_and_gone",
+    "passes": true
   }
 ]

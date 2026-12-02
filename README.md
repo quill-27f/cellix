@@ -222,6 +222,35 @@ crowded window, To-dos opens as a drawer over the file, as every sidebar view do
 
 ![To-dos, with a parent's children, an item under way, and the done folded away](docs/images/todos.png)
 
+## Where your projects stand
+
+Compass keeps all your projects in one place: where each stands, what changed and why, and what
+needs you. It reads what a project already keeps (its commits, releases, changelog, decision and
+progress files, to-dos and side branches), so nobody keeps it up by hand. Agents add only the
+reason behind a change that can't be read anywhere else, and what they add waits for your yes.
+
+- Track a workspace from the compass in the views row (**Track this workspace**, or tick
+  **It's research** first), or with **Compass: Track this workspace**. The view then shows the
+  project's status, where it stands in one sentence, what needs you, and its latest decisions.
+- An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
+  the record; **Not a decision** sets it aside.
+- **Compass** in the bar at the foot says what needs you across every tracked project, and opens
+  **All projects**: what changed since you last looked, and each project's lane over the weeks,
+  with its releases, decisions, changes of plan and what waits on you.
+- A project's page has its **Map** (press a mark to read what happened, why, and where that comes
+  from), its **Decisions**, grouped by what waits on you, and its **Plan then and now**: the plan
+  file's headings kept, added and gone since the start or since you last looked, with the
+  changes in between.
+
+```bash
+cellix compass                 # every tracked project, in the terminal
+cellix compass track --research
+cellix compass confirm <id>    # an agent's note, from the terminal
+```
+
+What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,
+which git ignores.
+
 ## On its own
 
 Cellix is also a full editor you can run alone: `cellix` in a project, or `cellix src/lib.rs` for a

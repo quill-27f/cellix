@@ -129,6 +129,9 @@ pub enum Icon {
     /// The To-dos view, and not `ListTask`, which is a checked box and already means the Task
     /// page's plan and the Inbox's.
     ListTodo = 97,
+    /// A compass: a ring, and a needle through its middle, filled at its north end. Compass,
+    /// where every project stands.
+    Compass = 98,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -168,6 +171,7 @@ impl Piece {
             14 => Icon::Outline,
             15 => Icon::Layers,
             97 => Icon::ListTodo,
+            98 => Icon::Compass,
             _ => Icon::Settings,
         };
         Some(Self {
@@ -181,7 +185,7 @@ impl Piece {
 
     /// What the cell tier shows, since terminals can't draw the private plane.
     pub fn fallback(self) -> &'static str {
-        const ART: [[[&str; 3]; 2]; 8] = [
+        const ART: [[[&str; 3]; 2]; 9] = [
             [["▛", "▀", "▜"], ["▙", "▄", "▟"]],
             [["▞", "▀", "▚"], ["▚", "▄", "▟"]],
             [["●", "─", "●"], ["●", "─", "╯"]],
@@ -190,12 +194,14 @@ impl Piece {
             [["▪", "─", "─"], [" ", "▪", "─"]],
             [["▗", "▀", "▖"], ["▝", "▀", "▘"]],
             [["☑", "─", " "], ["☐", "─", " "]],
+            [["◜", "▲", "◝"], ["◟", "▼", "◞"]],
         ];
         let art = match self.icon {
             Icon::Agents => 4,
             Icon::Outline => 5,
             Icon::Layers => 6,
             Icon::ListTodo => 7,
+            Icon::Compass => 8,
             other => (other as usize).min(3),
         };
         if self.width == 1 || self.height == 1 {
@@ -210,6 +216,7 @@ impl Piece {
                 Icon::Outline => "≡",
                 Icon::Layers => "≋",
                 Icon::ListTodo => "☐",
+                Icon::Compass => "◈",
                 _ => "⚙",
             };
         }
@@ -322,6 +329,7 @@ fn half_stroke(icon: Icon) -> f32 {
         | Icon::HideSidebar
         | Icon::ShowSidebar
         | Icon::ListTodo
+        | Icon::Compass
         | Icon::ReplaceAll => 0.9,
         Icon::Agents => 0.8,
         Icon::AgentClaude => 1.3,
@@ -539,6 +547,21 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             .min(segment(p, (10.5, 16.8), (20.5, 16.8))),
         Icon::ListTask => rounded(p, (4.0, 4.0), (20.0, 20.0), 3.5)
             .min(path(p, &[(8.0, 12.2), (11.0, 15.2), (16.2, 9.0)])),
+        // A ring, and a needle through its middle from north to south, its north half
+        // drawn in again so it reads as the end that points.
+        Icon::Compass => ring(p, (12.0, 12.0), 9.5)
+            .min(path(
+                p,
+                &[
+                    (12.0, 5.6),
+                    (14.6, 12.0),
+                    (12.0, 18.4),
+                    (9.4, 12.0),
+                    (12.0, 5.6),
+                ],
+            ))
+            .min(segment(p, (12.0, 7.6), (12.0, 11.6)))
+            .min(segment(p, (11.0, 11.0), (13.0, 11.0))),
         // Two boxes down the left, the first ticked, and two lines beside each.
         Icon::ListTodo => rounded(p, (3.2, 4.0), (10.4, 11.2), 1.8)
             .min(path(p, &[(5.1, 7.6), (6.5, 9.0), (8.8, 6.1)]))
@@ -1075,6 +1098,7 @@ mod tests {
             Icon::Settings,
             Icon::Layers,
             Icon::ListTodo,
+            Icon::Compass,
         ] {
             let piece = Piece {
                 icon,
@@ -1139,6 +1163,7 @@ mod tests {
             Icon::Send,
             Icon::Copy,
             Icon::ListTodo,
+            Icon::Compass,
         ] {
             let dots = (0..50)
                 .flat_map(|y| (0..50).map(move |x| (x, y)))

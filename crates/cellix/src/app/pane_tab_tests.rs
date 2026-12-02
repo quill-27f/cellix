@@ -547,7 +547,7 @@ fn a_tab_is_as_wide_as_what_it_paints() {
 #[test]
 #[cfg(unix)]
 fn tabs_cut_short_stand_apart_and_the_agents_tab_keeps_its_mark() {
-    let (dir, mut app) = project((150, 44));
+    let (dir, mut app) = project((151, 44));
     start_agent(dir.path(), &mut app, "✳ pricing page");
     app.serve(working());
     app.run(Command::ListAgents);
