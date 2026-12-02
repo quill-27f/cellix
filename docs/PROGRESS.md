@@ -5463,3 +5463,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - On the user's word, "After these two release again automatically". 0.23.0 is `6587e84e` ("needs you" as soon as an agent asks, until the worker that asked goes on) and `5105e70a` (terminal-browser opens its pages in Cellix's browser tab). A minor version for what it adds. README and CHANGELOG say so.
 - Unverified: the real terminal-browser through a real Cellix window; a subagent's own permission dialog in a real Claude Code session.
+
+## Compass, slice 1 (2026-12-02)
+
+- Compass tracks all the person's projects: where each stands, what changed and why, what needs them, and a research project's runs and paper. This slice has no UI; the views come next, on `cellix_review::compass`.
+- `compass::read(&Tracked, now) -> Project` reads a folder from its git history (release commits, `v` tags, commits per day, milestone merges, branches not merged), `CHANGELOG.md`, the decision file (each heading's first date from one `git log -p` of the file), the progress file, the status page's date, the to-dos, the notes in `.cellix/compass.jsonl`, and for research `runs/*/results.json`, `runs/reference.json` and the paper's sections. It works out the status, where it stands in one sentence, what needs the person, and flags; `since(&project, t)` says what changed after a time. `Cache` keeps a read until HEAD, the refs, a file read or the hour changes.
+- Measured, the whole `cellix compass --json` process in a debug build: this repo (741 commits, 59 releases) 50 to 70 ms, adpilot (1,929 commits, 39 decisions, 41 side branches) 60 to 80 ms, read only.
+- Tests: `a_product_is_read_from_what_it_keeps`, `the_status_follows_what_needs_you_and_the_last_commit`, `where_it_stands_is_one_sentence_from_the_freshest_source`, `since_says_what_changed_in_a_few_sentences`, `a_research_project_reads_its_runs_and_paper`, `the_cache_keeps_a_read_until_its_sources_change` (ledger `compass-*`, milestone 19).
+- Unverified: a decision file renamed in its history loses the dates from before the rename (it falls back to the file's time); a branch nested in a folder (`feature/x`) moving doesn't change the cache's stamp until HEAD or the hour does.

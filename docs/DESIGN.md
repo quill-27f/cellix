@@ -3589,6 +3589,89 @@ run on ConPTY under Cellix and end with it. Cellix sends Windows no terminal que
 arrive as console events, and ConPTY passes on no graphics, so Windows starts on the cell tier
 with Cellix's own colours.
 
+## Compass
+
+Compass tracks all the person's projects in one place: where each stands against its plan, what
+changed and why (changes of plan, decisions made or reversed, approaches dropped or paused),
+what needs them, and, for a research project, its runs and its manuscript. It reads what each
+project already keeps, so nobody keeps it up by hand. Agents add only the "why" that can't be
+read anywhere else, and what they add waits for the person's yes. The design is a Claude
+Design canvas; slice 1 is the read model, tracking, the CLI and what agents are told. The views
+come next, built on `cellix_review::compass`.
+
+Three rules from the canvas, kept in the model rather than left to each view:
+
+- Every summary leads with the takeaway in one plain sentence: `where_it_stands`, an event's
+  `title`, a need's `title`, a flag's `plain`. Identifiers (hashes, decision ids, file names,
+  note ids) go only in the evidence, `Source { kind, reference }`, and a note's `id`. The one
+  exception is the fallback that quotes the last commit's subject, which may carry its own.
+- Nothing guessed is shown as fact. Everything Compass reads from git and files is
+  `confirmed`, as read; an agent's note is `confirmed: false` until the person confirms it, and
+  a project with one needs them. The person's own notes are confirmed as written.
+- Numbers come only from files (`runs/*/results.json`, `runs/reference.json`), never from a
+  note.
+
+### Sources
+
+Each source is optional, and one that can't be read costs only itself. Nothing is written into
+the project by reading it.
+
+| Source | What Compass takes from it |
+|---|---|
+| git log of HEAD (one call) | Release commits (subject `Release x.y.z` or `Release vx.y.z`), commits per day (the committer's date in the local zone), the last commit, and merges whose subject starts `Merge` and says `milestone` |
+| `git for-each-ref refs/tags/v*` | Releases by tag, with the tag's date |
+| `git for-each-ref --no-merged=HEAD refs/heads` | Side paths: local branches not merged into HEAD |
+| `CHANGELOG.md` | Each `## [x.y.z] - yyyy-mm-dd` section's first paragraph, made plain: that release's summary |
+| `docs/DECISIONS.md` or `DECISIONS.md` | `### D<n> <title> [<status>]` headings and the first paragraph under each; open, pending, proposed, unresolved or undecided is open. A heading's date is when it first appeared, from one `git log --reverse -p -U0` of the file rather than a `-S` search per heading (adpilot has 39), else the file's own time |
+| `docs/PROGRESS.md` or `PROGRESS.md` | `## <title> (yyyy-mm-dd)` and `## yyyy-mm-dd: <title>` headings |
+| `docs/STATUS.md` or `STATUS.md` | The date on its "Last updated" line, against the last commit's day: "The status page is 8 days behind the work." |
+| Plan files (`PLAN.md`, `ROADMAP.md`, `DESIGN.md`, in `docs/` or not, `docs/PRODUCT-PLAN.md`) | Only whether there is one; without one, and without a decision file, a flag says so |
+| `.cellix/todos.jsonl` | Open and urgent to-dos, counted |
+| `.cellix/compass.jsonl` | Notes, below |
+| A research project's `runs/*/results.json` | A flat object of metric name to number, with optional `name`, `status` (queued, running or finished) and `progress` (0 to 1); a value that isn't a number is left out |
+| `runs/reference.json` | Rows copied from papers: `[{name, source, metrics}]` |
+| `paper/main.tex` with what it `\input`s and `\include`s, where it does, else every `paper/*.tex` | `\section{}` titles, the words under each (outside commands, after `\begin{document}`), and whether one is empty or has a TODO, FIXME or `\todo`, in a comment too. A run that finished after the paper last changed is flagged |
+
+### The model
+
+`read(&Tracked, now) -> Project`. A `Project` has its `root`, `name`, `kind` (product or
+research), `status`, `where_it_stands`, `needs_you`, `events` (oldest first), `releases`,
+`decisions`, `last_commit`, `activity_by_day`, `side_paths`, `todos` (open and urgent counts),
+`flags` and, for research, `research { runs, reference, manuscript }`. An event has a `kind`
+(release, milestone, progress, decision, change, reversed, dropped, paused, added, paper, run),
+`at`, `title`, `plain` (more words, such as a release's summary), `why`, `by` (empty for what
+was read, else `you` or an agent), `confirmed`, a note's `id`, `before`/`after`, and its
+`source`.
+
+- Status: finished when the person marked it; needs you on an open decision or an unconfirmed
+  note; moving with a commit in the last three days; otherwise quiet, for the days since the
+  last commit.
+- Where it stands: the latest release's changelog summary while the last commit is within a
+  week of it ("Released 0.23.0: terminal-browser opens its pages in Cellix…"), else the latest
+  progress heading, else the last commit's subject, else "Nothing recorded yet." Always one
+  sentence.
+- `since(&project, t)`: what changed after `t` in a few sentences: commits counted, releases
+  (one with its summary, several as a range), milestones merged, the three latest decisions and
+  notes (an unconfirmed one says so), and what needs the person.
+
+Reading never blocks the UI. `read` is a plain function for a background thread: five git calls
+and a few small files. `Cache::read` keeps a project while its HEAD, its refs' files
+(`packed-refs`, `refs/heads`, `refs/tags`), every file read (by time and length) and the hour
+are the same, and keeps git's history while HEAD is. Measured on 2 December 2026, the whole
+`cellix compass --json` process in a debug build, nothing cached: Cellix (741 commits, 59
+releases, 446 progress entries) 50 to 70 ms; adpilot (1,929 commits, 39 decisions with their
+first dates, 41 side branches) 60 to 80 ms.
+
+### Notes
+
+`.cellix/compass.jsonl`, append-only JSON lines like the to-dos' log and ignored by git with
+them. A note is `{kind, at, id, title, why, by, confirmed, before?, after?}`, kind one of
+`change` (the plan changed), `decision`, `reversed`, `dropped`, `paused`, `added`, `paper` (the
+manuscript is out of date) or `run` (a run started or finished). Later lines `confirm`,
+`dismiss` and `edit` name a note by its `id`: a confirmed note is a fact, a dismissed one is
+gone, an edit gives it the person's words. Progress, tests and releases are never notes:
+Compass reads them.
+
 ## Crates (proposed)
 
 | Crate | Role |

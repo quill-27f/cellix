@@ -8972,5 +8972,47 @@
     "title": "Claude Code's hooks say it asks as its dialog or question shows, and which worker asks",
     "test": "claude_code_says_who_asks_as_it_asks",
     "passes": true
+  },
+  {
+    "id": "compass-read-product",
+    "milestone": 19,
+    "title": "Compass reads a product's releases, milestones, decisions and their dates, progress, stale status page, side paths, to-dos and notes",
+    "test": "a_product_is_read_from_what_it_keeps",
+    "passes": true
+  },
+  {
+    "id": "compass-status",
+    "milestone": 19,
+    "title": "A project needs you on an open decision or an unconfirmed note, else is moving, quiet or finished",
+    "test": "the_status_follows_what_needs_you_and_the_last_commit",
+    "passes": true
+  },
+  {
+    "id": "compass-where-it-stands",
+    "milestone": 19,
+    "title": "Where a project stands is one sentence from its latest release, progress entry or commit",
+    "test": "where_it_stands_is_one_sentence_from_the_freshest_source",
+    "passes": true
+  },
+  {
+    "id": "compass-since",
+    "milestone": 19,
+    "title": "Compass says what changed since a time in a few plain sentences",
+    "test": "since_says_what_changed_in_a_few_sentences",
+    "passes": true
+  },
+  {
+    "id": "compass-research",
+    "milestone": 19,
+    "title": "A research project's runs, reference rows and manuscript sections are read from their files",
+    "test": "a_research_project_reads_its_runs_and_paper",
+    "passes": true
+  },
+  {
+    "id": "compass-cache",
+    "milestone": 19,
+    "title": "A Compass read is kept until HEAD, the refs or a file it read changes",
+    "test": "the_cache_keeps_a_read_until_its_sources_change",
+    "passes": true
   }
 ]
