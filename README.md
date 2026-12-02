@@ -570,6 +570,8 @@ agent at the error in your terminal and it reads it. It can't type in one or sto
 commands with its own tools, or starts a command you can watch with `cellix agent run`. An agent
 started in the side pane is told this as it starts, with how to open a file or a web page for you
 (`cellix open <url>` shows a page in Cellix's browser tab), so it doesn't have to find a skill first.
+An agent following a terminal-browser skill gets the same: `terminal-browser open <url>`, with
+`--split` or without, opens the page in Cellix's browser tab instead of a pane outside Cellix.
 
 `cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
 plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.

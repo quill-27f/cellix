@@ -1,0 +1,248 @@
+//! terminal-browser's terminal socket, which Cellix answers so `terminal-browser open` run in
+//! the side pane, `--split` or not, opens its page in Cellix's browser tab. terminal-browser
+//! asks the terminal it runs in for a pane beside the caller; a program it finds at
+//! `TERMINAL_BROWSER_TERMINAL_SOCKET` is that terminal. Each connection carries one request,
+//! a line of JSON (`{id, method, params, caller}`), and takes one line back: `{id, result}`
+//! or `{id, error: {message}}`. Before this, an agent following its terminal-browser skill
+//! here asked the terminal Cellix runs in, and got an error or a pane outside Cellix.
+//!
+//! Every program in the side pane is in one tab, `cellix`, and a pane is a tab of the side
+//! pane, by its serial. A split runs the command it's given in the browser tab, in place of
+//! any page already there, as `cellix open <url>` does, and only a command that is
+//! terminal-browser opening a page: what else asks to run in the pane is refused. Nothing
+//! here types into a pane, so `neighbor`, `sendText` and `pasteKey` aren't offered.
+
+use serde_json::{Value, json};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+/// Where terminal-browser looks for the terminal's socket.
+pub const VAR: &str = "TERMINAL_BROWSER_TERMINAL_SOCKET";
+/// What Cellix answers, of the protocol's methods.
+pub const METHODS: [&str; 4] = ["getCurrentPane", "split", "listPanes", "focusPane"];
+/// The one tab every pane is in.
+pub const TAB: &str = "cellix";
+/// The pane a caller that isn't one of the side pane's programs is said to be in.
+pub const NO_PANE: &str = "cellix";
+/// How long a request waits on the app: less than terminal-browser's own 8 seconds, so it
+/// hears why rather than that nothing answered.
+const ANSWER_TIME: Duration = Duration::from_secs(6);
+
+/// What terminal-browser asks of the app.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Call {
+    /// The pane the caller is in, told by the caller's process and those it was started by.
+    CurrentPane {
+        callers: Vec<u32>,
+    },
+    /// A pane running `command` beside the caller.
+    Split {
+        command: Vec<String>,
+    },
+    ListPanes,
+    FocusPane(String),
+}
+
+/// A call, and where its answer goes: a result, or why there isn't one.
+pub struct Asked {
+    pub call: Call,
+    pub reply: mpsc::Sender<Result<Value, String>>,
+}
+
+/// The socket, while this window answers on it.
+pub struct Listener {
+    path: PathBuf,
+    made: (u64, u64),
+    pub calls: Receiver<Asked>,
+}
+
+/// The socket for the workspace at `root`, beside the one agents reach it on: the same for
+/// every window on the folder, so programs a window before this one started still find it.
+pub fn path_for(root: &Path) -> PathBuf {
+    cellix_agent::socket_path(root).with_extension("browser.sock")
+}
+
+/// What identifies a file once made, so only the socket this made is taken away.
+fn stamp(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+impl Listener {
+    /// Answers on `path`, in place of anything there: the window opened last on a folder is
+    /// the one in front of the person.
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        let _ = std::fs::remove_file(path);
+        let listener = UnixListener::bind(path)?;
+        let made = stamp(path)?;
+        let (sender, calls) = crate::wake::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let sender = sender.clone();
+                std::thread::spawn(move || answer(stream, &sender));
+            }
+        });
+        Ok(Self {
+            path: path.to_path_buf(),
+            made,
+            calls,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if stamp(&self.path).ok() == Some(self.made) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Reads one request, has it answered, and writes the answer.
+fn answer(stream: UnixStream, sender: &crate::wake::Sender<Asked>) -> io::Result<()> {
+    stream.set_read_timeout(Some(ANSWER_TIME))?;
+    let mut line = String::new();
+    BufReader::new(stream.try_clone()?).read_line(&mut line)?;
+    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+    let id = request["id"].clone();
+    let outcome = match call_of(&request) {
+        Err(why) => Err(why),
+        Ok(None) => Ok(json!({"name": TAB, "methods": METHODS})),
+        Ok(Some(call)) => {
+            let (reply, answered) = mpsc::channel();
+            sender
+                .send(Asked { call, reply })
+                .map_err(|_| "Cellix closed".to_string())
+                .and_then(|()| {
+                    answered
+                        .recv_timeout(ANSWER_TIME)
+                        .map_err(|_| "Cellix didn't answer in time".to_string())?
+                })
+        }
+    };
+    let reply = match outcome {
+        Ok(result) => json!({"id": id, "result": result}),
+        Err(message) => json!({"id": id, "error": {"message": message}}),
+    };
+    let mut stream = stream;
+    writeln!(stream, "{reply}")?;
+    stream.flush()
+}
+
+/// What a request asks: `None` for `hello`, which the socket answers itself.
+fn call_of(request: &Value) -> Result<Option<Call>, String> {
+    let params = &request["params"];
+    let method = request["method"].as_str().unwrap_or_default();
+    Ok(Some(match method {
+        "hello" => return Ok(None),
+        "getCurrentPane" => {
+            let pid = request["caller"]["pid"].as_u64().map(|p| p as u32);
+            Call::CurrentPane {
+                callers: pid.map(lineage).unwrap_or_default(),
+            }
+        }
+        "split" => {
+            let command = params["command"].as_array().map(|words| {
+                words
+                    .iter()
+                    .filter_map(|w| w.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            });
+            Call::Split {
+                command: command.unwrap_or_default(),
+            }
+        }
+        "listPanes" => Call::ListPanes,
+        "focusPane" => Call::FocusPane(params["pane"].as_str().unwrap_or_default().to_string()),
+        "neighbor" | "sendText" | "pasteKey" => {
+            return Err(format!(
+                "Cellix doesn't offer {method}: nothing types into a pane of Cellix's but the \
+                 person"
+            ));
+        }
+        other => return Err(format!("Cellix doesn't know the method {other:?}")),
+    }))
+}
+
+/// A process and the ones it was started by, nearest first, as far as `ps` says.
+fn lineage(pid: u32) -> Vec<u32> {
+    let listing = std::process::Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let parents: std::collections::HashMap<u32, u32> = listing
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut found = vec![pid];
+    let mut at = pid;
+    while let Some(&parent) = parents.get(&at) {
+        if parent <= 1 || found.contains(&parent) || found.len() > 64 {
+            break;
+        }
+        found.push(parent);
+        at = parent;
+    }
+    found
+}
+
+/// Whether a split's command is terminal-browser opening a page: its launcher, or its
+/// runtime with its script, then `open`.
+pub fn opens_a_page(command: &[String]) -> bool {
+    let named = |word: &String| {
+        Path::new(word)
+            .file_name()
+            .is_some_and(|name| name == "terminal-browser")
+    };
+    match command {
+        [program, open, ..] if named(program) && open == "open" => true,
+        [program, script, open, ..] => {
+            named(program) && script.ends_with("main.js") && open == "open"
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_terminal_browser_opening_a_page_runs_in_the_pane() {
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(opens_a_page(&words(&[
+            "/opt/tb/bin/terminal-browser",
+            "open",
+            "https://example.com",
+            "--split-dir=right"
+        ])));
+        assert!(opens_a_page(&words(&[
+            "/x/terminal-browser.app/Contents/MacOS/terminal-browser",
+            "/x/cli/dist/main.js",
+            "open",
+        ])));
+        assert!(!opens_a_page(&words(&["sh", "-c", "rm -rf ~"])));
+        assert!(!opens_a_page(&words(&["terminal-browser", "shutdown"])));
+        assert!(!opens_a_page(&[]));
+    }
+
+    #[test]
+    fn a_process_is_found_with_those_that_started_it() {
+        let own = std::process::id();
+        let found = lineage(own);
+        assert_eq!(found[0], own);
+        assert!(found.len() > 1, "{found:?}");
+    }
+}

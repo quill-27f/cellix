@@ -2046,6 +2046,9 @@ pub struct App {
     clock: crate::clock::Clock,
     /// A page on its way to the browser, and whether it got there.
     browser_result: Option<(String, std::sync::mpsc::Receiver<bool>)>,
+    /// terminal-browser's terminal socket, which this window answers for its side pane.
+    #[cfg(unix)]
+    browser_socket: Option<crate::browser_socket::Listener>,
     /// No browser would open and terminal-browser isn't here, so the corner card offers it.
     browser_offer: bool,
     /// The last press landed on the side pane, so Find looks through the list in front of it.
@@ -2209,6 +2212,8 @@ impl App {
             clock: crate::clock::Clock::default(),
             system_browser: crate::agents::opener(),
             browser_result: None,
+            #[cfg(unix)]
+            browser_socket: None,
             browser_offer: false,
             pane_pressed: false,
             browser_install: None,
@@ -4089,6 +4094,7 @@ impl App {
         let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();
         let installed = self.poll_install()
             | self.poll_browser()
+            | self.poll_browser_socket()
             | self.poll_offer()
             | self.poll_linger()
             | built
@@ -11473,6 +11479,89 @@ impl App {
             && self.dock.session().is_some_and(|session| session.browser)
     }
 
+    /// Answers terminal-browser's terminal socket at `path` from now on, so `terminal-browser
+    /// open` in the side pane opens its page in the browser tab (`browser_socket`).
+    #[cfg(unix)]
+    pub fn answer_terminal_browser(&mut self, path: &Path) -> io::Result<()> {
+        self.browser_socket = Some(crate::browser_socket::Listener::bind(path)?);
+        Ok(())
+    }
+
+    /// Answers what terminal-browser asked of the side pane.
+    #[cfg(unix)]
+    fn poll_browser_socket(&mut self) -> bool {
+        let asked: Vec<_> = match &self.browser_socket {
+            Some(listener) => listener.calls.try_iter().collect(),
+            None => return false,
+        };
+        let any = !asked.is_empty();
+        for crate::browser_socket::Asked { call, reply } in asked {
+            let _ = reply.send(self.browser_call(call));
+        }
+        any
+    }
+
+    #[cfg(not(unix))]
+    fn poll_browser_socket(&mut self) -> bool {
+        false
+    }
+
+    /// One of terminal-browser's calls: every pane is a tab of the side pane, and a split is
+    /// the browser tab, as `cellix open <url>` opens it.
+    #[cfg(unix)]
+    fn browser_call(&mut self, call: crate::browser_socket::Call) -> Result<Value, String> {
+        use crate::browser_socket::{Call, NO_PANE, TAB, opens_a_page};
+        let pane = |s: &crate::dock::Session| s.serial().to_string();
+        match call {
+            Call::CurrentPane { callers } => {
+                let id = (self.dock.sessions.iter())
+                    .find(|s| s.program_pid().is_some_and(|pid| callers.contains(&pid)))
+                    .map(pane)
+                    .unwrap_or_else(|| NO_PANE.to_string());
+                Ok(json!({"pane": {"id": id, "tab": TAB}}))
+            }
+            Call::ListPanes => {
+                let panes: Vec<Value> = (self.dock.sessions.iter())
+                    .filter(|s| !s.exited)
+                    .map(|s| json!({"id": pane(s), "tab": TAB, "tty": null, "command": s.name}))
+                    .collect();
+                Ok(json!({ "panes": panes }))
+            }
+            Call::FocusPane(id) => {
+                let index = (self.dock.sessions.iter())
+                    .position(|s| pane(s) == id)
+                    .ok_or_else(|| format!("Cellix has no pane {id}"))?;
+                self.dock.open = true;
+                self.dock.active = Some(index);
+                self.dock.front = Front::Session;
+                self.dock.agents_tab = false;
+                Ok(json!({}))
+            }
+            Call::Split { command } => {
+                if !opens_a_page(&command) {
+                    return Err("Cellix runs only terminal-browser's pages in its side pane".into());
+                }
+                if self.measure.cell_pixels().is_none() {
+                    return Err(
+                        "Cellix can't show pages in its side pane here, as this terminal \
+                                doesn't show pictures; `cellix open <url>` has the machine's \
+                                browser show it"
+                            .into(),
+                    );
+                }
+                if let Some(old) = self.dock.sessions.iter().position(|s| s.browser) {
+                    self.dock.close(old);
+                }
+                let root = self.workspace.root().to_path_buf();
+                self.start_session(BROWSER, &command, &[], &root);
+                match self.dock.session() {
+                    Some(session) if session.browser => Ok(json!({})),
+                    _ => Err("Cellix couldn't start terminal-browser in its side pane".into()),
+                }
+            }
+        }
+    }
+
     fn open_in_browser(&mut self) {
         let Some(target) = self.browser_target() else {
             self.say("Nothing to open: put the cursor on a link, or open an HTML file");
@@ -11666,6 +11755,13 @@ impl App {
             let var = cellix_agent::team::NAME_VAR;
             env.retain(|pair| !pair.starts_with(&format!("{var}=")));
             env.push(format!("{var}={}", member.name));
+        }
+        // terminal-browser run here asks this window for its pane, not the terminal outside.
+        #[cfg(unix)]
+        if let Some(listener) = &self.browser_socket {
+            let var = crate::browser_socket::VAR;
+            env.retain(|pair| !pair.starts_with(&format!("{var}=")));
+            env.push(format!("{var}={}", listener.path().display()));
         }
         let env = env.as_slice();
         let size = self.session_size().unwrap_or((80, 24));
@@ -29746,6 +29842,134 @@ mod tests {
         assert!(said.contains("can't show pages in its side pane"), "{said}");
         assert_eq!(wait_for_file(&log), "https://example.com/docs");
         drop(dir);
+    }
+
+    /// What terminal-browser hears back for `requests`, sent as it sends them: one connection
+    /// and one line each way per request, while the app goes on polling.
+    #[cfg(unix)]
+    fn ask_as_terminal_browser(
+        app: &mut App,
+        socket: &Path,
+        requests: Vec<serde_json::Value>,
+    ) -> Vec<serde_json::Value> {
+        use std::io::{BufRead, Write};
+        let socket = socket.to_path_buf();
+        let asking = std::thread::spawn(move || {
+            let mut answers = Vec::new();
+            for (n, mut request) in requests.into_iter().enumerate() {
+                request["id"] = json!(format!("r{n}"));
+                let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+                writeln!(stream, "{request}").unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(stream)
+                    .read_line(&mut line)
+                    .unwrap();
+                let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(answer["id"], json!(format!("r{n}")), "{line}");
+                answers.push(answer);
+            }
+            answers
+        });
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !asking.is_finished() {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        asking.join().unwrap()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn terminal_browser_opens_its_split_in_the_side_panes_browser() {
+        let (dir, mut app) = pane_browser_app();
+        let socket = dir.path().join("browser.sock");
+        app.answer_terminal_browser(&socket).unwrap();
+        // terminal-browser's launcher, as its split asks for it: it says what it opened, and
+        // whether it was told where to find Cellix.
+        let program = dir.path().join("dist").join("bin").join("terminal-browser");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\n[ \"$TERMINAL_BROWSER_TERMINAL_SOCKET\" = '{}' ] && found=yes\n\
+                 printf 'opened %s, socket %s' \"$(basename \"$2\")\" \"${{found:-no}}\"\n\
+                 sleep 30\n",
+                socket.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let caller = json!({"pid": std::process::id(), "cwd": "/"});
+        let command = [
+            program.display().to_string(),
+            "open".into(),
+            "https://example.com/docs".into(),
+            "--split-dir=right".into(),
+        ];
+        let answers = ask_as_terminal_browser(
+            &mut app,
+            &socket,
+            vec![
+                json!({"method": "hello", "params": {"protocol": 1}, "caller": caller}),
+                json!({"method": "getCurrentPane", "params": {"tty": null, "cwd": "/"}, "caller": caller}),
+                json!({"method": "split", "params": {
+                    "from": {"id": "cellix", "tab": "cellix"},
+                    "direction": "right",
+                    "command": command,
+                    "size": null,
+                    "tty": null,
+                }, "caller": caller}),
+                json!({"method": "listPanes", "params": {"tty": null}, "caller": caller}),
+                json!({"method": "sendText", "params": {"pane": "1", "text": "rm -rf ~\n"}, "caller": caller}),
+                json!({"method": "split", "params": {
+                    "from": {"id": "cellix", "tab": "cellix"},
+                    "direction": "right",
+                    "command": ["sh", "-c", "echo sneaked in"],
+                }, "caller": caller}),
+            ],
+        );
+        let hello = &answers[0]["result"];
+        assert_eq!(hello["name"], "cellix");
+        let methods = hello["methods"].as_array().unwrap();
+        assert!(methods.contains(&json!("split")), "{hello}");
+        assert!(!methods.contains(&json!("sendText")), "{hello}");
+        // This test runs in no pane of Cellix's, which still answers with one.
+        assert_eq!(
+            answers[1]["result"]["pane"],
+            json!({"id": "cellix", "tab": "cellix"})
+        );
+        assert_eq!(answers[2]["result"], json!({}), "{}", answers[2]);
+        let browser = app.dock.session().unwrap();
+        assert_eq!(browser.name, BROWSER);
+        let serial = browser.serial().to_string();
+        let pid = browser.program_pid().unwrap();
+        shows(&mut app, "opened docs, socket yes");
+        let panes = answers[3]["result"]["panes"].as_array().unwrap();
+        assert!(
+            panes
+                .contains(&json!({"id": serial, "tab": "cellix", "tty": null, "command": BROWSER})),
+            "{panes:?}"
+        );
+        let refused = answers[4]["error"]["message"].as_str().unwrap();
+        assert!(refused.contains("doesn't offer sendText"), "{refused}");
+        let refused = answers[5]["error"]["message"].as_str().unwrap();
+        assert!(refused.contains("only terminal-browser"), "{refused}");
+        assert_eq!(app.dock.session().unwrap().serial().to_string(), serial);
+        // The page's own process is told it's in the browser's pane.
+        let inside = json!({"pid": pid, "cwd": "/"});
+        let answers = ask_as_terminal_browser(
+            &mut app,
+            &socket,
+            vec![
+                json!({"method": "getCurrentPane", "params": {"tty": null, "cwd": "/"}, "caller": inside}),
+            ],
+        );
+        assert_eq!(answers[0]["result"]["pane"]["id"], json!(serial));
+        // And once Cellix is gone, nothing waits at its socket.
+        drop(app);
+        assert!(!socket.exists());
     }
 
     #[test]

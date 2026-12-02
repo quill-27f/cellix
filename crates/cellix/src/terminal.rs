@@ -311,6 +311,17 @@ fn start_workspace(
         left.paths
             .extend(app.ide.as_ref().map(|ide| ide.lock().to_path_buf()));
     }
+    // terminal-browser in the side pane asks this window for a pane. As an editor for another
+    // program, it's gone in a moment and answers nothing.
+    #[cfg(unix)]
+    if server.is_some() && !wait {
+        let path = crate::browser_socket::path_for(&root);
+        if let Err(e) = app.answer_terminal_browser(&path) {
+            app.say(format!(
+                "terminal-browser can't open pages in the side pane: {e}"
+            ));
+        }
+    }
     app.set_measure(look.measure.clone());
     app.wheel_lines = look.wheel_lines;
     app.follow_terminal_theme(look.light);

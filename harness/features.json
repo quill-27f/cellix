@@ -8939,6 +8939,13 @@
     "passes": true
   },
   {
+    "id": "terminal-browser-split-in-pane",
+    "milestone": 15,
+    "title": "terminal-browser open, --split or not, run in the side pane opens its page in Cellix's browser tab through its terminal socket, which runs nothing else and types into no pane",
+    "test": "terminal_browser_opens_its_split_in_the_side_panes_browser",
+    "passes": true
+  },
+  {
     "id": "agent-told-cellix",
     "milestone": 15,
     "title": "An agent started in the side pane is told at its session's start what Cellix offers it from its shell",

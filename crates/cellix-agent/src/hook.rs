@@ -940,7 +940,8 @@ pub fn in_cellix(agent: &str, name: Option<&str>) -> Option<String> {
          person watches you beside their files. Other agents here reach you as `{name}`. From \
          your shell:\n\
          - `cellix open <path>` shows the person a file; `cellix open <url>` shows a web page in \
-         Cellix's browser tab. terminal-browser's `--split` can't open a pane here.\n\
+         Cellix's browser tab, and so does `terminal-browser open <url>`, with `--split` or \
+         without.\n\
          - `cellix agent ls` lists the agents here and the person's terminals; `cellix agent \
          read terminal` reads what their Terminal tab shows (you can't type in it).\n\
          - `cellix agent --skill` says how to start other agents, message them and wait for \
@@ -1237,6 +1238,7 @@ mod tests {
                 "inside Cellix",
                 "`claude-2`",
                 "cellix open <url>",
+                "`terminal-browser open <url>`",
                 "cellix agent read terminal",
                 "cellix agent --skill",
                 "cellix comments --take",

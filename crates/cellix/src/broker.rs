@@ -339,6 +339,13 @@ mod desk {
                 (start.name.clone(), env, start.program.clone())
             };
             env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
+            // The folder's window answers terminal-browser for the side pane it shows this in.
+            let browsers = crate::browser_socket::path_for(&self.root);
+            env.push(format!(
+                "{}={}",
+                crate::browser_socket::VAR,
+                browsers.display()
+            ));
             let member = crate::hold::Member {
                 name: start.name.clone(),
                 kind: start.kind.clone(),

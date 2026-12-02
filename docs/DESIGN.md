@@ -3205,6 +3205,14 @@ pictures. That is how `terminal-browser` shows a real browser inside Cellix, and
 training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list like any other
 image, so a terminal without pictures falls back to the system browser.
 
+terminal-browser opens its own panes by asking the terminal it runs in, and a terminal can
+answer it on a socket named in `TERMINAL_BROWSER_TERMINAL_SOCKET` (one line of JSON each way:
+hello, getCurrentPane, split, listPanes, focusPane). Each window answers one for its folder, set
+for every program in the side pane, so `terminal-browser open --split` from an agent there opens
+the page in the browser tab, as `cellix open <url>` does, rather than in a pane of the terminal
+outside Cellix. Every pane is in one tab, the side pane. It runs only terminal-browser opening a
+page, and offers nothing that types into a pane.
+
 ### Pasting a picture over SSH
 
 Cellix runs where the code is, so the clipboard it needs is the terminal's, on the person's own

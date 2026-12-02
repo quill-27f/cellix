@@ -6,6 +6,8 @@ mod app;
 pub mod ask;
 mod brackets;
 pub mod broker;
+#[cfg(unix)]
+mod browser_socket;
 mod clock;
 mod conflicts;
 mod context;
