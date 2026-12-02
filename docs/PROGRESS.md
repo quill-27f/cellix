@@ -5470,3 +5470,8 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - An agent started in the side pane now hears at its start how many to-dos are open, how many urgent, and the first three by priority with their numbers (`hook::open_todos`, added to `in_cellix`'s context). Claude Code's task tools write one to-do each under `cc-<session>-<task>` (`hook::mirror_tasks`, `todos::add_as`): created, started, finished, renamed, deleted; an update to a task made before Cellix heard of it brings it in once it says its words.
 - Tests: `an_agent_starting_is_told_what_is_left_to_do` (ledger `open-todos-at-start`), `claude_codes_tasks_are_the_workspaces_to_dos` (`claude-tasks-mirrored`). One commit for the two, as they're one answer to one question.
 - Unverified: the context and the task mirror in a real session.
+
+## Release 0.23.1 (2026-12-02)
+
+- On the user's word ("Yes, first release the fix"). 0.23.1 is `9cabd83a`: agents starting in the side pane hear what's open on the to-do list, and Claude Code's `TaskCreate`/`TaskUpdate` fill it. A patch version.
+- Next, on the user's word the same day: Compass, built end to end and released after this one.

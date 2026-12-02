@@ -2,6 +2,16 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.23.1] - 2026-12-02
+
+Agents know what's left on the to-do list.
+
+### Added
+- **An agent starting in the side pane is told what's left to do.** It used to hear only that the workspace has a to-do list. Now it's told how many to-dos are open, how many are urgent, and the first three by priority with their numbers, so it knows #12 is urgent without having to look.
+
+### Fixed
+- **Claude Code's newer to-do tools fill the list.** Claude Code can keep its to-dos with `TaskCreate` and `TaskUpdate`, one task at a time, as well as with the older `TodoWrite`. Only the older one reached Cellix's list. Now each task Claude Code creates, starts, finishes, renames or deletes shows in the list as it happens.
+
 ## [0.23.0] - 2026-12-02
 
 terminal-browser opens its pages in Cellix, and "needs you" says so when an agent asks and only then.
