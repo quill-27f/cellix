@@ -32,6 +32,10 @@ tmux to keep it running there.
 - **Agents that work together.** An agent can start another as its helper, message it and wait
   for it, with `cellix agent`; you see each one's state on its tab, and the Agents list puts the one
   that needs you first. A reviewer agent's findings arrive as comments you keep or dismiss.
+- **Where every project stands.** Compass tracks the projects you choose: what changed since you
+  last looked, each one's releases, decisions and changes of plan over the weeks, and what needs
+  you. A research project shows its results table, manuscript and figures. Agents add only the
+  reason behind a change, and it waits for your yes.
 - **Review before it lands.** Plans wait for your Approve, edits stack hunk by hunk, each agent turn
   is checkpointed, and one changed line can be put back without touching the rest.
 - **Talk about anything you can see.** A sentence, a formula, a diagram, a cell of a table or a spot

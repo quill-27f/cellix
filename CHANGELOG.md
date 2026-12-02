@@ -2,6 +2,17 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.24.0] - 2026-12-02
+
+Compass: where every project you track stands, what changed and why, and what needs you.
+
+### Added
+- **Compass tracks the projects you choose.** Track a workspace from the compass in the views row, or with **Compass: Track this workspace** (tick **It's research** for a research project). Compass reads what a project already keeps: its commits, releases, changelog, decision and progress files, to-dos and side branches. Nobody keeps it up by hand.
+- **Compass in the bar at the foot** says what needs you across every tracked project and opens **All projects**: what changed since you last looked, and each project's lane over the weeks with its releases, decisions, changes of plan and what waits on you.
+- **A project's page** has its **Map** (press a mark to read what happened, why, and where that comes from), its **Decisions**, and its **Plan then and now**: the plan's headings kept, added and gone, with the changes in between.
+- **A research project's Research tab** has a results table like a paper's Table 1. Published numbers come from `runs/reference.json` with their sources, and your runs from each `runs/<name>/results.json`. The best of each column is bold, and a run still going shows its progress. The tab also lists the manuscript's sections from `paper/main.tex` (written, draft, not started or out of date, opened at the heading with a press) and the paper's figures with their captions. A running row or an unfinished section can become a to-do.
+- **Agents add only the why.** An agent in a tracked project is told to record a change of plan or a decision with its reason, as one plain sentence, and never to type numbers into a note. What it writes is a card that waits for your **Yes, record it**. `cellix compass` shows the same from the shell, and `--json` gives it to scripts.
+
 ## [0.23.1] - 2026-12-02
 
 Agents know what's left on the to-do list.
