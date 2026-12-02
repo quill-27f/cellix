@@ -3706,6 +3706,21 @@ to `runs/<name>/results.json`, and numbers never go in a note; notes wait for th
 yes. In a project that isn't tracked it hears nothing of Compass. The skill, `cellix-agents`,
 has the same in a section with examples.
 
+### The plan then and now
+
+`drift(&project, since) -> Option<Drift>` compares the project's plan file, the first of
+`docs/PLAN.md`, `PLAN.md`, `docs/ROADMAP.md`, `ROADMAP.md` and `docs/DESIGN.md` it has now, as it
+was at a point with the file now. The point is `Since::Start`, the file as first committed (`git
+log --reverse -- <file>`), or `Since::Time(t)`, the last commit of it at or before `t` (`git log
+-1 --before`), shown with `git show <rev>:<file>`; a file not committed by then compares as
+empty, so everything in it now was added after. What's compared is the `##` and `###` headings,
+not the title and nothing in a fenced block, matched in lower case without a number before them
+("1. Scope" is "Scope") or a stop after: `kept` and `added` as they're written now, `gone` as
+they were. With them come the changes of plan and decisions after the point (`EventKind::
+is_change`: decision, change, reversed, dropped, paused, added), and one line: "1 kept, 2 added,
+1 gone; 1 change not confirmed." A plan is compared on Compass's thread when its view asks, and
+again after each read of the project.
+
 ## Crates (proposed)
 
 | Crate | Role |

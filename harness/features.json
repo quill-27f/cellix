@@ -9049,5 +9049,12 @@
     "title": "Where a project stands, quoted from a commit's subject, leaves out the ids it ends with",
     "test": "a_commit_subject_loses_the_ids_it_ends_with",
     "passes": true
+  },
+  {
+    "id": "compass-drift-model",
+    "milestone": 19,
+    "title": "A plan is compared then and now: its headings kept, added and gone, and the changes between",
+    "test": "a_plan_is_compared_then_and_now",
+    "passes": true
   }
 ]

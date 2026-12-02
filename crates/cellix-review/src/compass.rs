@@ -1787,6 +1787,194 @@ pub fn since(project: &Project, t: u64) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------------------
+// The plan then and now
+
+/// The plan file compared over time: the first of these the project has now.
+pub const PLAN_FILES: [&str; 5] = [
+    "docs/PLAN.md",
+    "PLAN.md",
+    "docs/ROADMAP.md",
+    "ROADMAP.md",
+    "docs/DESIGN.md",
+];
+
+/// The point a plan is compared from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Since {
+    /// The plan as it was first committed.
+    Start,
+    /// The plan as it was at this time: the last time the person looked.
+    Time(u64),
+}
+
+/// A plan then and now: its headings kept, added and gone, and the changes and decisions
+/// between, with their reasons.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Drift {
+    /// The plan file, as the project names it.
+    pub file: String,
+    /// When the version compared was committed, or the time asked for where there was none.
+    pub then: u64,
+    /// Headings as they're written now, in the order they stand.
+    pub kept: Vec<String>,
+    pub added: Vec<String>,
+    /// Headings as they were written then.
+    pub gone: Vec<String>,
+    /// Changes of plan and decisions after `then`, oldest first.
+    pub events: Vec<Event>,
+    /// "4 kept, 2 added, 1 gone; 1 change not confirmed."
+    pub summary: String,
+}
+
+/// The project's plan as it was at `from`, against the file as it is now. None without a
+/// plan file.
+pub fn drift(project: &Project, from: Since) -> Option<Drift> {
+    let root = &project.root;
+    let file = first_file(root, &PLAN_FILES)?;
+    let now_text = fs::read_to_string(root.join(file)).ok()?;
+    let found = match from {
+        Since::Start => git(
+            root,
+            &[
+                "log",
+                "--reverse",
+                "--format=%H%x1f%ct",
+                MOST_COMMITS,
+                "--",
+                file,
+            ],
+        )
+        .and_then(|log| log.lines().next().map(str::to_string)),
+        Since::Time(t) => {
+            let before = format!("--before={}", t / 1000);
+            git(
+                root,
+                &["log", "-1", "--format=%H%x1f%ct", &before, "--", file],
+            )
+            .and_then(|log| log.lines().next().map(str::to_string))
+        }
+    };
+    let (then_text, then) = match found.as_deref().and_then(|line| line.split_once('\x1f')) {
+        Some((rev, at)) => {
+            let shown = git(root, &["show", &format!("{rev}:{file}")]).unwrap_or_default();
+            (shown, at.trim().parse::<u64>().unwrap_or(0) * 1000)
+        }
+        // Not committed by then: everything in it now came after.
+        None => (
+            String::new(),
+            match from {
+                Since::Time(t) => t,
+                Since::Start => 0,
+            },
+        ),
+    };
+    let before = plan_headings(&then_text);
+    let after = plan_headings(&now_text);
+    let known = |list: &[String], heading: &str| {
+        let key = heading_key(heading);
+        list.iter().any(|h| heading_key(h) == key)
+    };
+    let kept: Vec<String> = after
+        .iter()
+        .filter(|h| known(&before, h))
+        .cloned()
+        .collect();
+    let added: Vec<String> = after
+        .iter()
+        .filter(|h| !known(&before, h))
+        .cloned()
+        .collect();
+    let gone: Vec<String> = before
+        .iter()
+        .filter(|h| !known(&after, h))
+        .cloned()
+        .collect();
+    let events: Vec<Event> = project
+        .events
+        .iter()
+        .filter(|e| e.at > then && e.kind.is_change())
+        .cloned()
+        .collect();
+    let unconfirmed = events.iter().filter(|e| !e.confirmed).count();
+    let tail = match unconfirmed {
+        0 if events.is_empty() => "no changes of plan recorded.".to_string(),
+        0 => "every change confirmed.".to_string(),
+        1 => "1 change not confirmed.".to_string(),
+        n => format!("{n} changes not confirmed."),
+    };
+    let summary = format!(
+        "{} kept, {} added, {} gone; {tail}",
+        kept.len(),
+        added.len(),
+        gone.len()
+    );
+    Some(Drift {
+        file: file.to_string(),
+        then,
+        kept,
+        added,
+        gone,
+        events,
+        summary,
+    })
+}
+
+impl EventKind {
+    /// A decision or a change of plan: what the plan's story is made of, as against what was
+    /// shipped or logged.
+    pub fn is_change(self) -> bool {
+        matches!(
+            self,
+            Self::Decision
+                | Self::Change
+                | Self::Reversed
+                | Self::Dropped
+                | Self::Paused
+                | Self::Added
+        )
+    }
+}
+
+/// A plan's section headings, `##` and `###`, plain, in order: not its title, and nothing in
+/// a fenced block of code.
+pub fn plan_headings(text: &str) -> Vec<String> {
+    let mut headings = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let Some(rest) = line
+            .strip_prefix("### ")
+            .or_else(|| line.strip_prefix("## "))
+        else {
+            continue;
+        };
+        let words = plain(rest.trim().trim_end_matches('#').trim());
+        if !words.is_empty() {
+            headings.push(words);
+        }
+    }
+    headings
+}
+
+/// A heading as two versions of a plan are matched by: its words in lower case, without a
+/// number before them or a stop after.
+fn heading_key(heading: &str) -> String {
+    let words = heading
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+        .trim()
+        .trim_end_matches(['.', ':']);
+    words.to_lowercase()
+}
+
+// ---------------------------------------------------------------------------------------
 // The cache
 
 /// What a read depends on: HEAD, the refs, the files read, and the hour (status counts days).
@@ -2518,6 +2706,79 @@ mod tests {
             "{:?}",
             project.flags
         );
+    }
+
+    /// The plan as first committed, and as it was at a time, against the file now: its
+    /// headings kept (matched without their numbers), added and gone, the changes and
+    /// decisions after then, and a line that sums it up.
+    #[test]
+    fn a_plan_is_compared_then_and_now() {
+        let dir = product();
+        let root = dir.path();
+        commit(
+            root,
+            "docs/PLAN.md",
+            "# Plan\n\n## 1. Scope\n\nOne person.\n\n## Store\n\n## Sync over SSH\n\n```\n## not a heading\n```\n",
+            "Plan the store and sync",
+            "2026-11-02T09:00:00Z",
+        );
+        commit(
+            root,
+            "docs/PLAN.md",
+            "# Plan\n\n## Scope\n\n## Sync over HTTP\n\n### Offline first\n",
+            "Change the plan",
+            "2026-11-25T09:00:00Z",
+        );
+        note(
+            root,
+            NoteKind::Change,
+            NewNote {
+                title: "Sync goes over HTTP".into(),
+                why: "SSH keys are a hurdle for most people".into(),
+                by: "claude".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        let project = read(&Tracked::new(root, Kind::Product), ms(NOW_DAY));
+
+        // From the start, the plan was only its title.
+        let start = drift(&project, Since::Start).unwrap();
+        assert_eq!(start.file, "docs/PLAN.md");
+        assert_eq!(start.then, ms("2026-11-01") + 12 * 3_600_000);
+        assert!(start.kept.is_empty() && start.gone.is_empty(), "{start:?}");
+        assert_eq!(start.added, ["Scope", "Sync over HTTP", "Offline first"]);
+
+        // From a time after the second version: the scope kept without its number.
+        let mid = drift(&project, Since::Time(ms("2026-11-10"))).unwrap();
+        assert_eq!(mid.then, ms("2026-11-02") + 9 * 3_600_000);
+        assert_eq!(mid.kept, ["Scope"]);
+        assert_eq!(mid.added, ["Sync over HTTP", "Offline first"]);
+        assert_eq!(mid.gone, ["Store", "Sync over SSH"]);
+        let titles: Vec<&str> = mid.events.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                // Decided at noon on the day the plan was written, at nine.
+                "Decided: Use SQLite.",
+                "Open question: Sync over HTTP or SSH.",
+                "Plan changed: sync goes over HTTP.",
+            ]
+        );
+        assert_eq!(mid.events[2].why, "SSH keys are a hurdle for most people");
+        assert_eq!(
+            mid.summary,
+            "1 kept, 2 added, 2 gone; 1 change not confirmed."
+        );
+
+        // Before the file was committed at all, everything in it came after.
+        let before = drift(&project, Since::Time(ms("2026-10-01"))).unwrap();
+        assert_eq!(before.then, ms("2026-10-01"));
+        assert_eq!(before.added.len(), 3);
+
+        // Without a plan file there's nothing to compare.
+        fs::remove_file(root.join("docs/PLAN.md")).unwrap();
+        assert!(drift(&project, Since::Start).is_none());
     }
 
     /// A cached read is the same as a fresh one, and a new commit or a changed file is seen.

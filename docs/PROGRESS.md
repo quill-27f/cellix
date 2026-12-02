@@ -5478,3 +5478,4 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 ## Compass, slice 2: in the window (2026-12-02)
 
 - Where a project stands, when it quotes the last commit's subject, leaves out the ids the subject ends with ("Native phone apps first (D31, D14)" is "Native phone apps first."; also ", D39" and ": D4"). Test: `a_commit_subject_loses_the_ids_it_ends_with` (ledger `compass-where-no-ids`).
+- The plan then and now, in the model: `drift(&project, Since::Start | Since::Time(t))` compares the plan file's `##`/`###` headings as first committed, or as they were at a time, with the file now (kept, added, gone, matched without numbers), with the decisions and changes after it and a summary line. Test: `a_plan_is_compared_then_and_now` (`compass-drift-model`).
