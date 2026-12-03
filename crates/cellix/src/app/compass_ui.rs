@@ -335,6 +335,7 @@ impl App {
                 Err(e) => self.say(format!("Compass couldn't keep that: {e}")),
             },
             CompassHit::CatchUpTab => self.show_catch_up_tab(),
+            CompassHit::CatchUpStop => self.stop_catch_up(),
             CompassHit::Review(root) => {
                 let first = self
                     .compass
@@ -615,6 +616,29 @@ impl App {
                 _ => false,
             };
         };
+        self.end_catch_up(end, detail)
+    }
+
+    /// Stop on the running catch-up's card: its agent's tab is closed as its × closes it,
+    /// asking first where that would stop what it's doing, and the run ends as stopped once
+    /// it has gone. One whose agent isn't here yet (the folder's broker still starting it)
+    /// ends now.
+    fn stop_catch_up(&mut self) {
+        let Some(run) = &self.catch_up else {
+            return;
+        };
+        match self.member_index(&run.member) {
+            Some(index) => self.close_session_tab(index),
+            None => {
+                let detail = format!("You stopped it before {} started.", run.agent);
+                self.end_catch_up(model::CatchUpEnd::Stopped, detail);
+            }
+        }
+    }
+
+    /// Ends the running catch-up as `end`: kept in the project's log with what went wrong,
+    /// shown at once, and said with how many notes it left.
+    fn end_catch_up(&mut self, end: model::CatchUpEnd, detail: String) -> bool {
         let Some(run) = self.catch_up.take() else {
             return false;
         };

@@ -1142,6 +1142,51 @@ fn a_catch_up_tried_again_through_the_broker_isnt_ended_by_the_last_ones_tab() {
     let _ = fs::remove_file(&socket);
 }
 
+/// A catch-up running has Stop catching up under its tab's button: its agent is asked to
+/// stop as its tab's × asks, and the card says it was stopped, with Try again, which starts a
+/// new agent that's given the work.
+#[test]
+#[cfg(unix)]
+fn a_running_catch_up_stops_from_its_card_and_try_again_starts_afresh() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    agent_says(&mut app, AgentState::Working, "Working");
+    let grid = until(&mut app, "offered stop", |t| {
+        t.contains("[Go to Claude Code]") && t.contains("[Stop catching up]")
+    });
+    let (x, y) = place(&grid, "[Stop catching up]", false);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    if grid.text().contains("Cancel") {
+        click(&mut app, on_row(&grid, "Cancel", "Stop"));
+    }
+    let grid = until(&mut app, "said it stopped", |t| {
+        t.contains("The catch-up didn't") && t.contains("Try again")
+    });
+    assert!(grid.text().contains("tab was"), "{}", grid.text());
+    assert!(app.member_index("catch-up").is_none());
+
+    click(&mut app, place(&grid, "Try again", false));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    until(&mut app, "runs again", |t| t.contains("Go to Claude Code"));
+    let lines = model::load(dir.path());
+    let starts = lines.iter().filter(|l| l.kind == "catch_up").count();
+    let ends: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .map(|l| l.title.as_str())
+        .collect();
+    assert_eq!((starts, ends), (2, vec!["stopped"]));
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]

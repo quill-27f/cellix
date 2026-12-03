@@ -120,6 +120,8 @@ pub enum Hit {
     CatchUpLater(PathBuf),
     /// The running catch-up's tab in the side pane, brought to the front.
     CatchUpTab,
+    /// The running catch-up stopped: its agent asked to stop as its tab's × asks.
+    CatchUpStop,
     /// The catch-up's notes, in Decisions, to say yes or no to.
     Review(PathBuf),
     /// Record all or Dismiss all, asked about once before it's done.
@@ -1478,7 +1480,10 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
                 running.agent
             ),
             lines,
-            buttons: vec![(format!("Go to {}", running.agent), Hit::CatchUpTab)],
+            buttons: vec![
+                (format!("Go to {}", running.agent), Hit::CatchUpTab),
+                ("Stop catching up".to_string(), Hit::CatchUpStop),
+            ],
         });
     }
     let last = runs.last();

@@ -9317,6 +9317,13 @@
     "passes": true
   },
   {
+    "id": "compass-catch-up-stop",
+    "milestone": 19,
+    "title": "A running catch-up's card has Stop catching up, and Try again after it starts a new agent",
+    "test": "a_running_catch_up_stops_from_its_card_and_try_again_starts_afresh",
+    "passes": true
+  },
+  {
     "id": "above-layer-tabs",
     "milestone": 20,
     "title": "The layer above every workspace opens from the bar's items (Workspaces, Compass, the bell) and the palette, switches tabs by a press and the arrows, and goes back with Escape or its button; the workspace it came from is outlined in the bar and the others dimmed",
