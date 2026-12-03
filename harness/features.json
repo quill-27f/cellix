@@ -9343,5 +9343,47 @@
     "title": "Inside Claude Code's pane there's no layer: its commands aren't offered and say where it is",
     "test": "inside_claude_codes_pane_there_is_no_layer",
     "passes": true
+  },
+  {
+    "id": "ask-answer-markdown",
+    "milestone": 20,
+    "title": "An answer on the Ask card shows as a page shows Markdown (card_page, the page's own layout): a heading without its hashes, a list's bullets, bold and code without their marks, and a table in columns with its lines, not rows of pipes",
+    "test": "an_answer_in_markdown_shows_as_a_page_on_the_card",
+    "passes": true
+  },
+  {
+    "id": "comment-markdown",
+    "milestone": 20,
+    "title": "A comment's and an answer's Markdown on its card in the Comments pane shows as on a page too, so an answer made a comment reads as it did on the Ask card",
+    "test": "an_answer_in_markdown_made_a_comment_shows_as_a_page_on_its_card",
+    "passes": true
+  },
+  {
+    "id": "ask-answer-table-wraps",
+    "milestone": 20,
+    "title": "A table on a card wraps its cells to the card's width, as on a page",
+    "test": "a_tables_cells_wrap_to_the_cards_width",
+    "passes": true
+  },
+  {
+    "id": "card-markdown-told",
+    "milestone": 20,
+    "title": "Words are shown as Markdown only where a page would show them otherwise than as written; plain words, snake_case and sums keep the card's own wrapping",
+    "test": "markdown_is_told_from_plain_words",
+    "passes": true
+  },
+  {
+    "id": "card-markdown-links",
+    "milestone": 20,
+    "title": "A press on a Markdown link's words on a card finds the address after them",
+    "test": "a_links_words_find_its_address",
+    "passes": true
+  },
+  {
+    "id": "ask-field-line-spacing",
+    "milestone": 20,
+    "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
+    "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
+    "passes": true
   }
 ]

@@ -1003,8 +1003,12 @@ theirs start: "Ask Claude Code" at its head, naming who answers, a field whose h
 about ‘ICL’…", and Explain, Define and Simplify as quiet buttons before a filled Ask. The
 selection's own Comment and Ask give way to the card while it's about those words.
 Enter with nothing typed explains; Esc or a press elsewhere closes it. Asked, its head is the
-question with who answers at its end, quietly, a spinner turning before the name, and the answer streams in as it comes, Markdown
-shown as a comment's words are: plain, a list's items as bullets. While nothing has come, it
+question with who answers at its end, quietly, a spinner turning before the name, and the answer streams in as it comes, its Markdown
+shown as a page shows it, by the page's own layout at the card's width (`card_page`): headings,
+lists, bold, code, quotes, links, and a table in its columns with its lines, its cells wrapping to
+the card. A comment's and an answer's words on their cards in the Comments pane are shown the
+same way wherever they hold Markdown; plain words keep the card's own wrapping, and a glance at
+a comment shows Markdown's plain words. While nothing has come, it
 says what's going on ("Thinking…", "Reading refs.bib…"). Past 14 rows the wheel scrolls it. Its
 buttons: Copy, Follow Up (a field in the card that goes on in the same side conversation), Make
 a Comment, and Dismiss (Esc). It stays while the file is worked on, so it can be read beside the

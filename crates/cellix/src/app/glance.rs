@@ -62,7 +62,14 @@ pub(super) struct Card {
 }
 
 /// Rows of text no wider than `width`, the last ending in "…" when there was more.
+/// Markdown shows as its plain words, as a page would show them, without its marks or a
+/// table's pipes: a glance at an answer holding a table showed rows of `|---|`.
 fn cut(text: &str, width: f32, most: usize, measure: &dyn Measure) -> Vec<String> {
+    let text = if crate::card_page::is_markdown(text) {
+        crate::card_page::plain(text, measure)
+    } else {
+        text.to_string()
+    };
     let mut rows = threads::wrap(text.trim(), width, measure);
     rows.retain(|row| !row.trim().is_empty());
     if rows.len() <= most {
@@ -295,6 +302,11 @@ impl App {
             let lead = match &verdict {
                 Some(word) => format!("{word} {who}:"),
                 None => format!("{who}:"),
+            };
+            let words = if crate::card_page::is_markdown(&words) {
+                crate::card_page::plain(&words, measure)
+            } else {
+                words
             };
             let said = format!("{lead} {}", words.replace('\n', " "));
             for (n, row) in cut(&said, width, ANSWER_ROWS, measure)

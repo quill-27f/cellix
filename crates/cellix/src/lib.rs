@@ -9,6 +9,7 @@ mod brackets;
 pub mod broker;
 #[cfg(unix)]
 mod browser_socket;
+mod card_page;
 mod clock;
 pub mod compass;
 pub mod compass_view;
