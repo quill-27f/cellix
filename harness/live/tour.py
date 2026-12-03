@@ -259,7 +259,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 392
+SCENES_IN_ALL = 395
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -550,6 +550,27 @@ A paragraph long enough to wrap in the column: """ + "the quick brown fox jumps 
 fn main() {
     let total = """ + " + ".join(f"value_{i:02d}" for i in range(1, 40)) + """;
 }
+```
+
+Text after the code.
+"""
+
+# A table and a line of code wider than the text and narrower than the window: the page
+# widens around each, on the text's middle, and nothing moves sideways.
+WIDE_TABLE = """# Wider than the text
+
+A paragraph long enough to wrap in the column: """ + "the quick brown fox jumps over the lazy dog. " * 6 + """
+
+| Setting | Kind | Default | Where it is set | Since | What it changes, in a few words |
+|---|---|---|---|---|---|
+| Reading width | on or off | on | Settings, Editor | 0.10.0 | Keeps the text of a page to a column in the middle of a wide pane |
+| Minimap | on or off | on | Settings, Editor | 0.4.0 | Shows the whole file at a glance beside the page, with where you are |
+| Comment order | by place or by time | by place | The Comments pane | 0.12.0 | Which comments come first in the side pane's list, kept machine-wide |
+
+Text after the table, set to the reading width again.
+
+```rust
+let total = """ + " + ".join(f"value_{i:02d}" for i in range(1, 12)) + """;
 ```
 
 Text after the code.
@@ -3249,11 +3270,22 @@ with tempfile.TemporaryDirectory() as made:
     # Once its spelling has come back, which draws its dotted marks a moment after the page.
     spelled = [["wait", 1.0], ["settled", "spelling", 60]]
     shoot("160-reading-width", spelled, WIDE_FILE, **wide)
-    shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 21, 6], ["tip", 100, 30, 4],
+    shoot("161-reading-width-across", [["wait", 1.0], ["tip", 100, 19, 6], ["tip", 100, 29, 4],
                                        ["wait", 0.5]], WIDE_FILE, **wide)
     shoot("162-reading-width-note", spelled, NOTE_FILE, background="eff1f5", **wide)
     shoot("163-reading-width-paper", [["wait", 1.0]], PAPER, **wide)
     shoot("164-reading-width-sample", to_line(line_of(WRITING, "## Tables")), WRITING, **wide)
+    # A table wider than the text and narrower than the window widens the page around it.
+    WIDE_TABLE_FILE = "docs/wide-table.md"
+    with open(f"{ROOT}/{WIDE_TABLE_FILE}", "w") as f:
+        f.write(WIDE_TABLE)
+    shoot("160-reading-width-wide-table", spelled, WIDE_TABLE_FILE, **wide)
+    shoot("160-reading-width-wide-table-light", spelled, WIDE_TABLE_FILE, background="eff1f5",
+          **wide)
+    # A word picked in its last column, out past the text ("machine-wide", which the
+    # screen's text can't name, being set in proportional letters): its buttons stand by it.
+    shoot("160-reading-width-wide-table-select", [*spelled, ["double", 164, 13], ["wait", 0.8]],
+          WIDE_TABLE_FILE, **wide)
     # A narrow side pane with more tabs than it has room for: the one in front whole, the
     # others cut short (Comments to its mark, the first ◆ on the top row, so "+" keeps its
     # room), and one of those under the pointer.

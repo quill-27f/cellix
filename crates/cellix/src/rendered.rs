@@ -608,6 +608,10 @@ pub struct Extras<'a> {
     pub footnotes: RefCell<Vec<String>>,
     /// The notebook this page is, for what its cells printed.
     pub notebook: Option<&'a Notebook>,
+    /// Columns past the page's width that a table or a block of code may take: what the pane
+    /// has beside a page kept to its reading width. A table wider than the text is set as
+    /// wide as this allows before its cells wrap, and the editor widens the page around it.
+    pub wide: usize,
     /// Filled in by layout.
     pub figures: RefCell<Vec<Figure>>,
     /// The picture of a formula being edited in a line, filled in by layout.
@@ -1263,7 +1267,7 @@ fn is_table_rule(line: &str) -> bool {
 }
 
 /// Lays out a table with its pipes and rule hidden: real columns, with padding, no wider
-/// together than `width` when their words allow it.
+/// together than the room a page `width` wide gives a table when their words allow it.
 fn table(
     lines: &[(usize, &str)],
     first: usize,
@@ -1316,7 +1320,8 @@ fn table(
         })
         .collect();
     let ruled = context.measure.in_cells();
-    place_table(parsed, starts, &places, (&aligns, width, ruled), &[], rows);
+    let room = (context.block_width(width), width);
+    place_table(parsed, starts, &places, (&aligns, room, ruled), &[], rows);
 }
 
 /// The room a list's marker has before its words, in cells: a bullet, a number, or a task's
@@ -1339,13 +1344,21 @@ const NARROWEST_COLUMN: f32 = 3.0;
 /// rather than the table running off the page. A word longer than a column's even share of
 /// the page, as a link can be, is broken rather than widen the table for every row, though
 /// never an ordinary word: a table with more columns than the page has room for is left
-/// wider than it, to be moved sideways, sooner than have its numbers broken in two.
-fn column_widths(parsed: &[Vec<Vec<Glyph>>], count: usize, width: f32) -> Vec<f32> {
+/// wider than it, to be moved sideways, sooner than have its numbers broken in two. Where
+/// a table may be wider than the text (`text` less than `width`), a column wants no more
+/// than the text's width, so a cell of prose wraps at the reading width as a paragraph does
+/// rather than run across the pane.
+fn column_widths(parsed: &[Vec<Vec<Glyph>>], count: usize, (width, text): (f32, f32)) -> Vec<f32> {
     let cells = |c: usize| parsed.iter().filter_map(move |row| row.get(c));
+    let most = if text < width {
+        (text - CELL_PADDING * 2.0).max(NARROWEST_COLUMN)
+    } else {
+        f32::INFINITY
+    };
     let wanted: Vec<f32> = (0..count)
         .map(|c| {
             let widths = cells(c).map(|cell| cell.iter().map(|g| g.advance).sum::<f32>());
-            widths.fold(NARROWEST_COLUMN, f32::max).ceil()
+            widths.fold(NARROWEST_COLUMN, f32::max).ceil().min(most)
         })
         .collect();
     let room = width - count as f32 * CELL_PADDING * 2.0;
@@ -1383,7 +1396,7 @@ fn column_widths(parsed: &[Vec<Vec<Glyph>>], count: usize, width: f32) -> Vec<f3
 }
 
 /// Sets a table's cells in columns, no wider together than `width` when their words allow
-/// it: a cell with more than fits its column runs on under itself, and its line of the
+/// it, and none wider than the text's width `text` where the table can be wider: a cell with more than fits its column runs on under itself, and its line of the
 /// table takes as many rows as its longest cell. Each line has its place in the source and
 /// where that line ends, and its shape: which columns each cell takes and what they stand on,
 /// where there's more to say than a cell to a column (`shapes` is empty for a plain table).
@@ -1391,7 +1404,7 @@ fn place_table(
     parsed: Vec<Vec<Vec<Glyph>>>,
     starts: Vec<Vec<usize>>,
     places: &[(usize, usize)],
-    (aligns, width, ruled): (&[char], f32, bool),
+    (aligns, (width, text), ruled): (&[char], (f32, f32), bool),
     shapes: &[Shape],
     rows: &mut Vec<Row>,
 ) {
@@ -1429,7 +1442,7 @@ fn place_table(
             by_column
         })
         .collect();
-    let mut widths = column_widths(&singles, count, width);
+    let mut widths = column_widths(&singles, count, (width, text));
     let room = width - count as f32 * CELL_PADDING * 2.0;
     for (cells, shape) in parsed.iter().zip(&shapes) {
         for (cell, (from, to)) in cells.iter().zip(&shape.spans) {
@@ -1607,7 +1620,8 @@ fn html_table(
         shapes.push(Shape::of(line));
     }
     let ruled = context.measure.in_cells();
-    place_table(parsed, starts, &places, (&[], width, ruled), &shapes, rows);
+    let room = (context.block_width(width), width);
+    place_table(parsed, starts, &places, (&[], room, ruled), &shapes, rows);
     true
 }
 
@@ -1784,6 +1798,11 @@ impl Context<'_> {
 }
 
 impl Context<'_> {
+    /// How wide a table can be set on a page `width` wide: as far as the pane has room for.
+    fn block_width(&self, width: f32) -> f32 {
+        width + self.extras.wide as f32
+    }
+
     /// A cell's pixels, or None on the cell tier, which has no pictures.
     fn cell(&self) -> Option<(u32, u32)> {
         self.measure.cell_pixels()
@@ -2390,7 +2409,7 @@ pub fn layout_with(
 ) -> Vec<Row> {
     let mut rows = lay_out_text(text, width, measure, registry, extras);
     if !measure.in_cells() {
-        room_for_thumbs(&mut rows, width as f32);
+        room_for_thumbs(&mut rows, (width + extras.wide) as f32);
     }
     rows
 }

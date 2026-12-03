@@ -4776,7 +4776,7 @@
   {
     "id": "pages-keep-a-reading-width",
     "milestone": 13,
-    "title": "A page keeps its text, tables and code to 88 columns in the middle of a wider pane; Settings turns it off, and sheets of data keep the whole pane",
+    "title": "A page keeps its text to 88 columns in the middle of a wider pane, tables and code wider than that widen the page around them; Settings turns it off, and sheets of data keep the whole pane",
     "test": "a_page_keeps_to_a_reading_width_in_the_middle_of_a_wide_pane",
     "passes": true
   },
@@ -9342,6 +9342,20 @@
     "milestone": 20,
     "title": "Inside Claude Code's pane there's no layer: its commands aren't offered and say where it is",
     "test": "inside_claude_codes_pane_there_is_no_layer",
+    "passes": true
+  },
+  {
+    "id": "page-widens-for-a-wide-table",
+    "milestone": 20,
+    "title": "A table or code wider than the text and narrower than the pane widens the page around it, on the text's middle, whole and unmoved; clicks and places map to where it's drawn",
+    "test": "a_table_wider_than_the_text_widens_the_page_around_it",
+    "passes": true
+  },
+  {
+    "id": "page-wide-table-then-sideways",
+    "milestone": 20,
+    "title": "A table wider than the pane takes all of the pane's room, and only past that moves sideways",
+    "test": "a_table_wider_than_the_pane_takes_all_of_it_and_moves_sideways",
     "passes": true
   }
 ]

@@ -923,7 +923,11 @@ impl Page<'_, '_> {
             parsed,
             starts,
             &places,
-            (&aligns, self.width, ruled),
+            (
+                &aligns,
+                (self.context.block_width(self.width), self.width),
+                ruled,
+            ),
             &shapes,
             self.rows,
         );
