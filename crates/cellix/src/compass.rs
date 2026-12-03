@@ -53,6 +53,36 @@ pub fn guide() -> &'static str {
 
 /// The heading of the skill's section on Compass.
 const GUIDE_HEADING: &str = "## Record why, for Compass";
+/// The heading, inside it, of what an agent catching a project up does.
+const CATCH_UP_HEADING: &str = "### Catching up";
+
+/// What an agent started to catch a project up is told: the skill's "Catching up", so the
+/// two never differ, and where an earlier catch-up finished, to read only what came after.
+/// `since` is that one's day, `yyyy-mm-dd`.
+pub fn catch_up_prompt(since: Option<&str>) -> String {
+    let guide = guide();
+    let steps = guide.find(CATCH_UP_HEADING).map_or("", |start| {
+        let rest = &guide[start + CATCH_UP_HEADING.len()..];
+        let end = rest.find("\n## ").unwrap_or(rest.len());
+        let rest = &rest[..end];
+        // From its first step: what leads up to them is said for the skill's reader.
+        rest[rest.find("1. ").unwrap_or(0)..].trim()
+    });
+    let mut prompt = String::from(
+        "Catch Compass up on this project's history: find the reasons its history holds that \
+         nobody recorded, and note them.\n\n",
+    );
+    prompt.push_str(steps);
+    if let Some(day) = since {
+        prompt.push_str(&format!(
+            "\n\nCompass was caught up on {day}. Read only what came after it (`git log \
+             --since={day}`, and the files' changes since), and don't note again what \
+             `cellix compass --json` already has."
+        ));
+    }
+    prompt.push('\n');
+    prompt
+}
 
 /// Now, in milliseconds since the epoch, as the read model's times are.
 pub fn now_ms() -> u64 {
@@ -222,6 +252,16 @@ fn work(
     }
 }
 
+/// A catch-up running in this window's side pane: its project, its id in the project's log,
+/// the agent reading the history, and whether that agent is asking the person something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub root: PathBuf,
+    pub id: String,
+    pub agent: String,
+    pub asking: bool,
+}
+
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.
 #[derive(Default)]
 pub struct Compass {
@@ -240,6 +280,8 @@ pub struct Compass {
     /// Notes the person answered here, by id (yes or no), shown so at once and over any read
     /// that hasn't caught up with the log.
     answered: HashMap<String, bool>,
+    /// A catch-up this window started, while its agent works.
+    pub running: Option<Running>,
     worker: Option<Worker>,
     /// The first read, started at the first poll, once the loop can be woken by it.
     pending: bool,
@@ -356,6 +398,14 @@ impl Compass {
         self.keep_answers();
     }
 
+    /// The same for many notes at once: a catch-up's, recorded or dismissed together.
+    pub fn answered_all(&mut self, ids: &[String], yes: bool) {
+        for id in ids {
+            self.answered.insert(id.clone(), yes);
+        }
+        self.keep_answers();
+    }
+
     /// Lays the answers given here over what was read, and forgets each once a read has it.
     fn keep_answers(&mut self) {
         let waiting =
@@ -375,16 +425,10 @@ impl Compass {
                     project.events.retain(|e| e.id != *id);
                 }
             }
+            // A catch-up's notes wait as one: its count goes down, and it's gone with the last.
+            model::recount_catch_ups(project);
             if before > 0 && project.needs_you.is_empty() && project.status == Status::NeedsYou {
-                project.status = match project.last_commit {
-                    Some(at) if now_ms().saturating_sub(at) < model::MOVING_DAYS * model::DAY => {
-                        Status::Moving
-                    }
-                    Some(at) => Status::Quiet {
-                        days: now_ms().saturating_sub(at) / model::DAY,
-                    },
-                    None => Status::Quiet { days: 0 },
-                };
+                project.status = model::status_of(false, &[], project.last_commit, now_ms());
             }
         }
     }
@@ -490,5 +534,43 @@ mod tests {
         assert!(guide.contains("runs/reference.json"), "{guide}");
         assert!(guide.contains("--kind paper"), "{guide}");
         assert!(!guide.contains("\n## Clean up"), "{guide}");
+    }
+
+    /// What an agent catching a project up is told is the skill's "Catching up", from its
+    /// first step, which `cellix compass --skill` carries too: what to read, what to note and
+    /// what not, how few, in what order, with each note's day and source, and a summary to
+    /// end. Again after a catch-up, only what came after it.
+    #[test]
+    fn the_catch_up_prompt_is_the_skills_catching_up() {
+        assert!(guide().contains(CATCH_UP_HEADING), "{}", guide());
+        let prompt = catch_up_prompt(None);
+        assert!(prompt.starts_with("Catch Compass up on this project's history"));
+        for words in [
+            "1. Read the history",
+            "git log --reverse",
+            "%n%b",
+            "git tag -l",
+            "CHANGELOG.md",
+            "git log -p --follow",
+            "Leave out releases, progress, tests",
+            "about 20 at most",
+            "oldest first",
+            "--at",
+            "--from",
+            "never in the sentence",
+            "cellix compass note --kind dropped",
+            "one paragraph on where the project stands now",
+        ] {
+            assert!(prompt.contains(words), "{words:?} not in:\n{prompt}");
+        }
+        assert!(!prompt.contains("## Clean up"), "{prompt}");
+        assert!(!prompt.contains("When the person asks you"), "{prompt}");
+        assert!(!prompt.contains("--since"), "{prompt}");
+        let again = catch_up_prompt(Some("2026-11-20"));
+        assert!(
+            again.contains("Compass was caught up on 2026-11-20"),
+            "{again}"
+        );
+        assert!(again.contains("git log --since=2026-11-20"), "{again}");
     }
 }

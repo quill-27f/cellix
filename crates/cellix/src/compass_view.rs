@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style};
 use cellix_review::compass::{
-    DAY, Drift, Event, EventKind, Kind, NeedKind, Project, Reference, Research, Run, RunStatus,
-    Section, SectionState, Since, SourceKind, Status, lower_is_better,
+    CatchUpEnd, DAY, Drift, Event, EventKind, Kind, NeedKind, Project, Reference, Research, Run,
+    RunStatus, Section, SectionState, Since, SourceKind, Status, lower_is_better,
 };
 
 use crate::compass::Compass;
@@ -106,6 +106,21 @@ pub enum Hit {
     OpenAt(String, Option<usize>),
     /// A to-do made in the project, its words naming what it's about.
     Todo(String),
+    /// Start an agent catching the project up on its history, or again after one stopped.
+    CatchUp(PathBuf),
+    /// Not now, to the offer or to a catch-up that stopped.
+    CatchUpLater(PathBuf),
+    /// The running catch-up's tab in the side pane, brought to the front.
+    CatchUpTab,
+    /// The catch-up's notes, in Decisions, to say yes or no to.
+    Review(PathBuf),
+    /// Record all or Dismiss all, asked about once before it's done.
+    AskAll(bool),
+    /// The person's yes to that: record all (true) or dismiss all.
+    AnswerAll(bool),
+    CancelAll,
+    /// Every decision again, after the catch-up's alone.
+    Unfilter,
 }
 
 /// The Compass page, in the main area as Settings is: All projects, or one project's.
@@ -127,6 +142,11 @@ pub struct Page {
     /// When the person had last looked at each project before this page opened: what
     /// "Since you last looked" counts from while it stays open.
     pub seen_before: HashMap<PathBuf, Option<u64>>,
+    /// Decisions shows only the catch-up's notes still waiting, to answer one by one or
+    /// all together.
+    pub review: bool,
+    /// Record all (true) or Dismiss all, asked about and waiting for the person's yes.
+    pub asking: Option<bool>,
 }
 
 impl Page {
@@ -141,6 +161,8 @@ impl Page {
             row: None,
             top: 0,
             seen_before,
+            review: false,
+            asking: None,
         }
     }
 
@@ -223,6 +245,12 @@ pub fn date_words(at: u64) -> String {
         "{day} {}",
         MONTHS[(month as usize).saturating_sub(1).min(11)]
     )
+}
+
+/// "2026-12-02", as a command line takes a date.
+pub fn iso_date(at: u64) -> String {
+    let (year, month, day) = civil((at / DAY) as i64);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// When, as the person says it: today, yesterday, or the date.
@@ -952,10 +980,19 @@ pub fn side(
         pen.heading((x, r), "Needs you", Some(&n), right);
         r += 1;
         let mut needs: Vec<&cellix_review::compass::Need> = project.needs_you.iter().collect();
-        needs.sort_by_key(|need| need.kind == NeedKind::Confirm);
+        needs.sort_by_key(|need| need.kind != NeedKind::Decide);
         let mut after_row = true;
         for need in needs {
             match need.kind {
+                NeedKind::Review => {
+                    r += u16::from(after_row);
+                    r += card(
+                        &mut pen,
+                        (area.x + 1, r, area.right().saturating_sub(1)),
+                        &review_card(project, &need.id, theme),
+                    );
+                    after_row = true;
+                }
                 NeedKind::Confirm => {
                     let event = project.events.iter().find(|e| e.id == need.id);
                     if let Some(event) = event {
@@ -991,6 +1028,18 @@ pub fn side(
         r += 1;
     }
 
+    // Catching up on the history: offered, running, or stopped. After what needs the person,
+    // since an offer is only ever optional.
+    let catch_up = catch_up_card(compass, project, theme);
+    if let Some(shown) = &catch_up {
+        r += card(
+            &mut pen,
+            (area.x + 1, r, area.right().saturating_sub(1)),
+            shown,
+        );
+        r += 1;
+    }
+
     // The project's page, by its parts.
     pen.heading((x, r), "This project", None, right);
     r += 1;
@@ -1014,6 +1063,12 @@ pub fn side(
             (view.name(), &note),
             Hit::Open(folder.clone(), view, None),
         );
+        r += 1;
+    }
+    // The row that starts one, except while a card just above says the same.
+    if catch_up.is_none() {
+        let (name, note, hit) = catch_up_link(compass, project);
+        side_link(&mut pen, (x, r, right), (&name, &note), hit);
         r += 1;
     }
     let tracked_count = compass.tracking.tracked.len().to_string();
@@ -1216,7 +1271,7 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
         let ground = theme.text.bg;
         let line = theme.border;
         let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
-        let height = f32::from(rows) + 0.3;
+        let height = f32::from(rows) + 0.45; // As much air at the foot as at the head.
         if let Some(grid) = pen.grid.as_deref_mut() {
             let card = Bounds::cells(
                 f32::from(left),
@@ -1276,6 +1331,256 @@ fn note_card(pen: &mut Pen, (left, r, right): (u16, u16, u16), root: &Path, even
     }
     pen.ground = saved;
     rows
+}
+
+/// A card in the sidebar about catching up: its mark and what it's about, a sentence, quieter
+/// lines under it, and its buttons, the first the main one.
+struct Card {
+    mark: Rgb,
+    lead: String,
+    title: String,
+    lines: Vec<(String, Rgb)>,
+    buttons: Vec<(String, Hit)>,
+}
+
+/// Draws a card on the sheet's colour, as an agent's note's is: gives the rows it took.
+fn card(pen: &mut Pen, (left, r, right): (u16, u16, u16), card: &Card) -> u16 {
+    let theme = pen.theme;
+    let inset = if pen.cells() { 1 } else { 2 };
+    let x = left + inset;
+    let inner = right.saturating_sub(inset);
+    let text = theme.text.fg;
+    let gap = crate::measures::BUTTON_GAP;
+    // Laid out first, to know how tall the card is: buttons go on one row where they fit.
+    let title = if card.title.is_empty() {
+        0
+    } else {
+        pen.wrap(&card.title, inner - x, 100).len() as u16
+    };
+    let lines: u16 = card
+        .lines
+        .iter()
+        .map(|(line, _)| pen.wrap(line, inner - x, NOTE).len() as u16)
+        .sum();
+    let widths: Vec<u16> = card
+        .buttons
+        .iter()
+        .map(|(label, _)| pen.button_width(label))
+        .collect();
+    let together = widths.iter().sum::<u16>() + gap * widths.len().saturating_sub(1) as u16;
+    let one_row = together <= inner - x;
+    let buttons = match (card.buttons.len(), one_row) {
+        (0, _) => 0,
+        (_, true) => 1,
+        (n, false) => n as u16,
+    };
+    // What it's about, beside its mark, wrapped rather than cut in a narrow sidebar.
+    // Measured bold, as it's drawn, so a line that fits isn't cut short with an ellipsis.
+    let bold = Font {
+        bold: true,
+        size: NOTE,
+        ..Font::default()
+    };
+    let room = f32::from(inner.saturating_sub(x + 2).max(4));
+    let mut lead = crate::threads::wrap_in(&card.lead, room, bold, pen.measure);
+    if lead.is_empty() {
+        lead.push(String::new());
+    }
+    let rows = lead.len() as u16 + title + lines + buttons;
+    if pen.y(r).is_some() || pen.y(r + rows - 1).is_some() {
+        let ground = theme.text.bg;
+        let line = theme.border;
+        let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            let bounds = Bounds::cells(
+                f32::from(left),
+                first - 0.15,
+                f32::from(right - left),
+                f32::from(rows) + 0.45,
+            );
+            grid.panel(bounds, 24, Some(ground), Some(line));
+        }
+    }
+    let saved = pen.ground;
+    pen.ground = theme.text.bg;
+    let mut at = r;
+    if let Some(y) = pen.y(at)
+        && let Some(grid) = pen.grid.as_deref_mut()
+    {
+        let style = Style {
+            fg: card.mark,
+            bg: theme.text.bg,
+            ..theme.text
+        };
+        grid.glyph(f32::from(x), y, Icon::Compass, card.mark, "◈", style);
+    }
+    for line in &lead {
+        pen.words((x + 2, at), line, (text, true, NOTE), inner);
+        at += 1;
+    }
+    if !card.title.is_empty() {
+        at += pen.para((x, at), &card.title, (text, 100), inner);
+    }
+    for (line, color) in &card.lines {
+        at += pen.para((x, at), line, (*color, NOTE), inner);
+    }
+    let mut column = x;
+    for (i, (label, hit)) in card.buttons.iter().enumerate() {
+        if i > 0 && !one_row {
+            at += 1;
+            column = x;
+        }
+        let end = pen.button((column, at), label, i == 0, hit.clone());
+        column = end + gap;
+    }
+    pen.ground = saved;
+    rows
+}
+
+/// The catch-up's card, where there's one to show: the offer, one running here, one that
+/// stopped, or one that just finished with nothing to note. Waiting notes are a need, and
+/// shown with what needs the person.
+fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<Card> {
+    let runs = &project.catch_ups;
+    let quiet = theme.secondary_words();
+    let root = project.root.clone();
+    let now = crate::compass::now_ms();
+    if let Some(running) = compass.running.as_ref().filter(|r| r.root == project.root) {
+        let so_far = runs
+            .runs
+            .iter()
+            .find(|run| run.id == running.id)
+            .map_or(0, |run| run.left);
+        let mut lines = vec![(
+            match so_far {
+                0 => "Nothing noted yet.".to_string(),
+                1 => "1 note so far.".to_string(),
+                n => format!("{n} notes so far."),
+            },
+            quiet,
+        )];
+        if running.asking {
+            lines.insert(
+                0,
+                (
+                    format!("{} is asking you something in its tab.", running.agent),
+                    theme.attention,
+                ),
+            );
+        }
+        return Some(Card {
+            mark: theme.accent,
+            lead: "Catching up".to_string(),
+            title: format!(
+                "{} is reading the project's history for the reasons behind it.",
+                running.agent
+            ),
+            lines,
+            buttons: vec![(format!("Go to {}", running.agent), Hit::CatchUpTab)],
+        });
+    }
+    let last = runs.last();
+    let later = runs.later.unwrap_or(0);
+    match last {
+        None if runs.worth && runs.later.is_none() => Some(Card {
+            mark: theme.accent,
+            lead: "Catch up on this project's history".to_string(),
+            title: "An agent reads the history and notes each decision and change of plan, \
+                    for you to confirm."
+                .to_string(),
+            lines: Vec::new(),
+            buttons: vec![
+                ("Start".to_string(), Hit::CatchUp(root.clone())),
+                ("Not now".to_string(), Hit::CatchUpLater(root)),
+            ],
+        }),
+        Some(run) if run.end != Some(CatchUpEnd::Finished) && later < run.at => {
+            let detail = if run.detail.is_empty() {
+                match run.end {
+                    Some(CatchUpEnd::Stopped) => format!("{}'s tab was closed.", run.by),
+                    _ => format!("{} stopped before it said it was done.", run.by),
+                }
+            } else {
+                cellix_review::compass::sentence(&run.detail)
+            };
+            let mut lines = vec![(detail, quiet)];
+            if run.left > 0 {
+                lines.push((count(run.left, "note was kept.", "notes were kept."), quiet));
+            }
+            Some(Card {
+                mark: theme.attention,
+                lead: "The catch-up didn't finish".to_string(),
+                title: String::new(),
+                lines,
+                buttons: vec![
+                    ("Try again".to_string(), Hit::CatchUp(root.clone())),
+                    ("Not now".to_string(), Hit::CatchUpLater(root)),
+                ],
+            })
+        }
+        Some(run)
+            if run.end == Some(CatchUpEnd::Finished)
+                && run.left == 0
+                && run.ended.is_some_and(|at| now.saturating_sub(at) < DAY) =>
+        {
+            Some(Card {
+                mark: theme.secondary_words(),
+                lead: "Caught up".to_string(),
+                title: format!("{} read the history and found nothing to note.", run.by),
+                lines: Vec::new(),
+                buttons: Vec::new(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The card for a catch-up's notes waiting, among what needs the person.
+fn review_card(project: &Project, id: &str, theme: &Theme) -> Card {
+    let run = project.catch_ups.runs.iter().find(|r| r.id == id);
+    let waiting = project
+        .events
+        .iter()
+        .filter(|e| !e.confirmed && e.catch_up.as_deref() == Some(id))
+        .count();
+    let mut lines = Vec::new();
+    if let Some(run) = run {
+        lines.push((
+            format!("Read by {}, {}.", run.by, date_words(run.at)),
+            theme.secondary_words(),
+        ));
+    }
+    Card {
+        mark: theme.attention,
+        lead: "From the catch-up".to_string(),
+        // The lead says where they're from, so the sentence needn't.
+        title: format!(
+            "{} for your yes.",
+            match waiting {
+                1 => "1 note waits".to_string(),
+                n => format!("{n} notes wait"),
+            }
+        ),
+        lines,
+        buttons: vec![("Review them".to_string(), Hit::Review(project.root.clone()))],
+    }
+}
+
+/// The catch-up's row under This project: start one, or again since the last, or, while one
+/// runs here, its tab.
+fn catch_up_link(compass: &Compass, project: &Project) -> (String, String, Hit) {
+    if compass
+        .running
+        .as_ref()
+        .is_some_and(|r| r.root == project.root)
+    {
+        return ("Catching up…".to_string(), String::new(), Hit::CatchUpTab);
+    }
+    let name = match project.catch_ups.last_finished() {
+        Some(run) => format!("Catch up since {}", date_words(run.at)),
+        None => "Catch up with an agent".to_string(),
+    };
+    (name, String::new(), Hit::CatchUp(project.root.clone()))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1609,11 +1914,21 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
     let end = pen.words((x, r), &project.name, (theme.heading, true, NAME), right);
     let status = status_words(project.status, project);
     // Its kind leads the counts under where it stands.
-    pen.chip(
+    let chip_end = pen.chip(
         (end + 1.2, r),
         &status,
         status_colour(project.status, theme),
     );
+    // Catching up on its history, at the right of its name, where there's room.
+    let (label, _, hit) = catch_up_link(compass, project);
+    let label = match hit {
+        Hit::CatchUpTab => "Open the catch-up".to_string(),
+        _ => label,
+    };
+    let wide = pen.button_width(&label);
+    if chip_end.ceil() as u16 + 3 + wide <= right {
+        pen.button((right - wide, r), &label, false, hit);
+    }
     r += 1;
     r += pen.para((x, r), &project.where_it_stands, (text, 100), right);
     pen.words((x, r), &counts(project), (quiet, false, NOTE), right);
@@ -1763,6 +2078,9 @@ fn project_shell(project: &Project) -> Project {
 /// Every decision and change, newest first, in groups: what waits on the person, what was
 /// changed back, what an agent wrote that isn't confirmed, and the rest.
 fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, u16)) -> u16 {
+    if page.review {
+        return review_list(pen, page, project, (x, r, right));
+    }
     let theme = pen.theme;
     let quiet = theme.secondary_words();
     let text = theme.text.fg;
@@ -1832,6 +2150,193 @@ fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16,
         }
         r += 1;
     }
+    match beside(x, right) {
+        Some(_) => r.max(detail(pen, page, project, (detail_x, top, right))),
+        None => detail(pen, page, project, (x, r, right)),
+    }
+}
+
+/// The notes a catch-up left that still wait, oldest first, by their place in the events.
+pub fn review_notes(project: &Project) -> Vec<usize> {
+    project
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.confirmed && e.catch_up.is_some() && !e.id.is_empty())
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Decisions with only the catch-up's notes still waiting: each with Yes and No, and Record
+/// all and Dismiss all, which ask once before they're done. A note answered leaves at once.
+fn review_list(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let gap = crate::measures::BUTTON_GAP;
+    let (detail_x, list_right) = beside(x, right).unwrap_or((x, right));
+    let top = r;
+    let mut r = r;
+    let waiting = review_notes(project);
+    let n = waiting.len();
+    let back = "Show every decision";
+    let note_font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    let back_wide = pen.measure.width(back, note_font).ceil() as u16;
+    pen.heading(
+        (x, r),
+        "From the catch-up",
+        Some(&n.to_string()),
+        list_right,
+    );
+    r += 1;
+    let run = project
+        .catch_ups
+        .runs
+        .iter()
+        .rev()
+        .find(|run| run.waiting > 0);
+    if n == 0 {
+        r += pen.para(
+            (x, r),
+            "Every note from the catch-up is answered: those you said yes to are on the map.",
+            (quiet, NOTE),
+            list_right,
+        );
+        r += 1;
+        let on = pen.spot((x, r), (back_wide, 1), Hit::Unfilter);
+        let color = if on { text } else { theme.accent };
+        pen.words((x, r), back, (color, false, 100), list_right);
+        return r + 2;
+    }
+    let intro = match run {
+        Some(run) => format!(
+            "{} read the history on {}. Each note waits for your yes; a no sets it aside.",
+            run.by,
+            date_words(run.at)
+        ),
+        None => "Each note waits for your yes; a no sets it aside.".to_string(),
+    };
+    r += pen.para((x, r), &intro, (quiet, NOTE), list_right);
+    r += 1;
+    match page.asking {
+        Some(yes) => {
+            let ask = match (yes, n) {
+                (true, 1) => "Record the note?".to_string(),
+                (true, n) => format!("Record all {n} notes?"),
+                (false, 1) => "Dismiss the note?".to_string(),
+                (false, n) => format!("Dismiss all {n} notes?"),
+            };
+            let end = pen.words((x, r), &ask, (text, true, 100), list_right);
+            let mut at = end.ceil() as u16 + 2;
+            let confirm = if yes {
+                "Yes, record all"
+            } else {
+                "Yes, dismiss all"
+            };
+            if at + pen.button_width(confirm) + gap + pen.button_width("Cancel") > list_right {
+                r += 1;
+                at = x;
+            }
+            let after = pen.button((at, r), confirm, true, Hit::AnswerAll(yes));
+            pen.button((after + gap, r), "Cancel", false, Hit::CancelAll);
+        }
+        None => {
+            let record = if n == 1 {
+                "Record it".to_string()
+            } else {
+                format!("Record all {n}")
+            };
+            let after = pen.button((x, r), &record, true, Hit::AskAll(true));
+            let after = pen.button((after + gap, r), "Dismiss all", false, Hit::AskAll(false));
+            if after + 3 + back_wide <= list_right {
+                let at = list_right - back_wide;
+                let on = pen.spot((at, r), (back_wide, 1), Hit::Unfilter);
+                let color = if on { text } else { theme.accent };
+                pen.words((at, r), back, (color, false, NOTE), list_right);
+            }
+        }
+    }
+    r += 2;
+    let now = crate::compass::now_ms();
+    // Yes and No the same width, as a pair.
+    let slot = pen.button_width("Yes").max(pen.button_width("No"));
+    for index in waiting {
+        let event = &project.events[index];
+        let picked = page.selected == Some(index);
+        let on = pen.spot((x, r), (list_right - x, 1), Hit::Event(index));
+        if picked {
+            pen.band((x, r), (list_right - x, 1), theme.tint);
+        } else if on {
+            pen.band((x, r), (list_right - x, 1), theme.page_hover);
+        }
+        if let Some(y) = pen.y(r) {
+            pen.mark((x, y), Mark::of(event));
+        }
+        // Its own Yes and No at the row's end, then the day it happened before them: buttons
+        // on the row picked or under the pointer, quiet words on the rest, as a list's inline
+        // actions are, so the column doesn't read as a sheet of buttons.
+        let no_x = list_right - slot;
+        let yes_x = no_x - gap - slot;
+        let answers = [
+            (
+                yes_x,
+                "Yes",
+                Hit::Confirm(project.root.clone(), event.id.clone()),
+            ),
+            (
+                no_x,
+                "No",
+                Hit::Dismiss(project.root.clone(), event.id.clone()),
+            ),
+        ];
+        for (i, (at, label, hit)) in answers.into_iter().enumerate() {
+            if picked || on {
+                let wide = pen.button_width(label);
+                pen.button((at + (slot - wide) / 2, r), label, picked && i == 0, hit);
+            } else {
+                pen.spot((at, r), (slot, 1), hit);
+                let wide = pen.measure.width(label, Font::default());
+                let left = f32::from(at) + (f32::from(slot) - wide) / 2.0;
+                pen.words(
+                    (left.round() as u16, r),
+                    label,
+                    (quiet, false, 100),
+                    at + slot,
+                );
+            }
+        }
+        // Its sentence alone, as the sidebar's rows have it, and what kind it is with its day,
+        // quietly: "Dropped: dropped text-message reminders" said the kind twice.
+        let when = if event.at / DAY == now / DAY {
+            "today".to_string()
+        } else {
+            date_words(event.at)
+        };
+        let meta = format!("{} · {when}", kind_words(event));
+        let wide = meta.chars().count() as u16;
+        let when_right = yes_x.saturating_sub(2);
+        pen.words_right((when_right, r), &meta, (quiet, NOTE));
+        let sentence = event
+            .title
+            .split_once(": ")
+            .map_or(event.title.as_str(), |(_, rest)| rest);
+        pen.words(
+            (x + 2, r),
+            &upper_first(sentence),
+            (text, false, 100),
+            when_right.saturating_sub(wide + 2),
+        );
+        r += 1;
+    }
+    r += 1;
     match beside(x, right) {
         Some(_) => r.max(detail(pen, page, project, (detail_x, top, right))),
         None => detail(pen, page, project, (x, r, right)),
@@ -1930,7 +2435,20 @@ fn detail_body(
         }
     }
     // What to watch for.
-    let warning = if !event.confirmed {
+    // A catch-up's note is among others that all wait, as the list over it says: said once,
+    // quietly, rather than in the attention colour each time.
+    if !event.confirmed && event.catch_up.is_some() {
+        r += 1;
+        r += pen.para(
+            (x, r),
+            "Not on the record until you say yes.",
+            (quiet, NOTE),
+            right,
+        );
+    }
+    let warning = if !event.confirmed && event.catch_up.is_some() {
+        None
+    } else if !event.confirmed {
         Some(format!(
             "{} wrote this, and you haven't said yes to it: it isn't on the record yet.",
             if event.by.is_empty() {
@@ -1983,8 +2501,16 @@ fn detail_body(
             source_words(event.source.kind),
             event.source.reference.clone(),
         )];
+        if let Some(from) = &event.from {
+            rows.push(("Found in", from.clone()));
+        }
         if !event.by.is_empty() {
-            rows.push(("Written by", event.by.clone()));
+            let by = if event.catch_up.is_some() {
+                format!("{}, catching up", event.by)
+            } else {
+                event.by.clone()
+            };
+            rows.push(("Written by", by));
         }
         if !event.id.is_empty() && event.source.kind != SourceKind::Note {
             rows.push(("Note", event.id.clone()));

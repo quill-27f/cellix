@@ -240,6 +240,18 @@ reason behind a change that can't be read anywhere else, and what they add waits
   project's status, where it stands in one sentence, what needs you, and its latest decisions.
 - An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
   the record; **Not a decision** sets it aside.
+- A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
+  offers to **catch up on this project's history**: **Start** runs your default agent in the
+  side pane, told to read the commits with their messages, the tags, the changelog and the
+  design, plan, decision and progress files with their history, and to note the decisions,
+  reversals, dropped approaches and changes of plan it finds, each with its reason, its day and
+  where it found it, about twenty at most. The card says it's running, with a link to its tab,
+  and when it's done how many notes it left. **Catch up with an agent** under This project, on
+  the project's page and in the palette does the same at any time, and after a first catch-up
+  reads **Catch up since** its date.
+- **Review them** opens Decisions with only the catch-up's notes, oldest first, each with
+  **Yes** and **No**, or **Record all** and **Dismiss all**, which ask once. A note answered
+  leaves the list at once; those you say yes to stand on the map at the day they happened.
 - **Compass** in the bar at the foot says what needs you across every tracked project, and opens
   **All projects**: what changed since you last looked, and each project's lane over the weeks,
   with its releases, decisions, changes of plan and what waits on you.
@@ -258,6 +270,7 @@ reason behind a change that can't be read anywhere else, and what they add waits
 cellix compass                 # every tracked project, in the terminal
 cellix compass track --research
 cellix compass confirm <id>    # an agent's note, from the terminal
+cellix compass note --kind dropped "Dropped syncing over SSH" --at 3f2a91c   # found in the history
 ```
 
 What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,

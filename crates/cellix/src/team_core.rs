@@ -140,6 +140,9 @@ pub(crate) struct Start {
     /// Where it runs, as the card says it: None for this folder. Worked out as the start is
     /// asked for, so drawing the card asks nothing of the disk.
     pub(crate) place: Option<String>,
+    /// Variables it's started with besides Cellix's own, as `team::started_with` allows.
+    #[serde(default)]
+    pub(crate) env: Vec<String>,
 }
 
 impl Start {
@@ -877,6 +880,7 @@ impl Team {
                 program,
                 task,
                 outlive_parent,
+                env,
             } => {
                 let planned = self.plan_start(
                     sessions,
@@ -888,10 +892,11 @@ impl Team {
                     outlive_parent,
                     &from,
                 );
-                let start = match planned {
+                let mut start = match planned {
                     Ok(start) => start,
                     Err(refused) => return answer(&reply, refused),
                 };
+                start.env = team::started_with(env);
                 // The person is asked the first time an agent starts another here.
                 let agent_asks = match caller_index(sessions, &from) {
                     Some(index) => sessions[index].member.is_some(),
@@ -1013,6 +1018,7 @@ impl Team {
             parent,
             outlive,
             place,
+            env: Vec::new(),
         })
     }
 

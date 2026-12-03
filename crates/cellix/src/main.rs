@@ -748,6 +748,7 @@ Usage: cellix compass [--json]
        cellix compass untrack [<folder>]
        cellix compass note --kind <kind> <one plain sentence> [--why <reason>]
                            [--before <words> --after <words>]
+                           [--at <yyyy-mm-dd|commit>] [--from <commit|file[:line]>]
        cellix compass confirm <id>
        cellix compass dismiss <id>
        cellix compass --skill
@@ -757,6 +758,8 @@ decision, progress and status files, to-dos, and a research project's runs and p
 records only what can't be read there, with its reason. Kinds: change, decision, reversed,
 dropped, paused, added, paper, run. An agent's note waits for the person's yes. Numbers come
 only from files: a run writes its metrics to runs/<name>/results.json, never into a note.
+A note found in the project's history goes at the day it happened with --at, a date or a
+commit (whose date is used), and says where it was found with --from.
 ";
 
 /// The folder a command is about: the one given, else this one; in a repository, its root.
@@ -791,6 +794,7 @@ fn compass(args: &[&str]) -> ExitCode {
     // Flags stand among the words, each with its value; `--json`, `--research` and
     // `--finished` take none.
     let (mut kind, mut why, mut before, mut after) = (None, None, None, None);
+    let (mut when, mut from) = (None, None);
     let (mut json, mut research, mut finished) = (false, false, false);
     let mut rest = Vec::new();
     let mut words = args.iter().copied();
@@ -800,7 +804,7 @@ fn compass(args: &[&str]) -> ExitCode {
             "--json" => json = true,
             "--research" => research = true,
             "--finished" => finished = true,
-            "--kind" | "--why" | "--before" | "--after" => {
+            "--kind" | "--why" | "--before" | "--after" | "--at" | "--from" => {
                 let Some(given) = value() else {
                     return fail(&format!("{word} wants a value"));
                 };
@@ -808,6 +812,8 @@ fn compass(args: &[&str]) -> ExitCode {
                     "--kind" => kind = Some(given),
                     "--why" => why = Some(given),
                     "--before" => before = Some(given),
+                    "--at" => when = Some(given),
+                    "--from" => from = Some(given),
                     _ => after = Some(given),
                 }
             }
@@ -951,12 +957,38 @@ fn compass(args: &[&str]) -> ExitCode {
                 Ok(root) => root,
                 Err(e) => return fail(&e),
             };
+            // A note found in the history goes at the day it happened: a date, or a commit's.
+            // A commit given with no other source is where it was found.
+            let mut at = None;
+            if let Some(given) = &when {
+                let Some((time, commit)) = compass::when_of(&root, given) else {
+                    return fail(&format!(
+                        "--at {given:?} is neither a date (yyyy-mm-dd) nor a commit here"
+                    ));
+                };
+                // A date stands at its noon: the day it starts is what mustn't be to come.
+                if time.saturating_sub(compass::DAY / 2) > cellix_review::todos::now() {
+                    return fail(&format!("--at {given:?} is after today"));
+                }
+                at = Some(time);
+                if from.is_none() {
+                    from = commit;
+                }
+            }
+            // An agent started for a catch-up has it named in its environment, so each note
+            // it writes is reviewed with the rest.
+            let catch_up = std::env::var(compass::CATCH_UP_VAR)
+                .ok()
+                .filter(|id| !id.trim().is_empty() && agent.is_some());
             let new = NewNote {
                 title,
                 why: why.unwrap_or_default(),
                 by: agent.clone().unwrap_or_else(|| compass::YOU.to_string()),
                 before,
                 after,
+                at,
+                from,
+                catch_up,
             };
             match compass::note(&root, kind, new) {
                 Ok(id) if agent.is_some() => {
@@ -1022,6 +1054,10 @@ fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
                     need.id.get(..6).unwrap_or(&need.id)
                 ),
                 NeedKind::Decide => println!("  - {}", need.title),
+                NeedKind::Review => println!(
+                    "  - {} (Compass in Cellix's sidebar reviews them together)",
+                    need.title
+                ),
             }
         }
     }

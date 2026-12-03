@@ -146,6 +146,16 @@ fn click(app: &mut App, (x, y): (u16, u16)) {
     }
 }
 
+/// Where `words` start on the row that also has `row`: a card's button beside another.
+fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
+    let (_, y) = place(grid, row, false);
+    let text = grid.row_text(y);
+    let at = text
+        .find(words)
+        .unwrap_or_else(|| panic!("{words:?} isn't on the row of {row:?}: {text}"));
+    (text[..at].chars().count() as u16, y)
+}
+
 fn foot(grid: &Grid) -> String {
     grid.row_text(grid.height() - 1)
 }
@@ -711,4 +721,397 @@ fn all_projects_gives_a_projects_counts_their_room() {
         text.contains("Product · 1 release · 2 decisions and changes · 1 not confirmed"),
         "{text}"
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Catching up on a project's history
+
+/// A stand-in for the person's agent, started for a catch-up: it says it's up, and given its
+/// work it writes two notes as `cellix compass note --at … --from …` writes them, a day in
+/// March and a commit's, under the catch-up its environment names, and says so. It never
+/// reports through hooks: the tests say what its hooks would.
+#[cfg(unix)]
+const CATCH_UP_AGENT: &str = r#"#!/bin/sh
+printf 'stand-in up as %s for %s\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP"
+while IFS= read -r line; do
+  case "$line" in
+    "Catch Compass up"*)
+      mkdir -p .cellix
+      printf '{"kind":"dropped","at":1772452800000,"id":"n1aaaaaa","title":"Dropped syncing over SSH","why":"Most people had no keys set up","by":"%s","from":"3f2a91c","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
+      printf '{"kind":"change","at":1773489600000,"id":"n2bbbbbb","title":"Search waits until sync is done","why":"Sync bugs blocked the beta","by":"%s","from":"docs/PLAN.md:3","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
+      printf 'noted two\n' ;;
+    *) printf 'got: %s\n' "$line" ;;
+  esac
+done
+"#;
+
+/// The project, with the stand-in as the person's Claude Code: found on the window's own
+/// PATH, and run in its place.
+#[cfg(unix)]
+fn catch_up_project(size: (u16, u16)) -> (TempDir, App) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let agent = bin.join("claude");
+    fs::write(&agent, CATCH_UP_AGENT).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), size);
+    app.side_path = Some(bin.clone().into_os_string());
+    app.agent_program = Some(agent.display().to_string());
+    app.team.quiet = Duration::from_millis(100);
+    (dir, app)
+}
+
+/// What the catch-up agent's hooks would say.
+#[cfg(unix)]
+fn agent_says(app: &mut App, state: cellix_agent::AgentState, detail: &str) {
+    app.serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+        session: "s-catch-up".into(),
+        agent: "Claude Code".into(),
+        state,
+        detail: detail.into(),
+        folder: String::new(),
+        pid: None,
+        transcript: String::new(),
+        name: "catch-up".into(),
+        prompt: String::new(),
+        by: None,
+    }));
+}
+
+/// What the catch-up agent's terminal shows.
+#[cfg(unix)]
+fn agent_screen(app: &App) -> String {
+    let index = app.member_index("catch-up").expect("the catch-up's tab");
+    app.dock.sessions[index].lines().concat()
+}
+
+/// Polls until the catch-up's agent shows `want`.
+#[cfg(unix)]
+fn agent_shows(app: &mut App, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let text = agent_screen(app);
+        if text.contains(want) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no {want:?}:\n{text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A project with history, tracked, is offered a catch-up in the sidebar: what an agent will
+/// do in a sentence, Start and Not now. Not now keeps the offer away; the row under This
+/// project stays, whatever the offer. A young project with nothing written down isn't
+/// offered one, and still has the row.
+#[test]
+fn an_old_project_is_offered_a_catch_up_and_not_now_keeps_it_away() {
+    let dir = project();
+    let mut app = App::new(dir.path().to_path_buf(), (160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| {
+        t.contains("Catch up on this")
+    });
+    let text = grid.text();
+    for words in ["An agent reads the", "Start", "Not now"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    click(&mut app, place(&grid, "Not now", false));
+    app.compass.read();
+    let grid = until(&mut app, "kept it away", |t| {
+        !t.contains("Catch up on this") && t.contains("THIS PROJECT")
+    });
+    assert!(grid.text().contains("Catch up with an agent"));
+    let lines = model::load(dir.path());
+    assert!(
+        lines.iter().any(|l| l.kind == "catch_up_later"),
+        "{lines:?}"
+    );
+
+    let young = tempfile::tempdir().unwrap();
+    git(young.path(), &["init", "-q", "-b", "main"], now_secs());
+    git(
+        young.path(),
+        &["config", "user.email", "t@example.com"],
+        now_secs(),
+    );
+    git(young.path(), &["config", "user.name", "T"], now_secs());
+    commit(young.path(), "a.txt", "a\n", "Start", 1);
+    let mut app = App::new(young.path().to_path_buf(), (160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read it", |t| t.contains("THIS PROJECT"));
+    assert!(!grid.text().contains("Catch up on this"));
+    assert!(grid.text().contains("Catch up with an agent"));
+}
+
+/// Start runs the person's agent in the side pane, in the workspace, and types its work in
+/// once it says it's ready: the skill's "Catching up", with the catch-up named in its
+/// environment. While it works the card says so, with its tab a press away; its notes carry
+/// the catch-up; finished, the card says how many it left, and the row reads "since".
+#[test]
+#[cfg(unix)]
+fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+
+    // The stand-in runs, in front, as Claude Code, with the catch-up named.
+    agent_shows(&mut app, "stand-in up as Claude Code for ");
+    let started: Vec<model::Line> = model::load(dir.path())
+        .into_iter()
+        .filter(|l| l.kind == "catch_up")
+        .collect();
+    assert_eq!(started.len(), 1, "{started:?}");
+    let id = started[0].id.clone();
+    assert_eq!(started[0].by, "Claude Code");
+    assert!(agent_screen(&app).contains(&format!("for {id}")));
+    assert_eq!(app.dock.active, app.member_index("catch-up"));
+    let grid = until(&mut app, "said it runs", |t| {
+        t.contains("Go to Claude Code")
+    });
+    let text = grid.text();
+    for words in ["Catching up", "Claude Code is reading"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Catch up on this"), "{text}");
+
+    // Ready, it's given the work: the skill's steps, typed in.
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    let typed = agent_screen(&app);
+    assert!(typed.contains("got: 1. Read the history"), "{typed}");
+    assert!(typed.contains("--from"), "{typed}");
+    agent_says(&mut app, AgentState::Working, "Working");
+    app.poll();
+    // Its notes are read while it works.
+    app.compass.read();
+    until(&mut app, "counted its notes so far", |t| {
+        t.contains("2 notes so far.")
+    });
+    // Its turn over, it's finished: the card says what it left, to review together.
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    app.poll();
+    let said = app.message.borrow().clone();
+    assert!(
+        said.contains("Claude Code finished catching up: 2 notes wait for you in Compass"),
+        "{said}"
+    );
+    let grid = until(&mut app, "said what it left", |t| {
+        t.contains("Catch up since") && t.contains("2 notes wait for")
+    });
+    let text = grid.text();
+    for words in [
+        "From the catch-up",
+        "Read by Claude Code",
+        "Review them",
+        "Catch up since",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(foot(&grid).contains("1 needs you"), "{}", foot(&grid));
+    let ended = model::load(dir.path());
+    assert!(
+        ended
+            .iter()
+            .any(|l| l.kind == "catch_up_end" && l.id == id && l.title == "finished"),
+        "{ended:?}"
+    );
+    let notes = model::notes(dir.path());
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .all(|n| n.catch_up.as_deref() == Some(id.as_str()) && !n.confirmed),
+        "{notes:?}"
+    );
+
+    // Again, it reads only what came after this one.
+    let prompt = crate::compass::catch_up_prompt(Some("2026-03-01"));
+    assert!(prompt.contains("git log --since=2026-03-01"), "{prompt}");
+}
+
+/// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
+/// Try again; Try again starts another, and one whose agent ends early says so.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_that_stops_says_so_and_offers_try_again() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    let index = app.member_index("catch-up").unwrap();
+    app.dock.close(index);
+    app.compass.read();
+    let grid = until(&mut app, "said it stopped", |t| {
+        t.contains("The catch-up didn't") && t.contains("kept")
+    });
+    let text = grid.text();
+    for words in ["tab was", "2 notes were kept.", "Try again"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+
+    click(&mut app, place(&grid, "Try again", false));
+    agent_shows(&mut app, "stand-in up");
+    let index = app.member_index("catch-up").unwrap();
+    app.dock.sessions[index].stop();
+    let grid = until(&mut app, "said it failed", |t| {
+        t.contains("Claude Code ended before")
+    });
+    assert!(grid.text().contains("Try again"), "{}", grid.text());
+    let ends: Vec<String> = model::load(dir.path())
+        .into_iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .map(|l| l.title)
+        .collect();
+    assert_eq!(ends, ["stopped", "failed"]);
+}
+
+/// The catch-up's notes, reviewed: the sidebar's one card for them opens Decisions with only
+/// them, oldest first, each with Yes and No; one answered leaves the list at once. Record all
+/// asks once and records the rest; Dismiss all asks too, and sets them aside.
+#[test]
+fn the_catch_ups_notes_are_reviewed_one_by_one_or_all_at_once() {
+    let dir = project();
+    let root = dir.path();
+    let run = model::start_catch_up(root, "Claude Code").unwrap();
+    let day = |days_ago: u64| (now_secs() - days_ago * DAY_SECS) * 1000;
+    let mut ids = Vec::new();
+    for (title, days_ago, from) in [
+        ("Search waits until sync is done", 18, "docs/PLAN.md:3"),
+        ("Dropped the CRDT approach", 12, "abc1234"),
+        ("Offline first before sharing", 6, "def5678"),
+    ] {
+        let id = model::note(
+            root,
+            NoteKind::Change,
+            NewNote {
+                title: title.into(),
+                why: "It came up in review".into(),
+                by: "Claude Code".into(),
+                at: Some(day(days_ago)),
+                from: Some(from.into()),
+                catch_up: Some(run.clone()),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    model::end_catch_up(root, &run, model::CatchUpEnd::Finished, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (170, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "showed the review card", |t| {
+        t.contains("3 notes wait for")
+    });
+    // One card for the three, not one each.
+    assert!(!grid.text().contains("Yes, record it"), "{}", grid.text());
+    click(&mut app, place(&grid, "Review them", false));
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "FROM THE CATCH-UP",
+        "Claude Code read the history on",
+        "Record all 3",
+        "Dismiss all",
+        "Show every decision",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Oldest first, and only the catch-up's: not the decision file's.
+    let (_, first) = place(&grid, "Search waits until sync is done.", false);
+    let (_, last) = place(&grid, "Offline first before sharing.", false);
+    assert!(first < last);
+    assert!(!text.contains("Decided: Use SQLite."), "{text}");
+    // Where it was found is in the evidence of the first, picked.
+    let (x, y) = place(&grid, "More detail: where this comes from", false);
+    click(&mut app, (x + 2, y));
+    let text = screen(&app).text();
+    assert!(text.contains("Found in"), "{text}");
+    assert!(text.contains("docs/PLAN.md:3"), "{text}");
+
+    // Yes on one row: it leaves the list at once, and is on the record.
+    let grid = screen(&app);
+    let (_, row) = place(&grid, "Dropped the CRDT approach.", false);
+    let row_text = grid.row_text(row);
+    let yes = row_text.rfind("Yes").unwrap();
+    click(&mut app, (row_text[..yes].chars().count() as u16 + 1, row));
+    let grid = screen(&app);
+    assert!(
+        !grid.text().contains("Dropped the CRDT approach."),
+        "{}",
+        grid.text()
+    );
+    assert!(grid.text().contains("Record all 2"), "{}", grid.text());
+    assert!(
+        model::notes(root)
+            .iter()
+            .any(|n| n.id == ids[1] && n.confirmed)
+    );
+
+    // Record all asks first; Cancel leaves everything as it was.
+    click(&mut app, place(&grid, "Record all 2", false));
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Record all 2 notes?"),
+        "{}",
+        grid.text()
+    );
+    click(&mut app, place(&grid, "Cancel", false));
+    let grid = screen(&app);
+    assert!(!grid.text().contains("Record all 2 notes?"));
+    click(&mut app, place(&grid, "Record all 2", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Yes, record all", false));
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(
+        text.contains("Every note from the catch-up is answered"),
+        "{text}"
+    );
+    assert!(!foot(&grid).contains("need"), "{}", foot(&grid));
+    assert!(
+        model::notes(root).iter().all(|n| n.confirmed),
+        "{:?}",
+        model::notes(root)
+    );
+    // The next read says the same: nothing of the catch-up waits.
+    app.compass.read();
+    until(&mut app, "read the answers", |t| {
+        t.contains("Every note from the catch-up is answered") && !t.contains("wait for you")
+    });
+
+    // Dismiss all, on another catch-up's note, asks too and sets it aside.
+    let again = model::start_catch_up(root, "Claude Code").unwrap();
+    let extra = model::note(
+        root,
+        NoteKind::Paused,
+        NewNote {
+            title: "Paused the export".into(),
+            by: "Claude Code".into(),
+            at: Some(day(3)),
+            catch_up: Some(again.clone()),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    model::end_catch_up(root, &again, model::CatchUpEnd::Finished, "").unwrap();
+    app.compass.read();
+    let grid = until(&mut app, "showed the next", |t| {
+        t.contains("1 note waits for")
+    });
+    click(&mut app, place(&grid, "Review them", true));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Dismiss all", false));
+    let grid = screen(&app);
+    assert!(grid.text().contains("Dismiss the note?"), "{}", grid.text());
+    click(&mut app, place(&grid, "Yes, dismiss all", false));
+    assert!(model::notes(root).iter().all(|n| n.id != extra));
 }

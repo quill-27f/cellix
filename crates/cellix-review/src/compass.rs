@@ -265,6 +265,12 @@ pub struct Line {
     pub before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// Where it was found: a commit, or a file with its line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The catch-up that wrote it, by its id: an agent reading the project's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_up: Option<String>,
 }
 
 /// A note after the log is replayed.
@@ -282,6 +288,10 @@ pub struct Note {
     pub confirmed: bool,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Where it was found: a commit, or a file with its line.
+    pub from: Option<String>,
+    /// The catch-up that wrote it.
+    pub catch_up: Option<String>,
 }
 
 /// The log's path under a project.
@@ -351,6 +361,8 @@ pub fn replay(lines: &[Line]) -> Vec<Note> {
                     confirmed: line.confirmed,
                     before: line.before.clone(),
                     after: line.after.clone(),
+                    from: line.from.clone(),
+                    catch_up: line.catch_up.clone(),
                 });
             }
             _ => {}
@@ -372,6 +384,12 @@ pub struct NewNote {
     pub by: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// When it happened, where that was before now: a note found in the project's history.
+    pub at: Option<u64>,
+    /// Where it was found: a commit, or a file with its line.
+    pub from: Option<String>,
+    /// The catch-up writing it.
+    pub catch_up: Option<String>,
 }
 
 /// Writes a note, and returns its id. The person's own is confirmed as written; an agent's
@@ -387,7 +405,7 @@ pub fn note(root: &Path, kind: NoteKind, new: NewNote) -> io::Result<String> {
         root,
         &Line {
             kind: kind.name().to_string(),
-            at: todos::now(),
+            at: new.at.unwrap_or_else(todos::now),
             id: id.clone(),
             title: clip(new.title.trim()),
             why: clip(new.why.trim()),
@@ -395,6 +413,12 @@ pub fn note(root: &Path, kind: NoteKind, new: NewNote) -> io::Result<String> {
             by,
             before: new.before.map(|text| clip(text.trim())),
             after: new.after.map(|text| clip(text.trim())),
+            from: (new.from.as_deref().map(str::trim))
+                .filter(|text| !text.is_empty())
+                .map(clip),
+            catch_up: (new.catch_up.as_deref().map(str::trim))
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
         },
     )?;
     Ok(id)
@@ -448,6 +472,284 @@ pub fn dismiss(root: &Path, key: &str) -> io::Result<String> {
 /// The person's own words for a note, its sentence or its reason; an empty one stays.
 pub fn edit(root: &Path, key: &str, title: &str, why: &str) -> io::Result<String> {
     answer(root, key, "edit", title, why)
+}
+
+/// The person's yes or no to many notes at once, in one append: the ids answered.
+pub fn answer_all(root: &Path, ids: &[String], yes: bool) -> io::Result<Vec<String>> {
+    let notes = notes(root);
+    let at = todos::now();
+    let mut text = String::new();
+    let mut done = Vec::new();
+    for id in ids {
+        let Some(note) = notes.iter().find(|n| n.id == *id) else {
+            continue;
+        };
+        let line = Line {
+            kind: if yes { "confirm" } else { "dismiss" }.to_string(),
+            at,
+            id: note.id.clone(),
+            by: YOU.to_string(),
+            ..Line::default()
+        };
+        text.push_str(&serde_json::to_string(&line)?);
+        text.push('\n');
+        done.push(note.id.clone());
+    }
+    if text.is_empty() {
+        return Ok(done);
+    }
+    let path = log_file(root);
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+        crate::tasks::ignore_own_files(folder)?;
+    }
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(text.as_bytes())?;
+    Ok(done)
+}
+
+// ---------------------------------------------------------------------------------------
+// Catching up: an agent reading a project's history for the reasons nobody recorded
+
+/// The variable an agent started for a catch-up has, naming it: each note it writes carries
+/// it, so the person can review them together.
+pub const CATCH_UP_VAR: &str = "CELLIX_COMPASS_CATCH_UP";
+/// A project with this many commits, or a decision or plan file, has history worth reading.
+pub const CATCH_UP_WORTH: usize = 30;
+
+/// How a catch-up ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatchUpEnd {
+    /// Its agent finished its turn.
+    Finished,
+    /// Its agent ended, or couldn't be given the work.
+    Failed,
+    /// The person stopped it.
+    Stopped,
+}
+
+impl CatchUpEnd {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        [Self::Finished, Self::Failed, Self::Stopped]
+            .into_iter()
+            .find(|end| end.name() == name)
+    }
+}
+
+/// One catch-up, as the log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CatchUp {
+    pub id: String,
+    /// When it started.
+    pub at: u64,
+    /// The agent that ran it.
+    pub by: String,
+    /// How it ended, and when; none while it runs, or where it never said.
+    pub end: Option<CatchUpEnd>,
+    pub ended: Option<u64>,
+    /// What went wrong, in plain words, where it didn't finish.
+    pub detail: String,
+    /// The notes it wrote, answered or not.
+    pub left: usize,
+    /// Those still waiting for the person's yes or no.
+    pub waiting: usize,
+}
+
+/// A project's catch-ups, and whether one is worth offering.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CatchUps {
+    /// Oldest first.
+    pub runs: Vec<CatchUp>,
+    /// When the person last said not now to the offer.
+    pub later: Option<u64>,
+    /// Whether the project has history enough to catch up on: many commits, or a decision
+    /// or plan file.
+    pub worth: bool,
+}
+
+impl CatchUps {
+    pub fn last(&self) -> Option<&CatchUp> {
+        self.runs.last()
+    }
+
+    /// The last that finished: what "since" counts from.
+    pub fn last_finished(&self) -> Option<&CatchUp> {
+        self.runs
+            .iter()
+            .rev()
+            .find(|run| run.end == Some(CatchUpEnd::Finished))
+    }
+
+    /// Notes from every catch-up still waiting for the person.
+    pub fn waiting(&self) -> usize {
+        self.runs.iter().map(|run| run.waiting).sum()
+    }
+}
+
+/// Notes that a catch-up started, by the agent `by`: its id.
+pub fn start_catch_up(root: &Path, by: &str) -> io::Result<String> {
+    let id = todos::mint_id();
+    record(
+        root,
+        &Line {
+            kind: "catch_up".to_string(),
+            at: todos::now(),
+            id: id.clone(),
+            by: by.to_string(),
+            ..Line::default()
+        },
+    )?;
+    Ok(id)
+}
+
+/// Notes how a catch-up ended, with what went wrong where it didn't finish.
+pub fn end_catch_up(root: &Path, id: &str, end: CatchUpEnd, detail: &str) -> io::Result<()> {
+    record(
+        root,
+        &Line {
+            kind: "catch_up_end".to_string(),
+            at: todos::now(),
+            id: id.to_string(),
+            title: end.name().to_string(),
+            why: clip(detail.trim()),
+            ..Line::default()
+        },
+    )
+}
+
+/// The person's "not now" to catching up: the offer stays away until a catch-up runs.
+pub fn catch_up_later(root: &Path) -> io::Result<()> {
+    record(
+        root,
+        &Line {
+            kind: "catch_up_later".to_string(),
+            at: todos::now(),
+            ..Line::default()
+        },
+    )
+}
+
+/// The catch-ups a log has, with the notes each wrote and those still waiting.
+pub fn catch_ups(lines: &[Line], notes: &[Note]) -> CatchUps {
+    let mut found = CatchUps::default();
+    for line in lines {
+        match line.kind.as_str() {
+            "catch_up" => found.runs.push(CatchUp {
+                id: line.id.clone(),
+                at: line.at,
+                by: line.by.clone(),
+                end: None,
+                ended: None,
+                detail: String::new(),
+                left: 0,
+                waiting: 0,
+            }),
+            "catch_up_end" => {
+                if let Some(run) = found.runs.iter_mut().find(|r| r.id == line.id) {
+                    run.end = CatchUpEnd::parse(&line.title);
+                    run.ended = Some(line.at);
+                    run.detail = line.why.clone();
+                }
+            }
+            "catch_up_later" => found.later = Some(line.at),
+            kind if NoteKind::parse(kind).is_some() => {
+                let id = line.catch_up.as_deref();
+                if let Some(run) = found.runs.iter_mut().find(|r| Some(r.id.as_str()) == id) {
+                    run.left += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    for run in &mut found.runs {
+        run.waiting = notes
+            .iter()
+            .filter(|n| !n.confirmed && n.catch_up.as_deref() == Some(run.id.as_str()))
+            .count();
+    }
+    found
+}
+
+/// What the sidebar and the bar say of a catch-up's notes waiting: one thing to do.
+pub fn review_title(waiting: usize) -> String {
+    if waiting == 1 {
+        "A note from the catch-up waits for you".to_string()
+    } else {
+        format!("{waiting} notes from the catch-up wait for you")
+    }
+}
+
+/// Counts again what each catch-up has waiting from the project's events, and the one need
+/// each with any waiting stands for, after notes were answered: a catch-up's notes wait as
+/// one thing to review, not one each.
+pub fn recount_catch_ups(project: &mut Project) {
+    for run in &mut project.catch_ups.runs {
+        run.waiting = project
+            .events
+            .iter()
+            .filter(|e| !e.confirmed && e.catch_up.as_deref() == Some(run.id.as_str()))
+            .count();
+    }
+    let mut waiting: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+    for event in project.events.iter().filter(|e| !e.confirmed) {
+        if let Some(id) = &event.catch_up {
+            let entry = waiting.entry(id.clone()).or_insert((0, event.at));
+            entry.0 += 1;
+            entry.1 = entry.1.max(event.at);
+        }
+    }
+    project
+        .needs_you
+        .retain(|need| need.kind != NeedKind::Review || waiting.contains_key(&need.id));
+    for (id, (n, at)) in waiting {
+        let started = project.catch_ups.runs.iter().find(|r| r.id == id);
+        let at = started.map_or(at, |run| run.at);
+        match project
+            .needs_you
+            .iter_mut()
+            .find(|need| need.kind == NeedKind::Review && need.id == id)
+        {
+            Some(need) => need.title = review_title(n),
+            None => project.needs_you.push(Need {
+                kind: NeedKind::Review,
+                title: review_title(n),
+                id: id.clone(),
+                at,
+                source: Source::new(SourceKind::Note, format!("{LOG} catch-up {id}")),
+            }),
+        }
+    }
+    project.needs_you.sort_by_key(|need| need.at);
+}
+
+/// When `text` says: a date, `yyyy-mm-dd`, at its noon, or a commit, at its time, with its
+/// short hash. None where it's neither.
+pub fn when_of(root: &Path, text: &str) -> Option<(u64, Option<String>)> {
+    let text = text.trim();
+    if let Some(day) = whole_date(text) {
+        return Some((day_ms(day) + DAY / 2, None));
+    }
+    if text.is_empty() || text.starts_with('-') {
+        return None;
+    }
+    let commit = format!("{text}^{{commit}}");
+    let out = git(root, &["show", "-s", "--format=%ct %h", &commit, "--"])?;
+    let mut words = out.split_whitespace();
+    let seconds: u64 = words.next()?.parse().ok()?;
+    let hash = words.next().map(str::to_string);
+    Some((seconds * 1000, hash))
 }
 
 fn clip(text: &str) -> String {
@@ -562,6 +864,12 @@ pub struct Event {
     pub before: Option<String>,
     pub after: Option<String>,
     pub source: Source,
+    /// Where a note says it was found: a commit, or a file with its line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The catch-up a note came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catch_up: Option<String>,
 }
 
 impl Event {
@@ -578,6 +886,8 @@ impl Event {
             before: None,
             after: None,
             source,
+            from: None,
+            catch_up: None,
         }
     }
 }
@@ -590,6 +900,8 @@ pub enum NeedKind {
     Decide,
     /// An agent's note, for a yes or a no.
     Confirm,
+    /// A catch-up's notes, reviewed together: the need's id is the catch-up's.
+    Review,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -889,6 +1201,8 @@ pub struct Project {
     pub todos: TodoCount,
     pub flags: Vec<Flag>,
     pub research: Option<Research>,
+    /// Agents' readings of its history, and whether one is worth offering.
+    pub catch_ups: CatchUps,
     /// Every commit's time, newest first, for `since`.
     #[serde(skip)]
     pub commit_times: Vec<u64>,
@@ -1190,10 +1504,16 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         }
     }
 
-    // Notes.
+    // Notes. A catch-up's that wait are one thing to review, counted after.
     let mut needs = Vec::new();
-    for note in notes(root) {
-        if !note.confirmed {
+    let lines = load(root);
+    let notes = replay(&lines);
+    let mut catch_ups = catch_ups(&lines, &notes);
+    catch_ups.worth = history.commits.len() >= CATCH_UP_WORTH
+        || first_file(root, &DECISIONS).is_some()
+        || first_file(root, &PLANS).is_some();
+    for note in notes {
+        if !note.confirmed && note.catch_up.is_none() {
             needs.push(Need {
                 kind: NeedKind::Confirm,
                 title: format!(
@@ -1222,6 +1542,8 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
             before: note.before.clone(),
             after: note.after.clone(),
             source: Source::new(SourceKind::Note, note.id),
+            from: note.from,
+            catch_up: note.catch_up,
         });
     }
     for decision in decisions.iter().filter(|d| d.open) {
@@ -1300,25 +1622,12 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
     }
 
     events.sort_by_key(|event| event.at);
-    let status = if tracked.finished {
-        Status::Finished
-    } else if !needs.is_empty() {
-        Status::NeedsYou
-    } else {
-        match last_commit {
-            Some(at) if now.saturating_sub(at) < MOVING_DAYS * DAY => Status::Moving,
-            Some(at) => Status::Quiet {
-                days: now.saturating_sub(at) / DAY,
-            },
-            None => Status::Quiet { days: 0 },
-        }
-    };
     let where_it_stands = where_it_stands(&releases, latest_progress, last);
-    Project {
+    let mut project = Project {
         root: root.clone(),
         name,
         kind: tracked.kind,
-        status,
+        status: Status::Quiet { days: 0 },
         where_it_stands,
         needs_you: needs,
         events,
@@ -1330,7 +1639,29 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         todos: count,
         flags,
         research,
+        catch_ups,
         commit_times: history.commits.iter().map(|c| c.at).collect(),
+    };
+    recount_catch_ups(&mut project);
+    project.status = status_of(tracked.finished, &project.needs_you, last_commit, now);
+    project
+}
+
+/// Finished when the person said; needs you while anything waits on them; else moving or
+/// quiet by the last commit.
+pub fn status_of(finished: bool, needs: &[Need], last_commit: Option<u64>, now: u64) -> Status {
+    if finished {
+        Status::Finished
+    } else if !needs.is_empty() {
+        Status::NeedsYou
+    } else {
+        match last_commit {
+            Some(at) if now.saturating_sub(at) < MOVING_DAYS * DAY => Status::Moving,
+            Some(at) => Status::Quiet {
+                days: now.saturating_sub(at) / DAY,
+            },
+            None => Status::Quiet { days: 0 },
+        }
     }
 }
 
@@ -2978,6 +3309,123 @@ mod tests {
         assert!(confirm(root, "zzzz").is_err());
     }
 
+    /// A catch-up: notes found in the history stand at the day they happened, with where they
+    /// were found, and wait as one thing to review rather than one each; the log keeps how
+    /// the catch-up went, what it left and what still waits, and the person's "not now".
+    #[test]
+    fn a_catch_ups_notes_go_at_their_day_and_wait_together() {
+        let dir = product();
+        let root = dir.path();
+        let tracked = Tracked::new(root, Kind::Product);
+        let now = ms(NOW_DAY);
+        // A plan and a decision file: worth catching up on, though it has few commits.
+        let before = read(&tracked, now);
+        assert!(before.catch_ups.worth);
+        assert!(before.catch_ups.runs.is_empty());
+        catch_up_later(root).unwrap();
+        assert!(read(&tracked, now).catch_ups.later.is_some());
+
+        let run = start_catch_up(root, "Claude Code").unwrap();
+        // `--at` as a date, or a commit, whose own day is used and which is its source.
+        let (march, none) = when_of(root, "2026-03-14").unwrap();
+        assert_eq!(none, None);
+        assert_eq!(march, ms("2026-03-14") + DAY / 2);
+        let (planned, hash) = when_of(root, "v0.1.0").unwrap();
+        assert_eq!(planned, ms("2026-11-03") + DAY / 2);
+        let hash = hash.expect("a commit's short hash");
+        assert!(when_of(root, "no-such-commit").is_none());
+        assert!(when_of(root, "--all").is_none());
+        let found = |title: &str, at: u64, from: &str| NewNote {
+            title: title.into(),
+            why: "Most people had no keys".into(),
+            by: "Claude Code".into(),
+            at: Some(at),
+            from: Some(from.into()),
+            catch_up: Some(run.clone()),
+            ..NewNote::default()
+        };
+        let ssh = note(
+            root,
+            NoteKind::Dropped,
+            found("Dropped syncing over SSH", planned, &hash),
+        )
+        .unwrap();
+        let search = note(
+            root,
+            NoteKind::Change,
+            found("Search waits until sync is done", march, "docs/PLAN.md:42"),
+        )
+        .unwrap();
+        // One of the agent's own, not the catch-up's, waits on its own.
+        note(
+            root,
+            NoteKind::Paused,
+            NewNote {
+                title: "Paused export".into(),
+                by: "codex".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        end_catch_up(root, &run, CatchUpEnd::Finished, "").unwrap();
+
+        let project = read(&tracked, now);
+        let ssh_event = project.events.iter().find(|e| e.id == ssh).unwrap();
+        assert_eq!(ssh_event.at, planned, "at the day it happened");
+        assert_eq!(ssh_event.from.as_deref(), Some(hash.as_str()));
+        assert_eq!(ssh_event.catch_up.as_deref(), Some(run.as_str()));
+        let search_event = project.events.iter().position(|e| e.id == search).unwrap();
+        let plan = project
+            .events
+            .iter()
+            .position(|e| e.title == "Decided: Use SQLite.")
+            .unwrap();
+        assert!(search_event < plan, "placed among the events by its day");
+        assert_eq!(project.status, Status::NeedsYou);
+        let kinds: Vec<(NeedKind, &str)> = project
+            .needs_you
+            .iter()
+            .map(|n| (n.kind, n.title.as_str()))
+            .collect();
+        // The catch-up's two as one, the agent's own note, and the open decision.
+        assert_eq!(kinds.len(), 3, "{kinds:?}");
+        assert!(kinds.contains(&(NeedKind::Review, "2 notes from the catch-up wait for you")));
+        assert!(kinds.iter().any(|(kind, _)| *kind == NeedKind::Confirm));
+        let caught = project.catch_ups.last().unwrap();
+        assert_eq!(caught.by, "Claude Code");
+        assert_eq!(caught.end, Some(CatchUpEnd::Finished));
+        assert_eq!((caught.left, caught.waiting), (2, 2));
+        assert_eq!(project.catch_ups.last_finished().unwrap().id, run);
+
+        // Answered together, they're on the record, and nothing of the catch-up waits.
+        let done = answer_all(root, &[ssh.clone(), search.clone()], true).unwrap();
+        assert_eq!(done.len(), 2);
+        let project = read(&tracked, now);
+        assert!(
+            project.needs_you.iter().all(|n| n.kind != NeedKind::Review),
+            "{:?}",
+            project.needs_you
+        );
+        let caught = project.catch_ups.last().unwrap();
+        assert_eq!((caught.left, caught.waiting), (2, 0));
+        assert!(project.events.iter().any(|e| e.id == ssh && e.confirmed));
+
+        // One that didn't finish says why.
+        let again = start_catch_up(root, "Codex").unwrap();
+        end_catch_up(
+            root,
+            &again,
+            CatchUpEnd::Failed,
+            "Codex ended before it finished.",
+        )
+        .unwrap();
+        let project = read(&tracked, now);
+        let last = project.catch_ups.last().unwrap();
+        assert_eq!(last.end, Some(CatchUpEnd::Failed));
+        assert_eq!(last.detail, "Codex ended before it finished.");
+        assert_eq!(project.catch_ups.last_finished().unwrap().id, run);
+    }
+
     /// A subject's trailing identifiers go, whatever joins them on; words that only look like
     /// one, or a subject that is nothing but ids, stay.
     #[test]
@@ -3053,6 +3501,9 @@ mod tests {
             NewNote {
                 title: "Dropped the CRDT approach".into(),
                 by: "claude".into(),
+                // On a day of the test's own: written at the clock's now, it went past the
+                // test's "a day after today" once the clock passed 2 December.
+                at: Some(ms("2026-12-01")),
                 ..NewNote::default()
             },
         )

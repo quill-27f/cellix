@@ -3682,7 +3682,10 @@ them. A note is `{kind, at, id, title, why, by, confirmed, before?, after?}`, ki
 manuscript is out of date) or `run` (a run started or finished). Later lines `confirm`,
 `dismiss` and `edit` name a note by its `id`: a confirmed note is a fact, a dismissed one is
 gone, an edit gives it the person's words. Progress, tests and releases are never notes:
-Compass reads them.
+Compass reads them. A note found in the history has `at` the day it happened rather than when
+it was written, `from` where it was found (a commit, or a file with its line), and
+`catch_up` the catch-up that wrote it; an event carries both, and the evidence shows `from` as
+"Found in". Lines `catch_up`, `catch_up_end` and `catch_up_later` keep the catch-ups (below).
 
 
 ### Tracking and the CLI
@@ -3699,7 +3702,12 @@ time the person looked. Nothing is tracked until the person says. A folder given
   is the `Project` with `since_you_looked`.
 - `cellix compass track [<folder>] [--research] [--finished]`, `untrack [<folder>]`.
 - `cellix compass note --kind <kind> "<one plain sentence>" [--why ...] [--before ... --after
-  ...]`: written by `$CELLIX_AGENT`, unconfirmed, or by `you`, confirmed. Prints its id.
+  ...] [--at <yyyy-mm-dd|commit>] [--from <commit|file[:line]>]`: written by `$CELLIX_AGENT`,
+  unconfirmed, or by `you`, confirmed. Prints its id. `--at` puts it at a day in the past: a
+  date stands at its noon (UTC), a commit (anything `git show` takes) at its time, and the
+  commit's short hash is its `from` unless `--from` says otherwise; neither, or a day still to
+  come, is refused. An agent with `CELLIX_COMPASS_CATCH_UP` in its environment marks each note
+  as that catch-up's.
 - `cellix compass confirm <id>` and `dismiss <id>` take an id or a prefix of one, and are
   refused to an agent: only the person answers a note.
 - `cellix compass --skill`: the agents' skill's section on Compass.
@@ -3715,6 +3723,61 @@ sentence with its reason, with `cellix compass note --kind … --why`; a run wri
 to `runs/<name>/results.json`, and numbers never go in a note; notes wait for the person's
 yes. In a project that isn't tracked it hears nothing of Compass. The skill, `cellix-agents`,
 has the same in a section with examples.
+
+### Catching up
+
+A project tracked mid-life has months of history whose reasons nobody recorded, so its
+Decisions and Map are thin. A catch-up is an agent reading that history once, on the person's
+word, for those reasons.
+
+- **What it's told** is the skill's "Catching up" (`compass::catch_up_prompt`, from its first
+  step), so `cellix compass --skill` carries the same: read every commit with its message's
+  body, the tags, the changelog, the README, and the design, plan, decision and progress files
+  with their own history; note the decisions, reversals, dropped or paused approaches and
+  changes of plan, each with its reason, its day (`--at`) and where it was found (`--from`);
+  never releases, progress, tests or what Compass reads itself; about 20 at most, oldest
+  first, one plain sentence each with ids only in `--from`; end with a paragraph on where the
+  project stands. After a catch-up that finished, the next is told its date and to read only
+  what came after (`git log --since`).
+- **How it runs**: as `cellix agent run` starts an agent with its task (`team_core`, the
+  person as the caller, so nothing asks first), in a tab of its own in the side pane, in the
+  project's folder, named `catch-up`: the person's Default agent (`side_cli`: Settings, else
+  the side pane's kind, else the first installed), with `CELLIX_COMPASS_CATCH_UP` set to the
+  catch-up's id. The run carries that variable (`Call::Run::env`, which a start keeps only
+  for the names in `team::STARTED_WITH`, so an agent's own `cellix agent run` can't set
+  others). Where the folder's broker runs the team, the window asks it on the folder's socket
+  as `cellix agent run` does, off its own thread, and the agent joins the window as the broker
+  starts it; else the window's own team starts it. Its work is typed in once its hooks say it's ready; it's finished when its
+  hooks say its turn is over after that; it failed when it ended, stopped on an error, or never
+  said it was ready (it may be asking the person something, such as whether to trust the
+  folder, which Cellix never answers); it was stopped when the person closed its tab. Each is
+  kept in the project's log (`catch_up` with its agent, `catch_up_end` with how and why), so
+  another window, or the next session, shows it.
+- **The model**: `Project::catch_ups` has each run (its agent, start, end, the notes it wrote and
+  those still waiting), the person's last "not now", and whether the project is worth offering
+  one: 30 commits or more, or a decision or plan file. A catch-up's notes waiting are one need,
+  `NeedKind::Review` ("15 notes from the catch-up wait for you"), not one each, so the bar
+  counts it once and the sidebar shows one card.
+- **The sidebar**, this workspace only, after what needs the person, since an offer is only
+  ever optional: an offer card where it's worth one, no catch-up ran and the person hasn't
+  said not now ("Catch up on this project's history", what an agent will do in a sentence,
+  Start and Not now); while one runs here, its card ("Catching up", how many notes so far, "Go
+  to Claude Code" for its tab, and the agent asking something in the attention colour); one
+  that didn't finish says why, with Try again and Not now; one that finished with nothing to
+  note says so for a day. Its notes waiting are a card under Needs you ("6 notes wait for your
+  yes", read by whom and when) with Review them. Under This project a row starts one at any
+  time, hidden while a card above says the same: "Catch up with an agent", then "Catch up
+  since 2 Dec"; while one runs it opens its tab. A project's page has the same as a button at
+  the right of its name, and the palette has Compass: Catch up with an agent, which tracks the
+  workspace first where it isn't.
+- **Review**: Review them opens Decisions with only the catch-up's notes still waiting, oldest
+  first, each row its sentence, its kind and day, and Yes and No at its end, as buttons on the
+  row picked or under the pointer and quiet words on the rest, as a list's inline actions are;
+  Record all and Dismiss all ask once, in a line with Yes and Cancel, and write every answer
+  in one append (`answer_all`). The detail says once, quietly, that the note isn't on the
+  record until the person says yes. An answered note leaves the list at once (laid over the
+  read as any answer is) and the next is picked; with none left the list says so, and Show
+  every decision goes back.
 
 ### Research
 
@@ -3890,7 +3953,8 @@ on its tab close it, as Settings'.
 
 
 Every surface is reached from the command palette too: View: Show Compass, Compass: All
-projects, Compass: Track this workspace, Compass: Stop tracking this workspace.
+projects, Compass: Track this workspace, Compass: Stop tracking this workspace, Compass: Catch
+up with an agent.
 
 ## Crates (proposed)
 

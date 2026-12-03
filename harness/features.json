@@ -9161,5 +9161,61 @@
     "title": "All projects gives a project's counts the row's room",
     "test": "all_projects_gives_a_projects_counts_their_room",
     "passes": true
+  },
+  {
+    "id": "compass-catch-up-model",
+    "milestone": 19,
+    "title": "A catch-up's notes stand at the day they happened, with their source, and wait as one thing to review",
+    "test": "a_catch_ups_notes_go_at_their_day_and_wait_together",
+    "passes": true
+  },
+  {
+    "id": "compass-note-dated",
+    "milestone": 19,
+    "title": "cellix compass note takes --at (a date or a commit) and --from, and an agent catching up marks its notes",
+    "test": "compass_note_takes_a_day_and_where_it_was_found",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-prompt",
+    "milestone": 19,
+    "title": "A catch-up agent is told the skill's Catching up, and only what came after the last catch-up",
+    "test": "the_catch_up_prompt_is_the_skills_catching_up",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-offer",
+    "milestone": 19,
+    "title": "A tracked project with history is offered a catch-up in the sidebar, and Not now keeps it away",
+    "test": "an_old_project_is_offered_a_catch_up_and_not_now_keeps_it_away",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-run",
+    "milestone": 19,
+    "title": "Start runs the person's agent in the side pane with the catch-up's work, says it runs, and counts the notes it left",
+    "test": "a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-stopped",
+    "milestone": 19,
+    "title": "A catch-up that stops or ends early says so plainly, with Try again",
+    "test": "a_catch_up_that_stops_says_so_and_offers_try_again",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-review",
+    "milestone": 19,
+    "title": "A catch-up's notes are reviewed in Decisions one by one, or all at once after asking",
+    "test": "the_catch_ups_notes_are_reviewed_one_by_one_or_all_at_once",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-pty",
+    "milestone": 19,
+    "title": "The real binary runs a catch-up whose stand-in agent notes with the real CLI, dated and sourced",
+    "test": "pty_a_catch_up_agent_notes_with_dates_and_sources",
+    "passes": true
   }
 ]

@@ -2083,7 +2083,8 @@ def compass_scenes(scratch):
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
              "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
-             "210-compass-research-narrow"]
+             "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
+             "213-compass-catch-up-review", "214-compass-catch-up-record-all"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2131,7 +2132,78 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x36", expect="Figure 1")
     compass_home(tracked)
     shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
+    catch_up_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+def catch_up_scenes(scratch, tracked, side):
+    """Catching a project up on its history: atlas offered a catch-up in the sidebar; started
+    from its card, with Claude Code a stand-in on PATH that says so and
+    waits, and the card while it runs beside its tab; and harbor after a catch-up that left
+    six notes, reviewed in Decisions, with Record all asking. What a scene writes in a
+    project's log is taken out after."""
+    atlas, harbor, _ = tracked
+    compass_home(tracked)
+    shoot("211-compass-catch-up-offer", side, cwd=atlas, size="120x44",
+          expect="Catch up on this")
+
+    tools = f"{scratch}/catch-up-bin"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\nexec sleep 600\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    cache = tempfile.mkdtemp(prefix="cxc", dir="/tmp")
+    env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
+    log = f"{atlas}/.cellix/compass.jsonl"
+    with open(log) as f:
+        kept = f.read()
+    compass_home(tracked)
+    shoot("212-compass-catch-up-running",
+          [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
+           ["until", "stand-in"], ["wait", 0.8]],
+          cwd=atlas, size="160x44", expect="Go to Claude Code", env=env)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    with open(log, "w") as f:
+        f.write(kept)
+
+    # Harbor, after a catch-up that finished yesterday and left six notes, oldest first.
+    now = int(time.time())
+    day = 86_400
+    run = "k3c8d1e2"
+    lines = [{"kind": "catch_up", "at": (now - day - 3600) * 1000, "id": run, "by": "Claude Code"}]
+    found = [
+        ("decision", "Bookings are kept in the calendar people already use",
+         "A second calendar went stale within a week in the pilot", 58, "README.md:12"),
+        ("dropped", "Dropped text-message reminders",
+         "Each message cost more than the booking earned", 46, "9e1c0a4"),
+        ("change", "Reminders go the day before, not the hour before",
+         "An hour's notice was too late to find cover", 39, "4b7f2d9"),
+        ("reversed", "Cancelling is open to everyone again",
+         "Asking for a reason put people off booking at all", 31, "c2a8e51"),
+        ("paused", "Paused paying online",
+         "The card provider's fees outweighed the no-shows it saved", 24, "docs/NOTES.md:40"),
+        ("added", "Moving a booking to another day",
+         "Half the cancellations were people who wanted another day", 21, "77d0b3f"),
+    ]
+    for n, (kind, title, why, days_ago, source) in enumerate(found):
+        lines.append({"kind": kind, "at": (now - days_ago * day) * 1000, "id": f"h{n}a7c9e2f",
+                      "title": title, "why": why, "by": "Claude Code", "from": source,
+                      "catch_up": run})
+    lines.append({"kind": "catch_up_end", "at": (now - day) * 1000, "id": run, "title": "finished"})
+    os.makedirs(f"{harbor}/.cellix", exist_ok=True)
+    hlog = f"{harbor}/.cellix/compass.jsonl"
+    with open(hlog, "w") as f:
+        f.write("".join(json.dumps(line) + "\n" for line in lines))
+    review = [*side, ["until", "Review them"], ["click", *ON("Review them")],
+              ["until", "FROM THE CATCH-UP"], ["wait", 0.6]]
+    compass_home(tracked)
+    shoot("213-compass-catch-up-review", review, cwd=harbor, size="170x48",
+          expect="FROM THE CATCH-UP")
+    compass_home(tracked)
+    shoot("214-compass-catch-up-record-all",
+          [*review, ["click", *ON("Record all 6")], ["until", "Yes, record all"], ["wait", 0.4]],
+          cwd=harbor, size="170x48", expect="Yes, record all")
+    os.remove(hlog)
 
 
 with tempfile.TemporaryDirectory() as made:

@@ -146,6 +146,39 @@ paper's Table 1, the manuscript's sections and its figures. Each run writes its 
 - When the manuscript in `paper/` no longer matches the work, say so, naming the section:
   `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 
+### Catching up
+
+When the person asks you to catch Compass up on a project's history, find the reasons its
+history holds that nobody recorded, and note them:
+
+1. Read the history: every commit with its message's body, the tags, `CHANGELOG.md`, the
+   README, and the design, plan, decision and progress files (`DESIGN.md`, `PLAN.md`,
+   `ROADMAP.md`, `DECISIONS.md`, `PROGRESS.md`, in `docs/` or not), with their own history:
+
+```sh
+git log --reverse --date=short --format='%h %ad %s%n%b'
+git tag -l --format='%(refname:short) %(creatordate:short)'
+git log -p --follow -- docs/PLAN.md
+```
+
+2. Find the decisions, the decisions reversed, the approaches dropped or paused and the
+   changes of plan, each with its reason. Leave out releases, progress, tests and anything
+   Compass reads by itself: the changelog, the decision file's own entries, the progress
+   file.
+3. Keep the few that matter, about 20 at most, and record them oldest first. Each is one
+   plain sentence with its reason, the day it happened (`--at`, a date or the commit, whose
+   date is used) and where you found it (`--from`, a commit or a file with its line). Ids,
+   hashes and file names go in `--from`, never in the sentence:
+
+```sh
+cellix compass note --kind dropped "Dropped syncing over SSH" --why "Most people had no keys set up" --at 3f2a91c
+cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs blocked the beta" --at 2026-03-14 --from docs/PLAN.md:42
+```
+
+4. Finish with one paragraph on where the project stands now.
+
+Your notes wait for the person's yes, and they review them together.
+
 ## Clean up
 
 `cellix agent stop review` ends an agent. Only stop agents you started.

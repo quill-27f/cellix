@@ -926,6 +926,106 @@ fn compass_json_carries_a_research_projects_table_paper_and_figures() {
     assert_eq!(research["figures"][0]["caption"], "The model");
 }
 
+/// A note found in the project's history goes at the day it happened, `--at` a date or a
+/// commit (whose day is used, and which is then where it was found), with `--from` naming
+/// a commit or a file and line. An agent started for a catch-up has the catch-up in its
+/// environment, and every note it writes carries it; the person's own never do.
+#[test]
+fn compass_note_takes_a_day_and_where_it_was_found() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "T"]);
+    std::fs::write(root.join("PLAN.md"), "# Plan\n\n## Sync over SSH\n").unwrap();
+    git(&root, &["add", "-A"]);
+    let dated = |command: &mut Command| {
+        command
+            .env("GIT_AUTHOR_DATE", "2025-03-04T10:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2025-03-04T10:00:00Z");
+    };
+    let mut commit = Command::new("git");
+    commit
+        .arg("-C")
+        .arg(&root)
+        .args(["commit", "-q", "-m", "Drop SSH sync"]);
+    dated(&mut commit);
+    assert!(commit.output().unwrap().status.success());
+    let hash = git(&root, &["rev-parse", "--short", "HEAD"])
+        .trim()
+        .to_string();
+
+    let note = |args: &[&str], catch_up: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .args(["compass", "note"])
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", home.path())
+            .env("CELLIX_AGENT", "Claude Code")
+            .env_remove("CELLIX_COMPASS_CATCH_UP");
+        if let Some(id) = catch_up {
+            command.env("CELLIX_COMPASS_CATCH_UP", id);
+        }
+        command.output().unwrap()
+    };
+    let ok = |output: std::process::Output| {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    ok(note(
+        &[
+            "--kind",
+            "dropped",
+            "Dropped syncing over SSH",
+            "--why",
+            "Most people had no keys set up",
+            "--at",
+            "HEAD",
+        ],
+        Some("c1"),
+    ));
+    ok(note(
+        &[
+            "--kind",
+            "change",
+            "Search waits until sync is done",
+            "--at",
+            "2025-01-20",
+            "--from",
+            "PLAN.md:3",
+        ],
+        Some("c1"),
+    ));
+    // Neither a date nor a commit, or a day still to come, is refused with what's wrong.
+    for at in ["someday", "2099-01-01"] {
+        let refused = note(&["--kind", "decision", "Something", "--at", at], None);
+        assert!(!refused.status.success());
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("--at"), "{said}");
+    }
+
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(root.join(".cellix/compass.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let day = |value: &serde_json::Value| value["at"].as_u64().unwrap() / 86_400_000;
+    // 4 March 2025 and 20 January 2025, as days since 1970.
+    assert_eq!(day(&lines[0]), 20_151);
+    assert_eq!(lines[0]["from"], hash.as_str(), "the commit is the source");
+    assert_eq!(lines[0]["catch_up"], "c1");
+    assert_eq!(lines[0]["by"], "Claude Code");
+    assert_eq!(day(&lines[1]), 20_108);
+    assert_eq!(lines[1]["from"], "PLAN.md:3");
+    assert_eq!(lines[1]["catch_up"], "c1");
+}
+
 #[test]
 fn compass_tracks_projects_and_holds_agents_notes_for_the_person() {
     let home = tempfile::tempdir().unwrap();

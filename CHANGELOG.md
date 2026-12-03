@@ -2,6 +2,13 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [Unreleased]
+
+### Added
+- **Compass catches a project up on its history.** A project tracked mid-life has months of history whose reasons nobody recorded. Compass offers to catch up on it: **Start** runs your default agent in the side pane, which reads the commits with their messages, the tags, the changelog and the design, plan, decision and progress files with their history, and notes the decisions, reversals, dropped approaches and changes of plan it finds, each with its reason, its day and where it found it. **Catch up with an agent** does the same at any time, from the sidebar, a project's page or the palette, and after a first one reads **Catch up since** its date. While it runs the card says so with a link to its tab; finished, it says how many notes it left; stopped, it says so, with **Try again**.
+- **A catch-up's notes are reviewed together.** **Review them** opens Decisions with only those notes, oldest first, each with **Yes** and **No**, or **Record all** and **Dismiss all**, which ask once. An answered note leaves the list at once.
+- **`cellix compass note` takes `--at` and `--from`.** `--at` is a date or a commit, whose date is used; `--from` names a commit or a file and line. A note found in the history stands on the map and in Decisions at the day it happened.
+
 ## [0.24.0] - 2026-12-02
 
 Compass: where every project you track stands, what changed and why, and what needs you.

@@ -16,6 +16,19 @@ pub const NAME_VAR: &str = "CELLIX_NAME";
 pub const CHECK_IN: u64 = 180;
 /// How long a start waits for the agent to say it's ready, in seconds.
 pub const READY_MOST: u64 = 60;
+/// The variables a run may start its program with besides Cellix's own: the Compass catch-up
+/// a window starts an agent for, which marks the notes it writes.
+pub const STARTED_WITH: [&str; 1] = ["CELLIX_COMPASS_CATCH_UP"];
+
+/// Of `env`, what a run may set: `NAME=value` pairs whose names are in `STARTED_WITH`.
+pub fn started_with(env: Vec<String>) -> Vec<String> {
+    env.into_iter()
+        .filter(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(name, _)| STARTED_WITH.contains(&name))
+        })
+        .collect()
+}
 
 /// Exit codes, as the CLI ends with them and the skill tells agents.
 pub mod code {
@@ -92,6 +105,11 @@ pub enum Call {
         task: Option<String>,
         #[serde(default)]
         outlive_parent: bool,
+        /// Variables to start it with besides Cellix's own, `NAME=value`: only those named in
+        /// `STARTED_WITH`, such as the Compass catch-up a window starts an agent for. The CLI
+        /// never sets them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<String>,
     },
     Send {
         name: String,
@@ -353,6 +371,7 @@ pub fn parse(args: &[&str], cwd: &Path, stdin: impl FnOnce() -> String) -> Resul
                 program,
                 task: task.filter(|t| !t.trim().is_empty()),
                 outlive_parent,
+                env: Vec::new(),
             })
         }
         "send" => {
@@ -464,6 +483,7 @@ mod tests {
                 program: vec!["codex".into()],
                 task: Some("Review src/x.rs".into()),
                 outlive_parent: false,
+                env: Vec::new(),
             }
         );
         let call = read(&["run", "--cwd", "app", "--task", "go", "cargo", "test"]).unwrap();
@@ -475,6 +495,7 @@ mod tests {
                 program: vec!["cargo".into(), "test".into()],
                 task: Some("go".into()),
                 outlive_parent: false,
+                env: Vec::new(),
             }
         );
         assert!(read(&["run", "--name", "Bad Name", "claude"]).is_err());

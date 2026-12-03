@@ -272,6 +272,9 @@ pub enum Command {
     /// Tracks this workspace in Compass, and stops tracking it.
     CompassTrack,
     CompassUntrack,
+    /// Starts an agent reading this workspace's history for the reasons nobody recorded,
+    /// tracking it first where it isn't.
+    CompassCatchUp,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,
     /// Starts another terminal in the pane.
