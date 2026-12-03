@@ -280,6 +280,9 @@ pub struct Compass {
     /// Notes the person answered here, by id (yes or no), shown so at once and over any read
     /// that hasn't caught up with the log.
     answered: HashMap<String, bool>,
+    /// Catch-ups this window followed to their end, by id, as they ended: laid over any read
+    /// that hasn't caught up with the log, as answers are, so one isn't shown running again.
+    ended: HashMap<String, model::CatchUp>,
     /// A catch-up this window started, while its agent works.
     pub running: Option<Running>,
     worker: Option<Worker>,
@@ -406,8 +409,32 @@ impl Compass {
         self.keep_answers();
     }
 
+    /// Shows a catch-up as ended here, at once and over any read from before its end.
+    pub fn catch_up_ended(&mut self, run: model::CatchUp) {
+        self.ended.insert(run.id.clone(), run);
+        self.keep_answers();
+    }
+
     /// Lays the answers given here over what was read, and forgets each once a read has it.
     fn keep_answers(&mut self) {
+        let projects = &self.projects;
+        let read_end = |id: &str| {
+            projects
+                .iter()
+                .flat_map(|p| &p.catch_ups.runs)
+                .any(|r| r.id == id && r.end.is_some())
+        };
+        self.ended.retain(|id, _| !read_end(id));
+        for project in &mut self.projects {
+            for run in &mut project.catch_ups.runs {
+                if let Some(ended) = self.ended.get(&run.id) {
+                    run.end = ended.end;
+                    run.ended = ended.ended;
+                    run.detail = ended.detail.clone();
+                    run.left = run.left.max(ended.left);
+                }
+            }
+        }
         let waiting =
             |project: &Project, id: &str| project.events.iter().any(|e| e.id == id && !e.confirmed);
         let projects = &self.projects;

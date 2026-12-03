@@ -522,6 +522,12 @@ impl Menu {
         Some(&self.items[self.selected?].label)
     }
 
+    /// Whether the menu has a row `label` that does something, rather than one greyed out.
+    #[cfg(test)]
+    pub fn offers(&self, label: &str) -> bool {
+        (self.items.iter()).any(|item| item.label == label && item.action.is_some())
+    }
+
     /// The label the keyboard is on, in the submenu if it's there.
     #[cfg(test)]
     pub fn chosen_label(&self) -> Option<&str> {

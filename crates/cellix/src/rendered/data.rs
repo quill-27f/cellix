@@ -126,7 +126,7 @@ pub(super) fn layout(
         parsed,
         starts,
         &places,
-        (&aligns, f32::INFINITY, false),
+        (&aligns, (f32::INFINITY, f32::INFINITY), false),
         &[],
         rows,
     );

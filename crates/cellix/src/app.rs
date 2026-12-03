@@ -7087,8 +7087,8 @@ impl App {
         let (comment, ask) = self.selection_labels();
         let (comment, ask) = (self.chip_width(&comment), self.chip_width(&ask));
         let width = comment + ask;
-        // Within the text's column, as the words they're about are.
-        let column = editor.text_end(area).min(area.right().saturating_sub(1));
+        // Within the text's column, as the words they're about are, or a widened table's.
+        let column = (editor.text_end_at(area, start)).min(area.right().saturating_sub(1));
         let place = |x: f32| (x as u16).min(column.saturating_sub(width)).max(area.x);
         let text = editor.text_bounds(area);
         let first = editor.cell_of(area, start);
@@ -7279,8 +7279,9 @@ impl App {
             }
         };
         let (reject, accept) = (self.chip_width(REJECT), self.chip_width(ACCEPT));
-        // Within the page's reading column, as the words they're about are.
-        let end = editor.text_end(area).min(area.right().saturating_sub(1));
+        // Within the page's reading column, as the words they're about are, or a widened
+        // table's.
+        let end = (editor.text_end_at(area, change.start)).min(area.right().saturating_sub(1));
         let x = (x as u16)
             .min(end.saturating_sub(reject + accept))
             .max(area.x);
@@ -19530,6 +19531,26 @@ impl App {
             self.mouse(mouse);
             return;
         }
+        // Find's bar isn't a dialog: the wheel moves what it looks through, under the pointer
+        // or under the bar itself, as VS Code's editor scrolls under its find widget. The bar
+        // stays up with its words, its marks and the keyboard. It took the wheel and did
+        // nothing with it, so a file, a page, Review, a pane's list or a terminal stopped
+        // scrolling while it was open.
+        let wheel = matches!(
+            mouse.kind,
+            MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
+        );
+        if wheel && matches!(self.overlay, Overlay::Find(_)) {
+            let find = std::mem::replace(&mut self.overlay, Overlay::None);
+            self.mouse(mouse);
+            if matches!(self.overlay, Overlay::None) {
+                self.overlay = find;
+            }
+            return;
+        }
         if let Overlay::Emoji(picker) = &mut self.overlay {
             match mouse.kind {
                 MouseKind::ScrollUp => picker.scroll(-2),
@@ -26267,6 +26288,8 @@ mod compass_tests;
 mod docflow_tests;
 #[cfg(test)]
 mod file_clipboard_tests;
+#[cfg(test)]
+mod find_wheel_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -34320,26 +34343,35 @@ mod tests {
             before.abs_diff(after) <= 4,
             "{before} before, {after} after"
         );
-        // A table wraps to the page's width, and code is cut where the text ends: a page in
-        // the middle of its pane has one right edge, with a column for the › that says so.
+        // A table or code wider than the text widens the page around it, as far as the pane
+        // has room. A cell of prose still wraps at the reading width, as a paragraph does,
+        // so its table is only as much wider as its other column and its padding.
         let page_end = left + READING_WIDTH + 1;
         let table = ink(&app, "word word", true);
-        assert!(table.0 + 1 >= left && table.1 <= page_end, "{table:?}");
+        assert!(table.0 < left, "{table:?}");
+        assert!(
+            table.1 - table.0 <= READING_WIDTH + 8,
+            "the prose wraps: {table:?}"
+        );
+        assert!(table.0 >= main.x + 4 && table.1 < main.right(), "{table:?}");
         let block = ink(&app, "xxxx", false);
-        assert!(block.1 <= page_end, "cut at the page's end: {block:?}");
-        // What's cut is a sideways turn of the wheel away, inside the page.
+        assert!(
+            block.0 < left && block.1 > page_end,
+            "out past the text: {block:?}"
+        );
         let grid = screen(&app);
         let y = (main.y..main.bottom())
             .find(|y| grid.row_text(*y).contains("xxxx"))
             .unwrap();
+        assert!(
+            grid.row_text(y).contains(&code),
+            "whole: {}",
+            grid.row_text(y)
+        );
+        // So there's nothing to move sideways, and the text stays.
         let was = grid.row_text(y);
         app.handle(mouse(MouseKind::ScrollRight, left + 10, y));
-        let now = screen(&app).row_text(y);
-        assert_ne!(was, now, "the code moved across");
-        assert!(
-            ink(&app, "xxxx", false).1 <= page_end,
-            "still inside the page"
-        );
+        assert_eq!(screen(&app).row_text(y), was, "the code fits");
         assert_eq!(ink(&app, "word word", false).0, left, "and the text stayed");
         // A sheet of data is read across, so it keeps the whole pane.
         app.open(&dir.path().join("sheet.csv")).unwrap();
@@ -34548,6 +34580,152 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             plain.handle(wheel(MouseKind::ScrollRight, false));
         }
         assert!(screen(&plain).text().contains("Title"));
+    }
+
+    #[test]
+    fn a_table_wider_than_the_text_widens_the_page_around_it() {
+        use crate::editor::READING_WIDTH;
+        let (dir, _) = project();
+        let words = "word ".repeat(120);
+        // Seven columns, together about 150 wide: more than the text, less than the pane.
+        let row = |cell: &dyn Fn(usize) -> String| {
+            let cells: String = (1..=7).map(|n| format!(" {} |", cell(n))).collect();
+            format!("|{cells}\n")
+        };
+        let name = |n: usize| match n {
+            1 => "first_column_head".to_string(),
+            7 => "last_column_head".to_string(),
+            n => format!("column_{n}_heading"),
+        };
+        let value = |n: usize| match n {
+            7 => "zz_last_value_cell".to_string(),
+            n => format!("value_{n}_in_the_row"),
+        };
+        let table = row(&name) + &row(&|_| "---".to_string()) + &row(&value);
+        // And code with a line longer than the text and shorter than the pane.
+        let code = format!("code_starts {} code_ends", "x".repeat(100));
+        let text = format!("# Title\n\n{words}\n\n{table}\nAfter it.\n\n```\n{code}\n```\n");
+        let path = dir.path().join("wide.md");
+        fs::write(&path, &text).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (220, 40));
+        app.open(&path).unwrap();
+        let main = app.main_area();
+        // The text keeps its reading width, in the middle of the pane.
+        let (left, right) = ink(&app, "word word", false);
+        assert!(right - left <= READING_WIDTH, "{left}..{right}");
+        assert!(right - left > READING_WIDTH - 8, "{left}..{right}");
+        let (before, after) = (left - main.x, main.right() - (left + READING_WIDTH));
+        assert!(
+            before.abs_diff(after) <= 4,
+            "{before} before, {after} after"
+        );
+        // The table shows whole, every column on one line of the page, unwrapped.
+        let grid = screen(&app);
+        let (_, head) = find(&grid, "first_column_head");
+        assert_eq!(find(&grid, "last_column_head").1, head, "{}", grid.text());
+        let (_, values) = find(&grid, "value_1_in_the_row");
+        assert_eq!(find(&grid, "zz_last_value_cell").1, values);
+        assert!(
+            !grid.text().contains('\u{203a}'),
+            "nothing cut: {}",
+            grid.text()
+        );
+        // It stands out past the text on both sides, about as far, inside the pane.
+        let (from, to) = ink(&app, "value_1_in_the_row", true);
+        assert!(
+            from < left && to > right + 20,
+            "{from}..{to} by {left}..{right}"
+        );
+        // As far past the reading column's edges, not its ragged words', give or take its
+        // cells' padding.
+        let (out_left, out_right) = (left - from, to - (left + READING_WIDTH));
+        assert!(
+            out_left.abs_diff(out_right) <= 3,
+            "{out_left} and {out_right}"
+        );
+        assert!(
+            from >= main.x + 4 && to < main.right(),
+            "{from}..{to} in {main:?}"
+        );
+        // So does the code, whole, its box no wider than its line needs.
+        let (code_from, code_to) = ink(&app, "code_starts", false);
+        assert!(
+            code_from < left && code_to > right,
+            "{code_from}..{code_to}"
+        );
+        let grid = screen(&app);
+        assert!(grid.text().contains("code_ends"), "{}", grid.text());
+        // There's nothing to move sideways.
+        let was = grid.text();
+        app.handle(mouse(MouseKind::ScrollRight, from + 4, values));
+        assert_eq!(screen(&app).text(), was, "nothing moved");
+        // A click on a cell out past the text lands in it, and the place maps back to where
+        // it's drawn, as a comment on it stands.
+        let (x, y) = find(&screen(&app), "zz_last_value_cell");
+        click(&mut app, x + 3, y);
+        let editor = &app.editors[app.active()];
+        let head = editor.selections.primary().head;
+        let at = text.find("zz_last_value_cell").unwrap();
+        assert!(
+            (at..at + 18).contains(&head),
+            "{head} not in the last cell at {at}"
+        );
+        let (shown, row) = editor.cell_of(app.focused_area(), at).expect("in view");
+        assert_eq!((shown as u16, row), (x, y));
+    }
+
+    #[test]
+    fn a_table_wider_than_the_pane_takes_all_of_it_and_moves_sideways() {
+        use crate::editor::READING_WIDTH;
+        let (dir, _) = project();
+        let row = |cell: &dyn Fn(usize) -> String| {
+            let cells: String = (1..=60).map(|n| format!(" {} |", cell(n))).collect();
+            format!("|{cells}\n")
+        };
+        let name = |n: usize| match n {
+            1 => "aaa".to_string(),
+            60 => "zzz".to_string(),
+            n => format!("c{n}"),
+        };
+        let table = row(&name) + &row(&|_| "---".to_string()) + &row(&|n| format!("v{n}"));
+        let words = "word ".repeat(120);
+        let source = format!("{words}\n\n{table}\nAfter it.\n");
+        let path = dir.path().join("wide.md");
+        fs::write(&path, &source).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (220, 40));
+        app.open(&path).unwrap();
+        let main = app.main_area();
+        let (left, right) = ink(&app, "word word", false);
+        assert!(right - left <= READING_WIDTH, "the text keeps its width");
+        // The table runs from the pane's margin to its other, and is cut there.
+        let (from, to) = ink(&app, "c2", true);
+        assert!(
+            from <= main.x + 6,
+            "from the pane's margin: {from} in {main:?}"
+        );
+        assert!(to > main.right() - 8, "to its other side: {to} in {main:?}");
+        let grid = screen(&app);
+        assert!(!grid.text().contains("zzz"), "{}", grid.text());
+        // Tipped across, the rest comes into view, and the words stay where they were.
+        let (x, y) = find(&grid, "aaa");
+        for _ in 0..120 {
+            app.handle(mouse(MouseKind::ScrollRight, x + 8, y));
+        }
+        let text = screen(&app).text();
+        assert!(text.contains("zzz") && text.contains("v60"), "{text}");
+        assert!(!text.contains("aaa"), "{text}");
+        assert_eq!(ink(&app, "word word", false), (left, right));
+        let moved = ink(&app, "c50", true).0;
+        assert!(
+            (main.x + 4..=main.x + 6).contains(&moved),
+            "inside the pane: {moved}"
+        );
+        // A click lands on what's under it, moved as the table is.
+        let (lx, ly) = find(&screen(&app), "zzz");
+        click(&mut app, lx + 1, ly);
+        let head = app.editors[app.active()].selections.primary().head;
+        let at = source.find("zzz").unwrap();
+        assert!((at..=at + 3).contains(&head), "{head} isn't in zzz at {at}");
     }
 
     #[test]

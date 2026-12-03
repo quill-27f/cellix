@@ -517,9 +517,19 @@ between cells, so it keeps jumping by lines.
 
 A page keeps to a reading width: its text is set to at most 88 columns, about 140 characters
 a line in the interface font and 88 on cells, and in a pane wider than that it stands in the
-middle. Tables wrap their cells to that width and blocks of code end with it, so the page has
-one right edge; what's still wider (a table with too many columns, a long line of code) moves
-sideways inside the page, and a letter that would be cut in half at its edge is left out, as are
+middle. Only text keeps to it. A table or block of code wider than the text widens the page
+around itself, as far as the pane has room between its margins, by as many columns either side
+of the text's middle, so it stays on the column the page is read down and the pane's margins
+stay even; set from where the text starts, it would hang off one side of a page in the middle.
+A table wraps its cells only once its words don't fit across that room, and none of its
+columns is wider than the text, so a cell of prose wraps at the reading width as a paragraph
+does rather than run across the pane (the ui-expert's review: a 191-character line in a cell).
+A table that fits in the text's width is set as before. Its ◆ and change bar stand in the margin beside its own
+left edge. What's still wider (a table with too many columns, a long line of code) moves
+sideways inside that room. Until 3 December 2026 tables wrapped to the text's width and code
+ended with it, and anything wider moved sideways even in a pane with room to spare; the user
+asked that "the doc width can grow up to the available width and after that tables can get
+horizontal scroll". A letter that would be cut in half at its edge is left out, as are
 all of a table's cell's words once either edge cuts them, its box and fill kept: "col06" showed
 as "l06" at the left, and "cc" and "1.1" at the right (0.12.0's release review). A misspelt word in
 a table's cell has its dots up under its words' tails, inside the cell, where at the row's foot

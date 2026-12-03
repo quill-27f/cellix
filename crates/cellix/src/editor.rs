@@ -121,6 +121,8 @@ type LaidOut = (
 struct PageCache {
     revision: u64,
     width: usize,
+    /// Columns past `width` a table or block of code could take.
+    wide: usize,
     /// The formula showing as source.
     open: Option<(usize, usize)>,
     rows: Rc<Vec<Row>>,
@@ -130,14 +132,14 @@ struct PageCache {
     /// The picture of a formula being edited in a line.
     preview: Option<usize>,
     /// For each row that's part of a table or a block of code, the source line that block
-    /// starts on and how far right it reaches, in cells from the page's left edge: these
-    /// can be wider than the pane, and then each moves sideways on its own. None for every
-    /// other row, which is set to fit.
-    blocks: Rc<Vec<Option<(usize, f32)>>>,
+    /// starts on, how far right it reaches, in cells from the page's left edge, and whether
+    /// the row moves with it: these can be wider than the pane, and then each moves sideways
+    /// on its own. None for every other row, which is set to fit.
+    blocks: Rc<Vec<Option<(usize, f32, bool)>>>,
 }
 
-/// The table or block of code each row is part of, as the source line it starts on and how
-/// far right it reaches. None for the rest.
+/// The table or block of code each row is part of, as the source line it starts on, how far
+/// right it reaches, and whether the row moves sideways with it. None for the rest.
 /// What a table is written as, for merging and colouring its cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellForm {
@@ -159,7 +161,7 @@ pub struct CellBlock {
     pub merged: bool,
 }
 
-fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32)>> {
+fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32, bool)>> {
     let mut blocks = vec![None; rows.len()];
     let mut index = 0;
     while index < rows.len() {
@@ -183,11 +185,11 @@ fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32)>> {
         // Code keeps the room inside its block's right edge that it has inside its left.
         let reach = reach + if code(row) { row.lead } else { 0.0 };
         // A row the caret can't stop on is a label over the code, which stays put, or a
-        // rule between a table's lines, which moves with it.
+        // rule between a table's lines, which moves with it. Each stands out with its block
+        // where that's widened.
         for (at, part) in rows[index..index + block].iter().enumerate() {
-            if part.stop || part.table.is_some() {
-                blocks[index + at] = Some((row.line, reach));
-            }
+            let moves = part.stop || part.table.is_some();
+            blocks[index + at] = Some((row.line, reach, moves));
         }
         index += block;
     }
@@ -808,6 +810,18 @@ impl Editor {
         area.x + self.page_margin(area) + self.page_width(area) as u16
     }
 
+    /// The column after the last one what stands at place `at` is drawn in: the reading
+    /// column's, or further out where it's in a table or block of code widened past it.
+    pub fn text_end_at(&self, area: Rect, at: usize) -> u16 {
+        let text = self.text_end(area);
+        if !self.rendered {
+            return text;
+        }
+        let area = self.text_area(area);
+        let (row, _) = rendered::locate(&self.page(area), at);
+        self.row_edges(area, row).1.saturating_sub(1).max(text)
+    }
+
     /// The column a line of the text starts in: a page's left edge, or code's first column
     /// after its gutter.
     pub fn text_start(&self, area: Rect) -> u16 {
@@ -825,15 +839,47 @@ impl Editor {
             .saturating_sub(area.x + self.page_margin(area)) as f32
     }
 
-    /// The table or block of code a row is part of, when it's wider than the pane shows: the
-    /// source line it starts on, and how far it can move sideways. Text is set to fit and
-    /// tables keep to the page, so it's a table with more columns than fit, or a long line
-    /// of code. Moved all the way, its end stands a column in from the pane's edge.
-    fn wide_block(&self, area: Rect, index: usize) -> Option<(usize, usize)> {
+    /// The table or block of code a row is part of: the source line it starts on, how far
+    /// right it reaches from the page's left edge, and whether the row moves sideways with
+    /// it. None for the rest.
+    fn block_of_row(&self, area: Rect, index: usize) -> Option<(usize, f32, bool)> {
         let _ = self.page(area);
         let cache = self.page.borrow();
-        let (line, reach) = (*cache.as_ref()?.blocks.get(index)?)?;
-        let most = (reach + 1.0 - self.page_room(area)).ceil().max(0.0) as usize;
+        *cache.as_ref()?.blocks.get(index)?
+    }
+
+    /// How far a block reaching `reach` columns stands out past the page's edges, left and
+    /// right. Text keeps to the reading width, and a table or block of code wider than it
+    /// takes the columns the pane has beside it, as many either side so it stays on the text's
+    /// middle, before it moves sideways. Beside a page as wide as its pane there are none.
+    fn outset(&self, area: Rect, reach: f32) -> (u16, u16) {
+        let spare = self.page_spare(area);
+        let need = (reach + 1.0 - self.page_room(area)).ceil().max(0.0) as u16;
+        let need = need.min(spare);
+        (need / 2, need - need / 2)
+    }
+
+    /// A row's own left edge and the column after its right one, on the screen: the page's,
+    /// or as far out as its table or block of code is widened.
+    fn row_edges(&self, area: Rect, index: usize) -> (u16, u16) {
+        let (left, right) = self
+            .block_of_row(area, index)
+            .map_or((0, 0), |(_, reach, _)| self.outset(area, reach));
+        (
+            area.x + self.page_margin(area) - left,
+            self.page_end(area) + right,
+        )
+    }
+
+    /// The table or block of code a row is part of, when it's wider than the pane shows: the
+    /// source line it starts on, and how far it can move sideways. Text is set to fit and
+    /// tables take what the pane has, so it's a table with more columns than fit, or a long
+    /// line of code. Moved all the way, its end stands a column in from the pane's edge.
+    fn wide_block(&self, area: Rect, index: usize) -> Option<(usize, usize)> {
+        let (line, reach, _) = self.block_of_row(area, index).filter(|block| block.2)?;
+        let (left, right) = self.outset(area, reach);
+        let room = self.page_room(area) + f32::from(left + right);
+        let most = (reach + 1.0 - room).ceil().max(0.0) as usize;
         (most > 0).then_some((line, most))
     }
 
@@ -855,16 +901,11 @@ impl Editor {
         self.wide_block(area, index).is_some()
     }
 
-    /// What a row's pictures are cut to: the page, and for a row moved sideways, no further
-    /// left than the page's text starts.
-    fn row_clip(&self, area: Rect, moved: f32) -> Bounds {
-        let edge = area.x
-            + if moved > 0.0 {
-                self.page_margin(area)
-            } else {
-                0
-            };
-        let width = self.page_end(area).saturating_sub(edge);
+    /// What a row's pictures are cut to: the row's own right end (`end`), and for a row moved
+    /// sideways, no further left than its left edge (`left`).
+    fn row_clip(area: Rect, (left, end): (u16, u16), moved: f32) -> Bounds {
+        let edge = if moved > 0.0 { left } else { area.x };
+        let width = end.saturating_sub(edge);
         Bounds::cells(edge as f32, area.y as f32, width as f32, area.h as f32)
     }
 
@@ -1028,8 +1069,14 @@ impl Editor {
         path.and_then(Dialect::of).unwrap_or_default()
     }
 
-    /// Lays the page out, with `open` showing as source.
-    fn lay_out(&self, text: &str, width: usize, open: Option<(usize, usize)>) -> LaidOut {
+    /// Lays the page out `width` columns wide, with `wide` more for a table or block of code
+    /// wider than that, and `open` showing as source.
+    fn lay_out(
+        &self,
+        text: &str,
+        (width, wide): (usize, usize),
+        open: Option<(usize, usize)>,
+    ) -> LaidOut {
         let folder = self.buffer.path().and_then(Path::parent);
         let dialect = self.dialect();
         let extras = Extras {
@@ -1043,6 +1090,7 @@ impl Editor {
             dark: self.dark.get(),
             built: self.built.as_deref(),
             notebook: self.notebook.as_ref(),
+            wide,
             ..Extras::default()
         };
         let rows = rendered::layout_with(text, width, &*self.measure, &self.registry, &extras);
@@ -1059,18 +1107,20 @@ impl Editor {
     /// caret moves into or out of a formula.
     fn page(&self, area: Rect) -> Rc<Vec<Row>> {
         let width = self.page_width(area);
+        let wide = usize::from(self.page_spare(area));
         let revision = self.buffer.revision();
         let head = self.selections.primary().head;
         let mut cache = self.page.borrow_mut();
         let stale = cache
             .as_ref()
-            .is_none_or(|c| c.revision != revision || c.width != width);
+            .is_none_or(|c| c.revision != revision || c.width != width || c.wide != wide);
         if stale {
             let text = self.buffer.text();
-            let (rows, figures, spans, _) = self.lay_out(&text, width, None);
+            let (rows, figures, spans, _) = self.lay_out(&text, (width, wide), None);
             *cache = Some(PageCache {
                 revision,
                 width,
+                wide,
                 open: None,
                 blocks: Rc::new(blocks_of(&rows)),
                 rows,
@@ -1087,7 +1137,7 @@ impl Editor {
             .find(|s| s.0 < head && head < s.1);
         if open != page.open {
             let text = self.buffer.text();
-            let (rows, figures, _, preview) = self.lay_out(&text, width, open);
+            let (rows, figures, _, preview) = self.lay_out(&text, (width, wide), open);
             page.open = open;
             page.blocks = Rc::new(blocks_of(&rows));
             page.rows = rows;
@@ -1704,6 +1754,7 @@ impl Editor {
         if self.rendered {
             let rows = self.page(area);
             let row = self.top + y.saturating_sub(area.y) as usize;
+            let from = |index: usize| f32::from(self.row_edges(area, index).0);
             let column = (fine_x - (area.x + self.page_margin(area)) as f32).max(0.0);
             let row = row.min(rows.len().saturating_sub(1));
             // A tall heading's lower half is the spacer under it, and still the heading.
@@ -1726,8 +1777,9 @@ impl Editor {
                 // text has ended, the place is that text's end.
                 let stop = (row..rows.len()).find(|index| rows[*index].stop);
                 return stop.map_or(self.buffer.rope().len_chars(), |index| {
-                    // Under the pointer is what the row shows there, moved sideways or not.
-                    let column = column + self.row_shift(area, index);
+                    // Under the pointer is what the row shows there, from its own left edge,
+                    // moved sideways or not.
+                    let column = (fine_x - from(index)).max(0.0) + self.row_shift(area, index);
                     rendered::position_in(&rows, index, column)
                 });
             };
@@ -1820,7 +1872,8 @@ impl Editor {
             return None;
         }
         let line = if self.rendered {
-            let left = area.x + self.page_margin(area);
+            // Beside a widened table or block of code, its margin is out with its edge.
+            let (left, _) = self.row_edges(area, self.top + offset);
             if x != (left + 1).saturating_sub(PAGE_MARGIN) {
                 return None;
             }
@@ -2647,7 +2700,8 @@ impl Editor {
             // In a table or code wider than the pane, sideways as far as shows the caret and
             // no further.
             if let Some((block, most)) = self.wide_block(area, row) {
-                let room = (self.page_room(area) - 3.0).max(1.0);
+                let (from, to) = self.row_edges(area, row);
+                let room = (f32::from(to - from) - 3.0).max(1.0);
                 let left = self
                     .sideways
                     .get(&block)
@@ -3242,7 +3296,7 @@ impl Editor {
             if x < 0.0 {
                 return None;
             }
-            (row, (area.x + self.page_margin(area)) as f32 + x)
+            (row, f32::from(self.row_edges(area, row).0) + x)
         } else {
             let (row, column) = self.place_of(&self.code_rows(area.w), head);
             let column = column.checked_sub(self.left())?;
@@ -5001,7 +5055,6 @@ impl Editor {
 
     /// Backgrounds of code blocks and tables, drawn before the text on top of them.
     fn draw_page_blocks(&self, grid: &mut Grid, area: Rect, rows: &[Row], theme: &Theme) {
-        let left = (area.x + self.page_margin(area)) as f32;
         let visible = self.top..(self.top + area.h as usize).min(rows.len());
         let y_of = |index: usize| area.y as f32 + (index - self.top) as f32;
         let mut index = visible.start;
@@ -5017,8 +5070,10 @@ impl Editor {
                 .find(|i| !group(&rows[*i]))
                 .unwrap_or(visible.end);
             let (top, height) = (y_of(index), (end - index) as f32);
-            // Where the block's right edge can be: a column in from the page's, as code's is.
-            let edge = self.page_end(area) as f32 - 1.0;
+            // Its left edge, and where its right edge can be: a column in from the page's, as
+            // code's is. Both further out for one wider than the text, where there's room.
+            let (left, edge) = self.row_edges(area, index);
+            let (left, edge) = (f32::from(left), f32::from(edge) - 1.0);
             let whole = end < visible.end || end == rows.len() || !group(&rows[end]);
             let wide = (index..end).find_map(|at| Some((at, self.wide_block(area, at)?.1)));
             if row.shaded {
@@ -5262,8 +5317,6 @@ impl Editor {
         grid.fill(area, theme.text);
         let rows = self.page(area);
         let proportional = !self.measure.in_cells();
-        let left = area.x + self.page_margin(area);
-        let page_end = self.page_end(area);
         let primary = self.selections.primary();
         let (caret_row, caret_x) = rendered::locate(&rows, primary.head);
         if proportional {
@@ -5276,6 +5329,8 @@ impl Editor {
             if y >= area.bottom() {
                 break;
             }
+            // The page's edges, or a widened table's or code's, whose marks stand beside it.
+            let (left, page_end) = self.row_edges(area, index);
             let bg = if row.shaded && !proportional {
                 theme.code_bg
             } else {
@@ -5347,10 +5402,11 @@ impl Editor {
                         let first = next.glyphs.iter().find(|g| !g.ch.is_whitespace());
                         first.is_some_and(|g| g.tone == Tone::Note)
                     });
-                let place = (left, y, moved, cut, runs_on);
+                let place = ((left, page_end), y, moved, cut, runs_on);
                 self.draw_page_row(grid, row, place, area, bg, theme);
             }
         }
+        let (left, page_end) = self.row_edges(area, caret_row);
         let moved = self.row_shift(area, caret_row);
         if focused && primary.is_empty() && caret_row >= self.top && caret_x >= moved {
             let y = area.y as usize + caret_row - self.top;
@@ -5437,7 +5493,7 @@ impl Editor {
         &self,
         grid: &mut Grid,
         row: &Row,
-        (left, y, moved, cut, runs_on): (u16, u16, f32, bool, bool),
+        ((left, page_end), y, moved, cut, runs_on): ((u16, u16), u16, f32, bool, bool),
         area: Rect,
         bg: Rgb,
         theme: &Theme,
@@ -5446,7 +5502,6 @@ impl Editor {
         // In a row moved sideways, what's left of the page's own edge is out of view, and
         // so is what would touch that edge: about 8 px of air is kept from it.
         const EDGE_AIR: f32 = 0.5;
-        let page_end = self.page_end(area);
         let origin = left as f32 - moved;
         // Code, and a table too wide to fit, stop short of their block's edge, which is a
         // column in from the page's.
@@ -5622,7 +5677,7 @@ impl Editor {
             if moved > 0.0 {
                 grid.put_str(left, y, "\u{2039}", more, page_end);
             }
-            if reach - moved > self.page_room(area) - 1.0 {
+            if reach - moved > f32::from(page_end - left) - 1.0 {
                 grid.put_str(page_end - 1, y, "\u{203a}", more, page_end);
             }
         }
@@ -5791,7 +5846,7 @@ impl Editor {
                         let top = line - figure.baseline;
                         grid.paint.push(Paint::Image {
                             bounds: Bounds::cells(x, top, figure.width, figure.height),
-                            clip: self.row_clip(area, moved),
+                            clip: Self::row_clip(area, (left, page_end), moved),
                             bitmap: figure.bitmap.clone(),
                             color: theme.text.fg,
                         });
@@ -5872,10 +5927,14 @@ impl Editor {
     /// the selection's corners.
     pub fn holds(&self, at: usize) -> bool {
         let inside = |(from, to): (usize, usize)| at >= from && at < to;
+        // A cell taken whole holds the place just past its last letter too: a press anywhere
+        // in the room after a cell's words lands there, and a right click on the cells taken
+        // has to keep them for the menu's Merge Cells.
+        let in_cell = |(from, to): (usize, usize)| at >= from && at <= to;
         self.selections.iter().any(|s| inside((s.start(), s.end())))
             || self
                 .block_ranges()
-                .is_some_and(|cells| cells.into_iter().any(inside))
+                .is_some_and(|cells| cells.into_iter().any(in_cell))
     }
 
     /// The cells of a page's table the selection takes from one corner to the other, each as
@@ -5995,7 +6054,10 @@ impl Editor {
             return Vec::new();
         };
         let page = f32::from(area.x + self.page_margin(area));
-        let left = page - self.row_shift(area, index);
+        // The row's own edges: the page's, or a widened table's or code's.
+        let (own, end) = self.row_edges(area, index);
+        let (own, edge) = (f32::from(own), f32::from(end) - 1.0);
+        let left = own - self.row_shift(area, index);
         let mut inks = Vec::new();
         let size = row.glyphs.iter().map(|g| g.font.size).max().unwrap_or(100);
         let (up, down) = self.reach(size);
@@ -6022,13 +6084,12 @@ impl Editor {
             }
         }
         // Blocks, each as far as its box reaches past its rows, as `draw_page_blocks` has it.
-        let edge = f32::from(self.page_end(area)) - 1.0;
         let first = |same: fn(&Row) -> bool| index == 0 || !same(&rows[index - 1]);
         let last = |same: fn(&Row) -> bool| rows.get(index + 1).is_none_or(|r| !same(r));
         if row.shaded {
             let (over, under) = (first(|r| r.shaded), last(|r| r.shaded));
             inks.push(Ink {
-                across: (page, edge),
+                across: (own, edge),
                 down: (
                     if over { -0.08 } else { 0.0 },
                     if under { 1.12 } else { 1.0 },
@@ -6039,7 +6100,7 @@ impl Editor {
             let reach = table.columns.last().copied().unwrap_or(0.0);
             let (over, under) = (first(|r| r.table.is_some()), last(|r| r.table.is_some()));
             inks.push(Ink {
-                across: (left.max(page), (left + reach).min(edge)),
+                across: (left.max(own), (left + reach).min(edge)),
                 down: (
                     if over { 0.02 } else { 0.0 },
                     if under { 0.98 } else { 1.0 },

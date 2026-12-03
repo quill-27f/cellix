@@ -10,7 +10,7 @@
 //! wait for the agent to stop working. Each is looked at again on every poll, and each has a
 //! deadline, so a caller always hears back.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -262,6 +262,12 @@ pub(crate) struct Team {
     pub(crate) asking: VecDeque<Pending>,
     /// What each named session last said through its hooks, and when it came.
     pub(crate) heard: HashMap<String, (AgentEvent, Instant)>,
+    /// How many turns each named session's own word has said were over: working, then not.
+    /// Counted as each word comes, so a whole turn heard between two looks is still one, and
+    /// what waits on a turn needn't know when it began.
+    pub(crate) turns: HashMap<String, u64>,
+    /// Those whose last word was that they're on a turn.
+    on_turn: HashSet<String>,
     /// Messages Cellix has typed into each named session, which end a wait it's in.
     pub(crate) messages: HashMap<String, u64>,
     /// What closed agents last showed, by name, for a read after their tabs are gone.
@@ -300,6 +306,8 @@ impl Default for Team {
             pending: Vec::new(),
             asking: VecDeque::new(),
             heard: HashMap::new(),
+            turns: HashMap::new(),
+            on_turn: HashSet::new(),
             messages: HashMap::new(),
             gone: HashMap::new(),
             was_working: HashMap::new(),
@@ -670,9 +678,26 @@ impl Team {
             return;
         }
         learn_kind(sessions, index, &event.agent);
+        self.count_turn(&event.name, &event.state);
         self.heard
             .insert(event.name.clone(), (event.clone(), Instant::now()));
         self.look_at(sessions, index);
+    }
+
+    /// Counts a turn over where `name` said it was working and now says it isn't. A question
+    /// mid-turn is still the turn.
+    fn count_turn(&mut self, name: &str, state: &AgentState) {
+        match state {
+            AgentState::Working => {
+                self.on_turn.insert(name.to_string());
+            }
+            AgentState::NeedsYou => {}
+            AgentState::Idle | AgentState::Ended => {
+                if self.on_turn.remove(name) {
+                    *self.turns.entry(name.to_string()).or_default() += 1;
+                }
+            }
+        }
     }
 
     /// Takes in what the program in tab `index` said of itself (OSC 7501), as its hooks' word
@@ -696,6 +721,7 @@ impl Team {
             name: name.clone(),
             ..event.clone()
         };
+        self.count_turn(&name, &said.state);
         self.heard.insert(name, (said, Instant::now()));
         self.look_at(sessions, index);
     }
@@ -1493,6 +1519,7 @@ impl Team {
         if self.remote {
             for gone in gone {
                 self.heard.remove(&gone.member.name);
+                self.on_turn.remove(&gone.member.name);
                 self.gone.insert(gone.member.name.clone(), gone);
             }
             return false;
@@ -1500,6 +1527,7 @@ impl Team {
         for gone in gone {
             let name = gone.member.name.clone();
             self.heard.remove(&name);
+            self.on_turn.remove(&name);
             self.was_working.remove(&name);
             *self.stops.entry(name.clone()).or_default() += 1;
             // One that had already ended was said to have when it did.

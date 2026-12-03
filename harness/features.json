@@ -4776,7 +4776,7 @@
   {
     "id": "pages-keep-a-reading-width",
     "milestone": 13,
-    "title": "A page keeps its text, tables and code to 88 columns in the middle of a wider pane; Settings turns it off, and sheets of data keep the whole pane",
+    "title": "A page keeps its text to 88 columns in the middle of a wider pane, tables and code wider than that widen the page around them; Settings turns it off, and sheets of data keep the whole pane",
     "test": "a_page_keeps_to_a_reading_width_in_the_middle_of_a_wide_pane",
     "passes": true
   },
@@ -9247,6 +9247,20 @@
     "passes": true
   },
   {
+    "id": "cells-kept-under-right-click",
+    "milestone": 20,
+    "title": "A right click anywhere in the cells taken, past their words too, keeps them for Merge Cells",
+    "test": "a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges",
+    "passes": true
+  },
+  {
+    "id": "cells-kept-under-right-click-pty",
+    "milestone": 20,
+    "title": "The real binary: cells dragged across, right-clicked past the last one's words, merge",
+    "test": "pty_cells_dragged_across_stay_selected_under_a_right_click_and_merge",
+    "passes": true
+  },
+  {
     "id": "compass-catch-up-model",
     "milestone": 19,
     "title": "A catch-up's notes stand at the day they happened, with their source, and wait as one thing to review",
@@ -9300,6 +9314,34 @@
     "milestone": 19,
     "title": "The real binary runs a catch-up whose stand-in agent notes with the real CLI, dated and sourced",
     "test": "pty_a_catch_up_agent_notes_with_dates_and_sources",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-finish-order",
+    "milestone": 19,
+    "title": "A catch-up finishes on its agent's turn after the work went in, whichever of the two Cellix hears first",
+    "test": "a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-retry-broker",
+    "milestone": 19,
+    "title": "Try again through the folder's broker isn't ended by the last catch-up's closed tab",
+    "test": "a_catch_up_tried_again_through_the_broker_isnt_ended_by_the_last_ones_tab",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-stop",
+    "milestone": 19,
+    "title": "A running catch-up's card has Stop catching up, and Try again after it starts a new agent",
+    "test": "a_running_catch_up_stops_from_its_card_and_try_again_starts_afresh",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-reopen",
+    "milestone": 19,
+    "title": "A catch-up whose agent still runs when the window opens again is followed to its end",
+    "test": "a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end",
     "passes": true
   },
   {
@@ -9363,6 +9405,62 @@
     "milestone": 20,
     "title": "What a program in the side pane copies with no key, paste or press of the person's just before leaves their clipboard alone",
     "test": "a_program_copying_on_its_own_leaves_the_persons_clipboard_alone",
+    "passes": true
+  },
+  {
+    "id": "page-widens-for-a-wide-table",
+    "milestone": 20,
+    "title": "A table or code wider than the text and narrower than the pane widens the page around it, on the text's middle, whole and unmoved; clicks and places map to where it's drawn",
+    "test": "a_table_wider_than_the_text_widens_the_page_around_it",
+    "passes": true
+  },
+  {
+    "id": "page-wide-table-then-sideways",
+    "milestone": 20,
+    "title": "A table wider than the pane takes all of the pane's room, and only past that moves sideways",
+    "test": "a_table_wider_than_the_pane_takes_all_of_it_and_moves_sideways",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-file",
+    "milestone": 20,
+    "title": "With Find open, the wheel scrolls the file under it, over the text or over the bar itself, as VS Code's editor scrolls under its find widget; the bar keeps its words, count and marks, and typing still goes into it",
+    "test": "the_wheel_scrolls_a_file_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-page",
+    "milestone": 20,
+    "title": "With Find open, the wheel scrolls a Markdown page under it",
+    "test": "the_wheel_scrolls_a_page_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-review",
+    "milestone": 20,
+    "title": "With Find looking through Review, the wheel scrolls Review",
+    "test": "the_wheel_scrolls_review_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-pane-list",
+    "milestone": 20,
+    "title": "With Find looking through a list in the side pane, the wheel scrolls that list",
+    "test": "the_wheel_scrolls_a_pane_list_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-terminal",
+    "milestone": 20,
+    "title": "With Find looking through a terminal's tab, the wheel scrolls its scrollback",
+    "test": "the_wheel_scrolls_a_terminal_under_find",
+    "passes": true
+  },
+  {
+    "id": "search-wheel-while-typing",
+    "milestone": 20,
+    "title": "The project's Search scrolls its results under the wheel while its field has the keyboard",
+    "test": "the_wheel_scrolls_search_results_while_typing_in_search",
     "passes": true
   }
 ]

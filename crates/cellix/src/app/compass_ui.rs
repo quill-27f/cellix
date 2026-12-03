@@ -28,8 +28,15 @@ pub(crate) struct CatchUpRun {
     agent: String,
     /// How its start went: started, and its work typed in, or why not.
     answer: std::sync::mpsc::Receiver<String>,
-    /// When its work went in.
-    sent: Option<Instant>,
+    /// Whether its start said its work went in.
+    sent: bool,
+    /// How many turns its agent had been heard to end when it started: one more is its turn
+    /// on the work over. Counted by the team as its hooks' words come, so it doesn't matter
+    /// whether its start's word is read before or after them.
+    turns: u64,
+    /// When this window took it on from an earlier one, its agent still running in its tab:
+    /// a turn may be under way, so any word after this that it's done ends it.
+    adopted: Option<Instant>,
     /// Whether its tab has been brought to the front: at once where this window starts it,
     /// as it joins where the folder's broker does.
     shown: bool,
@@ -39,7 +46,20 @@ pub(crate) struct CatchUpRun {
 impl CatchUpRun {
     /// Whether its start has said the work went in: only what its hooks say after that ends it.
     pub(crate) fn work_sent(&self) -> bool {
-        self.sent.is_some()
+        self.sent
+    }
+
+    /// Holds back its start's word until the test gives it, as a folder's broker's word comes
+    /// on a thread of its own, after the agent's hooks if it likes: what the start said, and
+    /// where to give it.
+    pub(crate) fn hold_start(
+        &mut self,
+    ) -> (
+        std::sync::mpsc::Receiver<String>,
+        std::sync::mpsc::Sender<String>,
+    ) {
+        let (give, held) = std::sync::mpsc::channel();
+        (std::mem::replace(&mut self.answer, held), give)
     }
 }
 
@@ -320,6 +340,7 @@ impl App {
                 Err(e) => self.say(format!("Compass couldn't keep that: {e}")),
             },
             CompassHit::CatchUpTab => self.show_catch_up_tab(),
+            CompassHit::CatchUpStop => self.stop_catch_up(),
             CompassHit::Review(root) => {
                 let first = self
                     .compass
@@ -384,19 +405,23 @@ impl App {
             .project(&root)
             .and_then(|p| p.catch_ups.last_finished())
             .map(|run| view::iso_date(run.at));
-        let id = match model::start_catch_up(&root, cli.name()) {
-            Ok(id) => id,
-            Err(e) => {
-                self.say(format!("Compass couldn't start catching up: {e}"));
-                return;
-            }
-        };
         let mut member = "catch-up".to_string();
         let mut n = 2;
         while self.member_index(&member).is_some() {
             member = format!("catch-up-{n}");
             n += 1;
         }
+        let id = match model::start_catch_up(&root, cli.name(), &member) {
+            Ok(id) => id,
+            Err(e) => {
+                self.say(format!("Compass couldn't start catching up: {e}"));
+                return;
+            }
+        };
+        // A tab of that name closed before is the last one's, not this one's: where the
+        // folder's broker starts the agent, it joins this window only some time after, and
+        // till then the closed tab would read as this one stopped.
+        self.team.gone.remove(&member);
         let (reply, answer) = std::sync::mpsc::channel();
         self.catch_up = Some(CatchUpRun {
             root: root.clone(),
@@ -404,7 +429,9 @@ impl App {
             member: member.clone(),
             agent: cli.name().to_string(),
             answer,
-            sent: None,
+            sent: false,
+            turns: self.team.turns.get(&member).copied().unwrap_or(0),
+            adopted: None,
             shown: false,
         });
         self.compass.running = Some(crate::compass::Running {
@@ -504,6 +531,9 @@ impl App {
     /// asking the person something, and its end, kept in the project's log with how many
     /// notes it left. True when anything shown changed.
     pub(super) fn poll_catch_up(&mut self) -> bool {
+        if self.catch_up.is_none() {
+            return self.adopt_catch_up();
+        }
         let Some(run) = &mut self.catch_up else {
             return false;
         };
@@ -518,7 +548,7 @@ impl App {
             if answer.code != cellix_agent::team::code::OK {
                 ended = Some((model::CatchUpEnd::Failed, sentence_of(&answer.error)));
             } else if answer.out["task_sent"] == serde_json::Value::Bool(true) {
-                run.sent = Some(Instant::now());
+                run.sent = true;
             } else {
                 ended = Some((
                     model::CatchUpEnd::Failed,
@@ -531,21 +561,26 @@ impl App {
             }
         }
         let (member, sent, agent) = (run.member.clone(), run.sent, run.agent.clone());
+        let (turns, adopted) = (run.turns, run.adopted);
         let index = self.member_index(&member);
         if index.is_some() && self.catch_up.as_ref().is_some_and(|r| !r.shown) {
             self.show_catch_up_tab();
         }
-        // What its hooks said after its work went in: its turn on it over, or not yet.
-        let heard_since = sent.is_some_and(|sent| {
-            self.team
-                .heard
-                .get(&member)
-                .is_some_and(|(_, when)| *when > sent)
-        });
+        // Its turn on the work over, by its hooks: a turn ended since it started, once its start
+        // has said the work went in, whichever of the two was heard first. One taken on from an
+        // earlier window may be mid-turn with its start unheard here: any word since that it's
+        // done ends it.
+        let over = sent && self.team.turns.get(&member).copied().unwrap_or(0) > turns
+            || adopted.is_some_and(|at| {
+                self.team
+                    .heard
+                    .get(&member)
+                    .is_some_and(|(_, when)| *when > at)
+            });
         let mut asking = false;
         if ended.is_none() {
             match index {
-                None if sent.is_some() || self.team.gone.contains_key(&member) => {
+                None if sent || self.team.gone.contains_key(&member) => {
                     let closed = self.team.gone.get(&member).is_some_and(|g| !g.exited);
                     ended = Some(if closed {
                         (model::CatchUpEnd::Stopped, String::new())
@@ -559,10 +594,10 @@ impl App {
                 None => {}
                 Some(index) => match self.doing(index) {
                     Doing::Asking(_) => asking = true,
-                    Doing::Done(_) if heard_since => {
+                    Doing::Done(_) if over => {
                         ended = Some((model::CatchUpEnd::Finished, String::new()));
                     }
-                    Doing::Failed(what) if heard_since => {
+                    Doing::Failed(what) if over => {
                         ended = Some((model::CatchUpEnd::Failed, sentence_of(&what)));
                     }
                     Doing::Exited => {
@@ -598,6 +633,81 @@ impl App {
                 _ => false,
             };
         };
+        self.end_catch_up(end, detail)
+    }
+
+    /// Takes on a catch-up an earlier window of this workspace started, where its agent's tab
+    /// is still here running: Cellix quit or the workspace closed while it worked, and its
+    /// host kept it. Its card says it's catching up, and it ends as one started here does,
+    /// rather than reading as stopped while it goes on. True when it took one on.
+    fn adopt_catch_up(&mut self) -> bool {
+        // From what was read already, as each poll looks: finding the workspace's project
+        // afresh would ask git.
+        let here = self.workspace.root();
+        let found = self.compass.projects.iter().find_map(|project| {
+            let run = project.catch_ups.last()?;
+            if run.end.is_some() || run.member.is_empty() {
+                return None;
+            }
+            let index = self.member_index(&run.member)?;
+            let here = dunce::canonicalize(here).unwrap_or_else(|_| here.to_path_buf());
+            if !here.starts_with(&project.root) {
+                return None;
+            }
+            (!self.dock.sessions[index].exited).then(|| {
+                (
+                    project.root.clone(),
+                    run.id.clone(),
+                    run.member.clone(),
+                    run.by.clone(),
+                )
+            })
+        });
+        let Some((root, id, member, agent)) = found else {
+            return false;
+        };
+        // Its start was answered in the window that started it.
+        let (_, answer) = std::sync::mpsc::channel();
+        self.catch_up = Some(CatchUpRun {
+            root: root.clone(),
+            id: id.clone(),
+            turns: self.team.turns.get(&member).copied().unwrap_or(0),
+            member,
+            agent: agent.clone(),
+            answer,
+            sent: true,
+            adopted: Some(Instant::now()),
+            shown: true,
+        });
+        self.compass.running = Some(crate::compass::Running {
+            root,
+            id,
+            agent,
+            asking: false,
+        });
+        true
+    }
+
+    /// Stop on the running catch-up's card: its agent's tab is closed as its × closes it,
+    /// asking first where that would stop what it's doing, and the run ends as stopped once
+    /// it has gone. One whose agent isn't here yet (the folder's broker still starting it)
+    /// ends now.
+    fn stop_catch_up(&mut self) {
+        let Some(run) = &self.catch_up else {
+            return;
+        };
+        match self.member_index(&run.member) {
+            Some(index) => self.close_session_tab(index),
+            None => {
+                let detail = format!("You stopped it before {} started.", run.agent);
+                self.end_catch_up(model::CatchUpEnd::Stopped, detail);
+            }
+        }
+    }
+
+    /// Ends the running catch-up as `end`: kept in the project's log with what went wrong,
+    /// shown at once, and said with how many notes it left.
+    fn end_catch_up(&mut self, end: model::CatchUpEnd, detail: String) -> bool {
         let Some(run) = self.catch_up.take() else {
             return false;
         };
@@ -609,20 +719,18 @@ impl App {
             .iter()
             .filter(|line| line.catch_up.as_deref() == Some(run.id.as_str()))
             .count();
-        // Shown so at once, before the read asked for below says the same.
-        let shown = self
-            .compass
-            .projects
-            .iter_mut()
-            .find(|p| p.root == run.root);
-        if let Some(caught) =
-            shown.and_then(|p| p.catch_ups.runs.iter_mut().find(|r| r.id == run.id))
-        {
-            caught.end = Some(end);
-            caught.ended = Some(crate::compass::now_ms());
-            caught.detail = detail.clone();
-            caught.left = left;
-        }
+        // Shown so at once, and over any read from before its end, till a read says the same.
+        self.compass.catch_up_ended(model::CatchUp {
+            id: run.id.clone(),
+            at: 0,
+            by: run.agent.clone(),
+            member: run.member.clone(),
+            end: Some(end),
+            ended: Some(crate::compass::now_ms()),
+            detail: detail.clone(),
+            left,
+            waiting: 0,
+        });
         self.say(match end {
             model::CatchUpEnd::Finished if left == 0 => {
                 format!(
