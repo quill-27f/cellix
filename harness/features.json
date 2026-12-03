@@ -9247,6 +9247,20 @@
     "passes": true
   },
   {
+    "id": "cells-kept-under-right-click",
+    "milestone": 20,
+    "title": "A right click anywhere in the cells taken, past their words too, keeps them for Merge Cells",
+    "test": "a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges",
+    "passes": true
+  },
+  {
+    "id": "cells-kept-under-right-click-pty",
+    "milestone": 20,
+    "title": "The real binary: cells dragged across, right-clicked past the last one's words, merge",
+    "test": "pty_cells_dragged_across_stay_selected_under_a_right_click_and_merge",
+    "passes": true
+  },
+  {
     "id": "compass-catch-up-model",
     "milestone": 19,
     "title": "A catch-up's notes stand at the day they happened, with their source, and wait as one thing to review",

@@ -5872,10 +5872,14 @@ impl Editor {
     /// the selection's corners.
     pub fn holds(&self, at: usize) -> bool {
         let inside = |(from, to): (usize, usize)| at >= from && at < to;
+        // A cell taken whole holds the place just past its last letter too: a press anywhere
+        // in the room after a cell's words lands there, and a right click on the cells taken
+        // has to keep them for the menu's Merge Cells.
+        let in_cell = |(from, to): (usize, usize)| at >= from && at <= to;
         self.selections.iter().any(|s| inside((s.start(), s.end())))
             || self
                 .block_ranges()
-                .is_some_and(|cells| cells.into_iter().any(inside))
+                .is_some_and(|cells| cells.into_iter().any(in_cell))
     }
 
     /// The cells of a page's table the selection takes from one corner to the other, each as

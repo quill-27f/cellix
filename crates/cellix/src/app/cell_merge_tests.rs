@@ -420,6 +420,75 @@ fn cells_are_selected_merged_and_coloured_by_keyboard() {
     assert_eq!(ground(&app, "12 56"), theme.cell_shade(Shade::Yellow));
 }
 
+/// Right-clicks `columns` past where the screen first shows `words`, and lets go there, as a
+/// terminal sends a right click: a press and a release.
+fn right_click(app: &mut App, words: &str, columns: u16) {
+    let (x, y) = find(&screen(app), words);
+    app.handle(mouse(MouseKind::Right, (x + columns, y), false));
+    app.handle(mouse(MouseKind::Up, (x + columns, y), false));
+}
+
+/// Whether the open menu has `item` to press, rather than greyed out.
+fn offers(app: &App, item: &str) -> bool {
+    matches!(&app.overlay, super::Overlay::Menu(menu) if menu.offers(item))
+}
+
+#[test]
+fn a_right_click_anywhere_in_the_cells_taken_keeps_them_and_merges() {
+    // Taken by a drag or a click and a Shift+click, the right click lands where a person's
+    // does: on a cell taken, past its words, in the room before the cell's line. It once put
+    // the caret there, a place just past the cell's last letter, so Merge Cells was grey.
+    for (name, text, merged) in [
+        ("paper.tex", PAPER, "\\multicolumn{2}{c|}{Alpha Beta}"),
+        (
+            "note.md",
+            PAGE,
+            "<th colspan=\"2\" align=\"center\">Alpha Beta</th>",
+        ),
+    ] {
+        for by_drag in [true, false] {
+            let (_dir, mut app) = open(name, text);
+            let take = |app: &mut App| {
+                if by_drag {
+                    drag(app, "Alpha", "Beta");
+                } else {
+                    shift_click(app, "Alpha", "Beta");
+                }
+            };
+            take(&mut app);
+            let theme = Theme::default();
+            for (words, past) in [("Beta", 4), ("Alpha", 5), ("Beta", 0), ("Alpha", 2)] {
+                right_click(&mut app, words, past);
+                assert!(
+                    offers(&app, "Merge Cells"),
+                    "{name}, right-clicked {past} past {words:?}:\n{}",
+                    screen(&app).text()
+                );
+                // The cells stay taken, drawn so once the menu, which can cover them, goes.
+                app.handle(key(Key::Esc, false));
+                assert_eq!(ground(&app, "Alpha"), theme.selection, "{name}");
+                assert_eq!(ground(&app, "Beta"), theme.selection, "{name}");
+            }
+            // A right click on a cell not taken is about that cell, as anywhere else.
+            right_click(&mut app, "Model", 5);
+            assert!(!offers(&app, "Merge Cells"), "{name}");
+            app.handle(key(Key::Esc, false));
+            assert_ne!(ground(&app, "Alpha"), theme.selection, "{name}");
+            take(&mut app);
+            right_click(&mut app, "Beta", 4);
+            let at = find(&screen(&app), "Merge Cells");
+            app.handle(mouse(MouseKind::Left, at, false));
+            app.handle(mouse(MouseKind::Up, at, false));
+            if name == "note.md" {
+                assert!(shows(&app, "Make this an HTML table?"));
+                app.handle(key(Key::Enter, false));
+            }
+            let text = app.active_text().unwrap();
+            assert!(text.contains(merged), "{name}: {text}");
+        }
+    }
+}
+
 /// The row of the open menu the keys are on.
 fn picked(app: &App) -> Option<String> {
     match &app.overlay {

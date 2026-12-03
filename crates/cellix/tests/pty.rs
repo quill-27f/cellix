@@ -732,6 +732,52 @@ fn pty_a_shift_click_on_a_page_selects_from_the_click_before() {
     }
 }
 
+/// Two cells of a page's table taken with a drag, as a terminal sends one (a press, the
+/// pointer moving with the button held, a release), then a right click where the pointer
+/// stopped, past the last cell's words but still in that cell: the selection stays, the menu
+/// offers Merge Cells, and choosing it merges them in the file. The right click once put the
+/// caret there instead, as a press past a cell's last letter landed just outside what the
+/// selection held, so the menu had no Merge Cells.
+#[test]
+#[cfg(unix)]
+fn pty_cells_dragged_across_stay_selected_under_a_right_click_and_merge() {
+    let dir = project();
+    let page = "# Results\n\n| Model | Alpha | Beta |\n|-------|-------|------|\n\
+                | Base  | 12    | 34   |\n| Large | 56    | 78   |\n\nAfter the table.\n";
+    std::fs::write(dir.path().join("note.md"), page).unwrap();
+    let mut screen = Screen::start(dir.path(), &["note.md"]);
+    screen.wait_for("After the table.");
+    let (ax, ay) = cell_of(&screen, "Alpha").unwrap();
+    let (bx, by) = cell_of(&screen, "Beta").unwrap();
+    screen.send(format!("\x1b[<0;{ax};{ay}M").as_bytes());
+    for x in ax + 1..=bx + 1 {
+        // 32 is motion, with the left button (0) held.
+        screen.send(format!("\x1b[<32;{x};{by}M").as_bytes());
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    screen.send(format!("\x1b[<0;{};{by}m", bx + 1).as_bytes());
+    std::thread::sleep(Duration::from_millis(200));
+    // On the space after "Beta", inside its cell's line.
+    let x = bx + "Beta".len() as u16;
+    screen.send(format!("\x1b[<2;{x};{by}M\x1b[<2;{x};{by}m").as_bytes());
+    screen.wait_for("Merge Cells");
+    let (mx, my) = cell_of(&screen, "Merge Cells").unwrap();
+    let mx = mx + 1;
+    screen.send(format!("\x1b[<0;{mx};{my}M\x1b[<0;{mx};{my}m").as_bytes());
+    screen.wait_for("Make this an HTML table?");
+    screen.send(b"\r");
+    screen.wait_for("Alpha Beta");
+    screen.send(b"\x13"); // Ctrl+S
+    screen.wait_for("Saved note.md");
+    screen.send(b"\x11"); // Ctrl+Q
+    screen.wait_exit();
+    let saved = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
+    assert!(
+        saved.contains("<th colspan=\"2\" align=\"center\">Alpha Beta</th>"),
+        "{saved}"
+    );
+}
+
 /// A fake terminal that says it speaks Kitty graphics, so the binary takes the pixel path
 /// with real fonts. Returns once it has sent a tile with this size marker. Windows asks the
 /// terminal nothing, so it never takes this path.

@@ -259,7 +259,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 392
+SCENES_IN_ALL = 393
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2987,6 +2987,12 @@ with tempfile.TemporaryDirectory() as made:
     # The same two cells taken, with no menu over them: a cell taken whole is filled line to line.
     shoot("227-table-cell-selection", cell_menu[:3], TABLES_MD_FILE, size="150x44",
           background="eff1f5", expect="B  I  S")
+    # The same two cells right-clicked where a person does, past the last one's words: they
+    # stay taken under the menu, and Merge Cells, under the pointer, can be pressed.
+    past_words = [*cell_menu[:3], ["right", ["15", 3]], ["until", "Merge Cells"],
+                  ["move", ["Merge Cells", 1]], ["wait", 0.5]]
+    shoot("228-table-cell-menu-past-words", past_words, TABLES_MD_FILE, size="150x44",
+          background="eff1f5", expect="Merge Cells")
     # A Markdown table's first merge asks before it becomes an HTML table.
     ask = [["until", "Hads"], ["drag", ["Hads", 0], ["│8", 1]], ["wait", 0.5],
            ["right", ["Hads", 0]], ["until", "Merge Cells"], ["click", ["Merge Cells", 1]]]
