@@ -8778,6 +8778,13 @@
     "passes": true
   },
   {
+    "id": "todo-description-wheel-step",
+    "milestone": 15,
+    "title": "The wheel moves a to-do's description as far as it moves a Markdown page, event for event: a row an event in a trackpad's flood, gathering speed while a wheel keeps turning, up to what the box shows less a row",
+    "test": "a_descriptions_wheel_steps_as_a_pages_does",
+    "passes": true
+  },
+  {
     "id": "pdf-select-reading-order",
     "milestone": 15,
     "title": "A drag over a PDF's words selects them as a reader does: from the word it started on to the word under the pointer in reading order, whole lines between, live as the pointer moves, drawn a box a line in the shape selected text takes; Alt still marks a rectangle",

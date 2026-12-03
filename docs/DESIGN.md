@@ -4073,6 +4073,12 @@ holds, shown through a crop and a pixel offset, so a frame is a line of text per
 drawn. The page underneath is already at the end and only catches up now and then, because a typeset
 page is expensive to redraw. Typing or a click ends the glide at once.
 
+A box of words that scrolls under the wheel, as a to-do's description does, takes a page's step
+from the same wheel (`App::wheel_step`), but never more than the box shows less a row, so a row of
+what was in view stays in it: a page's fastest step, six, is more than the description's five
+rows. Until 4 December 2026 it moved a row an event at any pace, and crawled where a page beside
+it ran (the user, on 0.25.1: "tasks popup description scrolls could be smoother").
+
 Tiles are cut into bands at the edges of what moves on its own: the sidebar, the text, the minimap,
 the pane. A row's key says nothing of where the row stands. Whole-window tiles tied each row to
 whatever the sidebar showed at that height, so every row of a scroll was new, and settling redrew the
