@@ -1013,8 +1013,12 @@ theirs start: "Ask Claude Code" at its head, naming who answers, a field whose h
 about ‘ICL’…", and Explain, Define and Simplify as quiet buttons before a filled Ask. The
 selection's own Comment and Ask give way to the card while it's about those words.
 Enter with nothing typed explains; Esc or a press elsewhere closes it. Asked, its head is the
-question with who answers at its end, quietly, a spinner turning before the name, and the answer streams in as it comes, Markdown
-shown as a comment's words are: plain, a list's items as bullets. While nothing has come, it
+question with who answers at its end, quietly, a spinner turning before the name, and the answer streams in as it comes, its Markdown
+shown as a page shows it, by the page's own layout at the card's width (`card_page`): headings,
+lists, bold, code, quotes, links, and a table in its columns with its lines, its cells wrapping to
+the card. A comment's and an answer's words on their cards in the Comments pane are shown the
+same way wherever they hold Markdown; plain words keep the card's own wrapping, and a glance at
+a comment shows Markdown's plain words. While nothing has come, it
 says what's going on ("Thinking…", "Reading refs.bib…"). Past 14 rows the wheel scrolls it. Its
 buttons: Copy, Follow Up (a field in the card that goes on in the same side conversation), Make
 a Comment, and Dismiss (Esc). It stays while the file is worked on, so it can be read beside the
@@ -4096,6 +4100,12 @@ So the ease is about 14 ms, enough to blend one line into the next and too short
 holds, shown through a crop and a pixel offset, so a frame is a line of text per row and nothing is
 drawn. The page underneath is already at the end and only catches up now and then, because a typeset
 page is expensive to redraw. Typing or a click ends the glide at once.
+
+A box of words that scrolls under the wheel, as a to-do's description does, takes a page's step
+from the same wheel (`App::wheel_step`), but never more than the box shows less a row, so a row of
+what was in view stays in it: a page's fastest step, six, is more than the description's five
+rows. Until 4 December 2026 it moved a row an event at any pace, and crawled where a page beside
+it ran (the user, on 0.25.1: "tasks popup description scrolls could be smoother").
 
 Tiles are cut into bands at the edges of what moves on its own: the sidebar, the text, the minimap,
 the pane. A row's key says nothing of where the row stands. Whole-window tiles tied each row to

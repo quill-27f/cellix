@@ -5834,6 +5834,12 @@ impl App {
         self.scrolled.take()
     }
 
+    /// Rows one wheel event moves a page by, and whatever else scrolls as a page does: a
+    /// line an event in a trackpad's flood, more as a wheel keeps turning (`wheel.rs`).
+    pub(crate) fn wheel_step(&mut self, down: bool) -> usize {
+        self.wheel.lines(down, self.clock.now())
+    }
+
     pub fn handle(&mut self, event: Event) {
         self.blink_on(&event);
         // Whether Ctrl is held, for the pointer's link look. A key or a move carries it; a
@@ -19201,7 +19207,7 @@ impl App {
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let down = mouse.kind == MouseKind::ScrollDown;
-                let step = self.wheel.lines(down, std::time::Instant::now()) as isize;
+                let step = self.wheel_step(down) as isize;
                 let delta = if down { step } else { -step };
                 if in_sidebar && self.sidebar_view == SidebarView::Search {
                     self.search.scroll_by(delta);

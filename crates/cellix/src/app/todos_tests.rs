@@ -2120,6 +2120,123 @@ fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
     drop(dir);
 }
 
+/// The wheel moves a to-do's description as far as it moves a Markdown page, event for event:
+/// a row an event in a trackpad's flood, and more as a wheel keeps turning, up to what the box
+/// shows less a row. It moved a row a
+/// notch whatever the pace, so a long description crawled where a page beside it ran (the
+/// user, on 0.25.1: "tasks popup description scrolls could be smoother").
+#[test]
+fn a_descriptions_wheel_steps_as_a_pages_does() {
+    use cellix_input::MouseKind::{ScrollDown, ScrollUp};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let page: String = (1..=400)
+        .map(|n| format!("Paragraph {n} of the page.\n\n"))
+        .collect();
+    fs::write(root.join("notes.md"), page).unwrap();
+    let id = todos::add(root, "Go live", "you", "you", None, "").unwrap();
+    let steps: Vec<String> = (1..=200).map(|n| format!("Step {n:03}")).collect();
+    todos::describe(root, &id, &steps.join("\n")).unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 40));
+    app.clock = crate::clock::Clock::stopped();
+    app.open(&root.join("notes.md")).unwrap();
+    assert!(app.editors[0].rendered, "a rendered page");
+    app.run(Command::ShowTodos);
+
+    // How far each event moved the page, at a gap between events, and then the description.
+    let gap = |app: &App, ms: u64| app.clock.advance(std::time::Duration::from_millis(ms));
+    let page_steps = |app: &mut App, kind, ms: u64, events: usize| -> Vec<usize> {
+        gap(app, 1_000);
+        (0..events)
+            .map(|_| {
+                let before = app.editors[0].top();
+                gap(app, ms);
+                app.handle(mouse(kind, 110, 20));
+                app.editors[0].top().abs_diff(before)
+            })
+            .collect()
+    };
+    // Read off the grid: the step the box's first row shows.
+    let first_step = |app: &App| -> usize {
+        let Overlay::TodoForm(form) = &app.overlay else {
+            panic!("the dialog: {}", screen(app).text());
+        };
+        let text = app.todo_form_text(form);
+        let grid = screen(app);
+        let row: String = (text.x + 1..text.right().saturating_sub(1))
+            .map(|x| grid.cell(x, text.y).symbol.clone())
+            .collect();
+        let number = row.trim().strip_prefix("Step ").unwrap_or_else(|| {
+            panic!("a step in the box's first row: {row:?}");
+        });
+        number.parse().unwrap()
+    };
+    let box_steps = |app: &mut App, kind, ms: u64, events: usize| -> Vec<usize> {
+        gap(app, 1_000);
+        let over = {
+            let Overlay::TodoForm(form) = &app.overlay else {
+                panic!("the dialog");
+            };
+            let text = app.todo_form_text(form);
+            (text.x + 10, text.y + 2)
+        };
+        (0..events)
+            .map(|_| {
+                let before = first_step(app);
+                gap(app, ms);
+                app.handle(mouse(kind, over.0, over.1));
+                first_step(app).abs_diff(before)
+            })
+            .collect()
+    };
+
+    // A wheel turned on, a notch every 30 ms, gathers speed on the page; a trackpad's flood,
+    // 2 ms apart, is a row an event; a slow wheel stays a row a notch.
+    let paces = [(30, 24), (2, 20), (300, 4)];
+    let on_page: Vec<_> = paces
+        .iter()
+        .map(|&(ms, events)| page_steps(&mut app, ScrollDown, ms, events))
+        .collect();
+    let back: Vec<_> = paces
+        .iter()
+        .map(|&(ms, events)| page_steps(&mut app, ScrollUp, ms, events))
+        .collect();
+    assert!(
+        on_page[0].iter().any(|rows| *rows > 1),
+        "a page gathers speed: {on_page:?}"
+    );
+    assert!(on_page[1].iter().all(|rows| *rows == 1), "{on_page:?}");
+    assert!(on_page[2].iter().all(|rows| *rows == 1), "{on_page:?}");
+
+    // The box moves as the page did, but never by more than it shows less a row, so a row of
+    // what was in view stays: a page's fastest step is more than its five rows.
+    let most = super::todos_form::DESCRIPTION_STEP;
+    assert!(
+        on_page[0].iter().any(|rows| *rows > most),
+        "the page outruns the box at full speed: {on_page:?}"
+    );
+    let as_box = |steps: &[Vec<usize>]| -> Vec<Vec<usize>> {
+        steps
+            .iter()
+            .map(|pace| pace.iter().map(|rows| (*rows).min(most)).collect())
+            .collect()
+    };
+    app.open_todo_form_id(&id);
+    assert_eq!(first_step(&app), 1, "it opens at its start");
+    let in_box: Vec<_> = paces
+        .iter()
+        .map(|&(ms, events)| box_steps(&mut app, ScrollDown, ms, events))
+        .collect();
+    assert_eq!(in_box, as_box(&on_page), "down, as a page moves");
+    let box_back: Vec<_> = paces
+        .iter()
+        .map(|&(ms, events)| box_steps(&mut app, ScrollUp, ms, events))
+        .collect();
+    assert_eq!(box_back, as_box(&back), "and back up");
+    assert_eq!(first_step(&app), 1, "back at its start");
+    drop(dir);
+}
+
 /// The pointer over the file beside the list is on none of its rows: a row's × is its last
 /// column, and any point right of the list counted as that, so moving up and down over the
 /// editor lit the rows level with it and opened their tips (the user: "even if I move mouse

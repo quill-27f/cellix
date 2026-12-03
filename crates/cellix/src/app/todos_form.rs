@@ -21,6 +21,8 @@ const FORM_WIDTH: u16 = 76;
 /// Rows of words the description's box shows under its toolbar; it scrolls, by the wheel or
 /// with the caret, for the rest.
 const DESCRIPTION_ROWS: u16 = 5;
+/// The most rows one wheel event moves the description: what the box shows less a row.
+pub(super) const DESCRIPTION_STEP: usize = DESCRIPTION_ROWS as usize - 1;
 /// The description's box, from the dialog's top: its toolbar's row, then its words.
 const DESCRIPTION_TOP: u16 = 5;
 /// How far the toolbar is lowered in its row inside the box, in rows.
@@ -283,7 +285,7 @@ impl App {
     }
 
     /// The rows the description's words are written in, under its toolbar.
-    fn todo_form_text(&self, form: &TodoForm) -> Rect {
+    pub(super) fn todo_form_text(&self, form: &TodoForm) -> Rect {
         let frame = self.todo_form_description(form);
         Rect::new(frame.x, frame.y + 1, frame.w, DESCRIPTION_ROWS)
     }
@@ -727,8 +729,8 @@ impl App {
         };
     }
 
-    /// The wheel over the description's box scrolls its rows, a row a notch, and leaves the
-    /// caret where it is. True when the pointer was over the box.
+    /// The wheel over the description's box scrolls its rows as far as it moves a page, and
+    /// leaves the caret where it is. True when the pointer was over the box.
     pub(super) fn todo_form_wheel(&mut self, mouse: MouseEvent) -> bool {
         let Overlay::TodoForm(form) = &self.overlay else {
             return false;
@@ -742,10 +744,20 @@ impl App {
         let text = self.todo_form_text(form);
         let (rows, _, top) = self.description_rows(form, text, &*self.measure);
         let most = rows.len().saturating_sub(DESCRIPTION_ROWS as usize);
-        let top = match mouse.kind {
-            MouseKind::ScrollUp => top.saturating_sub(1),
-            MouseKind::ScrollDown => (top + 1).min(most),
+        let down = match mouse.kind {
+            MouseKind::ScrollUp => false,
+            MouseKind::ScrollDown => true,
             _ => return false,
+        };
+        // A page's step: a line an event in a trackpad's flood, gathering speed while a
+        // wheel keeps turning. A row a notch whatever the pace, it crawled where a page ran.
+        // Never more than the box shows less a row, so a row of what was in view stays in
+        // it: a page's fastest step, six, is more than the box's five rows.
+        let step = self.wheel_step(down).min(DESCRIPTION_STEP);
+        let top = if down {
+            (top + step).min(most)
+        } else {
+            top.saturating_sub(step)
         };
         if let Overlay::TodoForm(form) = &mut self.overlay {
             form.description_top = top;

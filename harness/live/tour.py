@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 397
+SCENES_IN_ALL = 402
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1635,7 +1635,8 @@ def ask_scenes(scratch):
     prints for a made-up answer: no real agent runs, and nothing here is anyone's words."""
     tools = f"{scratch}/ask-bin"
     slow = f"{scratch}/ask-slow-bin"
-    for folder in (tools, slow):
+    marked = f"{scratch}/ask-markdown-bin"
+    for folder in (tools, slow, marked):
         os.makedirs(folder)
     answer = ("Softmax turns the similarity scores into weights: it raises e to each score and "
               "divides by their sum, so every weight is positive and they add up to one. Here it "
@@ -1647,8 +1648,17 @@ def ask_scenes(scratch):
     first, rest = answer[:62], answer[62:]
     whole = [init, delta(first), delta(rest),
              json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answer})]
+    # An answer in Markdown, as agents write them: a heading, bold, code, a list and a table.
+    table = ("### Softmax or a plain sum\n\nSoftmax keeps **every weight positive**, even for a "
+             "negative score; dividing by the sum doesn't.\n\n- `exp` makes the larger scores count "
+             "more\n- a temperature sharpens or flattens the weights\n\n"
+             "| Scores | Plain sum | Softmax |\n|---|---|---|\n| 2, 1, 1 | 0.50, 0.25, 0.25 | "
+             "0.58, 0.21, 0.21 |\n| 2, -1, 1 | 1.00, -0.50, 0.50 | 0.71, 0.04, 0.26 |\n")
+    marked_lines = [init, json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                                      "result": table})]
     # The streaming one stops after its first words, as a run still thinking does.
-    for folder, lines, tail in ((tools, whole, ""), (slow, [init, delta(first)], "exec sleep 300\n")):
+    for folder, lines, tail in ((tools, whole, ""), (slow, [init, delta(first)], "exec sleep 300\n"),
+                                (marked, marked_lines, "")):
         with open(f"{folder}/lines", "w") as f:
             f.write("\n".join(lines) + "\n")
         with open(f"{folder}/claude", "w") as f:
@@ -1660,6 +1670,13 @@ def ask_scenes(scratch):
              ["until", "Simplify"], ["wait", 0.4]]
     asked = [*field, ["keys", "What does it do here?\r"]]
     done = [*asked, ["until", "Make a Comment"], ["wait", 0.6]]
+    md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", "Make a Comment"],
+               ["wait", 0.6]]
+    # On cells the word's letters are the page's own, where the pixels' cells hold others, and
+    # Ask is its key, Alt+A.
+    md_cells = [["wait", 1.5], ["double", *ON("softmax", 3)], ["wait", 0.5],
+                ["keys", "\x1ba"], ["until", "Simplify"], ["wait", 0.4],
+                *md_done[len(field):]]
     follow = [*done, ["click", *ON("Follow Up")], ["until", "Ask a follow-up"],
               ["keys", "And in one line?"], ["wait", 0.6]]
     # A question longer than the field is wide wraps under one box, and the caret's line shows.
@@ -1676,11 +1693,23 @@ def ask_scenes(scratch):
         ("q3-ask-answer-narrow", done, tools, {"size": "100x44"}),
         ("q4-ask-follow-up", follow, tools, {}),
         ("q5-ask-no-agent", [*field[:-2], ["until", "Ask needs"], ["wait", 0.4]], None, {}),
+        # An answer in Markdown, shown as a page shows it: its table in columns on the card, in
+        # both themes, on cells, and in a narrower window where the table's cells wrap; then
+        # made a comment, its card in the Comments pane showing it the same.
+        ("q6-ask-markdown", md_done, marked, {}),
+        ("q6-ask-markdown-light", md_done, marked, {"background": "eff1f5"}),
+        ("q6-ask-markdown-cells", md_cells, marked, {"tier": "cells"}),
+        ("q6-ask-markdown-narrow", md_done, marked, {"size": "72x44"}),
+        ("q7-ask-markdown-comment", [*md_done, ["click", *ON("Make a Comment")],
+                                     ["until", "Check My"], ["wait", 0.8]], marked, {}),
     ]
     for name, steps, folder, extra in scenes:
         cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
         path = f"{folder}:{system}" if folder else system
         env = {"XDG_CACHE_HOME": cache, "PATH": path}
+        tier = extra.pop("tier", None)
+        if tier:
+            env["CELLIX_TIER"] = tier
         shoot(name, steps, NOTE_FILE, **{"size": "150x44", **extra}, env=env)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)

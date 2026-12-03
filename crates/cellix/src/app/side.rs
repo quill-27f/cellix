@@ -137,8 +137,12 @@ enum Row {
     Field(String, bool, Option<usize>, Option<(usize, usize)>, usize),
     /// The choice of the agent's conversation, and whether it's chosen.
     Choice(bool),
-    /// A row of the answer, or of what's wrong.
+    /// A row of what's wrong, or of what Ask will send.
     Words(String),
+    /// A row of the answer, laid out as a page lays out its Markdown (`card_page`): a table
+    /// in its columns, a heading, a list, code. It's a row of the answer as written, its marks
+    /// and all, where `Words` showed the marks of a table as rows of pipes.
+    Page(Box<crate::rendered::Row>),
     /// What it's doing, quietly, while nothing's come.
     Doing(String),
     /// The pages the question was sent, and the pages the answer cites among them — what a
@@ -197,36 +201,15 @@ impl Card {
     }
 }
 
-/// An answer's Markdown as plain words, as a comment's are shown: its marks for bold, code and
-/// headings left out, and a list's items each a bullet.
-pub(super) fn plain(text: &str) -> String {
-    let mut out = Vec::new();
-    let mut fenced = false;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            out.push(line.to_string());
-            continue;
-        }
-        let indent = &line[..line.len() - trimmed.len()];
-        let body = trimmed.trim_start_matches('#').trim_start();
-        let body = if trimmed.starts_with('#') {
-            body
-        } else {
-            trimmed
-        };
-        let body = match body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
-            Some(item) => format!("• {item}"),
-            None => body.to_string(),
-        };
-        let body = body.replace("**", "").replace("__", "").replace('`', "");
-        out.push(format!("{indent}{body}"));
-    }
-    out.join("\n")
+/// The answer's words as they're laid out on the card: what a place in a row of it counts from.
+fn answer_words(side: &Side) -> &str {
+    side.answer.trim()
+}
+
+/// The web addresses in an answer, as the letters they take of its words: a link's words and
+/// a bare address both show as a link, and a press on either opens it.
+fn answer_links(words: &str) -> Vec<(usize, usize)> {
+    crate::card_page::char_spans(words, &threads::web_spans(words))
 }
 
 /// The pages an answer cites as "p. 3" or "page 3", in the order it names them, once each.
@@ -1051,6 +1034,37 @@ impl App {
         // The choice of the agent's conversation, anywhere on its row.
         let top = card.area.y + 1;
         let row = mouse.y.checked_sub(top).map(usize::from);
+        // A link in the answer, which opens as a page's does.
+        if let Some(Row::Page(laid)) = row.and_then(|r| card.rows.get(r))
+            && let Some(side) = self.side.as_ref()
+        {
+            let words = answer_words(side);
+            let links = answer_links(words);
+            let x = mouse.fine_x - f32::from(card.area.x + INSET);
+            let at = crate::card_page::glyph_at(laid, x).and_then(|g| g.at);
+            let address = at.and_then(|at| {
+                let link = links
+                    .iter()
+                    .find(|(s, e)| *s <= at && at < *e)
+                    .or_else(|| {
+                        let spans = threads::web_spans(words);
+                        let (s, e) = crate::card_page::link_span(words, at, &spans)?;
+                        let found = crate::card_page::char_spans(words, &[(s, e)]);
+                        links.iter().find(|span| Some(*span) == found.first())
+                    })?;
+                Some(
+                    words
+                        .chars()
+                        .skip(link.0)
+                        .take(link.1 - link.0)
+                        .collect::<String>(),
+                )
+            });
+            if let Some(address) = address {
+                self.open_linked(super::links::Linked::Web(address));
+                return;
+            }
+        }
         if let Some(Row::Choice(_)) = row.and_then(|r| card.rows.get(r))
             && let Some(side) = self.side.as_mut()
         {
@@ -1232,7 +1246,8 @@ impl App {
         let (file, page) = (file.clone(), *page);
         let quote = side.quote.clone();
         let asked = self.side_question_words(&side.asked);
-        let answer = plain(&side.answer);
+        // Its Markdown as written: the Notes are a Markdown page, which shows it as the card did.
+        let answer = side.answer.trim().to_string();
         let root = self.workspace.root().to_path_buf();
         let document = root.join(&file);
         let note = crate::notes::file(&root, &document);
@@ -1702,7 +1717,7 @@ impl App {
                 rows.push(Row::Head(side.asked.clone(), who));
                 let body = match phase {
                     Phase::Failed(why) => why.clone(),
-                    _ => plain(&side.answer),
+                    _ => side.answer.clone(),
                 };
                 if body.trim().is_empty() {
                     let doing = if side.doing.is_empty() {
@@ -1711,12 +1726,29 @@ impl App {
                         format!("{}…", side.doing)
                     };
                     rows.push(Row::Doing(doing));
-                } else {
+                } else if matches!(phase, Phase::Failed(_)) {
                     let lines = threads::wrap(body.trim(), width, measure);
                     let most = lines.len().min(ANSWER_ROWS.max(1));
                     let skip = side.top.min(lines.len().saturating_sub(most));
                     for line in lines.into_iter().skip(skip).take(most) {
                         rows.push(Row::Words(line));
+                    }
+                } else {
+                    // The answer as a page shows Markdown, at the card's width.
+                    let laid = crate::card_page::lay_out(answer_words(side), width, 100, measure);
+                    let most = laid.len().min(ANSWER_ROWS.max(1));
+                    let skip = side.top.min(laid.len().saturating_sub(most));
+                    for row in laid.into_iter().skip(skip).take(most) {
+                        rows.push(Row::Page(Box::new(row)));
+                    }
+                    // A table's or code's box ending the answer keeps a row of air over the
+                    // buttons, as its words would: its foot stood 12 px over them. On cells
+                    // there's no box, and the card's own gap is the air.
+                    if let Some(Row::Page(last)) = rows.last()
+                        && (last.table.is_some() || last.shaded)
+                        && !measure.in_cells()
+                    {
+                        rows.push(Row::Doing(String::new()));
                     }
                 }
                 // What the question was sent, and what the answer cites among it. A page the
@@ -1794,9 +1826,38 @@ impl App {
         let x = area.x + INSET;
         let right = area.right().saturating_sub(INSET);
         let mut caret = None;
+        // What the answer's words stand on, as a page's: a table's box and lines, code's ground.
+        let paged: Vec<(&crate::rendered::Row, f32)> = (card.rows.iter().enumerate())
+            .filter_map(|(n, row)| match row {
+                Row::Page(laid) => Some((&**laid, f32::from(area.y + 1 + n as u16))),
+                _ => None,
+            })
+            .collect();
+        let look = (&*self.measure, theme);
+        let place = (f32::from(x), f32::from(right), theme.popup);
+        crate::card_page::draw_blocks(grid, &paged, place, look);
+        let words = answer_words(side);
+        let links = answer_links(words);
+        let linked = |g: &crate::rendered::Glyph| {
+            g.tone == crate::rendered::Tone::Link
+                || g.at
+                    .is_some_and(|at| links.iter().any(|(s, e)| *s <= at && at < *e))
+        };
         for (n, row) in card.rows.iter().enumerate() {
             let y = area.y + 1 + n as u16;
             match row {
+                Row::Page(laid) => {
+                    let place = crate::card_page::Look {
+                        x: f32::from(x),
+                        y,
+                        right: f32::from(right),
+                        ground: theme.popup,
+                        words: theme.text.fg,
+                        selected: None,
+                        linked: &linked,
+                    };
+                    crate::card_page::draw_row(grid, laid, &place, look);
+                }
                 Row::Head(text, who) => {
                     let running = side.running.is_some();
                     let who_wide = if who.is_empty() {

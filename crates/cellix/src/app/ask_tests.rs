@@ -1530,3 +1530,213 @@ fn an_unreadable_notes_entry_is_not_written_over() {
         "what was there is untouched"
     );
 }
+
+// ---- An answer in Markdown, shown as a page shows it ----
+
+/// An answer as an agent writes one: a heading, a list, inline code, bold, and a table.
+const MARKDOWN: &str = "## Two options\n\nIt depends on **the load**:\n\n- Batch the `writes`\n- Stream them\n\n| Mode | Latency | Cost |\n|---|---|---|\n| Batch | High | Low |\n| Stream | Low | High |\n";
+
+/// A stand-in Claude Code whose answer is `answer`, whole.
+fn answering(dir: &Path, answer: &str) {
+    let result = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": answer,
+    });
+    let init = r#"{"type":"system","subtype":"init","session_id":"md-1","cwd":"/p"}"#;
+    stand_in(dir, "claude", &[init, &result.to_string()]);
+}
+
+/// Where `word` is on the screen between columns `from` and `to`, if it's there.
+fn find_in(grid: &Grid, word: &str, (from, to): (u16, u16)) -> Option<(u16, u16)> {
+    (0..grid.height()).find_map(|y| {
+        let row: Vec<char> = grid.row_text(y).chars().collect();
+        let to = (to as usize).min(row.len());
+        let part: String = row[(from as usize).min(to)..to].iter().collect();
+        let at = part.find(word)?;
+        Some((from + part[..at].chars().count() as u16, y))
+    })
+}
+
+/// The column `word` starts at on row `y`, between columns `from` and `to`.
+fn column_of(grid: &Grid, y: u16, word: &str, (from, to): (u16, u16)) -> Option<u16> {
+    let row: String = (grid.row_text(y).chars())
+        .skip(from as usize)
+        .take((to - from) as usize)
+        .collect();
+    row.find(word)
+        .map(|i| from + row[..i].chars().count() as u16)
+}
+
+/// Asserts that the answer's table stands in columns between `from` and `to`: its head and
+/// rows each on a row of their own, each column's words starting at one place, no row of the
+/// source's pipes and dashes shown, and the table's lines between the columns.
+fn shows_the_table(grid: &Grid, inside: (u16, u16)) {
+    let text = grid.text();
+    assert!(
+        !text.contains("|---"),
+        "the table's rule as written: {text}"
+    );
+    assert!(
+        !text.contains("| Mode"),
+        "the table's pipes as written: {text}"
+    );
+    let at = |word: &str| {
+        find_in(grid, word, inside).unwrap_or_else(|| panic!("{word} isn't shown: {text}"))
+    };
+    let (mode, latency, cost) = (at("Mode"), at("Latency"), at("Cost"));
+    let stream = at("Stream │");
+    let batch = (0..stream.1)
+        .rev()
+        .find_map(|y| column_of(grid, y, "Batch", inside).map(|x| (x, y)))
+        .unwrap_or_else(|| panic!("the batch row: {text}"));
+    assert!(
+        mode.1 == latency.1 && latency.1 == cost.1,
+        "the head on one row: {text}"
+    );
+    assert!(
+        mode.1 < batch.1 && batch.1 < stream.1,
+        "a row a line: {text}"
+    );
+    assert_eq!(mode.0, batch.0, "the first column's words line up: {text}");
+    assert_eq!(
+        batch.0, stream.0,
+        "the first column's words line up: {text}"
+    );
+    // "High" is the second column's word on the batch row and the third's on the stream row;
+    // "Low" the other way round.
+    let column = |y: u16, word: &str| column_of(grid, y, word, inside);
+    assert_eq!(column(batch.1, "High"), Some(latency.0), "{text}");
+    assert_eq!(column(stream.1, "Low"), Some(latency.0), "{text}");
+    assert_eq!(column(batch.1, "Low"), Some(cost.0), "{text}");
+    assert_eq!(column(stream.1, "High"), Some(cost.0), "{text}");
+    let head: String = grid.row_text(mode.1);
+    assert!(head.contains('│'), "the line between columns: {head}");
+}
+
+/// An answer in Markdown shows on the Ask card as the page shows Markdown: its heading without
+/// its hashes, its list's items each after a bullet, its bold and code without their marks,
+/// and its table in columns, the head over its rows and each column's words lined up. Shown as
+/// written, the table was rows of pipes and dashes (the user's report on 0.25.1).
+#[test]
+fn an_answer_in_markdown_shows_as_a_page_on_the_card() {
+    let (dir, mut app) = page();
+    answering(dir.path(), MARKDOWN);
+    select(&mut app, "ICL");
+    app.run(Command::AskAgent);
+    typed(&mut app, "Which way?");
+    key(&mut app, Key::Enter);
+    let grid = answered(&mut app);
+    let card = app.side_card().unwrap().area;
+    let inside = (card.x, card.right());
+    let text = grid.text();
+    let at = |word: &str| {
+        find_in(&grid, word, inside).unwrap_or_else(|| panic!("{word} isn't on the card: {text}"))
+    };
+    let heading = at("Two options");
+    // The card's words, row by row.
+    let on_card: String = (card.y..card.bottom())
+        .map(|y| {
+            let row: String = grid.row_text(y).chars().skip(card.x as usize).collect();
+            row.chars().take(card.w as usize).collect::<String>() + "\n"
+        })
+        .collect();
+    assert!(
+        !on_card.contains("## Two"),
+        "the heading's marks: {on_card}"
+    );
+    assert!(!on_card.contains("**"), "bold's marks: {on_card}");
+    assert!(!on_card.contains('`'), "code's marks: {on_card}");
+    let (batch, stream) = (at("Batch the writes"), at("Stream them"));
+    for item in [batch, stream] {
+        let row = grid.row_text(item.1);
+        assert!(row.contains('•'), "a list's item after its bullet: {row}");
+    }
+    assert!(heading.1 < batch.1 && batch.1 < stream.1, "{text}");
+    shows_the_table(&grid, inside);
+    // The answer is kept as written, Markdown and all, for Copy and Make a Comment.
+    let answer = app.side.as_ref().map(|s| s.answer.clone());
+    assert_eq!(answer.as_deref().map(str::trim), Some(MARKDOWN.trim()));
+}
+
+/// The answer made a comment shows the same in the Comments pane: its table in columns on the
+/// card's answer, its heading as on the Ask card. A comment's words read the same in every
+/// place they're shown.
+#[test]
+fn an_answer_in_markdown_made_a_comment_shows_as_a_page_on_its_card() {
+    let (dir, mut app) = page();
+    answering(dir.path(), MARKDOWN);
+    select(&mut app, "ICL");
+    app.run(Command::AskAgent);
+    typed(&mut app, "Which way?");
+    key(&mut app, Key::Enter);
+    answered(&mut app);
+    press(&mut app, MAKE_COMMENT);
+    let grid = screen(&app);
+    let pane = app.dock_panel().expect("the Comments pane");
+    let inside = (pane.x, pane.right());
+    let text = grid.text();
+    assert!(
+        find_in(&grid, "Two options", inside).is_some(),
+        "the answer's heading on the card: {text}"
+    );
+    assert!(!text.contains("## Two"), "{text}");
+    shows_the_table(&grid, inside);
+}
+
+/// A table wider than the card wraps its cells to the card's width, as on a page: every word
+/// stays on the card.
+#[test]
+fn a_tables_cells_wrap_to_the_cards_width() {
+    let (dir, mut app) = page();
+    let answer = "| Option | What it does | When to use it |\n|---|---|---|\n| Batching the writes together | Groups many small writes into one larger one before it goes to disk | When the load is high and each write is small |\n";
+    answering(dir.path(), answer);
+    select(&mut app, "ICL");
+    app.run(Command::AskAgent);
+    key(&mut app, Key::Enter);
+    let grid = answered(&mut app);
+    let card = app.side_card().unwrap().area;
+    for word in ["Batching", "together", "Groups", "disk", "small"] {
+        let found = find_in(&grid, word, (card.x, card.right()));
+        assert!(found.is_some(), "{word} on the card:\n{}", grid.text());
+    }
+    assert!(!grid.text().contains("|---"), "{}", grid.text());
+}
+
+/// A question that wraps in Ask's field stands a line a row, as the card's answer does and as
+/// a page's paragraph does: its painted lines are a row apart, no further.
+#[test]
+fn a_wrapped_question_is_spaced_as_the_cards_words_are() {
+    use cellix_render::{FontMeasure, Paint, UNIT};
+    let (dir, mut app) = page();
+    stand_in(dir.path(), "claude", CLAUDE);
+    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    select(&mut app, "ICL");
+    app.run(Command::AskAgent);
+    let words: Vec<String> = (1..=14).map(|n| format!("word{n:02}")).collect();
+    typed(&mut app, &words.join(" "));
+    let grid = screen(&app);
+    let card = app.side_card().unwrap().area;
+    let (left, right) = (i32::from(card.x) * UNIT, i32::from(card.right()) * UNIT);
+    // The painted words of the field: each line's run of words, by where it stands.
+    let mut lines: Vec<f32> = (grid.paint.iter())
+        .filter_map(|p| match p {
+            Paint::Text { y, text, x, .. } if text.contains("word") && *x >= left && *x < right => {
+                Some(*y as f32 / UNIT as f32)
+            }
+            _ => None,
+        })
+        .collect();
+    lines.sort_by(f32::total_cmp);
+    lines.dedup();
+    assert!(
+        lines.len() >= 2,
+        "the question wraps: {lines:?}\n{}",
+        grid.text()
+    );
+    for pair in lines.windows(2) {
+        let apart = pair[1] - pair[0];
+        assert!(
+            (apart - 1.0).abs() < 0.01,
+            "the field's lines {apart} rows apart: {lines:?}"
+        );
+    }
+}

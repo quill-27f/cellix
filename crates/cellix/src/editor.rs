@@ -59,7 +59,7 @@ const MIN_MINIMAP_PANE: u16 = 90;
 /// because a full reparse on each key starts to show.
 const MAX_INLINE_HIGHLIGHT: usize = 32 * 1024;
 /// How far a tall heading sits below its row: closer to its own text than to what's above.
-const TALL_DROP: f32 = 0.78;
+pub(crate) const TALL_DROP: f32 = 0.78;
 /// Columns left of a page's text: a comment's ◆ and a change's bar each have a cell of
 /// their own there at every width, clear of each other and of the text.
 const PAGE_MARGIN: u16 = 4;
@@ -355,9 +355,197 @@ fn display_width(c: char, column: usize, tab: usize) -> usize {
     }
 }
 
+/// A page's table as its box is drawn under its words: its head's ground, coloured cells, what's
+/// selected (`ranges`), the lines between its lines and its columns, and the box round it, open
+/// where it's cut. `rows` are the table's, the first standing at `top`; its columns count from
+/// `start`, and what shows of it is between `left` and `edge`. A card showing Markdown draws its
+/// tables with it too.
+pub(crate) fn draw_table_box(
+    grid: &mut Grid,
+    rows: &[Row],
+    top: f32,
+    (start, left, edge): (f32, f32, f32),
+    ranges: &[(usize, usize)],
+    (theme, (head_fill, lines)): (&Theme, (Rgb, Rgb)),
+) {
+    let Some(table) = rows.first().and_then(|row| row.table.as_ref()) else {
+        return;
+    };
+    let (end, height) = (rows.len(), rows.len() as f32);
+    let y_of = |at: usize| top + at as f32;
+    let reach = table.columns.last().copied().unwrap_or(0.0);
+    let (from, to) = (start.max(left), (start + reach).min(edge));
+    let width = (to - from).max(0.0);
+    let part_of = |at: usize| rows[at].table.as_ref().map(|t| (t.header, t.part));
+    // Where it's cut, its box is left open: a closed end says the table ends there.
+    let (cut_left, cut_right) = (start < left, start + reach > edge);
+    let open = cut_left || cut_right;
+    if table.header {
+        // Its line of the table can take several rows.
+        let rows = (0..end).take_while(|at| part_of(*at).is_some_and(|p| p.0));
+        let head = Bounds::cells(from, top + 0.02, width, rows.count() as f32);
+        grid.panel(head, if open { 0 } else { 14 }, Some(head_fill), None);
+    }
+    // A coloured cell stands on its colour, from its lines to its lines, as in a PDF.
+    for (at, row) in rows.iter().enumerate().take(end) {
+        let Some(laid) = &row.table else {
+            continue;
+        };
+        for (column, shade) in laid.shades.iter().enumerate() {
+            let Some(shade) = shade else {
+                continue;
+            };
+            let (Some(&a), Some(&b)) = (laid.columns.get(column), laid.columns.get(column + 1))
+            else {
+                continue;
+            };
+            let (a, b) = ((start + a).max(from), (start + b).min(to));
+            // A whole row, from line to line: a panel less than a row tall
+            // stands at the line's height in the middle of a taller row.
+            if b > a {
+                let bounds = Bounds::cells(a, y_of(at), b - a, 1.0);
+                grid.panel(bounds, 0, Some(theme.cell_shade(*shade)), None);
+            }
+        }
+    }
+    // What's selected stands under the table's lines, which still say it's a table:
+    // a cell taken whole fills its box from line to line, and one taken in part
+    // has its words selected, each row of it whole.
+    for at in (0..end).filter(|_| !ranges.is_empty()) {
+        let row = &rows[at];
+        let Some(laid) = &row.table else {
+            continue;
+        };
+        let taken = rendered::taken_in(row, ranges);
+        for cell in 0..row.cells.len() {
+            let Some((first, last)) = laid.edges(cell) else {
+                continue;
+            };
+            let (a, b) = if row.cell_taken(cell, ranges) {
+                (first, last)
+            } else {
+                let inside = |(g, taken): &(&Glyph, &bool)| {
+                    **taken && g.tone != Tone::TableLine && g.x >= first && g.x < last
+                };
+                let mut words = row.glyphs.iter().zip(&taken).filter(inside);
+                let Some((head, _)) = words.next() else {
+                    continue;
+                };
+                let tail = words.next_back().map_or(*head, |(g, _)| *g);
+                (head.x, tail.x + tail.advance)
+            };
+            let (a, b) = ((start + a).max(from), (start + b).min(to));
+            if b > a {
+                let bounds = Bounds::cells(a, y_of(at), b - a, 1.0);
+                grid.panel(bounds, 0, Some(theme.selection), None);
+            }
+        }
+    }
+    // A line under each line of the table, not under each row one takes, nor
+    // through a cell merged down across it.
+    for at in (1..end).filter(|at| part_of(*at).is_some_and(|p| p.1 == 0)) {
+        let Some(laid) = &rows[at].table else {
+            continue;
+        };
+        let count = laid.columns.len().saturating_sub(1);
+        let joined = |c: usize| laid.joined.get(c).copied().unwrap_or(false);
+        let mut column = 0;
+        while column < count {
+            if joined(column) {
+                column += 1;
+                continue;
+            }
+            let first = column;
+            while column < count && !joined(column) {
+                column += 1;
+            }
+            let a = (start + laid.columns[first]).max(from);
+            let b = (start + laid.columns[column]).min(to);
+            if b > a {
+                grid.hairline(Bounds::cells(a, y_of(at), b - a, 0.0), lines);
+            }
+        }
+    }
+    // The lines between columns, each as one line down the rows it runs through,
+    // and none inside a merged cell.
+    let inner = table.columns.len().saturating_sub(2);
+    let shows = |at: usize, column: usize| rows[at].table.as_ref().is_some_and(|t| t.bar(column));
+    for (column, &offset) in table.columns.iter().enumerate().take(inner + 1).skip(1) {
+        let x = start + offset;
+        if x <= from || x >= to {
+            continue;
+        }
+        let mut at = 0;
+        while at < end {
+            if !shows(at, column) {
+                at += 1;
+                continue;
+            }
+            let first = at;
+            while at < end && shows(at, column) {
+                at += 1;
+            }
+            let whole = first == 0 && at == end;
+            let over = if first == 0 && !whole && at - first > 1 {
+                top + 0.02
+            } else {
+                y_of(first)
+            };
+            let under = if at == end && at - first > 1 {
+                top + height - 0.02
+            } else {
+                y_of(at)
+            };
+            let (over, under) = if whole {
+                (top + 0.02, top + height - 0.02)
+            } else {
+                (over, under)
+            };
+            let line = Bounds::cells(x, over, 0.0, under - over);
+            grid.hairline(line, lines);
+        }
+    }
+    if open {
+        let (above, below) = (top + 0.02, top + height - 0.02);
+        for y in [above, below] {
+            grid.hairline(Bounds::cells(from, y, width, 0.0), lines);
+        }
+        let ends = [(from, cut_left), (to, cut_right)];
+        for (x, _) in ends.into_iter().filter(|(_, cut)| !cut) {
+            let line = Bounds::cells(x, above, 0.0, below - above);
+            grid.hairline(line, lines);
+        }
+    } else {
+        let bounds = Bounds::cells(from, top + 0.02, width, height - 0.04);
+        grid.panel(bounds, 14, None, Some(lines));
+    }
+}
+
+/// The colour a page's words of a tone are drawn in: a card showing Markdown takes the same.
+pub(crate) fn tone_ink(tone: Tone, theme: &Theme) -> Rgb {
+    match tone {
+        Tone::Text | Tone::Block(None) => theme.text.fg,
+        Tone::Heading => theme.heading,
+        Tone::Code => theme.string,
+        Tone::Block(Some(token)) => theme.token(token),
+        Tone::Link | Tone::Check(_) => theme.accent,
+        Tone::Dim | Tone::TableLine => theme.gutter.fg,
+        Tone::Formula { .. } | Tone::Source | Tone::Marked => theme.text.fg,
+        Tone::Struck | Tone::Raised | Tone::Lowered => theme.text.fg,
+        Tone::Footnote => theme.accent,
+        Tone::Callout(kind) => callout_colour(kind, theme),
+        Tone::Inserted => theme.inserted(),
+        Tone::Deleted | Tone::Failed => theme.deleted(),
+        Tone::FailedChip => theme.failed_ink(),
+        Tone::Margin(_) => theme.gutter.fg,
+        Tone::Note => theme.text.fg,
+        Tone::NoteMark => theme.accent,
+    }
+}
+
 /// The colour a callout's bar and title take. Dark, Important and Warning are graphite's
 /// magenta and yellow: the light theme's purple was 3.8 to 1 on herdr's sheet.
-fn callout_colour(kind: Callout, theme: &Theme) -> Rgb {
+pub(crate) fn callout_colour(kind: Callout, theme: &Theme) -> Rgb {
     let light = theme.is_light();
     match kind {
         Callout::Note => theme.accent,
@@ -5103,164 +5291,14 @@ impl Editor {
                     let ends = (left + side, edge - side, y);
                     self.draw_block_thumb(grid, ends, (moved, most), theme);
                 }
-            } else if let Some(table) = &row.table {
+            } else if row.table.is_some() {
                 // A table too wide even with its cells wrapped shows as much as there's room
                 // for, between the page's edge and the pane's, and never over what's beside it.
-                let reach = table.columns.last().copied().unwrap_or(0.0);
                 let moved = wide.map_or(0.0, |(at, _)| self.row_shift(area, at));
-                let start = left - moved;
-                let (from, to) = (start.max(left), (start + reach).min(edge));
-                let width = (to - from).max(0.0);
-                let part_of = |at: usize| rows[at].table.as_ref().map(|t| (t.header, t.part));
-                // Where it's cut, its box is left open: a closed end says the table ends there.
-                let (cut_left, cut_right) = (start < left, start + reach > edge);
-                let open = cut_left || cut_right;
-                if table.header {
-                    // Its line of the table can take several rows.
-                    let rows = (index..end).take_while(|at| part_of(*at).is_some_and(|p| p.0));
-                    let head = Bounds::cells(from, top + 0.02, width, rows.count() as f32);
-                    grid.panel(head, if open { 0 } else { 14 }, Some(theme.code_bg), None);
-                }
-                // A coloured cell stands on its colour, from its lines to its lines, as in a PDF.
-                for (at, row) in rows.iter().enumerate().take(end).skip(index) {
-                    let Some(laid) = &row.table else {
-                        continue;
-                    };
-                    for (column, shade) in laid.shades.iter().enumerate() {
-                        let Some(shade) = shade else {
-                            continue;
-                        };
-                        let (Some(&a), Some(&b)) =
-                            (laid.columns.get(column), laid.columns.get(column + 1))
-                        else {
-                            continue;
-                        };
-                        let (a, b) = ((start + a).max(from), (start + b).min(to));
-                        // A whole row, from line to line: a panel less than a row tall
-                        // stands at the line's height in the middle of a taller row.
-                        if b > a {
-                            let bounds = Bounds::cells(a, y_of(at), b - a, 1.0);
-                            grid.panel(bounds, 0, Some(theme.cell_shade(*shade)), None);
-                        }
-                    }
-                }
-                // What's selected stands under the table's lines, which still say it's a table:
-                // a cell taken whole fills its box from line to line, and one taken in part
-                // has its words selected, each row of it whole.
                 let ranges = self.selected_ranges();
-                for at in (index..end).filter(|_| !ranges.is_empty()) {
-                    let row = &rows[at];
-                    let Some(laid) = &row.table else {
-                        continue;
-                    };
-                    let taken = rendered::taken_in(row, &ranges);
-                    for cell in 0..row.cells.len() {
-                        let Some((first, last)) = laid.edges(cell) else {
-                            continue;
-                        };
-                        let (a, b) = if row.cell_taken(cell, &ranges) {
-                            (first, last)
-                        } else {
-                            let inside = |(g, taken): &(&Glyph, &bool)| {
-                                **taken && g.tone != Tone::TableLine && g.x >= first && g.x < last
-                            };
-                            let mut words = row.glyphs.iter().zip(&taken).filter(inside);
-                            let Some((head, _)) = words.next() else {
-                                continue;
-                            };
-                            let tail = words.next_back().map_or(*head, |(g, _)| *g);
-                            (head.x, tail.x + tail.advance)
-                        };
-                        let (a, b) = ((start + a).max(from), (start + b).min(to));
-                        if b > a {
-                            let bounds = Bounds::cells(a, y_of(at), b - a, 1.0);
-                            grid.panel(bounds, 0, Some(theme.selection), None);
-                        }
-                    }
-                }
-                // A line under each line of the table, not under each row one takes, nor
-                // through a cell merged down across it.
-                for at in (index + 1..end).filter(|at| part_of(*at).is_some_and(|p| p.1 == 0)) {
-                    let Some(laid) = &rows[at].table else {
-                        continue;
-                    };
-                    let count = laid.columns.len().saturating_sub(1);
-                    let joined = |c: usize| laid.joined.get(c).copied().unwrap_or(false);
-                    let mut column = 0;
-                    while column < count {
-                        if joined(column) {
-                            column += 1;
-                            continue;
-                        }
-                        let first = column;
-                        while column < count && !joined(column) {
-                            column += 1;
-                        }
-                        let a = (start + laid.columns[first]).max(from);
-                        let b = (start + laid.columns[column]).min(to);
-                        if b > a {
-                            grid.hairline(
-                                Bounds::cells(a, y_of(at), b - a, 0.0),
-                                theme.popup_border,
-                            );
-                        }
-                    }
-                }
-                // The lines between columns, each as one line down the rows it runs through,
-                // and none inside a merged cell.
-                let inner = table.columns.len().saturating_sub(2);
-                let shows = |at: usize, column: usize| {
-                    rows[at].table.as_ref().is_some_and(|t| t.bar(column))
-                };
-                for (column, &offset) in table.columns.iter().enumerate().take(inner + 1).skip(1) {
-                    let x = start + offset;
-                    if x <= from || x >= to {
-                        continue;
-                    }
-                    let mut at = index;
-                    while at < end {
-                        if !shows(at, column) {
-                            at += 1;
-                            continue;
-                        }
-                        let first = at;
-                        while at < end && shows(at, column) {
-                            at += 1;
-                        }
-                        let whole = first == index && at == end;
-                        let over = if first == index && !whole && at - first > 1 {
-                            top + 0.02
-                        } else {
-                            y_of(first)
-                        };
-                        let under = if at == end && at - first > 1 {
-                            top + height - 0.02
-                        } else {
-                            y_of(at)
-                        };
-                        let (over, under) = if whole {
-                            (top + 0.02, top + height - 0.02)
-                        } else {
-                            (over, under)
-                        };
-                        let line = Bounds::cells(x, over, 0.0, under - over);
-                        grid.hairline(line, theme.popup_border);
-                    }
-                }
-                if open {
-                    let (above, below) = (top + 0.02, top + height - 0.02);
-                    for y in [above, below] {
-                        grid.hairline(Bounds::cells(from, y, width, 0.0), theme.popup_border);
-                    }
-                    let ends = [(from, cut_left), (to, cut_right)];
-                    for (x, _) in ends.into_iter().filter(|(_, cut)| !cut) {
-                        let line = Bounds::cells(x, above, 0.0, below - above);
-                        grid.hairline(line, theme.popup_border);
-                    }
-                } else {
-                    let bounds = Bounds::cells(from, top + 0.02, width, height - 0.04);
-                    grid.panel(bounds, 14, None, Some(theme.popup_border));
-                }
+                let place = (left - moved, left, edge);
+                let inks = (theme, (theme.code_bg, theme.popup_border));
+                draw_table_box(grid, &rows[index..end], top, place, &ranges, inks);
                 if let (Some((_, most)), true) = (wide, whole) {
                     let under = (top + height - 0.02).min(area.bottom() as f32 - 0.4);
                     let y = under + THUMB_UNDER;
@@ -5536,24 +5574,7 @@ impl Editor {
             !cut_cells.is_empty() && cell_of(g.x).is_some_and(|c| cut_cells.contains(&c))
         };
         let hidden = |g: &Glyph| (moved > 0.0 && g.x - moved < EDGE_AIR) || past(g) || cut_cell(g);
-        let fg_of = |tone: Tone| match tone {
-            Tone::Text | Tone::Block(None) => theme.text.fg,
-            Tone::Heading => theme.heading,
-            Tone::Code => theme.string,
-            Tone::Block(Some(token)) => theme.token(token),
-            Tone::Link | Tone::Check(_) => theme.accent,
-            Tone::Dim | Tone::TableLine => theme.gutter.fg,
-            Tone::Formula { .. } | Tone::Source | Tone::Marked => theme.text.fg,
-            Tone::Struck | Tone::Raised | Tone::Lowered => theme.text.fg,
-            Tone::Footnote => theme.accent,
-            Tone::Callout(kind) => callout_colour(kind, theme),
-            Tone::Inserted => theme.inserted(),
-            Tone::Deleted | Tone::Failed => theme.deleted(),
-            Tone::FailedChip => theme.failed_ink(),
-            Tone::Margin(_) => theme.gutter.fg,
-            Tone::Note => theme.text.fg,
-            Tone::NoteMark => theme.accent,
-        };
+        let fg_of = |tone: Tone| tone_ink(tone, theme);
         let noted = |tone: Tone| matches!(tone, Tone::Note | Tone::NoteMark);
         let found = |at: Option<usize>| {
             at.is_some_and(|at| self.found.iter().any(|f| at >= f.0 && at < f.1))
@@ -6420,7 +6441,7 @@ impl Editor {
 /// square on screen, at most `CHECK_SIDE` of the line words are sized for, with `CHECK_AIR`
 /// left before the words. A shape that short keeps the line's height on a taller row (see
 /// `stood`), so its height is counted in lines.
-fn check_box(x: f32, y: u16, width: f32, measure: &dyn Measure) -> Bounds {
+pub(crate) fn check_box(x: f32, y: u16, width: f32, measure: &dyn Measure) -> Bounds {
     let cell = measure.cell_pixels().unwrap_or((1, 2));
     let wide = cell.0.max(1) as f32;
     let line = cell.1 as f32 / measure.row_air().max(1.0);

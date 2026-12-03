@@ -631,6 +631,9 @@ pub fn verdict(text: &str) -> Option<(&'static str, &str, &str)> {
 struct Worded {
     text: String,
     links: Vec<(usize, usize, bool)>,
+    /// Where the words are Markdown, the row of them as a page lays it out (`card_page`), its
+    /// glyphs where they stand and where each comes from in the words; `text` is its letters.
+    page: Option<Rc<crate::rendered::Row>>,
 }
 
 impl std::ops::Deref for Worded {
@@ -680,7 +683,36 @@ fn worded(words: &str, width: f32, size: u8, measure: &dyn Measure) -> Vec<Worde
                     .map(|(start, stop)| (start, stop, false))
                     .collect(),
             };
-            Worded { text, links }
+            Worded {
+                text,
+                links,
+                page: None,
+            }
+        })
+        .collect()
+}
+
+/// Whether Markdown's rows end in a table's or code's box, which keeps a row of air under it
+/// as words would: its foot stood 12 px over the buttons under it.
+fn ends_in_a_box(rows: &[Worded]) -> bool {
+    (rows.last().and_then(|row| row.page.as_deref()))
+        .is_some_and(|page| page.table.is_some() || page.shaded)
+}
+
+/// `words` laid out as a page lays out Markdown, `width` columns wide at `size` (`card_page`):
+/// a table in its columns, a heading, a list, code. An agent answers in Markdown, and a card
+/// showed its table as rows of pipes. Words with nothing a page shows otherwise are broken into
+/// rows as `worded` breaks them.
+fn paged(words: &str, width: f32, size: u8, measure: &dyn Measure) -> Vec<Worded> {
+    if !crate::card_page::is_markdown(words) {
+        return worded(words, width, size, measure);
+    }
+    crate::card_page::lay_out(words, width, size, measure)
+        .into_iter()
+        .map(|row| Worded {
+            text: crate::card_page::letters(&row),
+            links: Vec::new(),
+            page: Some(Rc::new(row)),
         })
         .collect()
 }
@@ -2185,6 +2217,17 @@ fn words_row<'l>(line: &'l Line, a: &Across, measure: &dyn Measure) -> Option<(&
     }
 }
 
+/// A part of a card's words, and the links in them as the letters they take.
+type PartLinks = ((u32, usize), Vec<(usize, usize)>);
+
+/// The row of Markdown a row of words is, laid out as a page's, where it's one.
+fn page_of(line: &Line) -> Option<&crate::rendered::Row> {
+    match line {
+        Line::Text(_, text) | Line::Reply(_, text) => text.page.as_deref(),
+        _ => None,
+    }
+}
+
 /// How many of a row's letters, set at `size` from `from`, stand before `x`: up to the one
 /// whose middle is past it.
 fn letters_before(text: &str, from: f32, x: f32, size: u8, measure: &dyn Measure) -> usize {
@@ -2268,6 +2311,9 @@ pub fn spot_at(
     } else {
         row
     };
+    if let Some(page) = page_of(&all[row]) {
+        return Some((row, crate::card_page::glyphs_before(page, x - a.text)));
+    }
     if let Some((text, from, size)) = words_row(&all[row], &a, measure) {
         return Some((row, letters_before(text, from, x, size, measure)));
     }
@@ -2331,8 +2377,20 @@ pub fn selected_words(
         } else {
             count
         };
+        // A row of Markdown: what's selected of it is where its glyphs come from in the words.
+        let paged = page_of(&all[row]).map(|page| {
+            let words = part_words(shown.0, part, shown.4).unwrap_or_default();
+            crate::card_page::source_of(page, (from, to.max(from))).map(|(a, b)| {
+                let byte = |c: usize| words.char_indices().nth(c).map_or(words.len(), |(b, _)| b);
+                (byte(a), byte(b))
+            })
+        });
         let byte = |c: usize| text.char_indices().nth(c).map_or(text.len(), |(b, _)| b);
-        let (from, to) = (byte(from), byte(to.max(from)));
+        let (from, to) = match paged {
+            Some(Some(range)) => range,
+            Some(None) => continue,
+            None => (byte(from), byte(to.max(from))),
+        };
         if !found.iter().any(|(p, ..)| *p == part) {
             let words = part_words(shown.0, part, shown.4);
             let rows: Vec<usize> = (0..all.len()).filter(|r| parts[*r] == Some(part)).collect();
@@ -2350,6 +2408,8 @@ pub fn selected_words(
         let start = (found.iter().find(|(p, ..)| *p == part))
             .and_then(|(_, _, starts)| starts.iter().find(|(r, _)| *r == row))
             .and_then(|(_, start)| *start);
+        // A row of Markdown's place is in the words already.
+        let start = if paged.is_some() { Some(0) } else { start };
         match start {
             Some(start) => match &mut open {
                 Some((was, _, end)) if *was == part => *end = start + to,
@@ -2413,6 +2473,17 @@ pub fn line_around(
     let Some(part) = parts.get(row).copied().flatten() else {
         return ((row, at), (row, at));
     };
+    // A row of Markdown: every row its line of the words was laid out into.
+    if let Some(page) = page_of(&all[row]) {
+        let same = |r: &usize| {
+            parts[*r] == Some(part) && page_of(&all[*r]).is_some_and(|p| p.line == page.line)
+        };
+        let rows: Vec<usize> = (0..all.len()).filter(same).collect();
+        return match (rows.first(), rows.last()) {
+            (Some(&first), Some(&last)) => ((first, 0), (last, whole(last))),
+            _ => alone,
+        };
+    }
     let Some(words) = part_words(shown.0, part, shown.4) else {
         return alone;
     };
@@ -3241,6 +3312,12 @@ fn lay_out(
             None if short => {
                 // Two rows of its words, the second ending "…" where there's more.
                 let (words, _) = shown(&thread.text, view);
+                // Its Markdown as plain words: two rows of a table's pipes said nothing.
+                let words = if crate::card_page::is_markdown(&words) {
+                    Cow::Owned(crate::card_page::plain(&words, measure))
+                } else {
+                    words
+                };
                 let mut text = worded(&words, width, 100, measure);
                 if text.len() > SHORT_ROWS {
                     text.truncate(SHORT_ROWS);
@@ -3252,8 +3329,12 @@ fn lay_out(
             }
             None => {
                 let (words, pictures) = shown(&thread.text, view);
-                let text = worded(&words, width, 100, measure);
+                let text = paged(&words, width, 100, measure);
+                let boxed = ends_in_a_box(&text) && !measure.in_cells();
                 out.extend(text.into_iter().map(|row| Line::Text(id, row)));
+                if boxed {
+                    out.push(Line::Gap);
+                }
                 picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             }
         }
@@ -3375,8 +3456,12 @@ fn lay_out(
             }
             // At the size an answer is set at: measured at the card's own size, its rows ended
             // a tenth of the card short, and a long word broke where it would have fitted.
-            let text = worded(&words, width, SMALL, measure);
+            let text = paged(&words, width, SMALL, measure);
+            let boxed = ends_in_a_box(&text) && !measure.in_cells();
             out.extend(text.into_iter().map(|row| Line::Reply(id, row)));
+            if boxed {
+                out.push(Line::Gap);
+            }
             picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             // Not on the doc yet: why a post failed, and the buttons that post it or copy it.
             if let Some(cellix_review::threads::Sent::Failed { why }) =
@@ -4107,27 +4192,45 @@ pub fn hit(
                 Line::Proposed(..) => (a.text + box_padding(measure), SMALL),
                 _ => (a.text, 100),
             };
+            let parts = parts_of(&all);
+            // How many links the comment's words and its answers before this part hold.
+            let earlier = |(of, part): (u32, usize)| -> usize {
+                (0..part)
+                    .filter_map(|k| part_words(shown.0, (of, k), view))
+                    .map(|words| link_spans(&words).len())
+                    .sum()
+            };
+            // A row of Markdown: the link its glyph's place in the words is on.
+            if let (Some(page), Some(part)) = (text.page.as_deref(), parts[row]) {
+                let at = f32::from(x) + 0.5 - from;
+                let place = crate::card_page::glyph_at(page, at).and_then(|g| g.at);
+                let words = part_words(shown.0, part, view).unwrap_or_default();
+                let spans = link_spans(&words);
+                let link = place.and_then(|at| crate::card_page::link_span(&words, at, &spans));
+                let index = link.and_then(|link| spans.iter().position(|span| *span == link));
+                return Some(match index {
+                    Some(index) => Hit::Link(*id, earlier(part) + index),
+                    None => Hit::Open(*id),
+                });
+            }
             let Some(here) = link_at(text, (from, x), size, measure) else {
                 return Some(Hit::Open(*id));
             };
-            // Its place among all the comment's links: those on its rows before this one.
-            let first = all
-                .iter()
-                .position(
-                    |line| matches!(line, Line::Header(of, ..) | Line::Quote(of, ..) if of == id),
-                )
-                .unwrap_or(0);
-            let before: usize = all[first..row]
-                .iter()
-                .map(|line| match line {
-                    Line::Text(of, text) | Line::Reply(of, text) | Line::Proposed(of, text)
-                        if of == id =>
-                    {
-                        text.starting()
-                    }
-                    _ => 0,
-                })
-                .sum();
+            // Its place among all the comment's links: those in the parts before this one,
+            // and those on this part's rows before this one.
+            let before: usize = match parts[row] {
+                Some(part) => {
+                    let rows = (0..row).filter(|r| parts[*r] == Some(part));
+                    let starting = |r: usize| match &all[r] {
+                        Line::Text(_, text) | Line::Reply(_, text) | Line::Proposed(_, text) => {
+                            text.starting()
+                        }
+                        _ => 0,
+                    };
+                    earlier(part) + rows.map(starting).sum::<usize>()
+                }
+                None => 0,
+            };
             // A link that goes on from the row before is the last one that started.
             let started = text.links[..=here].iter().filter(|(.., on)| !on).count();
             Some(Hit::Link(*id, (before + started).saturating_sub(1)))
@@ -4374,6 +4477,37 @@ pub fn draw(
     };
     // Muted text loses contrast on a raised or tinted surface, so it's lifted there.
     let raised_muted = mix(theme.text.fg, theme.gutter.fg, 0.3);
+    // A comment's or an answer's Markdown: what its rows stand on, a table's box and lines and
+    // code's ground, drawn first as a page draws them; and the links in its words, by letter.
+    let parts = parts_of(&all);
+    let in_view = |index: usize| index >= top && row_y(index) < area.bottom() as f32;
+    let mut index = top;
+    while index < all.len() {
+        let Some(part) = parts[index].filter(|_| page_of(&all[index]).is_some()) else {
+            index += 1;
+            continue;
+        };
+        let end = (index..all.len())
+            .find(|r| parts[*r] != Some(part) || page_of(&all[*r]).is_none())
+            .unwrap_or(all.len());
+        let rows: Vec<(&crate::rendered::Row, f32)> = (index..end)
+            .filter(|r| in_view(*r))
+            .filter_map(|r| Some((page_of(&all[r])?, row_y(r))))
+            .collect();
+        let place = (a.text, a.end, card_fill(part.0));
+        crate::card_page::draw_blocks(grid, &rows, place, (measure, theme));
+        index = end;
+    }
+    let mut part_links: Vec<PartLinks> = Vec::new();
+    let mut links_of = |part: (u32, usize)| -> Vec<(usize, usize)> {
+        if let Some((_, found)) = part_links.iter().find(|(p, _)| *p == part) {
+            return found.clone();
+        }
+        let words = part_words(threads, part, view).unwrap_or_default();
+        let found = crate::card_page::char_spans(&words, &link_spans(&words));
+        part_links.push((part, found.clone()));
+        found
+    };
     for (index, line) in all.iter().enumerate().skip(top) {
         let y = area.y + (index - top) as u16;
         if y >= area.bottom() {
@@ -4767,6 +4901,53 @@ pub fn draw(
                         grid.hairline(through, theme.error);
                     }
                     x += wide;
+                }
+            }
+            Line::Text(id, text) | Line::Reply(id, text) if text.page.is_some() => {
+                let Some(page) = text.page.as_deref() else {
+                    continue;
+                };
+                let links = parts[index].map(&mut links_of).unwrap_or_default();
+                let linked = |g: &crate::rendered::Glyph| {
+                    g.tone == crate::rendered::Tone::Link
+                        || g.at
+                            .is_some_and(|at| links.iter().any(|(s, e)| *s <= at && at < *e))
+                };
+                // What's selected of it, by its glyphs.
+                let selected = view.selected.and_then(|(first, last)| {
+                    if index < first.0 || index > last.0 {
+                        return None;
+                    }
+                    let count = page.glyphs.len();
+                    let start = if index == first.0 {
+                        first.1.min(count)
+                    } else {
+                        0
+                    };
+                    let end = if index == last.0 {
+                        last.1.min(count)
+                    } else {
+                        count
+                    };
+                    (start < end).then_some((start, end))
+                });
+                let look = crate::card_page::Look {
+                    x: a.text,
+                    y,
+                    right: f32::from(right),
+                    ground: card_fill(*id),
+                    words: inner.fg,
+                    selected,
+                    linked: &linked,
+                };
+                crate::card_page::draw_row(grid, page, &look, (measure, theme));
+                if over_answer(&all, index) {
+                    let size = if matches!(line, Line::Reply(..)) {
+                        SMALL
+                    } else {
+                        100
+                    };
+                    grid.lift_since(from, over_answer_lift(size, measure));
                 }
             }
             Line::Text(id, text) => {

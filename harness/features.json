@@ -8778,6 +8778,13 @@
     "passes": true
   },
   {
+    "id": "todo-description-wheel-step",
+    "milestone": 15,
+    "title": "The wheel moves a to-do's description as far as it moves a Markdown page, event for event: a row an event in a trackpad's flood, gathering speed while a wheel keeps turning, up to what the box shows less a row",
+    "test": "a_descriptions_wheel_steps_as_a_pages_does",
+    "passes": true
+  },
+  {
     "id": "pdf-select-reading-order",
     "milestone": 15,
     "title": "A drag over a PDF's words selects them as a reader does: from the word it started on to the word under the pointer in reading order, whole lines between, live as the pointer moves, drawn a box a line in the shape selected text takes; Alt still marks a rectangle",
@@ -9461,6 +9468,48 @@
     "milestone": 20,
     "title": "The project's Search scrolls its results under the wheel while its field has the keyboard",
     "test": "the_wheel_scrolls_search_results_while_typing_in_search",
+    "passes": true
+  },
+  {
+    "id": "ask-answer-markdown",
+    "milestone": 20,
+    "title": "An answer on the Ask card shows as a page shows Markdown (card_page, the page's own layout): a heading without its hashes, a list's bullets, bold and code without their marks, and a table in columns with its lines, not rows of pipes",
+    "test": "an_answer_in_markdown_shows_as_a_page_on_the_card",
+    "passes": true
+  },
+  {
+    "id": "comment-markdown",
+    "milestone": 20,
+    "title": "A comment's and an answer's Markdown on its card in the Comments pane shows as on a page too, so an answer made a comment reads as it did on the Ask card",
+    "test": "an_answer_in_markdown_made_a_comment_shows_as_a_page_on_its_card",
+    "passes": true
+  },
+  {
+    "id": "ask-answer-table-wraps",
+    "milestone": 20,
+    "title": "A table on a card wraps its cells to the card's width, as on a page",
+    "test": "a_tables_cells_wrap_to_the_cards_width",
+    "passes": true
+  },
+  {
+    "id": "card-markdown-told",
+    "milestone": 20,
+    "title": "Words are shown as Markdown only where a page would show them otherwise than as written; plain words, snake_case and sums keep the card's own wrapping",
+    "test": "markdown_is_told_from_plain_words",
+    "passes": true
+  },
+  {
+    "id": "card-markdown-links",
+    "milestone": 20,
+    "title": "A press on a Markdown link's words on a card finds the address after them",
+    "test": "a_links_words_find_its_address",
+    "passes": true
+  },
+  {
+    "id": "ask-field-line-spacing",
+    "milestone": 20,
+    "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
+    "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
     "passes": true
   }
 ]
