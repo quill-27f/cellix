@@ -35,6 +35,14 @@ pub(crate) struct CatchUpRun {
     shown: bool,
 }
 
+#[cfg(test)]
+impl CatchUpRun {
+    /// Whether its start has said the work went in: only what its hooks say after that ends it.
+    pub(crate) fn work_sent(&self) -> bool {
+        self.sent.is_some()
+    }
+}
+
 /// What went wrong, as a sentence the card shows.
 fn sentence_of(said: &str) -> String {
     let said = said.trim();

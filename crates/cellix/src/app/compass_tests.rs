@@ -961,6 +961,18 @@ fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
     // once right after "noted two", a loaded machine had not shown them yet.
     agent_shows(&mut app, "got: 1. Read the history");
     agent_shows(&mut app, "--from");
+    // Its start says the work went in on a thread of its own, and only what its hooks say after
+    // that ends the catch-up: a slow machine hears it after the agent's echo, so it's waited for
+    // before the agent's turn is played.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.catch_up.as_ref().is_some_and(|run| run.work_sent()) {
+        assert!(
+            Instant::now() < deadline,
+            "its start never said the work went in"
+        );
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     agent_says(&mut app, AgentState::Working, "Working");
     app.poll();
     // Its notes are read while it works.
