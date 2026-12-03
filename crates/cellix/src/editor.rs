@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cellix_core::{Buffer, Motion, Selection, Selections};
+use cellix_doc::cells::{Area, CellEdit, Package};
 use cellix_doc::changes::{self, Change, Kind, Syntax};
 use cellix_doc::latex::Project;
 use cellix_doc::notebook::{Marker, Notebook, marker};
@@ -137,6 +138,27 @@ struct PageCache {
 
 /// The table or block of code each row is part of, as the source line it starts on and how
 /// far right it reaches. None for the rest.
+/// What a table is written as, for merging and colouring its cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellForm {
+    Tex,
+    Html,
+    /// A Markdown table, which can't merge or colour cells until it's an HTML table.
+    Markdown,
+}
+
+/// The cells a selection takes in a table, from one place to another, each a row and a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellBlock {
+    pub form: CellForm,
+    pub from: (usize, usize),
+    pub to: (usize, usize),
+    /// How many cells it takes.
+    pub cells: usize,
+    /// Whether any of them is merged.
+    pub merged: bool,
+}
+
 fn blocks_of(rows: &[Row]) -> Vec<Option<(usize, f32)>> {
     let mut blocks = vec![None; rows.len()];
     let mut index = 0;
@@ -4162,9 +4184,9 @@ impl Editor {
         let line = rope.char_to_line(head);
         let first = (0..=line)
             .rev()
-            .find(|n| self.line_text(*n).contains("\\begin{tabular}"))?;
+            .find(|n| self.line_text(*n).contains("\\begin{tabular"))?;
         let last =
-            (line..rope.len_lines()).find(|n| self.line_text(*n).contains("\\end{tabular}"))?;
+            (line..rope.len_lines()).find(|n| self.line_text(*n).contains("\\end{tabular"))?;
         let row = (first..line)
             .filter(|n| self.line_text(*n).contains("\\\\"))
             .count();
@@ -4201,6 +4223,18 @@ impl Editor {
         let head = self.selections.primary().head;
         let rope = self.buffer.rope();
         let line = rope.char_to_line(head);
+        if let Some((first, last)) = self.html_table_lines(line) {
+            let text = self.line_text(line).to_ascii_lowercase();
+            if !text.contains("<tr") {
+                return None;
+            }
+            let row = (first..line)
+                .filter(|n| self.line_text(*n).to_ascii_lowercase().contains("<tr"))
+                .count();
+            let before: String = text.chars().take(head - rope.line_to_char(line)).collect();
+            let cells = before.matches("<td").count() + before.matches("<th").count();
+            return Some((first, last, row, cells.saturating_sub(1)));
+        }
         let has_pipe = |n: usize| n < rope.len_lines() && self.line_text(n).contains('|');
         if !has_pipe(line) {
             return None;
@@ -4249,6 +4283,38 @@ impl Editor {
             }
             return;
         }
+        if self.html_table_lines(first).is_some() {
+            let head = self.selections.primary().head;
+            let Some(mut table) = cellix_doc::cells::Table::html(&text) else {
+                return;
+            };
+            let Some(place) = table.locate(head.saturating_sub(start)) else {
+                return;
+            };
+            match table.edit(edit, place) {
+                Some((table, at)) => {
+                    self.buffer
+                        .replace_range(&mut self.selections, start, end, &table);
+                    self.selections.set_single(Selection::cursor(start + at));
+                }
+                None if matches!(
+                    edit,
+                    TableEdit::Delete | TableEdit::DeleteRow | TableEdit::DeleteColumn
+                ) =>
+                {
+                    let total = self.buffer.rope().len_chars();
+                    self.buffer.replace_range(
+                        &mut self.selections,
+                        start,
+                        (end + 1).min(total),
+                        "",
+                    );
+                    self.selections.set_single(Selection::cursor(start));
+                }
+                None => {}
+            }
+            return;
+        }
         if self.dialect() == Dialect::Latex {
             let table = cellix_doc::latex::edit_tabular(&text, row, column, edit);
             let table = table.unwrap_or_default();
@@ -4275,6 +4341,128 @@ impl Editor {
                 self.selections.set_single(Selection::cursor(start));
             }
         }
+    }
+
+    /// The HTML table a line of Markdown is in, as its `<table>` and `</table>` lines.
+    fn html_table_lines(&self, line: usize) -> Option<(usize, usize)> {
+        if !matches!(self.dialect(), Dialect::Markdown) {
+            return None;
+        }
+        /// How far a table's rows reach, at most, from either of its ends.
+        const REACH: usize = 500;
+        let rope = self.buffer.rope();
+        let lower = |n: usize| self.line_text(n).to_ascii_lowercase();
+        let first = (line.saturating_sub(REACH)..=line)
+            .rev()
+            .find(|n| lower(*n).trim_start().starts_with("<table"))?;
+        if (first..line).any(|n| lower(n).contains("</table>")) {
+            return None;
+        }
+        let last =
+            (line..rope.len_lines().min(line + REACH)).find(|n| lower(*n).contains("</table>"))?;
+        Some((first, last))
+    }
+
+    /// The row and column of a Markdown table's cell a position is in.
+    fn pipe_place(&self, first: usize, pos: usize) -> (usize, usize) {
+        let rope = self.buffer.rope();
+        let line = rope.char_to_line(pos);
+        let before: String = self
+            .line_text(line)
+            .chars()
+            .take(pos - rope.line_to_char(line))
+            .collect();
+        let column = before.matches('|').count().saturating_sub(1);
+        let row = (line - first).saturating_sub(1);
+        (row, column)
+    }
+
+    /// What the selection takes of the table the caret is in: its cells from one place to
+    /// another, as a sheet takes them, however the text runs between.
+    pub fn cell_block(&self) -> Option<CellBlock> {
+        let (first, last, ..) = self.table_at_caret()?;
+        let form = match self.dialect() {
+            Dialect::Latex => CellForm::Tex,
+            Dialect::Markdown if self.html_table_lines(first).is_some() => CellForm::Html,
+            Dialect::Markdown => CellForm::Markdown,
+            _ => return None,
+        };
+        let rope = self.buffer.rope();
+        let start = rope.line_to_char(first);
+        let end = rope.line_to_char(last) + self.line_text(last).chars().count();
+        let text = rope.slice(start..end).to_string();
+        let table = match form {
+            CellForm::Tex => cellix_doc::cells::Table::tex(&text)?,
+            CellForm::Html => cellix_doc::cells::Table::html(&text)?,
+            CellForm::Markdown => cellix_doc::cells::Table::from_markdown(&text)?,
+        };
+        // A selection that ends at a cell's first letter has reached that cell.
+        let primary = self.selections.primary();
+        let (from, to) = (primary.start(), primary.end());
+        let (from, to) = (from.clamp(start, end), to.clamp(start, end));
+        let place = |pos: usize| match form {
+            CellForm::Markdown => Some(self.pipe_place(first, pos)),
+            _ => table.locate(pos - start),
+        };
+        let (a, b) = (place(from)?, place(to)?);
+        let area = table.grid.grown(Area::between(a, b));
+        let merged = (area.top..=area.bottom).any(|row| {
+            (area.left..=area.right).any(|column| {
+                table
+                    .grid
+                    .cell(row, column)
+                    .is_some_and(cellix_doc::cells::Cell::merged)
+            })
+        });
+        Some(CellBlock {
+            form,
+            from: a,
+            to: b,
+            cells: table.grid.count(area),
+            merged,
+        })
+    }
+
+    /// Merges, splits or colours the cells the selection takes, as one step to undo. A
+    /// Markdown table becomes an HTML table to do it. A paper's preamble in this file gets
+    /// what the table now needs; what's returned is what it needs that this file can't load,
+    /// having no preamble of its own.
+    pub fn edit_cells(&mut self, edit: CellEdit) -> Option<Vec<Package>> {
+        let block = self.cell_block()?;
+        let (first, last, ..) = self.table_at_caret()?;
+        let rope = self.buffer.rope();
+        let start = rope.line_to_char(first);
+        let end = rope.line_to_char(last) + self.line_text(last).chars().count();
+        let text = rope.slice(start..end).to_string();
+        let mut table = match block.form {
+            CellForm::Tex => cellix_doc::cells::Table::tex(&text)?,
+            CellForm::Html => cellix_doc::cells::Table::html(&text)?,
+            CellForm::Markdown => cellix_doc::cells::Table::from_markdown(&text)?,
+        };
+        let (written, caret) = table.apply(edit, block.from, block.to)?;
+        let mut packages = if block.form == CellForm::Tex {
+            Package::needed(&written)
+        } else {
+            Vec::new()
+        };
+        let mut edits = vec![(start, end, written)];
+        let mut shift = 0isize;
+        if !packages.is_empty()
+            && let Some(more) = cellix_doc::cells::preamble_edits(&self.buffer.text(), &packages)
+        {
+            for (from, to, inserted) in &more {
+                if *to <= start {
+                    shift += inserted.chars().count() as isize - (to - from) as isize;
+                }
+            }
+            edits.extend(more);
+            packages.clear();
+        }
+        edits.sort_by_key(|edit| edit.0);
+        self.buffer.edit_ranges(&mut self.selections, &edits);
+        let at = (start as isize + shift) as usize + caret;
+        self.selections.set_single(Selection::cursor(at));
+        Some(packages)
     }
 
     /// What kind of paragraph the caret is in, and which formats it's already in.
@@ -4878,6 +5066,29 @@ impl Editor {
                     let head = Bounds::cells(from, top + 0.02, width, rows.count() as f32);
                     grid.panel(head, if open { 0 } else { 14 }, Some(theme.code_bg), None);
                 }
+                // A coloured cell stands on its colour, from its lines to its lines, as in a PDF.
+                for (at, row) in rows.iter().enumerate().take(end).skip(index) {
+                    let Some(laid) = &row.table else {
+                        continue;
+                    };
+                    for (column, shade) in laid.shades.iter().enumerate() {
+                        let Some(shade) = shade else {
+                            continue;
+                        };
+                        let (Some(&a), Some(&b)) =
+                            (laid.columns.get(column), laid.columns.get(column + 1))
+                        else {
+                            continue;
+                        };
+                        let (a, b) = ((start + a).max(from), (start + b).min(to));
+                        // A whole row, from line to line: a panel less than a row tall
+                        // stands at the line's height in the middle of a taller row.
+                        if b > a {
+                            let bounds = Bounds::cells(a, y_of(at), b - a, 1.0);
+                            grid.panel(bounds, 0, Some(theme.cell_shade(*shade)), None);
+                        }
+                    }
+                }
                 // What's selected stands under the table's lines, which still say it's a table:
                 // a cell taken whole fills its box from line to line, and one taken in part
                 // has its words selected, each row of it whole.
@@ -4889,9 +5100,7 @@ impl Editor {
                     };
                     let taken = rendered::taken_in(row, &ranges);
                     for cell in 0..row.cells.len() {
-                        let (Some(&first), Some(&last)) =
-                            (laid.columns.get(cell), laid.columns.get(cell + 1))
-                        else {
+                        let Some((first, last)) = laid.edges(cell) else {
                             continue;
                         };
                         let (a, b) = if row.cell_taken(cell, &ranges) {
@@ -4914,16 +5123,74 @@ impl Editor {
                         }
                     }
                 }
-                // A line under each line of the table, not under each row one takes.
+                // A line under each line of the table, not under each row one takes, nor
+                // through a cell merged down across it.
                 for at in (index + 1..end).filter(|at| part_of(*at).is_some_and(|p| p.1 == 0)) {
-                    let line = Bounds::cells(from, y_of(at), width, 0.0);
-                    grid.hairline(line, theme.popup_border);
+                    let Some(laid) = &rows[at].table else {
+                        continue;
+                    };
+                    let count = laid.columns.len().saturating_sub(1);
+                    let joined = |c: usize| laid.joined.get(c).copied().unwrap_or(false);
+                    let mut column = 0;
+                    while column < count {
+                        if joined(column) {
+                            column += 1;
+                            continue;
+                        }
+                        let first = column;
+                        while column < count && !joined(column) {
+                            column += 1;
+                        }
+                        let a = (start + laid.columns[first]).max(from);
+                        let b = (start + laid.columns[column]).min(to);
+                        if b > a {
+                            grid.hairline(
+                                Bounds::cells(a, y_of(at), b - a, 0.0),
+                                theme.popup_border,
+                            );
+                        }
+                    }
                 }
+                // The lines between columns, each as one line down the rows it runs through,
+                // and none inside a merged cell.
                 let inner = table.columns.len().saturating_sub(2);
-                let between = table.columns.iter().skip(1).take(inner);
-                for x in between.map(|x| start + x).filter(|x| *x > from && *x < to) {
-                    let line = Bounds::cells(x, top + 0.02, 0.0, height - 0.04);
-                    grid.hairline(line, theme.popup_border);
+                let shows = |at: usize, column: usize| {
+                    rows[at].table.as_ref().is_some_and(|t| t.bar(column))
+                };
+                for column in 1..=inner {
+                    let x = start + table.columns[column];
+                    if x <= from || x >= to {
+                        continue;
+                    }
+                    let mut at = index;
+                    while at < end {
+                        if !shows(at, column) {
+                            at += 1;
+                            continue;
+                        }
+                        let first = at;
+                        while at < end && shows(at, column) {
+                            at += 1;
+                        }
+                        let whole = first == index && at == end;
+                        let over = if first == index && !whole && at - first > 1 {
+                            top + 0.02
+                        } else {
+                            y_of(first)
+                        };
+                        let under = if at == end && at - first > 1 {
+                            top + height - 0.02
+                        } else {
+                            y_of(at)
+                        };
+                        let (over, under) = if whole {
+                            (top + 0.02, top + height - 0.02)
+                        } else {
+                            (over, under)
+                        };
+                        let line = Bounds::cells(x, over, 0.0, under - over);
+                        grid.hairline(line, theme.popup_border);
+                    }
                 }
                 if open {
                     let (above, below) = (top + 0.02, top + height - 0.02);
@@ -5276,11 +5543,35 @@ impl Editor {
         let flagged = |at: Option<usize>| {
             at.is_some_and(|at| issues.iter().any(|i| at >= i.start && at < i.end))
         };
+        // On cells, a coloured cell's ground is its colour, between its lines.
+        let shade_at = |x: f32| {
+            let table = row.table.as_ref()?;
+            let column = table.columns.iter().rposition(|edge| *edge <= x)?;
+            (*table.shades.get(column)?).map(|shade| theme.cell_shade(shade))
+        };
         if !proportional && let Some(table) = &row.table {
+            for (column, shade) in table.shades.iter().enumerate() {
+                let (Some(shade), Some(&right)) = (shade, table.columns.get(column + 1)) else {
+                    continue;
+                };
+                let bar = column > 0 && table.bar(column);
+                let from = origin + table.columns[column] + if bar { 1.0 } else { 0.0 };
+                let to = origin + right;
+                let (from, to) = (from.max(left as f32) as u16, (to as u16).min(page_end));
+                let whole = Rect::new(from, y, to.saturating_sub(from), 1);
+                grid.set_style(whole, |style| cellix_render::Style {
+                    bg: theme.cell_shade(*shade),
+                    ..style
+                });
+            }
             // A cell taken whole is selected from its line to the next, as a browser's is.
             for cell in (0..row.cells.len()).filter(|c| row.cell_taken(*c, &ranges)) {
-                let from = origin + table.columns[cell] + if cell > 0 { 1.0 } else { 0.0 };
-                let to = origin + table.columns.get(cell + 1).copied().unwrap_or(0.0);
+                let Some((first, last)) = table.edges(cell) else {
+                    continue;
+                };
+                let column = table.spans.get(cell).map_or(cell, |span| span.0);
+                let from = origin + first + if column > 0 { 1.0 } else { 0.0 };
+                let to = origin + last;
                 let (from, to) = (from.max(left as f32) as u16, (to as u16).min(page_end));
                 let whole = Rect::new(from, y, to.saturating_sub(from), 1);
                 grid.set_style(whole, |style| cellix_render::Style {
@@ -5297,6 +5588,10 @@ impl Editor {
                 theme.tint
             } else if g.tone == Tone::FailedChip && !proportional {
                 theme.failed_tint()
+            } else if let Some(shade) =
+                shade_at(g.x).filter(|_| !proportional && g.tone != Tone::TableLine)
+            {
+                shade
             } else {
                 bg
             };
@@ -5559,11 +5854,79 @@ impl Editor {
     /// The ranges selected, start and end, that a selection is drawn for: every one with
     /// something in it but the match Find is on, which shows as that.
     fn selected_ranges(&self) -> Vec<(usize, usize)> {
+        let block = self.block_ranges();
+        let primary = self.selections.primary();
         (self.selections.iter())
             .filter(|s| !s.is_empty())
-            .map(|s| (s.start(), s.end()))
+            .flat_map(|s| match &block {
+                // Across cells of a table, a selection takes them as a sheet does: those
+                // between its corners, and no others.
+                Some(cells) if *s == primary => cells.clone(),
+                _ => vec![(s.start(), s.end())],
+            })
             .filter(|range| !self.found.contains(range))
             .collect()
+    }
+
+    /// Whether a place is in what's selected, as it's drawn: in a table, in any cell between
+    /// the selection's corners.
+    pub fn holds(&self, at: usize) -> bool {
+        let inside = |(from, to): (usize, usize)| at >= from && at < to;
+        self.selections.iter().any(|s| inside((s.start(), s.end())))
+            || self
+                .block_ranges()
+                .is_some_and(|cells| cells.into_iter().any(inside))
+    }
+
+    /// The cells of a page's table the selection takes from one corner to the other, each as
+    /// the range that holds it whole, when it runs from one cell into another.
+    fn block_ranges(&self) -> Option<Vec<(usize, usize)>> {
+        let primary = self.selections.primary();
+        if !self.rendered || primary.is_empty() {
+            return None;
+        }
+        let cache = self.page.borrow();
+        let rows = &cache.as_ref()?.rows;
+        let (from, to) = (primary.start(), primary.end());
+        let (a, _) = rendered::locate(rows, from);
+        let (b, _) = rendered::locate(rows, to);
+        let (row_a, row_b) = (rows.get(a)?, rows.get(b)?);
+        let (cell_a, cell_b) = (row_a.cell_holding(from)?, row_b.cell_holding(to)?);
+        if row_a.line == row_b.line && cell_a == cell_b {
+            return None;
+        }
+        let (low, high) = (a.min(b), a.max(b));
+        if rows[low..=high].iter().any(|r| r.table.is_none()) {
+            return None;
+        }
+        let span = |row: &Row, cell: usize| row.table.as_ref()?.spans.get(cell).copied();
+        let (span_a, span_b) = (span(row_a, cell_a)?, span(row_b, cell_b)?);
+        let (left, right) = (span_a.0.min(span_b.0), span_a.1.max(span_b.1));
+        let (top, bottom) = (row_a.line.min(row_b.line), row_a.line.max(row_b.line));
+        let mut ranges = Vec::new();
+        let mut seen = Vec::new();
+        for row in rows
+            .iter()
+            .filter(|r| r.table.is_some() && (top..=bottom).contains(&r.line))
+        {
+            if seen.contains(&row.line) {
+                continue;
+            }
+            seen.push(row.line);
+            let Some(laid) = &row.table else {
+                continue;
+            };
+            for (cell, start) in row.cells.iter().enumerate() {
+                let Some((first, last)) = laid.spans.get(cell).copied() else {
+                    continue;
+                };
+                if first < right && left < last {
+                    let end = row.cell_ends.get(cell).copied().unwrap_or(*start);
+                    ranges.push((*start, end.max(start + 1)));
+                }
+            }
+        }
+        Some(ranges)
     }
 
     /// Where a selection stands in a row, its top and height in rows: the whole row, so the

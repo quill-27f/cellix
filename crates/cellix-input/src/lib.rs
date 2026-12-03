@@ -162,6 +162,8 @@ pub enum Command {
     /// Quick Open with `#` typed: symbols across the workspace, from every running server.
     GoToWorkspaceSymbol,
     CommandPalette,
+    /// The menu a right click opens, where the caret is: Shift+F10, as in VS Code.
+    ShowContextMenu,
     FindInProject,
     OpenDiff,
     AddComment,

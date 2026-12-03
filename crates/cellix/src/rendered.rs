@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use cellix_doc::cells::Shade;
 use cellix_doc::changes::Syntax;
 use cellix_doc::diagram::{Kind, Raster};
 use cellix_doc::figure::image_line;
@@ -185,6 +186,81 @@ pub struct TableRow {
     /// Which row of its source line this is. A cell whose text doesn't fit its column runs
     /// on under itself, so a line of the table can take several rows of the page.
     pub part: usize,
+    /// The columns each of the row's cells takes, from and to: more than one where cells
+    /// are merged.
+    pub spans: Vec<(usize, usize)>,
+    /// What each column stands on, where a cell or its row is coloured.
+    pub shades: Vec<Option<Shade>>,
+    /// Columns a merged cell from the line above runs on into, with no line between.
+    pub joined: Vec<bool>,
+    /// For each line between two columns, from the first column's right: whether it shows,
+    /// which it doesn't inside a merged cell.
+    pub bars: Vec<bool>,
+}
+
+impl TableRow {
+    /// The left and right edges of a cell, by its place in the row.
+    pub fn edges(&self, cell: usize) -> Option<(f32, f32)> {
+        let (from, to) = self.spans.get(cell).copied().unwrap_or((cell, cell + 1));
+        Some((*self.columns.get(from)?, *self.columns.get(to)?))
+    }
+
+    /// The cell a column of the page is in, by its place in the row; past the table's edge,
+    /// its last.
+    pub fn cell_at(&self, x: f32) -> Option<usize> {
+        let last = self.columns.len().checked_sub(2)?;
+        let column = self.columns.iter().rposition(|edge| *edge <= x)?.min(last);
+        if self.spans.is_empty() {
+            return Some(column);
+        }
+        let inside = |(from, to): &(usize, usize)| (*from..*to).contains(&column);
+        self.spans.iter().position(inside).or_else(|| {
+            // Under a cell from above, the nearest of the row's own to its left.
+            self.spans.iter().rposition(|(from, _)| *from <= column)
+        })
+    }
+
+    /// Where the caret stands in a cell with nothing in it.
+    fn caret_of(&self, cell: usize) -> Option<f32> {
+        let column = self.spans.get(cell).map_or(cell, |(from, _)| *from);
+        self.carets.get(column).copied()
+    }
+
+    /// Whether the line between column `column - 1` and `column` shows.
+    pub fn bar(&self, column: usize) -> bool {
+        column
+            .checked_sub(1)
+            .is_none_or(|at| self.bars.get(at).copied().unwrap_or(true))
+    }
+}
+
+/// How a line of a table's cells sit in its columns, where cells merge or are coloured.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Shape {
+    spans: Vec<(usize, usize)>,
+    /// A cell's own alignment, over its column's.
+    aligns: Vec<Option<char>>,
+    shades: Vec<Option<Shade>>,
+    joined: Vec<bool>,
+    bars: Vec<bool>,
+    header: bool,
+}
+
+impl Shape {
+    fn of(line: &cellix_doc::cells::Line) -> Self {
+        Self {
+            spans: line
+                .cells
+                .iter()
+                .map(|c| (c.column, c.column + c.columns))
+                .collect(),
+            aligns: line.cells.iter().map(|c| c.align).collect(),
+            shades: line.shades.clone(),
+            joined: line.joined.clone(),
+            bars: line.bars.clone(),
+            header: line.header,
+        }
+    }
 }
 
 /// One screen row of the page.
@@ -278,7 +354,7 @@ impl Row {
     }
 
     /// The cell a source position is in.
-    fn cell_holding(&self, pos: usize) -> Option<usize> {
+    pub(crate) fn cell_holding(&self, pos: usize) -> Option<usize> {
         self.cells.iter().rposition(|start| *start <= pos)
     }
 
@@ -293,9 +369,9 @@ impl Row {
     fn caret_x(&self, pos: usize) -> f32 {
         if let (Some(table), Some(index)) = (&self.table, self.cell_holding(pos))
             && self.cell_is_empty(index)
-            && let Some(x) = table.carets.get(index)
+            && let Some(x) = table.caret_of(index)
         {
-            return *x;
+            return x;
         }
         let mut before: Option<(usize, f32)> = None;
         for g in &self.glyphs {
@@ -321,9 +397,9 @@ impl Row {
         }
         // Past the table's edge still means its last column.
         let cell = self.table.as_ref().and_then(|t| {
-            let last = t.columns.len().checked_sub(2)?;
-            let index = t.columns.iter().rposition(|x| *x <= column)?.min(last);
-            Some((t.columns[index], t.columns[index + 1], index))
+            let index = t.cell_at(column)?;
+            let (left, right) = t.edges(index)?;
+            Some((left, right, index))
         });
         let in_scope = |g: &&Glyph| {
             g.at.is_some() && cell.is_none_or(|(left, right, _)| g.x >= left && g.x < right)
@@ -1240,7 +1316,7 @@ fn table(
         })
         .collect();
     let ruled = context.measure.in_cells();
-    place_table(parsed, starts, &places, (&aligns, width, ruled), rows);
+    place_table(parsed, starts, &places, (&aligns, width, ruled), &[], rows);
 }
 
 /// The room a list's marker has before its words, in cells: a bullet, a number, or a task's
@@ -1309,27 +1385,76 @@ fn column_widths(parsed: &[Vec<Vec<Glyph>>], count: usize, width: f32) -> Vec<f3
 /// Sets a table's cells in columns, no wider together than `width` when their words allow
 /// it: a cell with more than fits its column runs on under itself, and its line of the
 /// table takes as many rows as its longest cell. Each line has its place in the source and
-/// where that line ends.
+/// where that line ends, and its shape: which columns each cell takes and what they stand on,
+/// where there's more to say than a cell to a column (`shapes` is empty for a plain table).
 fn place_table(
     parsed: Vec<Vec<Vec<Glyph>>>,
     starts: Vec<Vec<usize>>,
     places: &[(usize, usize)],
     (aligns, width, ruled): (&[char], f32, bool),
+    shapes: &[Shape],
     rows: &mut Vec<Row>,
 ) {
-    let count = parsed.iter().map(Vec::len).max().unwrap_or(0);
-    let widths = column_widths(&parsed, count, width);
+    let shapes: Vec<Shape> = (0..parsed.len())
+        .map(|index| {
+            let mut shape = shapes.get(index).cloned().unwrap_or_default();
+            if shape.spans.len() < parsed[index].len() {
+                let from = shape.spans.last().map_or(0, |(_, to)| *to);
+                let more = parsed[index].len() - shape.spans.len();
+                shape.spans.extend((from..from + more).map(|c| (c, c + 1)));
+            }
+            shape
+        })
+        .collect();
+    let count = shapes
+        .iter()
+        .map(|s| {
+            let spans = s.spans.iter().map(|(_, to)| *to).max().unwrap_or(0);
+            spans.max(s.shades.len())
+        })
+        .max()
+        .unwrap_or(0);
+    // Each column is as wide as the cells that are only in it need; a merged cell's words
+    // then widen the last of its columns, as far as the page has room.
+    let singles: Vec<Vec<Vec<Glyph>>> = parsed
+        .iter()
+        .zip(&shapes)
+        .map(|(cells, shape)| {
+            let mut by_column = vec![Vec::new(); count];
+            for (cell, (from, to)) in cells.iter().zip(&shape.spans) {
+                if to - from == 1 && *from < count {
+                    by_column[*from].clone_from(cell);
+                }
+            }
+            by_column
+        })
+        .collect();
+    let mut widths = column_widths(&singles, count, width);
+    let room = width - count as f32 * CELL_PADDING * 2.0;
+    for (cells, shape) in parsed.iter().zip(&shapes) {
+        for (cell, (from, to)) in cells.iter().zip(&shape.spans) {
+            if to - from < 2 || *to > count {
+                continue;
+            }
+            let need = cell.iter().map(|g| g.advance).sum::<f32>().ceil();
+            let have = widths[*from..*to].iter().sum::<f32>()
+                + CELL_PADDING * 2.0 * (to - from - 1) as f32;
+            let spare = (room - widths.iter().sum::<f32>()).max(0.0);
+            widths[to - 1] += (need - have).max(0.0).min(spare);
+        }
+    }
     let mut columns = vec![0.0f32];
     for c in 0..count {
         columns.push(columns[c] + widths[c] + CELL_PADDING * 2.0);
     }
-    let shift = |c: usize, room: f32| match aligns.get(c) {
+    let align_of = |c: usize, own: Option<char>| own.or_else(|| aligns.get(c).copied());
+    let shift = |align: Option<char>, room: f32| match align {
         Some('r') => room,
         Some('c') => room / 2.0,
         _ => 0.0,
     };
     let carets: Vec<f32> = (0..count)
-        .map(|c| columns[c] + CELL_PADDING + shift(c, widths[c]))
+        .map(|c| columns[c] + CELL_PADDING + shift(align_of(c, None), widths[c]))
         .collect();
     // Where each cell's words end, just past the last letter shown, or at its start if it has
     // none: what a selection holds to take the cell whole.
@@ -1351,9 +1476,12 @@ fn place_table(
             .chain(starts[index].last().copied())
             .max()
             .unwrap_or(line_end);
+        let spans = &shapes[index].spans;
         let cells = cells.into_iter().enumerate().map(|(c, cell)| {
+            let (from, to) = spans[c];
+            let inside = columns[to.min(count)] - columns[from.min(count)] - CELL_PADDING * 2.0;
             let mut within = Vec::new();
-            wrap(Row::new(line, end), cell, 0.0, widths[c], &mut within);
+            wrap(Row::new(line, end), cell, 0.0, inside.max(1.0), &mut within);
             within.into_iter().map(|row| row.glyphs).collect()
         });
         (cells.collect(), end)
@@ -1366,18 +1494,23 @@ fn place_table(
         .any(|(cells, _)| cells.iter().any(|cell| cell.len() > 1));
     for (index, (cells, end)) in set.into_iter().enumerate() {
         let line = places[index].0;
+        let shape = &shapes[index];
         let table = |part: usize| TableRow {
             columns: columns.clone(),
             carets: carets.clone(),
             header: index == 0,
             part,
+            spans: shape.spans.clone(),
+            shades: shape.shades.clone(),
+            joined: shape.joined.clone(),
+            bars: shape.bars.clone(),
         };
+        let laid = table(0);
         if ruled && wrapped && index > 0 {
             let across = columns.last().copied().unwrap_or(0.0) as usize;
             let dashes = (0..across).flat_map(|x| {
-                let crossing = columns[1..count]
-                    .iter()
-                    .any(|bar| (bar - x as f32).abs() < 0.5);
+                let crossing =
+                    (1..count).any(|bar| laid.bar(bar) && (columns[bar] - x as f32).abs() < 0.5);
                 let mut dash = decoration(if crossing { "┼" } else { "─" }, Tone::TableLine);
                 dash[0].x = x as f32;
                 dash[0].advance = 1.0;
@@ -1396,22 +1529,29 @@ fn place_table(
         for part in 0..parts {
             let mut glyphs = Vec::new();
             for (c, left) in columns.iter().take(count).enumerate() {
-                if c > 0 {
+                if c > 0 && laid.bar(c) {
                     let mut bar = decoration("│", Tone::TableLine);
                     bar[0].x = *left;
                     bar[0].advance = 1.0;
                     glyphs.extend(bar);
                 }
-                let Some(text) = cells.get(c).and_then(|cell| cell.get(part)) else {
+            }
+            for (c, cell) in cells.iter().enumerate() {
+                let Some(text) = cell.get(part) else {
                     continue;
                 };
+                let (from, to) = shape.spans[c];
+                let (from, to) = (from.min(count), to.min(count));
+                let inside = columns[to] - columns[from] - CELL_PADDING * 2.0;
                 // The space a row was broken at stands past its words, and isn't weighed.
                 let spaces = text.iter().rev().take_while(|g| g.ch == ' ').count();
                 let shown = &text[..text.len() - spaces];
                 let used: f32 = shown.iter().map(|g| g.advance).sum();
-                let at = left + CELL_PADDING + shift(c, (widths[c] - used).max(0.0));
+                let align = align_of(from, shape.aligns.get(c).copied().flatten());
+                let at = columns[from] + CELL_PADDING + shift(align, (inside - used).max(0.0));
                 glyphs.extend(text.iter().map(|g| Glyph { x: at + g.x, ..*g }));
             }
+            glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
             rows.push(Row {
                 glyphs,
                 cells: starts[index].clone(),
@@ -1422,6 +1562,142 @@ fn place_table(
             });
         }
     }
+}
+
+/// An HTML table written a row to a line, as Cellix writes one, laid out as a table: its tags
+/// hide, its merged cells take their columns and its coloured ones stand on their colour.
+/// False when it isn't one, and it shows as written.
+fn html_table(
+    lines: &[(usize, &str)],
+    first: usize,
+    width: f32,
+    context: &Context,
+    rows: &mut Vec<Row>,
+) -> bool {
+    let source: Vec<&str> = lines.iter().map(|(_, line)| *line).collect();
+    let text = source.join("\n");
+    let Some(table) = cellix_doc::cells::Table::html(&text) else {
+        return false;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let base = lines[0].0;
+    let mut parsed: Vec<Vec<Vec<Glyph>>> = Vec::new();
+    let mut starts: Vec<Vec<usize>> = Vec::new();
+    let mut places: Vec<(usize, usize)> = Vec::new();
+    let mut shapes = Vec::new();
+    for line in &table.lines {
+        let look = Look {
+            font: Font {
+                bold: line.header,
+                ..Font::default()
+            },
+            ..PLAIN
+        };
+        let cells = line.cells.iter().map(|cell| {
+            let (from, to) = (cell.start.min(chars.len()), cell.end.min(chars.len()));
+            let mut out = Vec::new();
+            html_inline(&chars[from..to], base + from, look, context, &mut out);
+            measure_glyphs(&mut out, context.measure);
+            out
+        });
+        parsed.push(cells.collect());
+        starts.push(line.cells.iter().map(|c| base + c.start).collect());
+        let (offset, written) = lines[line.line];
+        places.push((first + line.line, offset + written.chars().count()));
+        shapes.push(Shape::of(line));
+    }
+    let ruled = context.measure.in_cells();
+    place_table(parsed, starts, &places, (&[], width, ruled), &shapes, rows);
+    true
+}
+
+/// A cell's HTML as words: its tags for bold, italic, code, links and struck text set as
+/// those, other tags hidden, and its entities as the characters they stand for. What's
+/// between the tags reads as Markdown would.
+fn html_inline(chars: &[char], offset: usize, look: Look, context: &Context, out: &mut Vec<Glyph>) {
+    let lower: Vec<char> = chars.iter().map(char::to_ascii_lowercase).collect();
+    let mut i = 0;
+    let mut run = 0;
+    while i < chars.len() {
+        if chars[i] == '&'
+            && let Some(len) = chars[i..].iter().take(10).position(|c| *c == ';')
+        {
+            let name: String = lower[i + 1..i + len].iter().collect();
+            let shown = match name.as_str() {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" | "#39" => Some('\''),
+                "nbsp" => Some(' '),
+                _ => None,
+            };
+            if let Some(c) = shown {
+                inline(&chars[run..i], offset + run, look, context, out);
+                out.push(glyph(c, Some(offset + i), look));
+                i += len + 1;
+                run = i;
+                continue;
+            }
+        }
+        if chars[i] != '<' {
+            i += 1;
+            continue;
+        }
+        let Some(close) = chars[i..].iter().position(|c| *c == '>').map(|p| i + p) else {
+            break;
+        };
+        let tag: String = lower[i + 1..close]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == '/')
+            .collect();
+        inline(&chars[run..i], offset + run, look, context, out);
+        let styled = |tone: Option<Tone>, bold: bool, italic: bool, mono: bool| Look {
+            tone: tone.unwrap_or(look.tone),
+            font: Font {
+                bold: look.font.bold || bold,
+                italic: look.font.italic || italic,
+                mono: look.font.mono || mono,
+                ..look.font
+            },
+            ..look
+        };
+        let inner = match tag.as_str() {
+            "b" | "strong" => Some(styled(None, true, false, false)),
+            "i" | "em" => Some(styled(None, false, true, false)),
+            "code" => Some(styled(Some(Tone::Code), false, false, true)),
+            "a" => Some(styled(Some(Tone::Link), false, false, false)),
+            "del" | "s" | "strike" => Some(styled(Some(Tone::Struck), false, false, false)),
+            "mark" => Some(styled(Some(Tone::Marked), false, false, false)),
+            _ => None,
+        };
+        let ending: Vec<char> = format!("</{tag}>").chars().collect();
+        let shut = inner
+            .and_then(|_| (close + 1..chars.len()).find(|at| lower[*at..].starts_with(&ending)));
+        if let (Some(inner), Some(shut)) = (inner, shut) {
+            html_inline(
+                &chars[close + 1..shut],
+                offset + close + 1,
+                inner,
+                context,
+                out,
+            );
+            i = shut + ending.len();
+        } else {
+            if tag == "br" {
+                out.push(glyph(' ', Some(offset + i), look));
+            }
+            i = close + 1;
+        }
+        run = i;
+    }
+    inline(
+        &chars[run.min(chars.len())..],
+        offset + run,
+        look,
+        context,
+        out,
+    );
 }
 
 /// The file extension the registry knows a fence's language by.
@@ -2313,6 +2589,14 @@ fn lay_out_text(
             i = close + 1;
             continue;
         }
+        if line.trim_start().to_ascii_lowercase().starts_with("<table")
+            && let Some(close) =
+                (i..lines.len()).find(|n| lines[*n].1.to_ascii_lowercase().contains("</table>"))
+            && html_table(&lines[i..=close], i, width, &context, &mut rows)
+        {
+            i = close + 1;
+            continue;
+        }
         if line.contains('|') && lines.get(i + 1).is_some_and(|n| is_table_rule(n.1)) {
             let end = (i + 2..lines.len())
                 .find(|n| !lines[*n].1.contains('|'))
@@ -2753,8 +3037,7 @@ pub fn position_in(rows: &[Row], index: usize, column: f32) -> usize {
 /// shows nothing on it.
 fn blank_cell(row: &Row, column: f32) -> Option<usize> {
     let table = row.table.as_ref().filter(|t| t.part > 0)?;
-    let last = table.columns.len().checked_sub(2)?;
-    let cell = table.columns.iter().rposition(|x| *x <= column)?.min(last);
+    let cell = table.cell_at(column)?;
     let cell = cell.min(row.cells.len().checked_sub(1)?);
     cell_places(row, cell).next().is_none().then_some(cell)
 }

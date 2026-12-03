@@ -85,6 +85,8 @@ pub enum Action {
     CloseAllTabs,
     Tool(Tool),
     Table(TableEdit),
+    /// Merges, splits or colours the cells a selection takes.
+    Cells(cellix_doc::cells::CellEdit),
     /// Sizes the image at the caret, in percent of the page.
     ImageWidth(u32),
     ReplaceImage,

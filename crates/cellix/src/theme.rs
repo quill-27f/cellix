@@ -251,6 +251,23 @@ impl Theme {
         }
     }
 
+    /// What a coloured table cell stands on: light, the tint itself, as a PDF prints it;
+    /// dark, its colour washed over the sheet, so the words keep their contrast.
+    pub fn cell_shade(&self, shade: cellix_doc::cells::Shade) -> Rgb {
+        if self.is_light() {
+            let (r, g, b) = shade.tint();
+            Rgb(r, g, b)
+        } else {
+            // Yellow and orange washed thinly over a dark sheet read as olive and mud.
+            let share = match shade {
+                cellix_doc::cells::Shade::Yellow | cellix_doc::cells::Shade::Orange => 0.34,
+                _ => 0.24,
+            };
+            let (r, g, b) = shade.hue();
+            mix(self.text.bg, Rgb(r, g, b), share)
+        }
+    }
+
     pub fn is_light(&self) -> bool {
         let Rgb(r, g, b) = self.text.bg;
         u16::from(r) + u16::from(g) + u16::from(b) > 3 * 128

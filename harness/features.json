@@ -9196,5 +9196,54 @@
     "title": "The folder finder works out where a typed path to no folder would be, and offers nothing for a name or a folder that's there",
     "test": "a_path_to_no_folder_offers_to_make_it",
     "passes": true
+  },
+  {
+    "id": "tex-merge-cells",
+    "milestone": 20,
+    "title": "A paper's table merges cells across and down from the menu, and splits them",
+    "test": "a_papers_table_merges_cells_across_and_down_and_splits_them",
+    "passes": true
+  },
+  {
+    "id": "tex-cell-colour",
+    "milestone": 20,
+    "title": "A paper's table colours cells and rows, drawn as their ground on the page, and loads xcolor",
+    "test": "a_papers_cells_and_rows_take_colours_drawn_on_the_page",
+    "passes": true
+  },
+  {
+    "id": "tex-cells-main-preamble",
+    "milestone": 20,
+    "title": "A table in a file the paper takes in loads its packages in the main file, or says it can't",
+    "test": "a_table_in_a_file_the_paper_takes_in_loads_its_packages_in_the_main_file",
+    "passes": true
+  },
+  {
+    "id": "md-cells-html",
+    "milestone": 20,
+    "title": "A Markdown table asks, then becomes an HTML table to merge cells, drawn as a table",
+    "test": "a_markdown_table_asks_then_becomes_an_html_table_with_its_cells_merged",
+    "passes": true
+  },
+  {
+    "id": "md-cell-colour",
+    "milestone": 20,
+    "title": "A Markdown table's cells take colours as an HTML table",
+    "test": "a_markdown_tables_cells_take_colours_as_an_html_table",
+    "passes": true
+  },
+  {
+    "id": "html-table-edits",
+    "milestone": 20,
+    "title": "Rows, columns and alignment still edit an HTML table",
+    "test": "rows_columns_and_alignment_still_edit_an_html_table",
+    "passes": true
+  },
+  {
+    "id": "cells-by-keyboard",
+    "milestone": 20,
+    "title": "Cells are selected as a block, merged and coloured by keyboard, with Shift+F10 for the menu",
+    "test": "cells_are_selected_merged_and_coloured_by_keyboard",
+    "passes": true
   }
 ]

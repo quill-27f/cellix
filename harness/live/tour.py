@@ -257,7 +257,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 376
+SCENES_IN_ALL = 383
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -483,6 +483,45 @@ Each output is $y_i = \sum_j \alpha_{ij} x_j$, as in~\cite{knuth84}. The weights
 \bibliography{refs}
 
 \end{document}
+"""
+
+
+# Tables with cells merged across and down and coloured: a paper's, and a page's, which is an
+# HTML table to hold them, with a Markdown table under it to merge.
+TABLES_TEX = r"""\documentclass{article}
+\usepackage[table]{xcolor}
+\usepackage{multirow}
+\begin{document}
+\section{Results}
+\begin{table}[h]
+  \centering
+  \begin{tabular}{|l|c|c|r|}
+    \hline
+    \rowcolor{gray!20} Model & \multicolumn{2}{c|}{Accuracy} & Params \\
+    \hline
+    \multirow{2}{*}{Baseline} & 91.2 & \cellcolor{yellow!30}90.8 & 1.2M \\
+     & 92.0 & 91.5 & 1.3M \\
+    \hline
+    Attention & \cellcolor{green!20}94.8 & \cellcolor{green!20}94.1 & 1.4M \\
+    \hline
+  \end{tabular}
+  \caption{Accuracy on the test and validation sets.}
+\end{table}
+\end{document}
+"""
+TABLES_MD = """# Results
+
+<table>
+  <tr><th>Model</th><th colspan="2">Accuracy</th><th>Params</th></tr>
+  <tr><td rowspan="2">Baseline</td><td>91.2</td><td style="background:#ffffb3">90.8</td><td>1.2M</td></tr>
+  <tr><td>92.0</td><td>91.5</td><td>1.3M</td></tr>
+  <tr><td>Attention</td><td style="background:#ccffcc">94.8</td><td style="background:#ccffcc">94.1</td><td>1.4M</td></tr>
+</table>
+
+| Setting | Value |
+|---------|-------|
+| Heads   | 8     |
+| Layers  | 12    |
 """
 
 
@@ -2168,7 +2207,9 @@ with tempfile.TemporaryDirectory() as made:
     CODE_FILE, PAGE_FILE = "src/queue.rs", "README.md"
     NOTE_FILE, PAPER_FILE = "docs/attention.md", "docs/main.tex"
     os.makedirs(f"{ROOT}/docs", exist_ok=True)
-    for name, text in [(NOTE_FILE, NOTE), (PAPER_FILE, PAPER)]:
+    TABLES_TEX_FILE, TABLES_MD_FILE = "docs/tables.tex", "docs/tables.md"
+    for name, text in [(NOTE_FILE, NOTE), (PAPER_FILE, PAPER), (TABLES_TEX_FILE, TABLES_TEX),
+                       (TABLES_MD_FILE, TABLES_MD)]:
         with open(f"{ROOT}/{name}", "w") as f:
             f.write(text)
     with open(f"{ROOT}/docs/refs.bib", "w") as f:
@@ -2841,6 +2882,30 @@ with tempfile.TemporaryDirectory() as made:
     shoot("54-paper-pdf", build, PAPER_FILE, size="170x44", background="eff1f5")
     shoot("55-paper-cite", [["click", *ON("[", 0)]], PAPER_FILE, size="150x44", background="eff1f5")
     shoot("55-paper-menu", [["right", 70, 14]], PAPER_FILE, size="150x44", background="eff1f5")
+    # Cells merged across and down, and coloured: a paper's table, and a page's HTML table.
+    shoot("211-table-merged-tex", [["wait", 1.0]], TABLES_TEX_FILE, size="150x44",
+          background="eff1f5", expect="B  I  S")
+    shoot("212-table-merged-tex-dark", [["wait", 1.0]], TABLES_TEX_FILE, size="150x44",
+          expect="B  I  S")
+    shoot("213-table-merged-md", [["wait", 1.0]], TABLES_MD_FILE, size="150x44",
+          background="eff1f5", expect="B  I  S")
+    shoot("214-table-merged-md-dark", [["wait", 1.0]], TABLES_MD_FILE, size="150x44",
+          expect="B  I  S")
+    # Two cells taken by a drag, and the menu's Cell Colour open beside it.
+    # The page's words come through the screen's text with letters lost: "2.0" is 92.0's.
+    cell_menu = [["until", "2.0"], ["drag", ["2.0", 0], ["15", 0]], ["wait", 0.5],
+                 ["right", ["2.0", 0]], ["until", "Merge Cells"], ["move", ["Cell Colour", 1]],
+                 ["until", "Violet"], ["wait", 0.5]]
+    shoot("215-table-cell-menu", cell_menu, TABLES_MD_FILE, size="150x44", background="eff1f5",
+          expect="Violet")
+    # The same two cells taken, with no menu over them: a cell taken whole is filled line to line.
+    shoot("217-table-cell-selection", cell_menu[:3], TABLES_MD_FILE, size="150x44",
+          background="eff1f5", expect="B  I  S")
+    # A Markdown table's first merge asks before it becomes an HTML table.
+    ask = [["until", "Hads"], ["drag", ["Hads", 0], ["│8", 1]], ["wait", 0.5],
+           ["right", ["Hads", 0]], ["until", "Merge Cells"], ["click", ["Merge Cells", 1]]]
+    shoot("216-table-html-ask", ask, TABLES_MD_FILE, size="150x44", background="eff1f5",
+          expect="Cancel")
     # The same on a paper: from the abstract, over a section, a formula and a list's item.
     # The abstract's words are the row under its heading, which comes through as "bsrct".
     paper_across = [["click", ["bsrct", 0, 1]], ["shift", ["94.8", 4]], ["wait", 0.5]]
