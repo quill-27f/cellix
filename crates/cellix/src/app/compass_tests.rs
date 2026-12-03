@@ -970,12 +970,18 @@ fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
     });
     // Its turn over, it's finished: the card says what it left, to review together.
     agent_says(&mut app, AgentState::Idle, "Finished");
-    app.poll();
-    let said = app.message.borrow().clone();
-    assert!(
-        said.contains("Claude Code finished catching up: 2 notes wait for you in Compass"),
-        "{said}"
-    );
+    // The finish is seen once the team's quiet time has passed, which a slow machine takes
+    // more than one poll to reach.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let said = app.message.borrow().clone();
+        if said.contains("Claude Code finished catching up: 2 notes wait for you in Compass") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let grid = until(&mut app, "said what it left", |t| {
         t.contains("Catch up since") && t.contains("2 notes wait for")
     });
