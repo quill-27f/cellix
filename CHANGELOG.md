@@ -2,6 +2,14 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.25.3] - 2026-12-04
+
+Ask's answers read like a page, tables and all, and a to-do's description scrolls as a page does.
+
+### Fixed
+- **Ask's answers show their Markdown as a page does.** An answer with a table showed rows of pipes and dashes; headings, lists, code and quotes lost their shape. Answers, and comments whose words are Markdown, are now laid out by the same code as a Markdown file: tables in columns with their cells wrapping to the card, code blocks, quotes, lists and links that open. Copying still gives the Markdown as written, and Keep in Notes saves it.
+- **A to-do's description scrolls as a page does.** In the to-do dialog the description moved one row per wheel step however fast you scrolled, so a swipe that runs down a page crawled through it. It now takes a page's step, up to as much as its box shows.
+
 ## [0.25.2] - 2026-12-03
 
 Fixes from using 0.25: a catch-up that never ended, Merge Cells losing its cells, scrolling with Find open, Copy File's clipboard, and wide tables in documents.
