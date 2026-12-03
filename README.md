@@ -28,16 +28,21 @@ tmux to keep it running there.
 - **Agents that keep working.** Each project is a workspace with its own agents and terminals. Close
   the laptop or lose the connection and they carry on; the next `cellix` has them back, with your
   tabs and unsaved edits, and a bar along the bottom says which agent is working, done or waiting
-  for you. After a reboot, Resume picks up each agent's own conversation. The squares at the
-  right of the bar show every workspace on the machine as a card, running or stopped, with what
-  each agent is doing.
+  for you. After a reboot, Resume picks up each agent's own conversation. New Workspace can make
+  the folder for a new project, with a git repository if you like.
+- **Above your workspaces.** What spans them opens over all of them, not inside one: Workspaces,
+  a card for every workspace on the machine, running or stopped, with what each agent is doing;
+  All projects; and Notifications, what needs you first and finished turns after, each under its
+  workspace. The bell is yellow for news and red when something needs you. A press on anything
+  goes to its workspace.
 - **Agents that work together.** An agent can start another as its helper, message it and wait
   for it, with `cellix agent`; you see each one's state on its tab, and the Agents list puts the one
   that needs you first. A reviewer agent's findings arrive as comments you keep or dismiss.
 - **Where every project stands.** Compass tracks the projects you choose: what changed since you
   last looked, each one's releases, decisions and changes of plan over the weeks, and what needs
   you. A research project shows its results table, manuscript and figures. Agents add only the
-  reason behind a change, and it waits for your yes.
+  reason behind a change, and it waits for your yes. A project tracked mid-life can be caught up
+  on its history by an agent, whose notes you review together.
 - **Review before it lands.** Plans wait for your Approve, edits stack hunk by hunk, each agent turn
   is checkpointed, and one changed line can be put back without touching the rest.
 - **Talk about anything you can see.** A sentence, a formula, a diagram, a cell of a table or a spot
@@ -45,7 +50,8 @@ tmux to keep it running there.
   and Ask, and the agent answers you on a card from the whole document, as a side question that
   leaves your review and its own work alone.
 - **Documents are pages, not markup.** Markdown and LaTeX open typeset, with math, diagrams,
-  citations, Track Changes and offline spelling, while the file stays plain text for git.
+  citations, Track Changes and offline spelling, while the file stays plain text for git. Table
+  cells merge and take colours, written as `\multicolumn`, `\multirow` and `\cellcolor` in a paper.
 - **PDFs and documents that live elsewhere.** A PDF opens as a tab with a reader, notes and
   page-cited answers of its own, read locally and offline; a document behind your agent's doc tool
   opens as a page whose comments post one at a time, anchored to the words and version they were
