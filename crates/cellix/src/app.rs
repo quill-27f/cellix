@@ -1147,6 +1147,19 @@ struct Confirm {
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
+/// The most of a file Copy File puts on the person's clipboard as text: OSC 52 carries it all
+/// at once, and some terminals and multiplexers drop what's much bigger.
+const CLIPBOARD_FILE_MOST: u64 = 1 << 20;
+
+/// A file's text, for the person's clipboard, where it's text and small enough to go there.
+fn clipboard_text_of(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > CLIPBOARD_FILE_MOST {
+        return None;
+    }
+    let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
+    (!text.contains('\0')).then_some(text)
+}
+
 fn system_clipboard() -> Option<String> {
     if cfg!(test) || crate::pane::over_ssh() {
         return None;
@@ -20985,11 +20998,25 @@ impl App {
             paths: vec![path.clone()],
             cut,
         });
-        self.say(format!(
-            "{} {}. Choose a folder and paste it there",
-            if cut { "Cut" } else { "Copied" },
-            self.relative(&path)
-        ));
+        // The person's own clipboard gets it too, as every copy goes there, so a paste on
+        // their computer gives this file and not whatever was copied before. A terminal's
+        // clipboard takes only text, so a file that isn't goes as its path.
+        let name = self.relative(&path);
+        let (text, whole) = match clipboard_text_of(&path) {
+            Some(text) => (text, true),
+            None => (path.display().to_string(), false),
+        };
+        self.clipboard.clone_from(&text);
+        self.outgoing_clipboard = Some(text);
+        self.say(match (cut, whole) {
+            (true, _) => format!("Cut {name}. Choose a folder and paste it there"),
+            (false, true) => {
+                format!("Copied {name}: paste it on your computer or in a folder here")
+            }
+            (false, false) => {
+                format!("Copied {name}; your clipboard has its path. Save to Local sends the file")
+            }
+        });
     }
 
     /// Pastes the Explorer's files into the chosen folder — or into its parent when a file is
@@ -26238,6 +26265,8 @@ mod changes_tests;
 mod compass_tests;
 #[cfg(test)]
 mod docflow_tests;
+#[cfg(test)]
+mod file_clipboard_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -31608,14 +31637,23 @@ mod tests {
 
     /// Starts a stand-in for an agent, and waits until it has drawn `ready`.
     /// Claude Code takes the mouse, so it selects and copies for itself, through the
-    /// terminal's clipboard: what it copies reaches the real one.
+    /// terminal's clipboard: what it copies reaches the real one. The stand-in takes the mouse
+    /// and copies when the person's press reaches it, as Claude Code copies a selection as the
+    /// press lets go; a copy with no press before it doesn't reach the clipboard
+    /// (`file_clipboard_tests`).
     #[test]
     fn what_a_program_in_the_pane_copies_reaches_the_clipboard() {
         let (_dir, mut app) = project();
         session(
             &mut app,
-            "echo ready; printf '\\033]52;c;%s\\007' \"$(printf 'from the agent' | base64)\"; echo sent; sleep 9",
+            "stty raw -echo; printf '\\033[?1000h\\033[?1006h'; echo ready; \
+             dd bs=1 count=1 >/dev/null 2>&1; \
+             printf '\\033]52;c;%s\\007' \"$(printf 'from the agent' | base64)\"; echo sent; sleep 9",
         );
+        let pane = app.dock_area().unwrap();
+        let (x, y) = (pane.x + pane.w / 2, pane.y + pane.h / 2);
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.handle(mouse(MouseKind::Up, x, y));
         shows(&mut app, "sent");
         let deadline = std::time::Instant::now() + BACKGROUND;
         while app.outgoing_clipboard.is_none() {

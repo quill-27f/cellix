@@ -51,6 +51,10 @@ const DRAGGED_LEAST: u16 = 24;
 const SHARE: u16 = 46;
 /// Lines a wheel notch moves through scrollback.
 const WHEEL_LINES: i32 = 3;
+/// How long after the person's last key, paste or press in a session what its program copies
+/// still reaches their clipboard: Claude Code copies a selection as the press that made it
+/// lets go, and an agent's copy command as Enter is pressed.
+const COPY_AFTER_PRESS: std::time::Duration = std::time::Duration::from_secs(10);
 const TAB_PADDING: u16 = 2;
 const CLOSE_WIDTH: u16 = 2;
 /// The Comments tab at the far end, and what a count adds to it.
@@ -400,6 +404,10 @@ pub struct Session {
     /// What the program put on the clipboard, as Claude Code does when text is selected in
     /// it, for Cellix to pass on to the terminal's clipboard.
     pub copied: Option<String>,
+    /// When the person last typed, pasted or pressed in it. What its program copies reaches
+    /// their clipboard only just after, so a program can't put something there on its own,
+    /// nor a host showing again, on joining, what one copied long ago.
+    pressed: Option<std::time::Instant>,
     /// Where each command entered at a shell's prompt starts, as (line counting from the top
     /// of the scrollback, column), so output can be traced to the command that printed it.
     commands: Vec<(usize, u16)>,
@@ -845,6 +853,7 @@ impl Session {
             pictures: Vec::new(),
             stopped: None,
             copied: None,
+            pressed: None,
             commands: Vec::new(),
             typing: None,
             printed: None,
@@ -1485,6 +1494,14 @@ impl Session {
         self.told_keys = Some(keys);
     }
 
+    /// Whether what the program copies now follows the person's own key, paste or press here,
+    /// as a copy they asked for does. Without one it's the program's own doing, or what a
+    /// joined host shows again, and the person's clipboard is left as they had it.
+    fn copy_follows_a_press(&self) -> bool {
+        self.pressed
+            .is_some_and(|at| at.elapsed() < COPY_AFTER_PRESS)
+    }
+
     /// Takes in what the program wrote. Returns true if the screen changed.
     pub fn poll(&mut self, theme: &Theme) -> bool {
         let mut changed = self.end_overdue_update(std::time::Instant::now());
@@ -1531,7 +1548,7 @@ impl Session {
                 TermEvent::PtyWrite(text) => self.write(text.as_bytes()),
                 // A program that takes the mouse selects and copies for itself, through the
                 // terminal's clipboard, which here is Cellix.
-                TermEvent::ClipboardStore(_, text) => {
+                TermEvent::ClipboardStore(_, text) if self.copy_follows_a_press() => {
                     self.copied = Some(text);
                     changed = true;
                 }
@@ -1616,6 +1633,7 @@ impl Session {
     }
 
     pub fn key(&mut self, key: KeyEvent) {
+        self.pressed = Some(std::time::Instant::now());
         self.typed.key(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
         let bytes = key_bytes(key, application);
@@ -1632,6 +1650,7 @@ impl Session {
 
     /// What the person pasted.
     pub fn paste(&mut self, text: &str) {
+        self.pressed = Some(std::time::Instant::now());
         self.typed.pasted(text);
         self.put(text);
     }
@@ -1733,6 +1752,9 @@ impl Session {
         fine: (f32, f32),
         shift: bool,
     ) -> Option<String> {
+        if kind != MouseKind::Move {
+            self.pressed = Some(std::time::Instant::now());
+        }
         let own = match kind {
             MouseKind::Left => {
                 self.selecting = shift || !self.wants_mouse();

@@ -3321,6 +3321,20 @@ doesn't answer that it has them (Ghostty 1.4 and kitty 0.44.1 do; others weren't
 paste events, so there a paste is text only and a picture can't cross. There, copy the file to
 the server (`scp`) or save it in the project and paste its path.
 
+### Copy File and the person's clipboard
+
+Copy File (and Cut File) in the Explorer holds the file for Paste Files in a folder here, and also
+puts it on the person's own clipboard the way every copy goes, by OSC 52: its text where it's
+UTF-8 with no NUL and at most 1 MiB, else its path, and the bar says Save to Local sends the file
+itself. Up to 0.25.1 it filled only the Explorer's clipboard, so a paste on the person's computer
+gave whatever was copied last, such as an agent's response.
+
+What a program in the side pane copies with OSC 52 reaches the clipboard only within 10 s of the
+person's own key, paste or press (not a bare pointer move) in that session
+(`Session::copy_follows_a_press`). Claude Code's copy of a selection and an agent's copy command
+follow one; a program copying on its own doesn't reach the clipboard, nor does a host replaying,
+as a session is joined again, the output in which an agent copied something long ago.
+
 Cellix runs the real agent and never rebuilds its interface. The side pane is a terminal on a
 PTY, using `alacritty_terminal` for the screen, so agents update themselves and nothing here
 knows what they look like. A program's synchronized update (`?2026`) is held in the parser

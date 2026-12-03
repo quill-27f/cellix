@@ -558,6 +558,30 @@ fn a_links_copy_reaches_the_terminals_clipboard() {
     screen.wait_exit();
 }
 
+/// Copy File on a file's row in the Explorer sends the file's text to the terminal Cellix runs
+/// in as OSC 52, so a paste on the person's computer gives the file they chose. It used to
+/// fill only the Explorer's own clipboard, and a paste outside gave whatever was copied last.
+/// The real binary, driven by the mouse.
+#[test]
+#[cfg(unix)]
+fn copy_file_reaches_the_terminals_clipboard() {
+    use base64::Engine;
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &[]);
+    screen.wait_for("other.txt");
+    let (column, row) = cell_of(&screen, "other.txt").unwrap();
+    screen.send(format!("\x1b[<2;{column};{row}M\x1b[<2;{column};{row}m").as_bytes());
+    screen.wait_for("Copy File");
+    let (column, row) = cell_of(&screen, "Copy File").unwrap();
+    let column = column + 1;
+    screen.send(format!("\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m").as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode("other contents\n");
+    wait_written(&mut screen, format!("\x1b]52;c;{encoded}\x07").as_bytes());
+    screen.wait_for("Copied other.txt");
+    screen.send(b"\x11"); // Ctrl+Q
+    screen.wait_exit();
+}
+
 /// A test's Cellix keeps its sessions here, never in the real cache: what one leaves there, such
 /// as the workspaces it had open, would reach every other test's Cellix and the person's own.
 /// Three tests that built their command by hand took the person's, and every run left their

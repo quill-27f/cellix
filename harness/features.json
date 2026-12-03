@@ -9343,5 +9343,26 @@
     "title": "Inside Claude Code's pane there's no layer: its commands aren't offered and say where it is",
     "test": "inside_claude_codes_pane_there_is_no_layer",
     "passes": true
+  },
+  {
+    "id": "copy-file-clipboard",
+    "milestone": 20,
+    "title": "Copy File puts the chosen file on the person's clipboard (its text, or its path), so a later copy by an agent doesn't stay there",
+    "test": "copy_file_puts_the_chosen_file_on_the_persons_clipboard",
+    "passes": true
+  },
+  {
+    "id": "copy-file-osc52",
+    "milestone": 20,
+    "title": "Copy File reaches the terminal's clipboard as OSC 52, in the real binary",
+    "test": "copy_file_reaches_the_terminals_clipboard",
+    "passes": true
+  },
+  {
+    "id": "pane-copy-needs-press",
+    "milestone": 20,
+    "title": "What a program in the side pane copies with no key, paste or press of the person's just before leaves their clipboard alone",
+    "test": "a_program_copying_on_its_own_leaves_the_persons_clipboard_alone",
+    "passes": true
   }
 ]
