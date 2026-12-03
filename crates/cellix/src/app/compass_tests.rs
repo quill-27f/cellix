@@ -1187,6 +1187,54 @@ fn a_running_catch_up_stops_from_its_card_and_try_again_starts_afresh() {
     assert_eq!((starts, ends), (2, vec!["stopped"]));
 }
 
+/// Cellix quit, or the workspace closed, while a catch-up's agent worked, and its host kept
+/// it: the window that opens on the workspace again finds the agent's tab still running. The
+/// card says it's catching up, not that it stopped, with nothing started twice, and once the
+/// agent's turn is over it has finished with what it left.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    agent_says(&mut app, AgentState::Working, "Working");
+    // A new window knows only the project's log and the tabs its hosts kept: what this one
+    // knew of the run and of what the agent said is gone.
+    app.catch_up = None;
+    app.compass.running = None;
+    app.team = crate::team_core::Team::default();
+    app.team.quiet = Duration::from_millis(100);
+    app.compass.read();
+    let grid = until(&mut app, "followed it on", |t| {
+        t.contains("Go to Claude Code") && t.contains("Catching up")
+    });
+    assert!(!grid.text().contains("Try again"), "{}", grid.text());
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let said = app.message.borrow().clone();
+        if said.contains("Claude Code finished catching up: 2 notes wait for you") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never finished: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let lines = model::load(dir.path());
+    let starts = lines.iter().filter(|l| l.kind == "catch_up").count();
+    let ends: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .map(|l| l.title.as_str())
+        .collect();
+    assert_eq!((starts, ends), (1, vec!["finished"]));
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]
@@ -1234,7 +1282,7 @@ fn a_catch_up_that_stops_says_so_and_offers_try_again() {
 fn the_catch_ups_notes_are_reviewed_one_by_one_or_all_at_once() {
     let dir = project();
     let root = dir.path();
-    let run = model::start_catch_up(root, "Claude Code").unwrap();
+    let run = model::start_catch_up(root, "Claude Code", "catch-up").unwrap();
     let day = |days_ago: u64| (now_secs() - days_ago * DAY_SECS) * 1000;
     let mut ids = Vec::new();
     for (title, days_ago, from) in [
@@ -1342,7 +1390,7 @@ fn the_catch_ups_notes_are_reviewed_one_by_one_or_all_at_once() {
     });
 
     // Dismiss all, on another catch-up's note, asks too and sets it aside.
-    let again = model::start_catch_up(root, "Claude Code").unwrap();
+    let again = model::start_catch_up(root, "Claude Code", "catch-up").unwrap();
     let extra = model::note(
         root,
         NoteKind::Paused,

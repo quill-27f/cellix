@@ -556,6 +556,9 @@ pub struct CatchUp {
     pub at: u64,
     /// The agent that ran it.
     pub by: String,
+    /// The name its agent was reached by among the agents in its window, so a window opened
+    /// again while the agent still runs follows it on. Empty in logs from before it was kept.
+    pub member: String,
     /// How it ended, and when; none while it runs, or where it never said.
     pub end: Option<CatchUpEnd>,
     pub ended: Option<u64>,
@@ -598,8 +601,9 @@ impl CatchUps {
     }
 }
 
-/// Notes that a catch-up started, by the agent `by`: its id.
-pub fn start_catch_up(root: &Path, by: &str) -> io::Result<String> {
+/// Notes that a catch-up started, by the agent `by`, reached by the name `member` among the
+/// agents in its window (kept as the line's title): its id.
+pub fn start_catch_up(root: &Path, by: &str, member: &str) -> io::Result<String> {
     let id = todos::mint_id();
     record(
         root,
@@ -607,6 +611,7 @@ pub fn start_catch_up(root: &Path, by: &str) -> io::Result<String> {
             kind: "catch_up".to_string(),
             at: todos::now(),
             id: id.clone(),
+            title: member.to_string(),
             by: by.to_string(),
             ..Line::default()
         },
@@ -650,6 +655,7 @@ pub fn catch_ups(lines: &[Line], notes: &[Note]) -> CatchUps {
                 id: line.id.clone(),
                 at: line.at,
                 by: line.by.clone(),
+                member: line.title.clone(),
                 end: None,
                 ended: None,
                 detail: String::new(),
@@ -3325,7 +3331,7 @@ mod tests {
         catch_up_later(root).unwrap();
         assert!(read(&tracked, now).catch_ups.later.is_some());
 
-        let run = start_catch_up(root, "Claude Code").unwrap();
+        let run = start_catch_up(root, "Claude Code", "catch-up").unwrap();
         // `--at` as a date, or a commit, whose own day is used and which is its source.
         let (march, none) = when_of(root, "2026-03-14").unwrap();
         assert_eq!(none, None);
@@ -3411,7 +3417,7 @@ mod tests {
         assert!(project.events.iter().any(|e| e.id == ssh && e.confirmed));
 
         // One that didn't finish says why.
-        let again = start_catch_up(root, "Codex").unwrap();
+        let again = start_catch_up(root, "Codex", "catch-up").unwrap();
         end_catch_up(
             root,
             &again,

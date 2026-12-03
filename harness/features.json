@@ -9324,6 +9324,13 @@
     "passes": true
   },
   {
+    "id": "compass-catch-up-reopen",
+    "milestone": 19,
+    "title": "A catch-up whose agent still runs when the window opens again is followed to its end",
+    "test": "a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end",
+    "passes": true
+  },
+  {
     "id": "above-layer-tabs",
     "milestone": 20,
     "title": "The layer above every workspace opens from the bar's items (Workspaces, Compass, the bell) and the palette, switches tabs by a press and the arrows, and goes back with Escape or its button; the workspace it came from is outlined in the bar and the others dimmed",
