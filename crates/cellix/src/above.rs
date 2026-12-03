@@ -851,7 +851,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
             // It ends a column short of the sheet's edge, wherever its columns start, so its
             // words have the same air on both sides.
             let left = f32::from(area.right()) - 1.0 - wide;
-            crate::measures::bar_chip(grid, (left, y, wide), (22, fill), measure);
+            back_chip(grid, (left, y, wide), fill, measure);
             let words_at = left + crate::measures::BUTTON_ROOM;
             let words_wide = measure.width(&back, button_font);
             let key_at = words_at + words_wide + BACK_KEY_GAP;
@@ -869,15 +869,40 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
                 theme.text.fg,
                 crate::measures::BUTTON_TEXT,
             );
-            grid.button_label(
-                key_at + key_wide / 2.0,
-                f32::from(y),
-                "Esc",
-                theme.gutter.fg,
-                NOTE,
-            );
+            grid.button_label(key_at + key_wide / 2.0, f32::from(y), "Esc", quiet, NOTE);
         }
     }
+}
+
+/// The way back's chip, `wide` columns from `left` on the tab row `y`: the row's chip
+/// (`bar_chip`), but the sheet's top edge is a line in the row's first pixels, so it stands in
+/// the middle of what's left of the row under that line, and no taller than keeps `LINE_AIR`
+/// from it and from the line under the row. Centred on the whole row it stood 7 px under the
+/// sheet's edge and 8 over the line.
+fn back_chip(grid: &mut Grid, (left, y, wide): (f32, u16, f32), fill: Rgb, measure: &dyn Measure) {
+    let Some((_, row_px)) = measure.cell_pixels() else {
+        crate::measures::bar_chip(grid, (left, y, wide), (22, fill), measure);
+        return;
+    };
+    let row = row_px as f32;
+    let line = row / measure.row_air().max(1.0);
+    let edge = crate::measures::line_pixels(measure);
+    let clear = row - edge;
+    let (share, _) = crate::measures::bar_chip_height(measure);
+    let high = (share * line).min(clear - 2.0 * crate::measures::LINE_AIR);
+    let top = edge + (clear - high) / 2.0;
+    // It's kept at its height in pixels (`inset`), standing in the middle of its bounds.
+    let rows = high / line;
+    let from = (top - (rows * row - high) / 2.0) / row;
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds: Bounds::cells(left, f32::from(y) + from, wide, rows),
+        radius: 22,
+        fill: Some(fill),
+        border: None,
+        shadow: false,
+        dashed: false,
+        inset: true,
+    });
 }
 
 // ---------------------------------------------------------------------------------------
