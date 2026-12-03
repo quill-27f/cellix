@@ -3394,7 +3394,9 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
         .unwrap_or_default();
     assert!(settings.contains("\"compass\""), "{settings}");
     screen.wait_for("1 needs you");
-    screen.wait_for("2 notes wait");
+    // The bar's message says how many; its end can be cut where the bar is full, so only the
+    // count is waited for.
+    screen.wait_for("finished catching up: 2 notes");
 
     drop(screen);
     let _ = std::process::Command::new("pkill")

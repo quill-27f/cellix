@@ -5157,8 +5157,8 @@ impl Editor {
                 let shows = |at: usize, column: usize| {
                     rows[at].table.as_ref().is_some_and(|t| t.bar(column))
                 };
-                for column in 1..=inner {
-                    let x = start + table.columns[column];
+                for (column, &offset) in table.columns.iter().enumerate().take(inner + 1).skip(1) {
+                    let x = start + offset;
                     if x <= from || x >= to {
                         continue;
                     }
