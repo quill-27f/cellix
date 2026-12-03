@@ -509,44 +509,6 @@ fn a_lists_lines_end_where_its_rows_end() {
         (left - right).abs() <= 1.0,
         "{left} px from the pane's left to the line, {right} from its end to the right"
     );
-    // The Inbox: Gemini asking is in it, its age ending where the Agents list's rows end.
-    app.run(cellix_input::Command::ShowInbox);
-    let grid = screen(&app);
-    let small = cellix_render::Font {
-        size: crate::threads::SMALL,
-        ..cellix_render::Font::default()
-    };
-    let (age, room) = (grid.paint.iter())
-        .find_map(|p| match p {
-            Paint::Text {
-                x, text, max_width, ..
-            } if text == "now" => {
-                let wide = cellix_render::Measure::width(&*app.measure, text, small) * 17.0;
-                Some((px(*x) + wide, px(*x + *max_width)))
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("the asking agent's age: {}", grid.text()));
-    assert!(
-        (age - shell).abs() < 0.5,
-        "its age ends at {age}, the rows' end at {shell}"
-    );
-    // And all of it is painted: stopped at the cells' end, "now" lost its last letter.
-    assert!(room >= age - 0.5, "painted up to {room}, its end at {age}");
-    // Empty, its line: the same.
-    let (_dir, mut app) = project();
-    app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
-    app.run(cellix_input::Command::ShowInbox);
-    let grid = screen(&app);
-    let found = lines(&grid);
-    let rule = *found
-        .last()
-        .unwrap_or_else(|| panic!("the Inbox's line: {found:?}"));
-    let (left, right) = (rule.0 - pane_left, pane_right - rule.1);
-    assert!(
-        (left - right).abs() <= 1.0,
-        "the Inbox: {left} px from the pane's left to the line, {right} from its end"
-    );
 }
 
 /// The words on a chip of their own colour's wash read at 4.5 to 1 or better on it, in both

@@ -13,6 +13,8 @@ use cellix_review::compass::{self as model, NewNote, NoteKind};
 use tempfile::TempDir;
 
 use super::{App, SidebarView};
+use crate::above::Tab;
+use crate::workspaces::{Starter, Workspace, Workspaces};
 
 const DAY_SECS: u64 = 86_400;
 
@@ -160,6 +162,64 @@ fn foot(grid: &Grid) -> String {
     grid.row_text(grid.height() - 1)
 }
 
+/// The window around a workspace on `root`, with the bar at its foot and the layer above it
+/// when that's asked for.
+fn window(root: &Path, size: (u16, u16)) -> Workspaces {
+    let start: Starter = Box::new(|root, size| Workspace {
+        app: App::new(root, size),
+        server: None,
+    });
+    let mut spaces = Workspaces::new(size, "dev-box".to_string(), start);
+    spaces.open(root.to_path_buf());
+    spaces
+}
+
+fn window_screen(spaces: &Workspaces) -> Grid {
+    let (width, height) = spaces.size();
+    let mut grid = Grid::new(width, height, spaces.app().background());
+    spaces.draw(&mut grid);
+    grid
+}
+
+/// Polls the window until what's drawn satisfies `done`.
+fn window_until(spaces: &mut Workspaces, what: &str, done: impl Fn(&str) -> bool) -> Grid {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        spaces.poll();
+        let grid = window_screen(spaces);
+        if done(&grid.text()) {
+            return grid;
+        }
+        assert!(Instant::now() < deadline, "never {what}:\n{}", grid.text());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn press(spaces: &mut Workspaces, (x, y): (u16, u16)) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        spaces.handle(Event::Mouse(MouseEvent {
+            kind,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// A tracked project with an agent's note waiting, in a window, read: All projects has it.
+fn tracked_window(size: (u16, u16)) -> (TempDir, Workspaces) {
+    let dir = project();
+    agent_note(dir.path(), "Sync goes over HTTP");
+    let mut spaces = window(dir.path(), size);
+    spaces.app_mut().run(Command::CompassTrack);
+    window_until(&mut spaces, "read the project", |t| {
+        t.contains("1 needs you")
+    });
+    (dir, spaces)
+}
+
 /// Not tracked, the sidebar's view says what Compass is and offers to track the workspace;
 /// a press tracks it, and once it's read the view shows the project, its status, where it
 /// stands and its parts, and the bar at the foot has Compass's item. Stopping tracking from
@@ -203,12 +263,13 @@ fn a_workspace_is_tracked_from_the_sidebar() {
         "Fix the sync retry loop.",
         "Map",
         "Plan then and now",
-        "All projects",
         "RECENT",
         "Use SQLite.",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
+    // All projects is above the workspaces, not a row of this one's.
+    assert!(!text.contains("All projects"), "{text}");
     assert!(foot(&grid).contains("Compass"), "the item: {}", foot(&grid));
     assert!(
         !foot(&grid).contains("needs you"),
@@ -231,59 +292,74 @@ fn a_workspace_is_tracked_from_the_sidebar() {
 }
 
 /// The bar's item counts what needs the person, in their colour's words, and a press opens
-/// All projects as a tab: what changed since they last looked, and a row for the project
-/// with its status, where it stands and what needs it. A second press keeps the one page.
-/// Narrow, the item is its mark and the count.
+/// the layer above the workspaces on All projects: what changed since they last looked, and a
+/// row for the project with its status, where it stands and what needs it, with the layer's
+/// tabs along its top. A second press puts the layer away. Narrow, the item is its mark and
+/// the count.
 #[test]
 fn the_bar_item_counts_what_needs_you_and_opens_all_projects() {
-    let dir = project();
-    agent_note(dir.path(), "Sync goes over HTTP");
-    let mut app = App::new(dir.path().to_path_buf(), (160, 44));
-    app.run(Command::CompassTrack);
-    let grid = until(&mut app, "counted what needs you", |t| {
-        t.contains("1 needs you")
-    });
-    let row = foot(&grid);
+    let (dir, mut spaces) = tracked_window((160, 44));
+    let grid = window_screen(&spaces);
+    // The status bar's row: with the bar's items it has, the workspaces have a row of their
+    // own under it.
+    let status = |spaces: &Workspaces, grid: &Grid| grid.row_text(spaces.app().size().1 - 1);
+    let row = status(&spaces, &grid);
     assert!(
         row.contains("Compass") && row.contains("1 needs you"),
         "{row}"
     );
-    let (bell, _) = app.status_bell().unwrap();
-    let (_, end) = app.status_compass().unwrap();
+    let (bell, _) = spaces.app().status_bell().unwrap();
+    let (_, end) = spaces.app().status_compass().unwrap();
     assert!(end < bell, "before the bell: {end} {bell}");
 
-    click(&mut app, place(&grid, "1 needs you", true));
-    assert!(app.compass_page.is_some(), "the page opened");
-    let grid = screen(&app);
+    press(&mut spaces, place(&grid, "1 needs you", true));
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Projects));
+    assert!(
+        spaces.app().compass_page.is_none(),
+        "not a tab in the workspace"
+    );
+    let grid = window_screen(&spaces);
     let text = grid.text();
+    let name = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
     for words in [
         "All projects",
-        "1 tracked · Manage",
+        "1 project tracked",
+        "Manage",
         "SINCE YOU LAST LOOKED",
         "WHERE EACH ONE IS",
         "Today",
-        "Needs you",
+        "claude noted, for your yes",
         "Fix the sync retry loop.",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    // Its tab, in the row the files' tabs have.
-    assert!(grid.row_text(0).contains("Compass"), "{}", grid.row_text(0));
-    // Pressed again, it's the same page, still open.
-    let grid = screen(&app);
-    click(&mut app, place(&grid, "1 needs you", true));
-    assert!(
-        app.compass_page
-            .as_ref()
-            .is_some_and(|p| p.project.is_none())
-    );
+    // The layer's tabs along its top, and the way back.
+    let top = grid.row_text(0);
+    for words in [
+        "Workspaces",
+        "All projects",
+        "Notifications",
+        &format!("Back to {name}"),
+    ] {
+        assert!(top.contains(words), "{words:?} missing: {top}");
+    }
+    // Pressed again, the layer goes, and the workspace is as it was.
+    let grid = window_screen(&spaces);
+    press(&mut spaces, place(&grid, "1 needs you", true));
+    assert!(spaces.layer.is_none());
+    assert!(!window_screen(&spaces).row_text(0).contains("Notifications"));
 
     // Narrow, the item keeps its mark and the count.
-    app.handle(Event::Resize(80, 30));
-    let grid = screen(&app);
-    let row = foot(&grid);
+    spaces.handle(Event::Resize(80, 30));
+    let grid = window_screen(&spaces);
+    let row = status(&spaces, &grid);
     assert!(row.contains('1') && !row.contains("needs you"), "{row}");
-    assert!(app.status_compass().is_some());
+    assert!(spaces.app().status_compass().is_some());
 }
 
 /// A press on a project's row opens its page: its header, the view switch and the map, with
@@ -291,14 +367,16 @@ fn the_bar_item_counts_what_needs_you_and_opens_all_projects() {
 /// one, in three layers, and its evidence once asked for.
 #[test]
 fn a_project_row_opens_its_map_and_a_mark_shows_its_detail() {
-    let dir = project();
-    agent_note(dir.path(), "Sync goes over HTTP");
-    let mut app = App::new(dir.path().to_path_buf(), (170, 50));
-    app.run(Command::CompassTrack);
-    until(&mut app, "read the project", |t| t.contains("1 needs you"));
-    app.run(Command::CompassAllProjects);
-    let grid = screen(&app);
-    click(&mut app, place(&grid, "Fix the sync retry loop.", true));
+    let (_dir, mut spaces) = tracked_window((170, 50));
+    spaces.app_mut().run(Command::CompassAllProjects);
+    spaces.poll();
+    let grid = window_screen(&spaces);
+    // The press closes the layer and opens the project's Compass in its workspace: the
+    // sidebar's view, and its map in front.
+    press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
+    assert!(spaces.layer.is_none(), "the layer went");
+    let mut app = spaces.list.remove(0).app;
+    assert!(app.sidebar_view == SidebarView::Compass);
     let grid = until(&mut app, "opened the project", |t| {
         t.contains("← All projects")
     });
@@ -710,13 +788,10 @@ fn a_figure_shows_its_caption_and_opens_its_picture() {
 /// was cut at the name's column.
 #[test]
 fn all_projects_gives_a_projects_counts_their_room() {
-    let dir = project();
-    agent_note(dir.path(), "Sync goes over HTTP");
-    let mut app = App::new(dir.path().to_path_buf(), (170, 50));
-    app.run(Command::CompassTrack);
-    until(&mut app, "read the project", |t| t.contains("1 needs you"));
-    app.run(Command::CompassAllProjects);
-    let text = screen(&app).text();
+    let (_dir, mut spaces) = tracked_window((170, 50));
+    spaces.app_mut().run(Command::CompassAllProjects);
+    spaces.poll();
+    let text = window_screen(&spaces).text();
     assert!(
         text.contains("Product · 1 release · 2 decisions and changes · 1 not confirmed"),
         "{text}"
@@ -882,9 +957,10 @@ fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
     // Ready, it's given the work: the skill's steps, typed in.
     agent_says(&mut app, AgentState::Idle, "Ready");
     agent_shows(&mut app, "noted two");
-    let typed = agent_screen(&app);
-    assert!(typed.contains("got: 1. Read the history"), "{typed}");
-    assert!(typed.contains("--from"), "{typed}");
+    // The stand-in echoes the lines after the first as they come, so each is waited for: read
+    // once right after "noted two", a loaded machine had not shown them yet.
+    agent_shows(&mut app, "got: 1. Read the history");
+    agent_shows(&mut app, "--from");
     agent_says(&mut app, AgentState::Working, "Working");
     app.poll();
     // Its notes are read while it works.
@@ -1114,4 +1190,40 @@ fn the_catch_ups_notes_are_reviewed_one_by_one_or_all_at_once() {
     assert!(grid.text().contains("Dismiss the note?"), "{}", grid.text());
     click(&mut app, place(&grid, "Yes, dismiss all", false));
     assert!(model::notes(root).iter().all(|n| n.id != extra));
+}
+
+/// All projects offers each workspace Compass doesn't track at its foot, and Track it tracks
+/// it from there.
+#[test]
+fn an_untracked_workspace_is_tracked_from_all_projects() {
+    let (_dir, mut spaces) = tracked_window((170, 50));
+    let other = tempfile::tempdir().unwrap();
+    spaces.open(other.path().to_path_buf());
+    spaces.switch(0);
+    spaces.app_mut().run(Command::CompassAllProjects);
+    spaces.poll();
+    let name = other
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let said = format!("{name} isn't tracked.");
+    let grid = window_screen(&spaces);
+    assert!(
+        grid.text()
+            .contains("1 project tracked · 1 workspace isn't"),
+        "{}",
+        grid.text()
+    );
+    let (_, y) = place(&grid, &said, false);
+    let row = grid.row_text(y);
+    let x = row[..row.find("Track it").expect("Track it")]
+        .chars()
+        .count() as u16;
+    press(&mut spaces, (x + 1, y));
+    assert!(spaces.app().compass().tracked(other.path()).is_some());
+    assert!(spaces.layer.is_some(), "the layer stays");
+    let grid = window_screen(&spaces);
+    assert!(!grid.text().contains(&said), "{}", grid.text());
 }

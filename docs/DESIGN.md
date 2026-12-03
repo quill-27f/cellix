@@ -2410,9 +2410,9 @@ On cells one letter each, `✻ ⬡ ✦`, the initial for the squares (Kiro CLI's
 a prompt. In the + menu, an agent that isn't installed keeps its own mark, dimmed; Review
 with… lists only those installed. Every tab has a mark: a shell's has its prompt at its prompt as while a command runs
 in it, the browser's its globe, and where there are pictures each view's the one its icon
-has, the Agents list's, Comments' bubble, the inbox's bell, the Preview's picture, Problems'
-circled ×, the Log's lines (a shell at its prompt and the inbox were names alone beside
-tabs with marks). A program that says what it is (OSC 7501's `app`) names its tab, as it
+has, the Agents list's, Comments' bubble, the Preview's picture, Problems' circled ×, the
+Log's lines (a shell at its prompt and the inbox, when it had a tab here, were names alone
+beside tabs with marks). A program that says what it is (OSC 7501's `app`) names its tab, as it
 names its row in the Agents list and the inbox, until it takes that back: the tab said
 "Terminal" beside a row that said "deploy". A shell running a command is named after the
 command with a shell's mark before it (below). An agent's tab shows what its agent is doing half a cell after its name: the spinner in
@@ -3190,9 +3190,9 @@ there to merge or to check out again.
 What waits for the person, in any workspace, is kept as it happens: an agent asking leave to
 run something, a plan to review, a finished turn, an agent's answer to a comment, a failed test
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
-a passing run, or opened when it only wanted seeing). The Inbox in the side pane, behind a bell at
-the right end of the status bar as in VS Code, lists them all newest first, and a click goes to the workspace and opens the
-thing. While the terminal says Cellix isn't in front (focus events), new ones become the
+a passing run, or opened when it only wanted seeing). Notifications, a tab of the layer above
+the workspaces (below), behind a bell at the right end of the status bar as in VS Code, lists
+them all, and a press goes to the workspace and opens the thing. While the terminal says Cellix isn't in front (focus events), new ones become the
 terminal's own notification, so they reach the person over SSH with nothing installed: OSC 777
 where the terminal is known to read it (Ghostty, WezTerm, foot), OSC 99 for Kitty, OSC 9
 elsewhere, wrapped for tmux's passthrough inside tmux. One goes at most every 10 seconds, a
@@ -3219,7 +3219,7 @@ any size; before, a big chat's page was read and laid out whole, and the window 
 Find follows where the last press landed. On a file it's the file's. In a terminal's tab it
 looks through the terminal's scrollback, and in the tab of an agent that keeps its own screen
 through the agent's transcript. After a press on the side pane with a list in front of it,
-Comments, the Inbox, Problems, Agents or a build's log, it looks through everything that list
+Comments, Problems, Agents or a build's log, it looks through everything that list
 holds, not only what's in view: the list is drawn once more from its top into a grid tall
 enough for all of it (600 rows) and its rows are what's searched, so every list is covered by
 the one way and a new one needs nothing. The matches in view are marked as they're drawn, in
@@ -3243,6 +3243,59 @@ for every program in the side pane, so `terminal-browser open --split` from an a
 the page in the browser tab, as `cellix open <url>` does, rather than in a pane of the terminal
 outside Cellix. Every pane is in one tab, the side pane. It runs only terminal-browser opening a
 page, and offers nothing that types into a pane.
+
+### Above the workspaces
+
+What covers many workspaces belongs to none of them, so it isn't opened inside one. The inbox
+was a tab of the side pane and All projects a tab in whichever workspace was in front, and the
+person found that confusing: a list of every workspace's news stood in one workspace's pane,
+and moved with it. Both now live in a layer over the window's whole work area, above every
+workspace, with the bar at the foot still under it (approved in Claude Design, boards 8 to 10,
+2 December). It's `above.rs`, kept by the workspaces (`Workspaces::layer`), not by an `App`.
+
+- **Its top**: a tab row, Workspaces (with how many), All projects (with what needs the person,
+  in the attention colour) and Notifications (with how many wait: the attention colour while
+  anything needs the person, else the finished turns' yellow), and at the right "Back to
+  <workspace> Esc", which Escape is too. No left pane: each tab is its list. The tabs switch by
+  a press, Tab and the arrows across; the arrows down and the page keys scroll.
+- **The bar under it**: the workspace it was opened from is outlined and the others dimmed. The
+  bar's right end opens it: a workspaces button (`Icon::Workspaces`, four squares, the bell's
+  size) on Workspaces, Compass's item on All projects, the bell on Notifications; pressing the
+  item of the tab in front puts it away. The button counts in the room the status bar keeps
+  where it shares the workspaces' row (`status_full_room`), as Compass's item does. A press on
+  anything else at the foot puts the layer away first, since what it does is in a workspace; so
+  does any command's key but the layer's own, which then runs. The palette has View: Show
+  Workspaces, View: Show All Projects and View: Show Notifications.
+- **Under it** the workspace in front draws only its status bar (`App::draw_foot`): nothing of
+  it shows through, no caret or terminal cursor, and it doesn't lay out what it can't show.
+- **Workspaces**: a card for each workspace Cellix keeps on the machine, those open in this
+  window first and then the folders `hold::projects_with_activity` finds that aren't (stopped
+  with the machine, open in another Cellix, or open when the last one ended), read again every
+  5 s while the layer is up. A card has its state's dot and name, "you are here" on the one the
+  layer came from, Compass's status chip or a dashed "Not in Compass", its folder from home and
+  branch, its agents (as the Agents list has them: the person's own, not their helpers, three
+  and a count) each with its dot and what it's doing, what it last did, and its buttons. Open
+  goes there; Resume, where sessions stopped with the machine, goes there and resumes them; a
+  folder not open here opens. Stop closes an open one as its tile's × does, asking first about
+  what's unsaved or running (the question puts the layer away so it can be answered); Close on
+  one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
+  the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
+- **All projects**: Compass's (below), moved here whole.
+- **Notifications**: what needs the person (permission, a plan, failed tests, an answer) under
+  NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
+  its newest came. Chips show All, Needs you or Finished with their counts, and "Every workspace
+  ▾" opens a list to show one workspace's. Clear finished lets every finished turn go,
+  everywhere. A row's mark is on its colour's wash; under the pointer it shows its action (Show
+  Prompt, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. A press on
+  the row or its action puts the layer away and opens the thing in its workspace, as the inbox
+  row did. Empty, it says what would come there, with Notification Settings and Start an Agent.
+- **Inside Claude Code's pane** there's no layer: there are no workspaces around Cellix there,
+  and the pane hides the bell and Compass's item already. The three commands aren't offered in
+  the palette, and run by a key they say the layer opens over Cellix's own window.
+
+The side pane no longer has an Inbox tab (`Front::Inbox` is gone, and its count and menus with
+it); what the inbox kept per workspace is unchanged (`inbox.rs`), and so are the terminal's
+notifications.
 
 ### Pasting a picture over SSH
 
@@ -3885,46 +3938,53 @@ Eight views need 26 columns, so the sidebar's widest by the window's quarter wen
 columns, the views and Settings with the button that hides the sidebar after them, as before.
 
 **The sidebar's view**, this workspace. Not tracked: one paragraph of what Compass is, an
-"It's research" box and the "Track this workspace" button it sets, and All projects when
-anything else is tracked. Tracked: the project's name and its status as a chip in the status's
+"It's research" box and the "Track this workspace" button it sets, and All projects (in the
+layer above the workspaces) when anything else is tracked. Tracked: the project's name and its status as a chip in the status's
 colour (needs you in the attention colour, moving in the accent, quiet in the quiet words',
 finished green), where it stands, then what needs the person: an agent's note as a card on the
 sheet's colour (what kind it is, its sentence, why, "Written by … · shown once you say yes",
 and "Yes, record it" and "Not a decision"), an open decision as a row with the waiting mark
-that opens Decisions at it. Then This project (Map, Decisions with its count, Plan then and now,
-All projects) and Recent: the four newest decisions and changes, each with its mark and its
+that opens Decisions at it. Then This project (Map, Decisions with its count, Plan then and
+now), this project only, and Recent: the four newest decisions and changes, each with its mark and its
 day, the mark saying the kind so the row keeps its room for the words. The view scrolls.
 
 **The bar's item.** At the right end of the bar at the foot, before the bell, on every screen
 while anything is tracked: the compass mark and "Compass", and what needs the person across
 every tracked project ("1 needs you", "3 need you") with the needs-you dot and in the attention
 colour, as the bar's "An agent needs you" has them, rather than a chip of a new kind; quiet
-when nothing does. Under 100 columns it's the mark and the count. A press opens All projects,
-or brings it to the front, closing Settings or Review over it; it's lit while All projects is in
-front. The status bar's words and the machine's name end before it (`status_tail`), and where
+when nothing does. Under 100 columns it's the mark and the count. A press opens the layer
+above the workspaces on All projects, and puts it away when it's up on it; it's lit while it is. The status bar's words and the machine's name end before it (`status_tail`), and where
 the workspaces share the row it counts in the room the status bar needs (`status_full_room`),
 so with it the bar takes a row of its own sooner rather than pushing the workspaces off. In
 Claude Code's pane, which has no bell, it isn't shown.
 
-**All projects**, a page with a tab ("Compass"). Its title, and "N tracked · Manage" at the
-right; Manage lists each project with Make it research / Make it a product and Stop tracking,
-and offers this workspace when it isn't tracked. "Since you last looked": a line for each project
+**All projects**, a tab of the layer above the workspaces, not a page in any one of them: it
+covers every project, and a press on one goes to that project's workspace. Its title, "3 projects
+tracked" beside it (and "· 1 workspace isn't" when one isn't), and Manage at the right; Manage lists each project with Make it research / Make it a product and Stop tracking,
+and offers this workspace when it isn't tracked. "Since you last looked" (the names' column as wide as the longest, the words to a reading
+width of 88 columns): a line for each project
 the person has looked at before, `since` from that time. Opening the page is looking: each
 tracked project's time is set to now as it opens, and the page keeps the times from before it
 opened for as long as it stays open, so what it says doesn't empty while it's read; opening a
 project's page looks at that project. Then "Where each one is": one span of weeks for every
 project (enough for all their work, five to thirteen weeks, today at the right), with a date
-each week and Today, and for each project a block that opens its page: its name and status
-chip beside its lane, its kind and counts under them running as far as its side paths leave
-room (they were cut at the names' column, with most of the row empty), where it stands,
-and what needs it in the attention colour, else its first flag or "Nothing waiting on you."
+each week and Today, and a row for each project: its name and status chip in a column of 34
+(it was 28) beside its lane, and after the lane, where the page has room, what needs it after
+the needs-you dot (the words plain: the chip and the dot already say it in red), else its first
+flag or "Nothing waiting on you."; under them its kind and
+counts running as far as its side paths leave room, and where it stands. Where there's no room
+after the lane, what needs it has a line of its own. A press on the row puts the layer away,
+goes to the project's workspace (opening it if it isn't open here) and opens Compass in its
+sidebar and the project's map in front. Under the rows, each workspace Compass doesn't track
+("postwren isn't tracked.") has Track it.
 A lane is a line where it was worked on, dots from its last commit to today when it's gone quiet,
 and marks: ◆ a release, ● a decision, ▲ a change of plan, ○ what waits on the person. Nothing
 tracked, the page says so in a line and offers "Track this workspace" and "Track as research".
 
-**A project's page**, the same tab ("Compass: atlas"): "← All projects", its name and status,
-its kind, where it stands, its counts, and the views as tabs along a line: Map, Decisions, Plan
-then and now. Escape goes back to All projects, then closes the page; Ctrl+W and a middle click
+**A project's page**, a tab in its workspace ("Compass: atlas"), as Settings has: "← All
+projects", which opens the layer above the workspaces on it and leaves the page as it is, its
+name and status, its kind, where it stands, its counts, and the views as tabs along a line:
+Map, Decisions, Plan then and now. Escape closes the page; Ctrl+W and a middle click
 on its tab close it, as Settings'.
 
 - Map: lanes for decisions and changes, releases and milestones, and up to four side paths (a

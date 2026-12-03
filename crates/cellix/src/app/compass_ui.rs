@@ -1,7 +1,8 @@
-//! Compass in the window: the sidebar's view of this workspace, the page in the main area
-//! (All projects, or one project's map, decisions and plan then and now) with a tab of its
-//! own as Settings has, and the item at the right of the bar at the foot that says what needs
-//! the person across every tracked project and opens All projects.
+//! Compass in the window: the sidebar's view of this workspace, a project's page in the main
+//! area (its map, decisions and plan then and now) with a tab of its own as Settings has, and
+//! the item at the right of the bar at the foot that says what needs the person across every
+//! tracked project and opens All projects, which is in the layer above every workspace
+//! (`crate::above`), not in any one of them.
 
 use std::time::Instant;
 
@@ -134,13 +135,13 @@ impl App {
                     "Compass no longer tracks {}",
                     name.unwrap_or_default()
                 ));
-                if let Some(page) = &mut self.compass_page
-                    && page
-                        .project
+                // Its page goes with it: All projects isn't here to fall back to.
+                if self.compass_page.as_ref().is_some_and(|page| {
+                    page.project
                         .as_deref()
-                        .is_some_and(|p| self.compass.tracked(p).is_none())
-                {
-                    page.project = None;
+                        .is_none_or(|p| self.compass.tracked(p).is_none())
+                }) {
+                    self.compass_page = None;
                 }
             }
             Ok(false) => self.say("Compass doesn't track this workspace"),
@@ -148,41 +149,50 @@ impl App {
         }
     }
 
-    /// Opens All projects, or brings it to the front. Opening it is looking: each tracked
-    /// project is marked as looked at now, and the page keeps what it said since the time
-    /// before for as long as it stays open.
-    pub(super) fn open_compass_all(&mut self) {
-        self.settings_page = None;
-        self.review = None;
-        self.drawer = false;
-        match &mut self.compass_page {
-            Some(page) => {
-                page.project = None;
-                page.top = 0;
-            }
-            None => {
-                let seen = self
-                    .compass
-                    .tracking
-                    .tracked
-                    .iter()
-                    .map(|t| (t.folder.clone(), self.compass.tracking.seen(&t.folder)))
-                    .collect();
-                self.compass_page = Some(CompassPage::all(seen));
-                let roots: Vec<PathBuf> = self
-                    .compass
-                    .tracking
-                    .tracked
-                    .iter()
-                    .map(|t| t.folder.clone())
-                    .collect();
-                if let Err(e) = self.compass.look(&roots) {
-                    self.say(format!("Compass couldn't keep when you looked: {e}"));
-                }
-            }
+    /// What All projects in the layer counts "since you last looked" from: when the person
+    /// had last looked at each tracked project. Opening it is looking, so each is marked as
+    /// looked at now, and the layer keeps the old times for as long as it stays up.
+    pub(crate) fn compass_looked(&mut self) -> std::collections::HashMap<PathBuf, Option<u64>> {
+        let seen = self
+            .compass
+            .tracking
+            .tracked
+            .iter()
+            .map(|t| (t.folder.clone(), self.compass.tracking.seen(&t.folder)))
+            .collect();
+        let roots: Vec<PathBuf> = self
+            .compass
+            .tracking
+            .tracked
+            .iter()
+            .map(|t| t.folder.clone())
+            .collect();
+        if let Err(e) = self.compass.look(&roots) {
+            self.say(format!("Compass couldn't keep when you looked: {e}"));
         }
         if !self.compass.fresh && !self.compass.tracking.tracked.is_empty() {
             self.compass.read();
+        }
+        seen
+    }
+
+    /// What Compass has read, for the layer above the workspaces.
+    pub(crate) fn compass(&self) -> &crate::compass::Compass {
+        &self.compass
+    }
+
+    /// A project pressed in All projects, in its own workspace: Compass in the sidebar, and
+    /// the project's map in front.
+    pub(crate) fn open_project_compass(&mut self, root: PathBuf) {
+        self.show_compass();
+        self.open_compass_project(root, CompassView::Map, None);
+    }
+
+    /// Tracks a workspace other than this one, offered at the foot of All projects.
+    pub(crate) fn track_folder(&mut self, folder: &Path) {
+        match self.compass.track(folder, ProjectKind::Product) {
+            Ok(root) => self.say(format!("Compass tracks {}", view::folder_name(&root))),
+            Err(e) => self.say(format!("Compass couldn't keep what it tracks: {e}")),
         }
     }
 
@@ -218,7 +228,7 @@ impl App {
         }
     }
 
-    fn use_compass_hit(&mut self, hit: CompassHit) {
+    pub(crate) fn use_compass_hit(&mut self, hit: CompassHit) {
         match hit {
             CompassHit::Track => {
                 let kind = if self.compass_side.research {
@@ -230,7 +240,8 @@ impl App {
             }
             CompassHit::TrackResearch => self.track_workspace(ProjectKind::Research),
             CompassHit::Research => self.compass_side.research = !self.compass_side.research,
-            CompassHit::All => self.open_compass_all(),
+            CompassHit::All => self.ask_above(crate::above::Tab::Projects),
+            CompassHit::TrackFolder(folder) => self.track_folder(&folder),
             CompassHit::Open(root, which, selected) => {
                 self.open_compass_project(root, which, selected);
             }
@@ -251,12 +262,8 @@ impl App {
                     self.say(format!("Compass couldn't keep what it tracks: {e}"));
                 }
             }
-            CompassHit::Back => {
-                if let Some(page) = &mut self.compass_page {
-                    page.project = None;
-                    page.top = 0;
-                }
-            }
+            // All projects is above the workspaces: the project's page stays as it was.
+            CompassHit::Back => self.ask_above(crate::above::Tab::Projects),
             CompassHit::View(which) => {
                 let root = self.compass_page.as_ref().and_then(|p| p.project.clone());
                 let picked = root
@@ -921,21 +928,17 @@ impl App {
         }
     }
 
-    /// Keys while the page is in front: Escape goes back to All projects, then closes it;
-    /// the arrows and the page keys scroll. True when the page took the key.
+    /// Keys while the page is in front: Escape closes it; the arrows and the page keys
+    /// scroll. True when the page took the key.
     pub(super) fn compass_key(&mut self, key: KeyEvent) -> bool {
         let page_rows = self.sheet_area().h.saturating_sub(2) as isize;
         if !matches!(self.overlay, Overlay::None) || key.mods.ctrl || key.mods.alt {
             return false;
         }
-        let Some(page) = &mut self.compass_page else {
+        if self.compass_page.is_none() {
             return false;
-        };
+        }
         match key.key {
-            Key::Esc if page.project.is_some() => {
-                page.project = None;
-                page.top = 0;
-            }
             Key::Esc => self.compass_page = None,
             Key::Down => self.scroll_compass_page(1),
             Key::Up => self.scroll_compass_page(-1),
@@ -1017,9 +1020,11 @@ impl App {
         Some((end.saturating_sub(width), end))
     }
 
-    /// Where the bar's own items at its right end start: Compass's, else the bell's.
+    /// Where the bar's own items at its right end start: the workspaces' button, else
+    /// Compass's, else the bell's.
     pub(crate) fn status_tail(&self) -> Option<u16> {
-        self.status_compass()
+        self.status_workspaces()
+            .or_else(|| self.status_compass())
             .or_else(|| self.status_bell())
             .map(|(at, _)| at)
     }
@@ -1033,11 +1038,7 @@ impl App {
         let hovered = self
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        let showing = self
-            .compass_page
-            .as_ref()
-            .is_some_and(|p| p.project.is_none())
-            && self.settings_page.is_none();
+        let showing = self.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
         let (top, bottom) = status_chip(self.measure.as_ref());
         if hovered || showing {

@@ -3528,15 +3528,10 @@ mod tests {
             needs_you: Vec::new(),
             ..project.clone()
         };
-        // A day after the note, which is written with the clock's time: a day after
-        // `NOW_DAY` alone was before it once that day was over.
-        let clock = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        assert_eq!(
-            since(&empty, (ms(NOW_DAY) + DAY).max(clock + DAY)),
-            ["Nothing has changed since then."]
-        );
+        // A day after the note, which is written with the clock's time: from the day after
+        // the fixture's today, the test failed once the clock had passed it.
+        let after = ms(NOW_DAY).max(crate::todos::now()) + DAY;
+        assert_eq!(since(&empty, after), ["Nothing has changed since then."]);
     }
 
     /// A research project's runs, the rows copied from papers, and its manuscript's sections

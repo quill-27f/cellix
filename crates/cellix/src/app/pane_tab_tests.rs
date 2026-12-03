@@ -774,7 +774,7 @@ fn a_tip_stands_eight_pixels_under_its_line() {
 }
 
 /// Every tab has a mark: a shell at its prompt its prompt, as one running a command has, and
-/// each view the one its icon has, the inbox its bell; they were names alone. A program that
+/// each view the one its icon has, the comments their bubble; they were names alone. A program that
 /// says what it is (OSC 7501's `app`) names its tab until it takes that back, as it names its
 /// row in the Agents list: its tab said "Terminal" beside a row that said "deploy".
 #[test]
@@ -783,7 +783,7 @@ fn every_tab_has_a_mark_and_a_program_names_its_tab() {
     use crate::program::{Report, Word};
     let (_dir, mut app) = project((150, 44));
     app.open_agent(crate::agents::SHELL.1);
-    app.run(Command::ShowInbox);
+    app.run(Command::ShowComments);
     app.dock.active = Some(0);
     app.dock.front = Front::Session;
     let grid = screen(&app);
@@ -795,8 +795,8 @@ fn every_tab_has_a_mark_and_a_program_names_its_tab() {
         "the prompt: {text}"
     );
     assert!(
-        !icons(&grid, row.y, Icon::Bell).is_empty(),
-        "the bell: {text}"
+        !icons(&grid, row.y, Icon::Comment).is_empty(),
+        "the bubble: {text}"
     );
     // A report under a name of its own names the tab; taken back, the tab is the shell's.
     let said = |word: Word| Report {

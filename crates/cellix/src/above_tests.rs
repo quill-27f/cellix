@@ -1,0 +1,523 @@
+//! The layer above every workspace, driven as a person would: opened from the bar's items,
+//! its tabs switched with presses and keys, put away with Escape, and each tab's list pressed
+//! to land in the right workspace. Read off the drawn grid of the whole window.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use cellix_agent::{AgentEvent, AgentState, Request};
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::{Grid, Paint};
+
+use super::{Starter, Workspace, Workspaces};
+use crate::above::{Filter, Tab};
+use crate::app::App;
+use crate::inbox::{Kind, Target, Waiting};
+
+/// Three projects side by side, as sibling folders.
+fn projects() -> (tempfile::TempDir, Vec<PathBuf>) {
+    let dir = tempfile::tempdir().unwrap();
+    let roots: Vec<PathBuf> = ["api-server", "infra", "vitrine"]
+        .iter()
+        .map(|name| dir.path().join(name))
+        .collect();
+    for root in &roots {
+        fs::create_dir(root).unwrap();
+        fs::write(root.join("notes.txt"), "some notes\n").unwrap();
+    }
+    (dir, roots)
+}
+
+/// A window with the first two projects open, the first in front, 170 by 40.
+fn window(roots: &[PathBuf]) -> Workspaces {
+    let start: Starter = Box::new(|root, size| Workspace {
+        app: App::new(root, size),
+        server: None,
+    });
+    let mut spaces = Workspaces::new((170, 40), "dev-box".to_string(), start);
+    spaces.open(roots[0].clone());
+    spaces.open(roots[1].clone());
+    spaces.handle(Event::Resize(170, 40));
+    spaces
+}
+
+fn screen(spaces: &Workspaces) -> Grid {
+    let (width, height) = spaces.size();
+    let mut grid = Grid::new(width, height, spaces.app().background());
+    spaces.draw(&mut grid);
+    grid
+}
+
+/// Where `text` starts: its column and row, the first row that has it.
+fn find(grid: &Grid, text: &str) -> (u16, u16) {
+    (0..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find(text)?;
+            Some((row[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no {text} in\n{}", grid.text()))
+}
+
+fn mouse(spaces: &mut Workspaces, kind: MouseKind, (x, y): (u16, u16)) {
+    spaces.handle(Event::Mouse(MouseEvent {
+        kind,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+}
+
+fn press(spaces: &mut Workspaces, at: (u16, u16)) {
+    mouse(spaces, MouseKind::Left, at);
+    mouse(spaces, MouseKind::Up, at);
+}
+
+/// Presses `text` where it's first drawn.
+fn press_on(spaces: &mut Workspaces, text: &str) {
+    let at = find(&screen(spaces), text);
+    press(spaces, (at.0 + 1, at.1));
+}
+
+fn key(spaces: &mut Workspaces, key: Key) {
+    spaces.handle(Event::Key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    }));
+}
+
+fn tab(spaces: &Workspaces) -> Option<Tab> {
+    spaces.layer.as_ref().map(|layer| layer.tab)
+}
+
+/// The status bar's row, where the bar's items are.
+fn status_row(spaces: &Workspaces) -> u16 {
+    spaces.app().size().1 - 1
+}
+
+fn asking(detail: &str) -> Request {
+    Request::Agent(AgentEvent {
+        session: "s1".to_string(),
+        agent: "Claude Code".to_string(),
+        state: AgentState::NeedsYou,
+        detail: detail.to_string(),
+        folder: String::new(),
+        pid: None,
+        transcript: String::new(),
+        name: String::new(),
+        prompt: String::new(),
+        by: None,
+    })
+}
+
+fn finished(key: &str, title: &str) -> Waiting {
+    Waiting {
+        kind: Kind::Finished,
+        key: key.to_string(),
+        title: title.to_string(),
+        detail: "claude".to_string(),
+        since: Instant::now(),
+        target: Target::Session("Claude Code".to_string()),
+    }
+}
+
+/// Each tab opens from its item at the right end of the bar, and the item of the tab in front
+/// puts it away again. Its tabs switch by a press and by the arrows, Escape goes back, and
+/// while it's up the workspace it came from is outlined in the bar and the others dimmed.
+/// Nothing of the workspace under it shows.
+#[test]
+fn the_layer_opens_from_the_bar_switches_tabs_and_goes_back_with_escape() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    let row = status_row(&spaces);
+    let item = |spaces: &Workspaces, which: fn(&App) -> Option<(u16, u16)>| {
+        let (at, _) = which(spaces.app()).expect("the item is in the bar");
+        (at + 1, row)
+    };
+    // Workspaces' item stands before the bell.
+    let (workspaces_end, bell) = (
+        spaces.app().status_workspaces().unwrap().1,
+        spaces.app().status_bell().unwrap().0,
+    );
+    assert!(workspaces_end < bell, "{workspaces_end} before {bell}");
+
+    let at = item(&spaces, App::status_workspaces);
+    press(&mut spaces, at);
+    assert_eq!(tab(&spaces), Some(Tab::Workspaces));
+    let grid = screen(&spaces);
+    let top = grid.row_text(0);
+    for words in [
+        "Workspaces",
+        "All projects",
+        "Notifications",
+        "Back to api-server",
+        "Esc",
+    ] {
+        assert!(top.contains(words), "{words:?} missing: {top}");
+    }
+    assert!(
+        !grid.text().contains("notes.txt"),
+        "nothing of the workspace under it"
+    );
+    // The bar: the workspace it came from outlined, the others dimmed.
+    let bar = grid.height() - 1;
+    let outlined = grid.paint.iter().any(|p| {
+        matches!(p, Paint::Panel { bounds, fill: None, border: Some(_), .. }
+            if bounds.y >= i32::from(bar) * cellix_render::UNIT)
+    });
+    assert!(outlined, "the tile it came from is outlined");
+    let tiles = grid.row_text(bar);
+    let x = tiles[..tiles.find("infra").expect("infra's tile")]
+        .chars()
+        .count() as u16;
+    let y = bar;
+    let base = spaces.app().theme().workspaces;
+    assert_ne!(grid.cell(x, y).style.fg, base.fg, "the others are dimmed");
+
+    // The bell moves it to Notifications; pressed again, it goes.
+    let at = item(&spaces, App::status_bell);
+    press(&mut spaces, at);
+    assert_eq!(tab(&spaces), Some(Tab::Notifications));
+    let at = item(&spaces, App::status_bell);
+    press(&mut spaces, at);
+    assert_eq!(tab(&spaces), None);
+    assert!(
+        screen(&spaces).text().contains("notes.txt"),
+        "the workspace is back"
+    );
+
+    // From the palette's command, and across with a press and the arrows.
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    assert_eq!(tab(&spaces), Some(Tab::Workspaces));
+    press_on(&mut spaces, "Notifications");
+    assert_eq!(tab(&spaces), Some(Tab::Notifications));
+    key(&mut spaces, Key::Left);
+    assert_eq!(tab(&spaces), Some(Tab::Projects));
+    key(&mut spaces, Key::Right);
+    key(&mut spaces, Key::Right);
+    assert_eq!(tab(&spaces), Some(Tab::Workspaces));
+    // Escape goes back to the workspace it came from, as the button does.
+    key(&mut spaces, Key::Esc);
+    assert_eq!(tab(&spaces), None);
+    assert_eq!(spaces.active, 0);
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    press_on(&mut spaces, "Back to api-server");
+    assert_eq!(tab(&spaces), None);
+
+    // A press on a tile in the bar puts it away and goes there.
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let bar = grid.height() - 1;
+    let tiles = grid.row_text(bar);
+    let x = tiles[..tiles.find("infra").expect("infra's tile")]
+        .chars()
+        .count() as u16;
+    press(&mut spaces, (x + 1, bar));
+    assert_eq!(tab(&spaces), None);
+    assert_eq!(spaces.active, 1);
+}
+
+/// Notifications lists what waits in every workspace, what needs the person first and
+/// finished turns after, each under its workspace's name. Under the pointer a row says what a
+/// press does, and a press goes to its workspace and opens it there, putting the layer away.
+/// Empty, it says what would come.
+#[test]
+fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    let at = spaces.app().status_bell().unwrap().0;
+    let row = status_row(&spaces);
+    press(&mut spaces, (at + 1, row));
+    let text = screen(&spaces).text();
+    for words in [
+        "Nothing is waiting for you",
+        "A plan is ready for you to review",
+        "Notification Settings",
+        "Start an Agent",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    key(&mut spaces, Key::Esc);
+
+    // An agent asks in the workspace behind, from its tab there; tests fail in this one, and
+    // an agent finished in it.
+    spaces.list[1].app.tab_for("Claude Code", "s1");
+    spaces.list[1].app.serve(asking("Allow sqlx migrate run?"));
+    std::thread::sleep(Duration::from_millis(5));
+    spaces.list[0]
+        .app
+        .serve(Request::Test(cellix_agent::TestRun {
+            command: "cargo test".to_string(),
+            passed: false,
+            output: "test refunds ... FAILED".to_string(),
+        }));
+    spaces.list[0]
+        .app
+        .inbox
+        .note(finished("done:a", "Claude Code finished: refunds"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let text = grid.text();
+    for words in [
+        "Notifications",
+        "From every workspace, what needs you first",
+        "Clear finished",
+        "All 3",
+        "Needs you 2",
+        "Finished 1",
+        "Every workspace ▾",
+        "NEEDS YOU",
+        "FINISHED",
+        "you are here",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Needs you first, the finished turn after, each under its workspace.
+    let (_, needs) = find(&grid, "NEEDS YOU");
+    let (_, done) = find(&grid, "FINISHED");
+    let (_, failed) = find(&grid, "cargo test failed");
+    let (x, asked) = find(&grid, "Allow sqlx migrate run?");
+    let (_, refunds) = find(&grid, "Claude Code finished: refunds");
+    assert!(needs < failed && needs < asked, "under NEEDS YOU");
+    assert!(
+        done < refunds && failed < done && asked < done,
+        "finished after"
+    );
+    assert!(
+        (needs..asked).any(|y| grid.row_text(y).trim_start().starts_with("infra")),
+        "under its workspace:\n{text}"
+    );
+
+    // Under the pointer, a row says what a press does.
+    mouse(&mut spaces, MouseKind::Move, (x, asked));
+    assert!(screen(&spaces).row_text(asked).contains("Show Prompt"));
+    // A press goes to its workspace, brings its agent's tab forward, and the layer goes.
+    press(&mut spaces, (x, asked));
+    assert_eq!(tab(&spaces), None);
+    assert_eq!(spaces.active, 1);
+    assert_eq!(spaces.app().front_tab_for_test(), Some(0));
+    assert!(
+        spaces.list[1].app.inbox.has("ask:s1"),
+        "it waits until answered"
+    );
+
+    // From there, the × on the other workspace's row lets it go.
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let (_, failed) = find(&grid, "cargo test failed");
+    let right = grid.width() - 8;
+    mouse(&mut spaces, MouseKind::Move, (right, failed));
+    let grid = screen(&spaces);
+    let close = grid.row_text(failed).rfind('×').expect("its ×");
+    let close = grid.row_text(failed)[..close].chars().count() as u16;
+    press(&mut spaces, (close, failed));
+    assert!(
+        (spaces.list[0].app.inbox.items.iter()).all(|i| i.kind != Kind::TestFailed),
+        "let go"
+    );
+    assert!(!screen(&spaces).text().contains("cargo test failed"));
+    assert_eq!(tab(&spaces), Some(Tab::Notifications), "letting go stays");
+}
+
+/// The chips show what needs the person, or what finished, or every kind; the chooser shows
+/// one workspace's; Clear finished lets every finished turn go, in every workspace.
+#[test]
+fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.list[0]
+        .app
+        .inbox
+        .note(finished("done:a", "Codex finished: long links"));
+    spaces.list[1]
+        .app
+        .inbox
+        .note(finished("done:b", "Gemini finished: page images"));
+    spaces.list[1].app.tab_for("Claude Code", "s1");
+    spaces.list[1].app.serve(asking("Allow npm run migrate?"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let has = |spaces: &Workspaces, words: &str| screen(spaces).text().contains(words);
+
+    press_on(&mut spaces, "Needs you 1");
+    assert_eq!(spaces.layer.as_ref().unwrap().filter, Filter::NeedsYou);
+    assert!(has(&spaces, "Allow npm run migrate?"));
+    assert!(!has(&spaces, "Codex finished") && !has(&spaces, "Gemini finished"));
+    press_on(&mut spaces, "Finished 2");
+    assert!(!has(&spaces, "Allow npm run migrate?"));
+    assert!(has(&spaces, "Codex finished") && has(&spaces, "Gemini finished"));
+
+    // One workspace's, from the chooser.
+    press_on(&mut spaces, "Every workspace ▾");
+    let grid = screen(&spaces);
+    let (left, chip) = find(&grid, "Every workspace ▾");
+    // In the list under the chip, not the group of rows under its name further left.
+    let (x, y) = (chip + 1..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let x = row
+                .match_indices("infra")
+                .map(|(at, _)| row[..at].chars().count() as u16)
+                .find(|x| *x >= left)?;
+            Some((x, y))
+        })
+        .expect("infra in the chooser");
+    press(&mut spaces, (x + 1, y));
+    assert!(spaces.layer.as_ref().unwrap().place.is_some());
+    assert!(has(&spaces, "infra ▾"), "the chip says which");
+    assert!(has(&spaces, "Gemini finished") && !has(&spaces, "Codex finished"));
+    press_on(&mut spaces, "All 3");
+
+    // Clear finished, in every workspace.
+    press_on(&mut spaces, "Clear finished");
+    assert!(
+        spaces
+            .list
+            .iter()
+            .all(|w| w.app.inbox.items.iter().all(|i| i.kind != Kind::Finished))
+    );
+    assert!(
+        spaces.list[1].app.inbox.has("ask:s1"),
+        "what needs you stays"
+    );
+    assert!(!has(&spaces, "Codex finished"));
+}
+
+/// Workspaces has a card for each one Cellix keeps here, open or not: its name, folder,
+/// agents and what each is doing, whether Compass tracks it, and its buttons. Open goes
+/// there and puts the layer away; a folder that isn't open here opens; Resume resumes; Stop
+/// closes one as its tile's × does; + New Workspace opens the folder finder.
+#[test]
+fn a_workspace_card_opens_its_workspace_and_stop_closes_it() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    spaces.list[1].app.tab_for("Claude Code", "s1");
+    spaces.list[1].app.serve(asking("Allow npm run migrate?"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    // A folder kept on the machine that isn't open here, stopped with it.
+    let away = crate::hold::Activity {
+        running: Vec::new(),
+        stopped: vec!["claude".to_string()],
+        open: true,
+    };
+    spaces.layer.as_mut().unwrap().machine = vec![(roots[2].clone(), away)];
+    let grid = screen(&spaces);
+    let text = grid.text();
+    for words in [
+        "Every folder Cellix keeps on this machine, running or stopped",
+        "+ New Workspace",
+        "api-server",
+        "you are here",
+        "infra",
+        "Claude Code",
+        "Allow npm run migrate?",
+        "Waiting",
+        "vitrine",
+        "Stopped with the machine",
+        "Not in Compass",
+        "No agents running",
+        "Open",
+        "Stop",
+        "Resume",
+        "Close",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(
+        grid.row_text(0).contains("Workspaces 3"),
+        "{}",
+        grid.row_text(0)
+    );
+
+    // Open on infra's card: there, and the layer's gone.
+    let open = button_on_card(&grid, "infra", "Open");
+    press(&mut spaces, open);
+    assert_eq!(tab(&spaces), None);
+    assert_eq!(spaces.active, 1);
+
+    // Resume on the folder that isn't open here opens it, in front.
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    let away = crate::hold::Activity {
+        running: Vec::new(),
+        stopped: vec!["claude".to_string()],
+        open: true,
+    };
+    spaces.layer.as_mut().unwrap().machine = vec![(roots[2].clone(), away)];
+    press_on(&mut spaces, "Resume");
+    assert_eq!(spaces.list.len(), 3);
+    assert_eq!(spaces.app().workspace.root(), roots[2].as_path());
+    assert_eq!(tab(&spaces), None);
+
+    // Stop on a card closes its workspace as its tile's × would: with nothing to ask about,
+    // at once, and the layer stays over the one it came from.
+    spaces.switch(0);
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let stop = button_on_card(&grid, "vitrine", "Stop");
+    press(&mut spaces, stop);
+    assert_eq!(spaces.list.len(), 2, "vitrine closed");
+    assert!(
+        spaces
+            .list
+            .iter()
+            .all(|w| w.app.workspace.root() != roots[2])
+    );
+    assert_eq!(tab(&spaces), Some(Tab::Workspaces));
+    assert_eq!(spaces.app().workspace.root(), roots[0].as_path());
+
+    // + New Workspace opens the folder finder in the workspace, the layer away.
+    press_on(&mut spaces, "+ New Workspace");
+    assert_eq!(tab(&spaces), None);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Folder or path to open"), "{text}");
+}
+
+/// Where `button` is on the card named `name`: the first under its name, from its column on.
+fn button_on_card(grid: &Grid, name: &str, button: &str) -> (u16, u16) {
+    let (x, y) = find(grid, name);
+    (y..grid.height())
+        .find_map(|row| {
+            let text = grid.row_text(row);
+            text.match_indices(button)
+                .map(|(at, _)| text[..at].chars().count() as u16)
+                .find(|at| *at > x)
+                .map(|at| (at + 1, row))
+        })
+        .unwrap_or_else(|| panic!("no {button} on {name}'s card:\n{}", grid.text()))
+}
+
+/// Inside Claude Code's pane there are no workspaces around Cellix and no bar items that open
+/// the layer: its commands aren't offered, and run anyway they say where it is.
+#[test]
+fn inside_claude_codes_pane_there_is_no_layer() {
+    let (_dir, roots) = projects();
+    let mut app = App::new(roots[0].clone(), (150, 40));
+    app.in_pane = true;
+    assert!(app.status_workspaces().is_none() && app.status_bell().is_none());
+    for command in [
+        Command::ShowWorkspaces,
+        Command::ShowInbox,
+        Command::CompassAllProjects,
+    ] {
+        assert!(!app.can_run(command), "{command:?}");
+        app.run(command);
+        assert!(app.workspace_request.is_none(), "{command:?}");
+    }
+}

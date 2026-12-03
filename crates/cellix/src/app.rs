@@ -49,7 +49,7 @@ use crate::editor::{self, CellForm, Editor, Marks};
 use crate::explorer::Explorer;
 use crate::field::TextBox;
 use crate::find::{Find, Looked};
-use crate::inbox::{Hit as InboxHit, Inbox, Kind as Waits, Listed, Target as WaitTarget, Waiting};
+use crate::inbox::{Inbox, Kind as Waits, Listed, Target as WaitTarget, Waiting};
 use crate::install::{Machine, Plan};
 use crate::kernel::{self, Event as KernelEvent, Kernel};
 use crate::measures::{self, BUTTON_GAP};
@@ -76,6 +76,7 @@ mod compass_ui;
 mod focus;
 mod gitops;
 mod glance;
+mod layer;
 mod links;
 mod peek;
 mod remote;
@@ -1746,6 +1747,9 @@ pub struct App {
     /// What waits in every workspace, as the workspaces around this one share it. Without
     /// them, the inbox lists only what's here.
     pub inbox_shared: Option<Vec<Listed>>,
+    /// The tab of the layer above the workspaces, while it's up over this one: the bar's
+    /// item for it shows it's open.
+    pub above: std::cell::Cell<Option<crate::above::Tab>>,
     /// Where the pointer is, for hover highlights.
     hover: Option<(u16, u16)>,
     /// The same, with the fractions of a cell, for what's painted past its cells.
@@ -2285,6 +2289,7 @@ impl App {
             tests: Vec::new(),
             inbox: Inbox::default(),
             inbox_shared: None,
+            above: std::cell::Cell::new(None),
             hover: None,
             pointer: (0.0, 0.0),
             ctrl: false,
@@ -11250,10 +11255,8 @@ impl App {
             Command::ToggleTerminal => self.toggle_terminal(),
             Command::NewTerminal => self.open_agent(crate::agents::SHELL.1),
             Command::ShowBrowser => self.show_browser(),
-            Command::ShowInbox if self.dock.showing(Front::Inbox) => {
-                self.dock.close_view(Front::Inbox);
-            }
-            Command::ShowInbox => self.dock.show_inbox(),
+            Command::ShowInbox => self.ask_above(crate::above::Tab::Notifications),
+            Command::ShowWorkspaces => self.ask_above(crate::above::Tab::Workspaces),
             Command::ShowComments if self.dock.showing(Front::Comments) => {
                 self.dock.close_view(Front::Comments);
             }
@@ -11430,7 +11433,7 @@ impl App {
                 self.hide_sidebar();
             }
             Command::ShowCompass => self.show_compass(),
-            Command::CompassAllProjects => self.open_compass_all(),
+            Command::CompassAllProjects => self.ask_above(crate::above::Tab::Projects),
             Command::CompassTrack => {
                 self.track_workspace(cellix_review::compass::Kind::Product);
                 self.show_compass();
@@ -13878,12 +13881,6 @@ impl App {
             self.dock.tops.wheel(view, up, limit);
             return true;
         }
-        if self.dock.front == Front::Inbox {
-            if mouse.kind == MouseKind::Left {
-                self.inbox_click(x, y);
-            }
-            return true;
-        }
         if self.dock.front == Front::Problems {
             if mouse.kind == MouseKind::Left {
                 match self.problem_ask_at(y) {
@@ -14700,7 +14697,6 @@ impl App {
         self.dock.tabs_end.set(end);
         let air = if held.is_some() { ACTION_MARGIN } else { 0 };
         self.dock.icons_air.set(air);
-        self.dock.inbox_count.set(self.inbox_listed().len());
         self.dock.tabs_flush.set(self.dock_under());
         let maximized = self.maximized == Some(Maximized::Pane);
         // A line under the pane's tabs and the icons after them, as the file's tabs and the
@@ -14836,14 +14832,6 @@ impl App {
         }
         if self.dock.front == Front::Problems {
             self.draw_problems(grid, under_strip(screen));
-            return;
-        }
-        if self.dock.front == Front::Inbox {
-            let rows = self.inbox_listed();
-            let top = self.dock.tops.of(Front::Inbox);
-            let shown = (rows.as_slice(), top, std::time::Instant::now());
-            let pointed = (self.hover, self.pane_edge());
-            crate::inbox::draw(grid, panel, shown, pointed, (&*self.measure, theme));
             return;
         }
         if self.dock.front == Front::Comments {
@@ -17453,7 +17441,7 @@ impl App {
     /// November: "There are idle agents session list in the agents tab but they are not
     /// actionable"); nor is it counted, rung for or noted in the bell. It still hears about
     /// comments (`Agents::outside`).
-    fn agent_rows(&self) -> Vec<crate::agents::Row> {
+    pub(crate) fn agent_rows(&self) -> Vec<crate::agents::Row> {
         use crate::agents::{Row, Urgency};
         use cellix_agent::AgentState;
         let tab_of = |id: &str| {
@@ -17864,46 +17852,6 @@ impl App {
             item: item.clone(),
         });
         crate::inbox::sorted(rows.collect())
-    }
-
-    fn inbox_click(&mut self, x: u16, y: u16) {
-        let Some(panel) = self.dock_panel() else {
-            return;
-        };
-        let rows = self.inbox_listed();
-        let top = self.dock.tops.of(Front::Inbox);
-        let Some(hit) = crate::inbox::hit(panel, &rows, top, (x, y), &*self.measure) else {
-            return;
-        };
-        let shared = self.inbox_shared.is_some();
-        match hit {
-            InboxHit::Open(index) | InboxHit::Dismiss(index) => {
-                let row = &rows[index];
-                let key = row.item.key.clone();
-                let dismiss = matches!(hit, InboxHit::Dismiss(_));
-                match (row.here, dismiss) {
-                    (true, false) => self.attend(&key),
-                    (true, true) => self.inbox.drop_key(&key),
-                    (false, false) => {
-                        self.workspace_request =
-                            Some(WorkspaceRequest::Attend(row.root.clone(), key));
-                    }
-                    (false, true) => {
-                        self.workspace_request =
-                            Some(WorkspaceRequest::Dismiss(row.root.clone(), key));
-                    }
-                }
-            }
-            InboxHit::ClearFinished if shared => {
-                self.workspace_request = Some(WorkspaceRequest::ClearFinished);
-            }
-            InboxHit::ClearFinished => self.inbox.drop_kind(Waits::Finished),
-            InboxHit::Settings => self.run(Command::OpenSettings),
-            InboxHit::StartAgent => {
-                self.refresh_agents();
-                self.dock.show_list();
-            }
-        }
     }
 
     /// Opens what waits under `key`: the agent's session, the plan, the comment, the tests.
@@ -19133,6 +19081,12 @@ impl App {
             }
             if mouse.kind == MouseKind::Left && on_bell {
                 self.run(Command::ShowInbox);
+            }
+            let on_workspaces = self
+                .status_workspaces()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_workspaces {
+                self.run(Command::ShowWorkspaces);
             }
             let on_quit = self.quit_button().is_some_and(|cell| cell.contains(x, y));
             if mouse.kind == MouseKind::Left && on_quit {
@@ -22724,7 +22678,6 @@ impl App {
                     Front::Pdf => Icon::Picture,
                     Front::Comments => Icon::Comment,
                     Front::Agents => Icon::Agents,
-                    Front::Inbox => Icon::Bell,
                     _ => Icon::Outline,
                 };
                 (icon, self.dock.view_name(view).to_string())
@@ -24689,7 +24642,6 @@ impl App {
     fn pane_scroll(&self) -> Option<(Front, (usize, usize))> {
         let panel = self.dock_panel()?;
         let limit = match self.dock.front {
-            Front::Inbox => (crate::inbox::last_top(panel, self.inbox_listed().len()), 1),
             Front::Problems => (self.problems_last(), 3),
             Front::Log => (self.dock.log_last(panel.h), 3),
             Front::Comments => {
@@ -25644,6 +25596,9 @@ impl App {
             );
         }
         grid.label_right(right_end, y, &right, bar, 90);
+        if let Some(spot) = self.status_workspaces() {
+            self.draw_status_workspaces(grid, spot, y);
+        }
         if let Some(spot) = self.status_compass() {
             self.draw_status_compass(grid, spot, y);
         }
@@ -25663,7 +25618,7 @@ impl App {
         let bar = theme.status;
         let rows = self.inbox_listed();
         let count = rows.len();
-        let showing = self.dock.showing(Front::Inbox);
+        let showing = self.above.get() == Some(crate::above::Tab::Notifications);
         let hovered = self
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
@@ -25843,6 +25798,9 @@ impl App {
                 || self
                     .status_compass()
                     .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .status_workspaces()
+                    .is_some_and(|(at, end)| x >= at && x < end)
                 || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
         let dock = self.dock_area().filter(|a| a.contains(x, y));
         let dock_title = dock.is_some_and(|a| y == a.y);
@@ -25895,7 +25853,9 @@ impl App {
         // Compass's item, when anything is tracked, as it is now: its count changes only as
         // what needs the person does.
         let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
-        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + compass
+        // And the button that opens the layer on every workspace.
+        let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
+        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + compass + workspaces
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where
@@ -26113,6 +26073,9 @@ pub enum WorkspaceRequest {
     Dismiss(PathBuf, String),
     /// Let go of every finished turn, everywhere.
     ClearFinished,
+    /// Bring up the layer above every workspace on this tab, or put it away when it's up
+    /// on it already.
+    Above(crate::above::Tab),
 }
 
 /// What a workspace's tile in the bar says.
@@ -33423,21 +33386,6 @@ mod tests {
         let text = to_the_end(&mut app, Front::Problems);
         assert!(text.contains("Broken thing 79"), "{text}");
 
-        // The inbox, newest first.
-        for job in 0..30 {
-            app.inbox.note(Waiting {
-                kind: Waits::Finished,
-                key: format!("job-{job}"),
-                title: format!("Finished job {job:02}"),
-                detail: String::new(),
-                since: std::time::Instant::now() + std::time::Duration::from_secs(job),
-                target: WaitTarget::Tests,
-            });
-        }
-        app.run(Command::ShowInbox);
-        let text = to_the_end(&mut app, Front::Inbox);
-        assert!(text.contains("Finished job 00"), "{text}");
-
         // The comments.
         for note in 0..12 {
             app.run(Command::AddComment);
@@ -33971,8 +33919,8 @@ mod tests {
         );
         assert!(!text.contains("7501"), "the report isn't printed: {text}");
 
-        // Blocked is needing the person, with what it says, in the inbox, and a click there
-        // goes to the tab it came from, though that's a shell's.
+        // Blocked is needing the person, with what it says, in the inbox, and going to it
+        // brings the tab it came from forward, though that's a shell's.
         app.dock.sessions[0].send_line("");
         until(&mut app, "needing you", |app| app.agents.needing_you() == 1);
         assert_eq!(app.agents.running[0].state, NeedsYou);
@@ -33983,9 +33931,9 @@ mod tests {
             .iter()
             .find(|w| w.title == "Deploy to prod?");
         assert_eq!(asked.map(|w| w.detail.as_str()), Some("deploy"));
-        app.run(Command::ShowInbox);
-        let (x, y) = find(&screen(&app), "Deploy to prod?");
-        click(&mut app, x, y);
+        let key = asked.unwrap().key.clone();
+        app.dock.show_list();
+        app.attend(&key);
         assert_eq!((app.dock.front, app.dock.active), (Front::Session, Some(0)));
 
         // Done is a finished turn, with its message, and no longer asking.
@@ -34911,18 +34859,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.handle(mouse(MouseKind::Left, x + 2, y));
             app.handle(mouse(MouseKind::Up, x + 2, y));
         };
-        // The pane is open on the Inbox.
-        app.run(Command::ShowInbox);
+        // The pane is open on the Agents list.
+        app.run(Command::ListAgents);
         assert!(app.dock.open);
-        assert_eq!(app.dock.front, Front::Inbox);
+        assert_eq!(app.dock.front, Front::Agents);
         assert!(!screen(&app).text().contains("remark"));
 
         // Words no comment is about leave it there.
         press(&mut app, "row 15 of the note");
-        assert_eq!(app.dock.front, Front::Inbox);
+        assert_eq!(app.dock.front, Front::Agents);
 
         // A comment's words bring the Comments forward, scrolled to its card, which is lit;
-        // the keyboard stays in the file, and the Inbox keeps its tab.
+        // the keyboard stays in the file, and the Agents list keeps its tab.
         press(&mut app, "row 14 of the note");
         assert_eq!(app.dock.front, Front::Comments);
         assert_eq!(app.lit_thread, Some(7));
@@ -34933,18 +34881,17 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             |p| matches!(p, Paint::Panel { border: Some(edge), .. } if *edge == app.theme.accent),
         );
         assert!(lit, "its card is lit");
-        // Cut short beside the +, which keeps its place now.
-        assert!(grid.text().contains("Inb"), "{}", grid.text());
+        assert!(app.dock.agents_tab, "{}", grid.text());
 
-        // Back on the Inbox, a press on the scrollbar, with the caret still in those words,
-        // isn't a press on them.
-        app.run(Command::ShowInbox);
-        assert_eq!(app.dock.front, Front::Inbox);
+        // Back on the Agents list, a press on the scrollbar, with the caret still in those
+        // words, isn't a press on them.
+        app.run(Command::ListAgents);
+        assert_eq!(app.dock.front, Front::Agents);
         let area = app.focused_area();
         app.handle(mouse(MouseKind::Left, area.right() - 1, area.y + 1));
         app.handle(mouse(MouseKind::Up, area.right() - 1, area.y + 1));
         assert_eq!(app.lit_thread, Some(7), "the caret is where it was");
-        assert_eq!(app.dock.front, Front::Inbox);
+        assert_eq!(app.dock.front, Front::Agents);
 
         // A pane that's shut stays shut, and the comment is lit for when it opens.
         app.run(Command::CloseDock);
@@ -38193,26 +38140,6 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(grid.text().contains("Incoming"), "{}", grid.text());
         let (x, y) = find(&grid, "Compare");
         assert!(on_a_button(&grid, "Compare", grid.cell(x, y).style.bg));
-        // Start an Agent, beside Notification Settings in the empty inbox.
-        let (_dir, mut app) = project();
-        app.handle(Event::Resize(150, 40));
-        app.run(Command::ShowInbox);
-        let grid = screen(&app);
-        let behind = app.theme.sidebar.bg;
-        assert!(
-            on_a_button(&grid, "Notification Settings", behind),
-            "{}",
-            grid.text()
-        );
-        // The welcome page says Start an Agent too: this is the one beside Notification Settings.
-        let (_, y) = find(&grid, "Notification Settings");
-        let row: Vec<char> = grid.row_text(y).chars().collect();
-        let word: Vec<char> = "Start an Agent".chars().collect();
-        let x = row
-            .windows(word.len())
-            .rposition(|w| w == word.as_slice())
-            .unwrap();
-        assert!(button_at(&grid, (x as u16, y), behind), "{}", grid.text());
     }
 
     #[test]
@@ -41135,7 +41062,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (at, _) = app.status_bell().unwrap();
         let y = app.size().1 - 1;
         click(&mut app, at, y);
-        assert!(app.dock.showing(Front::Inbox), "the bell opens the inbox");
+        assert!(
+            matches!(
+                app.workspace_request,
+                Some(WorkspaceRequest::Above(crate::above::Tab::Notifications))
+            ),
+            "the bell opens Notifications"
+        );
+        // As the workspaces around it say, while the layer is up on it.
+        app.above.set(Some(crate::above::Tab::Notifications));
         let grid = screen(&app);
         let row = i32::from(y) * 64;
         let chip = grid
@@ -41151,7 +41086,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 }
                 _ => None,
             })
-            .expect("the bell stands on a chip while the inbox shows");
+            .expect("the bell stands on a chip while Notifications shows");
         let bell = grid
             .paint
             .iter()
