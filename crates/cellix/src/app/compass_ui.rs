@@ -4,8 +4,6 @@
 //! tracked project and opens All projects, which is in the layer above every workspace
 //! (`crate::above`), not in any one of them.
 
-use std::time::Instant;
-
 use super::*;
 use crate::compass_view::{
     self as view, Hit as CompassHit, Page as CompassPage, View as CompassView,
@@ -28,8 +26,12 @@ pub(crate) struct CatchUpRun {
     agent: String,
     /// How its start went: started, and its work typed in, or why not.
     answer: std::sync::mpsc::Receiver<String>,
-    /// When its work went in.
-    sent: Option<Instant>,
+    /// Whether its start said its work went in.
+    sent: bool,
+    /// How many turns its agent had been heard to end when it started: one more is its turn
+    /// on the work over. Counted by the team as its hooks' words come, so it doesn't matter
+    /// whether its start's word is read before or after them.
+    turns: u64,
     /// Whether its tab has been brought to the front: at once where this window starts it,
     /// as it joins where the folder's broker does.
     shown: bool,
@@ -39,7 +41,20 @@ pub(crate) struct CatchUpRun {
 impl CatchUpRun {
     /// Whether its start has said the work went in: only what its hooks say after that ends it.
     pub(crate) fn work_sent(&self) -> bool {
-        self.sent.is_some()
+        self.sent
+    }
+
+    /// Holds back its start's word until the test gives it, as a folder's broker's word comes
+    /// on a thread of its own, after the agent's hooks if it likes: what the start said, and
+    /// where to give it.
+    pub(crate) fn hold_start(
+        &mut self,
+    ) -> (
+        std::sync::mpsc::Receiver<String>,
+        std::sync::mpsc::Sender<String>,
+    ) {
+        let (give, held) = std::sync::mpsc::channel();
+        (std::mem::replace(&mut self.answer, held), give)
     }
 }
 
@@ -404,7 +419,8 @@ impl App {
             member: member.clone(),
             agent: cli.name().to_string(),
             answer,
-            sent: None,
+            sent: false,
+            turns: self.team.turns.get(&member).copied().unwrap_or(0),
             shown: false,
         });
         self.compass.running = Some(crate::compass::Running {
@@ -518,7 +534,7 @@ impl App {
             if answer.code != cellix_agent::team::code::OK {
                 ended = Some((model::CatchUpEnd::Failed, sentence_of(&answer.error)));
             } else if answer.out["task_sent"] == serde_json::Value::Bool(true) {
-                run.sent = Some(Instant::now());
+                run.sent = true;
             } else {
                 ended = Some((
                     model::CatchUpEnd::Failed,
@@ -531,21 +547,18 @@ impl App {
             }
         }
         let (member, sent, agent) = (run.member.clone(), run.sent, run.agent.clone());
+        let turns = run.turns;
         let index = self.member_index(&member);
         if index.is_some() && self.catch_up.as_ref().is_some_and(|r| !r.shown) {
             self.show_catch_up_tab();
         }
-        // What its hooks said after its work went in: its turn on it over, or not yet.
-        let heard_since = sent.is_some_and(|sent| {
-            self.team
-                .heard
-                .get(&member)
-                .is_some_and(|(_, when)| *when > sent)
-        });
+        // Its turn on the work over, by its hooks: a turn ended since it started, once its start
+        // has said the work went in, whichever of the two was heard first.
+        let over = sent && self.team.turns.get(&member).copied().unwrap_or(0) > turns;
         let mut asking = false;
         if ended.is_none() {
             match index {
-                None if sent.is_some() || self.team.gone.contains_key(&member) => {
+                None if sent || self.team.gone.contains_key(&member) => {
                     let closed = self.team.gone.get(&member).is_some_and(|g| !g.exited);
                     ended = Some(if closed {
                         (model::CatchUpEnd::Stopped, String::new())
@@ -559,10 +572,10 @@ impl App {
                 None => {}
                 Some(index) => match self.doing(index) {
                     Doing::Asking(_) => asking = true,
-                    Doing::Done(_) if heard_since => {
+                    Doing::Done(_) if over => {
                         ended = Some((model::CatchUpEnd::Finished, String::new()));
                     }
-                    Doing::Failed(what) if heard_since => {
+                    Doing::Failed(what) if over => {
                         ended = Some((model::CatchUpEnd::Failed, sentence_of(&what)));
                     }
                     Doing::Exited => {

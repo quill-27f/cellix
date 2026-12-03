@@ -1028,6 +1028,59 @@ fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
     assert!(prompt.contains("git log --since=2026-03-01"), "{prompt}");
 }
 
+/// The agent's whole turn can be heard before its start says the work went in: a folder's
+/// broker types the work in and says so over its socket, on a thread of its own, while the
+/// agent's hooks come another way, and a short turn (an error, a quick answer, a loaded
+/// machine) is over first. It still finishes, as its turn after the work is what counts, not
+/// which word Cellix read first.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes() {
+    use cellix_agent::AgentState;
+    let (_dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    let (said, give) = app.catch_up.as_mut().expect("it runs").hold_start();
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let start = loop {
+        app.poll();
+        if let Ok(line) = said.try_recv() {
+            break line;
+        }
+        assert!(Instant::now() < deadline, "its start never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(start.contains("\"task_sent\":true"), "{start}");
+    // Its turn, heard whole before the start's word is read.
+    agent_says(&mut app, AgentState::Working, "Working");
+    app.poll();
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    app.poll();
+    std::thread::sleep(Duration::from_millis(50));
+    give.send(start).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.poll();
+        let said = app.message.borrow().clone();
+        if said.contains("Claude Code finished catching up: 2 notes wait for you") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "never finished: {said}\n{}",
+            screen(&app).text()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    until(&mut app, "said what it left", |t| {
+        t.contains("Catch up since") && t.contains("Review them") && !t.contains("Catching up")
+    });
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]

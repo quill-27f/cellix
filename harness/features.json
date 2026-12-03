@@ -9303,6 +9303,13 @@
     "passes": true
   },
   {
+    "id": "compass-catch-up-finish-order",
+    "milestone": 19,
+    "title": "A catch-up finishes on its agent's turn after the work went in, whichever of the two Cellix hears first",
+    "test": "a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes",
+    "passes": true
+  },
+  {
     "id": "above-layer-tabs",
     "milestone": 20,
     "title": "The layer above every workspace opens from the bar's items (Workspaces, Compass, the bell) and the palette, switches tabs by a press and the arrows, and goes back with Escape or its button; the workspace it came from is outlined in the bar and the others dimmed",
