@@ -2,6 +2,20 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.25.2] - 2026-12-03
+
+Fixes from using 0.25: a catch-up that never ended, Merge Cells losing its cells, scrolling with Find open, Copy File's clipboard, and wide tables in documents.
+
+### Changed
+- **A table or code block wider than the text widens the page around it.** Text keeps its 88-column reading width, but a wider table or code block now takes the pane's spare room, evenly on both sides, and only scrolls sideways once it's wider than the pane. A table column holding sentences still wraps at the reading width.
+- **Copies from the side pane need you.** What a program in the side pane copies reaches your clipboard only just after you pressed a key, clicked or pasted there, so an agent's copy, or an old one replayed when Cellix joins a session again, can't replace what you copied.
+
+### Fixed
+- **A Compass catch-up finishes.** It could wait for ever when the agent's turn ended before Cellix heard that the work had gone in; it now ends on the agent's turn in either order. **Try again** no longer fails at once in a normal window, a running catch-up has **Stop catching up**, and a catch-up still running when you open the window again is followed to its end.
+- **Merge Cells keeps the cells you took.** Right-clicking in the space after a selected cell's words dropped the selection, so Merge Cells was greyed out. Anywhere in the cells you took now keeps them, in LaTeX and Markdown, dragged or Shift+clicked.
+- **The wheel scrolls while Find is open.** With Find's bar open nothing scrolled: not a file, a page, Review, a list in the side pane or a terminal. It now scrolls what's under the pointer, and Find keeps its words, matches and focus.
+- **Copy File puts the file on your clipboard.** It only kept the file inside Cellix for Paste Files, so pasting elsewhere gave whatever was copied last, often an agent's answer. Now the clipboard gets the file's text, or its path for a picture, a PDF or a file over 1 MB.
+
 ## [0.25.1] - 2026-12-03
 
 The way back from Workspaces, All projects and Notifications is a button like the others.
