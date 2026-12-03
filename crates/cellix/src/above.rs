@@ -27,6 +27,8 @@ use crate::theme::{Theme, mix};
 const TITLE: u8 = 145;
 /// Words that explain, smaller than a row's own.
 const NOTE: u8 = 90;
+/// Columns between the way back's words and the key that does it too.
+const BACK_KEY_GAP: f32 = 1.0;
 /// Columns either side of a tab's text.
 const MARGIN: u16 = 4;
 /// Columns kept clear inside a card, either side.
@@ -692,13 +694,18 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
     let (name_gap, count_gap) = if cells { (1.0, 1.0) } else { (0.6, 0.8) };
     let name_font = font(100, false);
     let note = font(NOTE, false);
+    let button_font = font(crate::measures::BUTTON_TEXT, false);
     // The way back, sized first: the tabs give way to it.
     let full = format!("Back to {}", shown.back);
     let back_wide = |words: &str| {
         if cells {
             format!("[{words} · Esc]").chars().count() as f32
         } else {
-            measure.width(words, name_font) + 1.2 + measure.width("Esc", note) + 2.0
+            let room = crate::measures::BUTTON_ROOM;
+            measure.width(words, button_font)
+                + BACK_KEY_GAP
+                + measure.width("Esc", note)
+                + room * 2.0
         }
     };
     // A count: plain words for how many workspaces, a chip for what needs the person.
@@ -817,7 +824,8 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         ink.ground = saved;
         at += wide;
     }
-    // The way back, at the right: a quiet button that says the key too.
+    // The way back, at the right: a quiet button that says the key too, a button as any other
+    // in a row of tabs: the row's chip (`bar_chip`), a button's words and its air either side.
     let wide = back_wide(&back);
     let cols = wide.ceil() as u16;
     let start = area.right().saturating_sub(cols + 1);
@@ -830,27 +838,42 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         let style = Style {
             fg: theme.text.fg,
             bg: ground,
+            painted: true,
             ..theme.text
         };
         if cells {
-            grid.put_str(start, y, &format!("[{back} · Esc]"), style, area.right());
-        } else {
-            let chip = Bounds::cells(f32::from(start), f32::from(y) + 0.19, wide, 0.62);
-            grid.panel(chip, 22, Some(fill), None);
-            let x = f32::from(start) + 1.0;
-            grid.label_at(x, start + 1, y, &back, style, area.right(), 100);
-            let after = x + measure.width(&back, name_font) + 1.2;
-            let dim = Style {
-                fg: theme.gutter.fg,
+            let style = Style {
+                painted: false,
                 ..style
             };
-            grid.label_at(
-                after,
-                after.ceil() as u16,
-                y,
+            grid.put_str(start, y, &format!("[{back} · Esc]"), style, area.right());
+        } else {
+            // It ends a column short of the sheet's edge, wherever its columns start, so its
+            // words have the same air on both sides.
+            let left = f32::from(area.right()) - 1.0 - wide;
+            crate::measures::bar_chip(grid, (left, y, wide), (22, fill), measure);
+            let words_at = left + crate::measures::BUTTON_ROOM;
+            let words_wide = measure.width(&back, button_font);
+            let key_at = words_at + words_wide + BACK_KEY_GAP;
+            let key_wide = measure.width("Esc", note);
+            // The screen's text says what the button is, from its first column, as much of
+            // it as its columns hold: the key only where it fits whole.
+            let end = grid.put_str(start, y, &back, style, area.right());
+            if end + 4 <= area.right() {
+                grid.put_str(end + 1, y, "Esc", style, area.right());
+            }
+            grid.button_label(
+                words_at + words_wide / 2.0,
+                f32::from(y),
+                &back,
+                theme.text.fg,
+                crate::measures::BUTTON_TEXT,
+            );
+            grid.button_label(
+                key_at + key_wide / 2.0,
+                f32::from(y),
                 "Esc",
-                dim,
-                area.right(),
+                theme.gutter.fg,
                 NOTE,
             );
         }
