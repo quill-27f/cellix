@@ -3,14 +3,45 @@
 //! own as Settings has, and the item at the right of the bar at the foot that says what needs
 //! the person across every tracked project and opens All projects.
 
+use std::time::Instant;
+
 use super::*;
 use crate::compass_view::{
     self as view, Hit as CompassHit, Page as CompassPage, View as CompassView,
 };
+use crate::team_core::Doing;
 use cellix_review::compass::{self as model, Kind as ProjectKind};
 
 /// Below this many columns the bar's item is its mark and the count, without its words.
 const COMPASS_WORDS_FROM: u16 = 100;
+
+/// A catch-up this window started: the agent reading a project's history in the side pane,
+/// followed until its turn on it is over.
+pub(crate) struct CatchUpRun {
+    root: PathBuf,
+    /// Its id in the project's log, which its notes carry.
+    id: String,
+    /// The name the agent is reached by among the agents here.
+    member: String,
+    /// The agent, as Cellix names it.
+    agent: String,
+    /// How its start went: started, and its work typed in, or why not.
+    answer: std::sync::mpsc::Receiver<String>,
+    /// When its work went in.
+    sent: Option<Instant>,
+    /// Whether its tab has been brought to the front: at once where this window starts it,
+    /// as it joins where the folder's broker does.
+    shown: bool,
+}
+
+/// What went wrong, as a sentence the card shows.
+fn sentence_of(said: &str) -> String {
+    let said = said.trim();
+    if said.is_empty() {
+        return "It stopped on an error.".to_string();
+    }
+    cellix_review::compass::sentence(said)
+}
 
 impl App {
     /// Shows Compass in the sidebar, as its view's icon or View: Show Compass does.
@@ -179,6 +210,8 @@ impl App {
             page.managing = false;
             page.row = None;
             page.top = 0;
+            page.review = false;
+            page.asking = None;
         }
         if let Err(e) = self.compass.look(std::slice::from_ref(&root)) {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
@@ -236,6 +269,8 @@ impl App {
                     }
                     page.view = which;
                     page.top = 0;
+                    page.review = false;
+                    page.asking = None;
                 }
             }
             CompassHit::Event(index) => {
@@ -261,6 +296,399 @@ impl App {
             }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
             CompassHit::Todo(words) => self.compass_todo(&words),
+            CompassHit::CatchUp(root) => self.start_catch_up(root),
+            CompassHit::CatchUpLater(root) => match model::catch_up_later(&root) {
+                Ok(()) => {
+                    self.compass.read();
+                    self.say("Not now: it's under This project whenever you want it");
+                }
+                Err(e) => self.say(format!("Compass couldn't keep that: {e}")),
+            },
+            CompassHit::CatchUpTab => self.show_catch_up_tab(),
+            CompassHit::Review(root) => {
+                let first = self
+                    .compass
+                    .project(&root)
+                    .and_then(|p| view::review_notes(p).first().copied());
+                self.open_compass_project(root, CompassView::Decisions, first);
+                if let Some(page) = &mut self.compass_page {
+                    page.review = true;
+                }
+            }
+            CompassHit::AskAll(yes) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.asking = Some(yes);
+                }
+            }
+            CompassHit::CancelAll => {
+                if let Some(page) = &mut self.compass_page {
+                    page.asking = None;
+                }
+            }
+            CompassHit::AnswerAll(yes) => self.answer_catch_up(yes),
+            CompassHit::Unfilter => {
+                if let Some(page) = &mut self.compass_page {
+                    page.review = false;
+                    page.asking = None;
+                    page.top = 0;
+                }
+            }
+        }
+    }
+
+    /// Starts an agent in the side pane reading the project's history for the reasons nobody
+    /// recorded, as `cellix agent run` starts one with its task: the person's own Default
+    /// agent, told the skill's "Catching up", and only what came after the last catch-up
+    /// where there was one. The catch-up is named in its environment, so its notes are known.
+    pub(super) fn start_catch_up(&mut self, root: PathBuf) {
+        if let Some(running) = &self.catch_up {
+            let same = running.root == root;
+            self.show_catch_up_tab();
+            if !same {
+                self.say("Another project is catching up: one at a time");
+            }
+            return;
+        }
+        let cli = match self.side_cli() {
+            Ok(cli) => cli,
+            Err(Some(cli)) => {
+                self.say(format!(
+                    "{} isn't installed, so nothing can catch up. Pick another Default agent in \
+                     Settings › Integrations",
+                    cli.name()
+                ));
+                return;
+            }
+            Err(None) => {
+                self.say("Nothing can catch up: install Claude Code, Codex or Gemini CLI first");
+                return;
+            }
+        };
+        let since = self
+            .compass
+            .project(&root)
+            .and_then(|p| p.catch_ups.last_finished())
+            .map(|run| view::iso_date(run.at));
+        let id = match model::start_catch_up(&root, cli.name()) {
+            Ok(id) => id,
+            Err(e) => {
+                self.say(format!("Compass couldn't start catching up: {e}"));
+                return;
+            }
+        };
+        let mut member = "catch-up".to_string();
+        let mut n = 2;
+        while self.member_index(&member).is_some() {
+            member = format!("catch-up-{n}");
+            n += 1;
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.catch_up = Some(CatchUpRun {
+            root: root.clone(),
+            id: id.clone(),
+            member: member.clone(),
+            agent: cli.name().to_string(),
+            answer,
+            sent: None,
+            shown: false,
+        });
+        self.compass.running = Some(crate::compass::Running {
+            root: root.clone(),
+            id,
+            agent: cli.name().to_string(),
+            asking: false,
+        });
+        // Named in its environment, so each note it writes is the catch-up's.
+        let named = self
+            .catch_up
+            .as_ref()
+            .map(|run| format!("{}={}", model::CATCH_UP_VAR, run.id));
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Run {
+                name: Some(member),
+                cwd: root.display().to_string(),
+                program: vec![cli.program().to_string()],
+                task: Some(crate::compass::catch_up_prompt(since.as_deref())),
+                outlive_parent: false,
+                env: named.into_iter().collect(),
+            },
+        };
+        if self.team.remote {
+            // The folder's broker runs its agents' team: asked as `cellix agent run` asks it,
+            // off this thread, since the answer comes once the work is typed in. The agent
+            // joins this window as the broker starts it.
+            let folder = self.workspace.root().to_path_buf();
+            let line = format!(
+                "agent {}",
+                serde_json::to_string(&asked).unwrap_or_default()
+            );
+            std::thread::spawn(move || {
+                let said = cellix_agent::request(&folder, &line).unwrap_or_else(|e| {
+                    cellix_agent::team::Answer::fail(
+                        cellix_agent::team::code::FAILED,
+                        format!("the folder's broker didn't answer: {e}"),
+                    )
+                    .line()
+                });
+                let _ = reply.send(said);
+            });
+        } else {
+            self.team_call(asked, reply);
+        }
+        // In front, so the person sees it start and anything it asks them first.
+        self.show_catch_up_tab();
+        self.compass.read();
+        self.say(format!(
+            "{} is catching up on {}'s history in the side pane",
+            cli.name(),
+            view::folder_name(&root)
+        ));
+    }
+
+    /// The palette's catch-up, for this workspace: tracked first where it isn't, and shown.
+    pub(super) fn catch_up_workspace(&mut self) {
+        let root = match self.compass.tracked(self.workspace.root()) {
+            Some(tracked) => tracked.folder.clone(),
+            None => match self
+                .compass
+                .track(self.workspace.root(), ProjectKind::Product)
+            {
+                Ok(root) => root,
+                Err(e) => {
+                    self.say(format!("Compass couldn't keep what it tracks: {e}"));
+                    return;
+                }
+            },
+        };
+        if self.sidebar_view != SidebarView::Compass || !self.show_sidebar {
+            self.show_compass();
+        }
+        self.start_catch_up(root);
+    }
+
+    /// Brings the running catch-up's tab to the front of the side pane.
+    fn show_catch_up_tab(&mut self) {
+        let Some(index) = self
+            .catch_up
+            .as_ref()
+            .and_then(|run| self.member_index(&run.member))
+        else {
+            return;
+        };
+        self.dock.open = true;
+        self.dock.active = Some(index);
+        self.dock.front = Front::Session;
+        self.dock.agents_tab = false;
+        if let Some(run) = &mut self.catch_up {
+            run.shown = true;
+        }
+    }
+
+    /// Follows the catch-up's agent: whether its work was typed in, whether it's working or
+    /// asking the person something, and its end, kept in the project's log with how many
+    /// notes it left. True when anything shown changed.
+    pub(super) fn poll_catch_up(&mut self) -> bool {
+        let Some(run) = &mut self.catch_up else {
+            return false;
+        };
+        let mut ended: Option<(model::CatchUpEnd, String)> = None;
+        if let Ok(line) = run.answer.try_recv() {
+            let answer: cellix_agent::team::Answer =
+                serde_json::from_str(&line).unwrap_or_else(|_| cellix_agent::team::Answer {
+                    code: cellix_agent::team::code::FAILED,
+                    out: serde_json::Value::Null,
+                    error: "its start said nothing Cellix could read".to_string(),
+                });
+            if answer.code != cellix_agent::team::code::OK {
+                ended = Some((model::CatchUpEnd::Failed, sentence_of(&answer.error)));
+            } else if answer.out["task_sent"] == serde_json::Value::Bool(true) {
+                run.sent = Some(Instant::now());
+            } else {
+                ended = Some((
+                    model::CatchUpEnd::Failed,
+                    format!(
+                        "{} didn't say it was ready, so it wasn't given the work. It may be \
+                         asking you something in its tab.",
+                        run.agent
+                    ),
+                ));
+            }
+        }
+        let (member, sent, agent) = (run.member.clone(), run.sent, run.agent.clone());
+        let index = self.member_index(&member);
+        if index.is_some() && self.catch_up.as_ref().is_some_and(|r| !r.shown) {
+            self.show_catch_up_tab();
+        }
+        // What its hooks said after its work went in: its turn on it over, or not yet.
+        let heard_since = sent.is_some_and(|sent| {
+            self.team
+                .heard
+                .get(&member)
+                .is_some_and(|(_, when)| *when > sent)
+        });
+        let mut asking = false;
+        if ended.is_none() {
+            match index {
+                None if sent.is_some() || self.team.gone.contains_key(&member) => {
+                    let closed = self.team.gone.get(&member).is_some_and(|g| !g.exited);
+                    ended = Some(if closed {
+                        (model::CatchUpEnd::Stopped, String::new())
+                    } else {
+                        (
+                            model::CatchUpEnd::Failed,
+                            format!("{agent} ended before it finished."),
+                        )
+                    });
+                }
+                None => {}
+                Some(index) => match self.doing(index) {
+                    Doing::Asking(_) => asking = true,
+                    Doing::Done(_) if heard_since => {
+                        ended = Some((model::CatchUpEnd::Finished, String::new()));
+                    }
+                    Doing::Failed(what) if heard_since => {
+                        ended = Some((model::CatchUpEnd::Failed, sentence_of(&what)));
+                    }
+                    Doing::Exited => {
+                        ended = Some((
+                            model::CatchUpEnd::Failed,
+                            format!("{agent} ended before it finished."),
+                        ));
+                    }
+                    _ => {}
+                },
+            }
+        }
+        // Its tab closed by the person is a stop, whatever its start had got to; its program
+        // gone on its own is said plainly, not as the start's own words for an agent.
+        let closed = index.is_none() && self.team.gone.get(&member).is_some_and(|g| !g.exited);
+        let exited = index.is_none_or(|i| self.dock.sessions[i].exited);
+        let ended = ended.map(|(end, detail)| {
+            if closed {
+                (model::CatchUpEnd::Stopped, String::new())
+            } else if end == model::CatchUpEnd::Failed && exited {
+                (end, format!("{agent} ended before it finished."))
+            } else {
+                (end, detail)
+            }
+        });
+        let Some((end, detail)) = ended else {
+            let running = self.compass.running.as_mut();
+            return match running {
+                Some(running) if running.asking != asking => {
+                    running.asking = asking;
+                    true
+                }
+                _ => false,
+            };
+        };
+        let Some(run) = self.catch_up.take() else {
+            return false;
+        };
+        self.compass.running = None;
+        if let Err(e) = model::end_catch_up(&run.root, &run.id, end, &detail) {
+            self.say(format!("Compass couldn't keep how the catch-up ended: {e}"));
+        }
+        let left = model::load(&run.root)
+            .iter()
+            .filter(|line| line.catch_up.as_deref() == Some(run.id.as_str()))
+            .count();
+        // Shown so at once, before the read asked for below says the same.
+        let shown = self
+            .compass
+            .projects
+            .iter_mut()
+            .find(|p| p.root == run.root);
+        if let Some(caught) =
+            shown.and_then(|p| p.catch_ups.runs.iter_mut().find(|r| r.id == run.id))
+        {
+            caught.end = Some(end);
+            caught.ended = Some(crate::compass::now_ms());
+            caught.detail = detail.clone();
+            caught.left = left;
+        }
+        self.say(match end {
+            model::CatchUpEnd::Finished if left == 0 => {
+                format!(
+                    "{} finished catching up and found nothing to note",
+                    run.agent
+                )
+            }
+            model::CatchUpEnd::Finished => format!(
+                "{} finished catching up: {} for you in Compass",
+                run.agent,
+                if left == 1 {
+                    "1 note waits".to_string()
+                } else {
+                    format!("{left} notes wait")
+                }
+            ),
+            model::CatchUpEnd::Stopped => "The catch-up was stopped".to_string(),
+            model::CatchUpEnd::Failed => "The catch-up didn't finish".to_string(),
+        });
+        self.compass.read();
+        true
+    }
+
+    /// Records or dismisses every note the catch-up left still waiting, as the person said
+    /// once they were asked.
+    fn answer_catch_up(&mut self, yes: bool) {
+        let root = self.compass_root();
+        let ids: Vec<String> = self
+            .compass
+            .project(&root)
+            .map(|p| {
+                view::review_notes(p)
+                    .into_iter()
+                    .map(|i| p.events[i].id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(page) = &mut self.compass_page {
+            page.asking = None;
+        }
+        match model::answer_all(&root, &ids, yes) {
+            Ok(done) => {
+                self.compass.answered_all(&done, yes);
+                self.pick_after_answer(&root, None);
+                let n = done.len();
+                let notes = if n == 1 {
+                    "1 note".to_string()
+                } else {
+                    format!("{n} notes")
+                };
+                self.say(if yes {
+                    format!("Recorded {notes}: they're on the map now")
+                } else {
+                    format!("Set aside {notes}")
+                });
+            }
+            Err(e) => self.say(format!("Compass couldn't answer the notes: {e}")),
+        }
+    }
+
+    /// After notes were answered while reviewing, the next one waiting is picked, where the
+    /// one picked has left the list or moved.
+    fn pick_after_answer(&mut self, root: &Path, picked: Option<(String, u64, String)>) {
+        let Some(project) = self.compass.project(root) else {
+            return;
+        };
+        let waiting = view::review_notes(project);
+        let now = picked.and_then(|(id, at, title)| {
+            (project.events.iter()).position(|e| e.id == id && e.at == at && e.title == title)
+        });
+        let Some(page) = self
+            .compass_page
+            .as_mut()
+            .filter(|p| p.project.as_deref() == Some(root))
+        else {
+            return;
+        };
+        // An event answered no is gone, and those after it moved up a place.
+        page.selected = now;
+        if page.review && !now.is_some_and(|i| waiting.contains(&i)) {
+            page.selected = waiting.first().copied();
         }
     }
 
@@ -329,6 +757,11 @@ impl App {
     /// The person's yes or no to an agent's note: written to the project's log, and shown at
     /// once, before the next read says the same.
     fn answer_note(&mut self, root: &Path, id: &str, yes: bool) {
+        let picked = self.compass_page.as_ref().and_then(|page| {
+            let project = self.compass.project(page.project.as_deref()?)?;
+            let event = project.events.get(page.selected?)?;
+            Some((event.id.clone(), event.at, event.title.clone()))
+        });
         let written = if yes {
             model::confirm(root, id)
         } else {
@@ -337,6 +770,7 @@ impl App {
         match written {
             Ok(_) => {
                 self.compass.answered(id, yes);
+                self.pick_after_answer(root, picked);
                 self.say(if yes {
                     "Recorded: it's on the map now"
                 } else {

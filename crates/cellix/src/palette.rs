@@ -331,7 +331,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 151] = [
+pub const COMMANDS: [(&str, Command); 152] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -411,6 +411,7 @@ pub const COMMANDS: [(&str, Command); 151] = [
         "Compass: Stop tracking this workspace",
         Command::CompassUntrack,
     ),
+    ("Compass: Catch up with an agent", Command::CompassCatchUp),
     ("Agent: Show Agent Context", Command::ShowAgentContext),
     ("View: Toggle Terminal", Command::ToggleTerminal),
     ("Terminal: New Terminal", Command::NewTerminal),

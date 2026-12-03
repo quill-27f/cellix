@@ -1791,6 +1791,8 @@ pub struct App {
     compass: crate::compass::Compass,
     compass_page: Option<crate::compass_view::Page>,
     compass_side: crate::compass_view::Side,
+    /// A catch-up this window started, while its agent reads the project's history.
+    catch_up: Option<compass_ui::CatchUpRun>,
     /// What the terminal said of itself, kept for when the theme changes.
     terminal_look: (Option<bool>, Option<(u8, u8, u8)>),
     /// Columns of the status bar's row that the bar of workspaces has, where the two share
@@ -2303,6 +2305,7 @@ impl App {
             compass: crate::compass::Compass::load(),
             compass_page: None,
             compass_side: crate::compass_view::Side::default(),
+            catch_up: None,
             terminal_look: (None, None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
@@ -4145,6 +4148,7 @@ impl App {
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
             | self.poll_compass()
+            | self.poll_catch_up()
             | self.poll_checks();
         let mut events = Vec::new();
         for client in self.servers.values() {
@@ -11432,6 +11436,7 @@ impl App {
                 self.show_compass();
             }
             Command::CompassUntrack => self.untrack_workspace(),
+            Command::CompassCatchUp => self.catch_up_workspace(),
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }

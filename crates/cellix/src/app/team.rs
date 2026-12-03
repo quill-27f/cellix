@@ -259,6 +259,8 @@ impl App {
             (start.name.clone(), env, start.program.clone())
         };
         env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
+        // An agent catching a project up for Compass has its notes marked as the catch-up's.
+        env.extend(start.env.iter().cloned());
         let member = crate::hold::Member {
             name: start.name.clone(),
             kind: start.kind.clone(),
@@ -701,6 +703,7 @@ mod tests {
             program: vec![program.into()],
             task: task.map(str::to_string),
             outlive_parent: false,
+            env: Vec::new(),
         }
     }
 
@@ -1608,6 +1611,7 @@ mod tests {
                 program: vec!["codex".into()],
                 task: None,
                 outlive_parent,
+                env: Vec::new(),
             };
             let started = call(app, &lead, child);
             shows_in(app, name, "fake agent up");

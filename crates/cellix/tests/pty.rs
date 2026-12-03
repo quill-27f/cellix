@@ -3251,3 +3251,153 @@ fn cellix_todo_changes_the_list_a_running_cellix_shows() {
     screen.send(b"\x11"); // Ctrl+Q
     screen.wait_exit();
 }
+
+/// A stand-in for Claude Code, started for a catch-up: it says it's ready through Cellix's
+/// real hook, run through a shell as an agent runs its hooks, and once its work is entered
+/// (the empty line after the work's last words) it notes what it found with the real `cellix
+/// compass note --at … --from …`, and says its turn is over.
+#[cfg(unix)]
+const CATCH_UP_CLAUDE: &str = r#"#!/bin/sh
+hook() {
+  sh -c 'printf "{\"session_id\":\"cu1\",\"cwd\":\"%s\",\"prompt\":\"catch up\"}" "$PWD" | cellix hook "$1"' sh "$1" > /dev/null 2>&1
+}
+printf 'stand-in claude up\n'
+hook session-start
+given=
+while IFS= read -r line; do
+  case "$line" in
+    *"review them together"*) given=1 ;;
+    "")
+      if [ -n "$given" ]; then
+        hook prompt
+        cellix compass note --kind dropped "Dropped syncing over SSH" --why "Most people had no keys set up" --at HEAD > /dev/null
+        cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs blocked the beta" --at 2025-01-20 --from hello.txt:1 > /dev/null
+        printf 'noted two\n'
+        hook stop
+        given=
+      fi ;;
+  esac
+done
+"#;
+
+/// The catch-up with the real binary end to end: the palette's Compass: Catch up with an
+/// agent tracks the workspace and starts the person's agent (a stand-in on PATH) in the side
+/// pane; its hooks say it's ready, its work is typed in, it notes with the real CLI, and
+/// once its turn is over the catch-up has finished, its two notes dated and sourced, marked
+/// as its own and waiting for the person's yes. Nothing reaches the person's own settings.
+#[test]
+#[cfg(unix)]
+fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2025-03-04T10:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2025-03-04T10:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "T"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "Drop SSH sync"]);
+    let hash = git(&["rev-parse", "--short", "HEAD"]);
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::Builder::new()
+        .prefix("cxk")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let claude = bin.path().join("claude");
+    std::fs::write(&claude, CATCH_UP_CLAUDE).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
+    let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
+        .unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut screen = Screen::start_with(
+        &root,
+        &["hello.txt"],
+        &[
+            ("XDG_CACHE_HOME", cache.path()),
+            ("HOME", home.path()),
+            ("XDG_CONFIG_HOME", &home.path().join(".config")),
+            ("TMUX", Path::new("")),
+            ("CELLIX_AGENT", Path::new("")),
+            ("CELLIX_NAME", Path::new("")),
+            ("PATH", path.as_path()),
+        ],
+    );
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Catch up with an agent");
+    screen.wait_for("Compass: Catch up with an agent");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+
+    // Its screen soon scrolls with its work typed in: the log says how it went.
+    let log = root.join(".cellix/compass.jsonl");
+    let lines = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    };
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let all = lines();
+        if all.iter().any(|l| l["kind"] == "catch_up_end") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "never finished: {all:?}\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let all = lines();
+    let started = all.iter().find(|l| l["kind"] == "catch_up").unwrap();
+    let id = started["id"].as_str().unwrap();
+    assert_eq!(started["by"], "Claude Code");
+    let ended = all.iter().find(|l| l["kind"] == "catch_up_end").unwrap();
+    assert_eq!(ended["title"], "finished", "{all:?}");
+    let notes: Vec<&serde_json::Value> = all
+        .iter()
+        .filter(|l| l["kind"] == "dropped" || l["kind"] == "change")
+        .collect();
+    assert_eq!(notes.len(), 2, "{all:?}");
+    let day = |value: &serde_json::Value| value["at"].as_u64().unwrap() / 86_400_000;
+    assert_eq!(day(notes[0]), 20_151, "the commit's day, 4 March 2025");
+    assert_eq!(notes[0]["from"], hash.as_str());
+    assert_eq!(day(notes[1]), 20_108, "20 January 2025");
+    assert_eq!(notes[1]["from"], "hello.txt:1");
+    for note in &notes {
+        assert_eq!(note["catch_up"], id, "{note}");
+        assert_eq!(note["by"], "Claude Code");
+        assert!(
+            note.get("confirmed").is_none(),
+            "waits for the person: {note}"
+        );
+    }
+    // It's tracked in the stand-in home, and the bar says the notes wait, as one.
+    let settings = std::fs::read_to_string(home.path().join(".config/cellix/settings.json"))
+        .unwrap_or_default();
+    assert!(settings.contains("\"compass\""), "{settings}");
+    screen.wait_for("1 needs you");
+    screen.wait_for("2 notes wait");
+
+    drop(screen);
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
