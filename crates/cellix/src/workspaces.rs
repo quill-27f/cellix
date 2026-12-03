@@ -2765,7 +2765,7 @@ mod tests {
             spot(&grid, 29, "New Workspace"),
         );
         let text = screen(&spaces).text();
-        assert!(text.contains("Folder to open, or a path"), "{text}");
+        assert!(text.contains("Folder or path to open"), "{text}");
         assert!(
             text.contains("infra") && text.contains("beside this one"),
             "{text}"
@@ -2800,6 +2800,90 @@ mod tests {
                 .text()
                 .contains("There's no folder at nowhere")
         );
+    }
+
+    /// A typed path that names no folder offers to create it and open it, with a git
+    /// repository or without, and says plainly why when it can't be: a file in the way, a
+    /// name no folder can have, too many folders missing, or a folder that can't be written in.
+    #[test]
+    fn the_folder_finder_creates_a_folder_a_typed_path_names() {
+        let (dir, first, _second) = projects();
+        let home = dunce::canonicalize(dir.path()).unwrap();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.app_mut().home = Some(home.clone());
+        spaces.app_mut().run(Command::OpenWorkspace);
+        let text = screen(&spaces).text();
+        assert!(text.contains("Folder or path to open or create"), "{text}");
+
+        // Nothing there: the offer is picked, and Enter makes it, the folder over it too.
+        type_text(&mut spaces, "~/fresh/app");
+        let text = screen(&spaces).text();
+        assert!(
+            text.contains("Create folder ~/fresh/app and open it"),
+            "{text}"
+        );
+        assert!(text.contains("Enter creates and opens it"), "{text}");
+        key(&mut spaces, Key::Enter, Mods::default());
+        let made = home.join("fresh/app");
+        assert!(made.is_dir());
+        assert!(!made.join(".git").exists(), "no repository unless asked");
+        assert_eq!(spaces.list.len(), 2);
+        assert_eq!(spaces.app().workspace.root(), made);
+
+        // The row under it starts a repository there too.
+        spaces.app_mut().home = Some(home.clone());
+        spaces.app_mut().run(Command::OpenWorkspace);
+        type_text(&mut spaces, "~/withrepo");
+        assert!(screen(&spaces).text().contains("with a new git repository"));
+        key(&mut spaces, Key::Down, Mods::default());
+        key(&mut spaces, Key::Enter, Mods::default());
+        assert!(home.join("withrepo/.git").is_dir(), "a repository");
+        assert_eq!(spaces.list.len(), 3);
+        assert_eq!(spaces.app().workspace.root(), home.join("withrepo"));
+
+        // What can't be made says why, and Enter on it opens nothing and leaves the finder.
+        fs::write(home.join("notes.txt"), "a file\n").unwrap();
+        fs::create_dir(home.join("locked")).unwrap();
+        let cant = [
+            ("~/notes.txt", "Can't create ~/notes.txt: a file is there"),
+            (
+                "~/notes.txt/inside",
+                "~/notes.txt/inside: ~/notes.txt is a file",
+            ),
+            ("~/odd:name", "can't hold \u{201c}:\u{201d}"),
+            ("~/a/b/c/d", "4 folders are missing"),
+        ];
+        for (typed, said) in cant {
+            spaces.app_mut().home = Some(home.clone());
+            spaces.app_mut().run(Command::OpenWorkspace);
+            type_text(&mut spaces, typed);
+            let text = screen(&spaces).text();
+            assert!(text.contains(said), "{typed}: {text}");
+            assert!(!text.contains("Create folder"), "{typed}: {text}");
+            key(&mut spaces, Key::Enter, Mods::default());
+            assert_eq!(spaces.list.len(), 3, "{typed} opened nothing");
+            assert!(
+                screen(&spaces).text().contains(said),
+                "{typed}: the finder stays"
+            );
+            key(&mut spaces, Key::Esc, Mods::default());
+        }
+        assert!(!home.join("a").exists(), "nothing made");
+        // A folder this user can't write in. Root can write anywhere, so it isn't tried there.
+        #[cfg(unix)]
+        if unsafe { libc::geteuid() } != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = home.join("locked");
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+            spaces.app_mut().home = Some(home.clone());
+            spaces.app_mut().run(Command::OpenWorkspace);
+            type_text(&mut spaces, "~/locked/new");
+            let text = screen(&spaces).text();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(text.contains("you can't write in ~/locked"), "{text}");
+            key(&mut spaces, Key::Esc, Mods::default());
+        }
     }
 
     #[test]

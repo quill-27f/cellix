@@ -179,6 +179,188 @@ impl Picker {
     }
 }
 
+/// How many folders in a row a typed path may make: the one it names and two over it. More
+/// is more likely a slip in the path than a plan.
+const MOST_MADE: usize = 3;
+
+/// What a typed path that names no folder yet offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Making {
+    /// Make it and open it, with a git repository started in it when true.
+    Make(bool),
+    /// Why it can't be made, said plainly.
+    Cant(String),
+}
+
+impl Picker {
+    /// For a typed path that names no folder: the rows that make it and open it, or the
+    /// row that says why it can't be. Nothing for a bare name, which is a search, or for a
+    /// folder that's there, which its own row opens.
+    pub fn offers(&self, query: &str) -> Vec<Item> {
+        let typed = query.trim();
+        if !(typed.contains('/') || typed == "~") {
+            return Vec::new();
+        }
+        let shown = typed.trim_end_matches('/');
+        let Some(path) = self.target(typed) else {
+            return Vec::new();
+        };
+        if path.is_dir() {
+            return Vec::new();
+        }
+        let row = |making| Item::NewFolder(path.clone(), shown.to_string(), making);
+        match self.cant_make(&path, shown) {
+            Some(why) => vec![row(Making::Cant(why))],
+            None => vec![row(Making::Make(false)), row(Making::Make(true))],
+        }
+    }
+
+    /// The path a typed one means, as `resolve` reads it, worked out without asking whether
+    /// it's there: `..` steps up, `.` stays.
+    fn target(&self, typed: &str) -> Option<PathBuf> {
+        let path = if typed == "~" {
+            self.home.clone()?
+        } else if let Some(rest) = typed.strip_prefix("~/") {
+            self.home.as_ref()?.join(rest)
+        } else if Path::new(typed).is_absolute() {
+            PathBuf::from(typed)
+        } else if typed.starts_with("./") || typed.starts_with("../") {
+            self.root.join(typed)
+        } else {
+            self.root.parent().unwrap_or(&self.root).join(typed)
+        };
+        let mut plain = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    plain.pop();
+                }
+                other => plain.push(other),
+            }
+        }
+        Some(plain)
+    }
+
+    /// Why `path` can't be made, if it can't, as it follows "Can't create …:": a file where
+    /// it or a folder over it would be, a name no folder can have, too many folders missing,
+    /// or a folder over it that can't be written in.
+    fn cant_make(&self, path: &Path, shown: &str) -> Option<String> {
+        if path.exists() || path.is_symlink() {
+            return Some("a file is there".to_string());
+        }
+        let mut missing = Vec::new();
+        let mut over = path;
+        while !over.exists() {
+            let name = over.file_name()?.to_string_lossy().into_owned();
+            missing.push(name);
+            over = over.parent()?;
+        }
+        // The folder over it as it was typed, where that can be told, rather than its whole path.
+        let parts: Vec<&str> = shown.split('/').collect();
+        let kept = parts.len().saturating_sub(missing.len());
+        let written = match &parts[..kept] {
+            [] => self.written(over),
+            [""] => "/".to_string(),
+            typed
+                if !parts[kept..]
+                    .iter()
+                    .any(|p| p.is_empty() || *p == "." || *p == "..") =>
+            {
+                typed.join("/")
+            }
+            _ => self.written(over),
+        };
+        if !over.is_dir() {
+            return Some(format!("{written} is a file"));
+        }
+        if let Some(why) = missing.iter().rev().find_map(|name| bad_name(name)) {
+            return Some(why);
+        }
+        if missing.len() > MOST_MADE {
+            let count = missing.len();
+            return Some(format!(
+                "{count} folders are missing, and {MOST_MADE} are the most made at once"
+            ));
+        }
+        if !writable(over) {
+            return Some(format!("you can't write in {written}"));
+        }
+        None
+    }
+}
+
+/// Why a folder can't be called `name`, if it can't: a letter that a file system or the
+/// tools on it refuse, or more than a name may hold.
+fn bad_name(name: &str) -> Option<String> {
+    if let Some(letter) = name.chars().find(|c| c.is_control()) {
+        let code = u32::from(letter);
+        return Some(format!("a folder's name can't hold U+{code:04X}"));
+    }
+    if let Some(letter) = name.chars().find(|c| "<>:\"|?*\\".contains(*c)) {
+        return Some(format!(
+            "a folder's name can't hold \u{201c}{letter}\u{201d}"
+        ));
+    }
+    if name.len() > 255 {
+        return Some("a folder's name can't be over 255 bytes".to_string());
+    }
+    if name.ends_with(' ') {
+        return Some("a folder's name can't end in a space".to_string());
+    }
+    None
+}
+
+/// Whether this process may make folders in `folder`.
+#[cfg(unix)]
+fn writable(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a valid string ending in a nul, alive for the call.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn writable(folder: &Path) -> bool {
+    std::fs::metadata(folder).is_ok_and(|m| !m.permissions().readonly())
+}
+
+/// Makes `path` and the folders over it that aren't there, and starts a git repository in
+/// it when asked. Says plainly what went wrong when the folder couldn't be made, and, when it
+/// was but the repository wasn't, says that beside it.
+pub fn make(path: &Path, git: bool) -> Result<Option<String>, String> {
+    std::fs::create_dir_all(path)
+        .map_err(|e| format!("Couldn't create {}: {}", path.display(), plain_error(&e)))?;
+    if !git {
+        return Ok(None);
+    }
+    let started = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(path)
+        .output();
+    Ok(match started {
+        Ok(out) if out.status.success() => None,
+        Ok(out) => {
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Some(format!("Created the folder, but git init said: {said}"))
+        }
+        Err(e) => Some(format!(
+            "Created the folder, but couldn't run git: {}",
+            plain_error(&e)
+        )),
+    })
+}
+
+fn plain_error(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
+        std::io::ErrorKind::AlreadyExists => "something is already there".to_string(),
+        _ => error.to_string(),
+    }
+}
+
 /// The folder part of what's typed, up to and including its last slash, when it's a path:
 /// `~/src/ap` gives `~/src/`. A bare name is a search, and gives `None`.
 fn typed_folder(query: &str) -> Option<String> {
@@ -223,6 +405,52 @@ mod tests {
                 _ => "?".to_string(),
             })
             .collect()
+    }
+
+    /// A path to no folder offers to make it, worked out as `resolve` reads paths; a bare
+    /// name, a folder that's there, and nothing typed offer nothing.
+    #[test]
+    fn a_path_to_no_folder_offers_to_make_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dunce::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(home.join("src/cellix")).unwrap();
+        let picker = Picker::new(home.join("src/cellix"), Some(home.clone()), Vec::new());
+        let made = |query: &str| -> Vec<(PathBuf, String, Making)> {
+            (picker.offers(query).into_iter())
+                .filter_map(|item| match item {
+                    Item::NewFolder(path, written, making) => Some((path, written, making)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let offered = made("~/src/new/");
+        assert_eq!(offered.len(), 2, "with a repository and without");
+        assert_eq!(offered[0].0, home.join("src/new"));
+        assert_eq!(offered[0].1, "~/src/new");
+        assert_eq!(offered[0].2, Making::Make(false));
+        assert_eq!(offered[1].2, Making::Make(true));
+        assert_eq!(made("../sibling")[0].0, home.join("src/sibling"));
+        assert_eq!(
+            made("./inner/../deeper")[0].0,
+            home.join("src/cellix/deeper")
+        );
+        assert_eq!(
+            made("nested/one")[0].0,
+            home.join("src/nested/one"),
+            "beside it"
+        );
+        for nothing in ["", "newproj", "~", "~/src", "~/src/cellix/"] {
+            assert!(made(nothing).is_empty(), "{nothing:?}");
+        }
+        fs::write(home.join("src/file.txt"), "").unwrap();
+        assert_eq!(
+            made("~/src/file.txt/x")[0].2,
+            Making::Cant("~/src/file.txt is a file".to_string())
+        );
+        assert_eq!(
+            made("~/src/a\tb")[0].2,
+            Making::Cant("a folder's name can't hold U+0009".to_string())
+        );
     }
 
     #[test]

@@ -9182,5 +9182,19 @@
     "title": "A link broken over a card's rows is the link on each of them and opens whole",
     "test": "a_long_link_in_a_comment_breaks_inside_the_card_and_opens_whole",
     "passes": true
+  },
+  {
+    "id": "new-workspace-creates-folder",
+    "milestone": 15,
+    "title": "New Workspace offers to create the folder a typed path names, with or without a repository, and says why when it can't",
+    "test": "the_folder_finder_creates_a_folder_a_typed_path_names",
+    "passes": true
+  },
+  {
+    "id": "folder-offer-paths",
+    "milestone": 15,
+    "title": "The folder finder works out where a typed path to no folder would be, and offers nothing for a name or a folder that's there",
+    "test": "a_path_to_no_folder_offers_to_make_it",
+    "passes": true
   }
 ]

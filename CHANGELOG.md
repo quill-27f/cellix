@@ -4,6 +4,9 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ## [Unreleased]
 
+### Added
+- **New Workspace can create the folder.** Type a path to a folder that isn't there yet, such as `~/dev/newproj`, and the finder offers **Create folder ~/dev/newproj and open it**, and under it the same with a new git repository. It makes the folders over it that are missing too, up to three. When it can't, the row says why: a file is in the way, the name has a letter no folder can have, too many folders are missing, or you can't write in the folder over it. The finder's hint says you can type a new path.
+
 ### Changed
 - **The bell says whether anything needs you.** It's yellow while all that waits is news, such as an agent that finished its turn, and red as soon as something needs you: an agent asking, a plan to review, an answer to your comment, or a failed test run. A workspace's tile in the bar follows the same rule.
 

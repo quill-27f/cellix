@@ -9299,8 +9299,19 @@ impl App {
                         Some(folder) => {
                             self.workspace_request = Some(WorkspaceRequest::Open(folder));
                         }
-                        None => self.say(format!("There's no folder at {typed}")),
+                        None => self.say(format!(
+                            "There's no folder at {typed}. A path, as ~/{typed}, offers to create it"
+                        )),
                     }
+                }
+                // What can't be made says why on its row, and the finder stays for another try.
+                Key::Enter
+                    if matches!(
+                        palette.current(),
+                        Some(Item::NewFolder(_, _, crate::folders::Making::Cant(_)))
+                    ) =>
+                {
+                    self.overlay = Overlay::Palette(palette);
                 }
                 Key::Enter => self.pick_at(palette.current().cloned(), palette.place),
                 // Tab goes into the picked folder, to pick one inside it.
@@ -10284,6 +10295,21 @@ impl App {
                     editor.insert_text(&format!("\\cite{{{key}}}"));
                 }
             }
+            Some(Item::NewFolder(path, written, making)) => match making {
+                crate::folders::Making::Make(git) => match crate::folders::make(&path, git) {
+                    Ok(note) => {
+                        let path = dunce::canonicalize(&path).unwrap_or(path);
+                        self.workspace_request = Some(WorkspaceRequest::Open(path));
+                        if let Some(note) = note {
+                            self.say(note);
+                        }
+                    }
+                    Err(why) => self.say(why),
+                },
+                crate::folders::Making::Cant(why) => {
+                    self.say(format!("Can't create {written}: {why}"));
+                }
+            },
             Some(Item::Folder(path, _, _)) => {
                 // As the workspace will know itself, so it isn't opened twice.
                 let path = dunce::canonicalize(&path).unwrap_or(path);
@@ -13440,7 +13466,8 @@ impl App {
         };
         let mut picker = crate::folders::Picker::new(root, self.home.clone(), running);
         let items = picker.items_for("").unwrap_or_default();
-        let mut palette = Palette::asking(items, "Folder to open, or a path · Tab goes into it");
+        let mut palette =
+            Palette::asking(items, "Folder or path to open or create · Tab goes into it");
         palette.folders = Some(Box::new(picker));
         self.overlay = Overlay::Palette(palette);
     }

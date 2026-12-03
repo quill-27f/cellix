@@ -83,6 +83,9 @@ pub enum Item {
     Attach(PathBuf, String),
     /// A folder to open as a workspace, as it's written, and a word about it.
     Folder(PathBuf, String, &'static str),
+    /// A folder a typed path names that isn't there yet, as it's written: making it and
+    /// opening it, or why it can't be made.
+    NewFolder(PathBuf, String, crate::folders::Making),
     /// A symbol to go to, in this file or elsewhere in the workspace.
     Symbol(Box<SymbolRow>),
     /// A task to run, from Run Project Command.
@@ -196,7 +199,8 @@ impl Item {
             | Self::Image(_, label, _)
             | Self::Attach(_, label)
             | Self::Folder(_, label, _)
-            | Self::Recent(_, label, _) => label,
+            | Self::Recent(_, label, _)
+            | Self::NewFolder(_, label, _) => label,
             Self::Command(label, _) => label,
             Self::Task(task) => &task.label,
             Self::Header(name) => name,
@@ -243,6 +247,7 @@ impl Item {
             Self::Todo(_, _, owner) => Some(owner),
             Self::SourceMatch(_, line, _) => Some(line),
             Self::Folder(_, _, note) => (!note.is_empty()).then_some(note),
+            Self::NewFolder(..) => None,
             Self::Symbol(symbol) => (!symbol.place.is_empty()).then_some(&symbol.place),
             Self::Task(task) => task.default_build.then_some("default build · Ctrl+Shift+B"),
             Self::Header(_) => None,
@@ -294,6 +299,7 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
 /// a path is typed.
 pub const GOES_IN: &str = "Tab goes into it · Enter opens it";
 const OPENS: &str = "Enter opens it";
+const CREATES: &str = "Enter creates and opens it";
 
 /// A command's name without its category: "Toggle Sidebar" of "View: Toggle Sidebar".
 pub fn bare(title: &str) -> &str {
@@ -533,6 +539,9 @@ pub struct Palette {
     /// Set when the palette finds a folder, which lists again as a path is typed. Kept
     /// apart, as the keys are: every other palette carries nothing for it.
     pub folders: Option<Box<crate::folders::Picker>>,
+    /// Where the folder finder's offers to make a folder start among the items, with the
+    /// rule before them, while there are any.
+    offered: Option<usize>,
     /// What starts the query and isn't part of the search: Quick Open's `@` for this file's
     /// symbols and `#` for the workspace's.
     pub prefix: Option<char>,
@@ -895,6 +904,7 @@ impl Palette {
             top: 0,
             status: None,
             folders: None,
+            offered: None,
             prefix: None,
             grouped: false,
             quick: false,
@@ -967,6 +977,7 @@ impl Palette {
                     | Item::Image(..)
                     | Item::Attach(..)
                     | Item::Folder(..)
+                    | Item::NewFolder(..)
                     | Item::Recent(..)
                     | Item::Symbol(_)
             ),
@@ -1290,6 +1301,68 @@ impl Palette {
     }
 
     fn refilter(&mut self) {
+        self.drop_offers();
+        self.refilter_listed();
+        self.offer_folders();
+    }
+
+    /// Takes away the rows that offer to make a folder, which are always last, so what's
+    /// typed now is matched against what's listed alone.
+    fn drop_offers(&mut self) {
+        // Only while they're still there: a list put in place of the old one has none.
+        let ours = |item: &Item| matches!(item, Item::NewFolder(..) | Item::Gap);
+        let Some(first) = self
+            .offered
+            .take()
+            .filter(|&first| first < self.items.len() && self.items[first..].iter().all(ours))
+        else {
+            return;
+        };
+        self.items.truncate(first);
+        let kept: Vec<bool> = self.matches.iter().map(|&i| i < first).collect();
+        let mut keep = kept.iter();
+        self.matches.retain(|_| *keep.next().unwrap_or(&true));
+        if !self.scores.is_empty() {
+            let mut keep = kept.iter();
+            self.scores.retain(|_| *keep.next().unwrap_or(&true));
+        }
+    }
+
+    /// In the folder finder, after what matches a typed path, the rows that make the folder
+    /// it names when it isn't there, picked when nothing else matches.
+    fn offer_folders(&mut self) {
+        let Some(picker) = &self.folders else {
+            return;
+        };
+        let offers = picker.offers(&self.query);
+        if offers.is_empty() {
+            return;
+        }
+        let nothing = self.matches.iter().all(|&i| self.items[i].divider());
+        self.offered = Some(self.items.len());
+        // A rule under what matched, as the suggestions' groups have: the offers ran straight
+        // on from the folders, the same as them but for their icons' outline.
+        if !nothing {
+            self.matches.push(self.items.len());
+            if !self.scores.is_empty() {
+                self.scores.push(0);
+            }
+            self.items.push(Item::Gap);
+        }
+        let first = self.matches.len();
+        for item in offers {
+            self.matches.push(self.items.len());
+            if !self.scores.is_empty() {
+                self.scores.push(0);
+            }
+            self.items.push(item);
+        }
+        if nothing {
+            self.selected = first;
+        }
+    }
+
+    fn refilter_listed(&mut self) {
         let typed = self.sought().to_string();
         let slot = self.direct.map(|(slot, _)| slot);
         if self.alone {
@@ -1546,6 +1619,7 @@ impl Palette {
             // The folder what's typed names: there's nowhere further for Tab to go.
             Some(Item::Folder(_, _, note)) if *note == crate::folders::THIS_FOLDER => Some(OPENS),
             Some(Item::Folder(..)) => Some(GOES_IN),
+            Some(Item::NewFolder(_, _, crate::folders::Making::Make(_))) => Some(CREATES),
             _ => None,
         }
     }
@@ -1760,11 +1834,15 @@ impl Palette {
             false => (parts.words.clone(), parts.hits.as_slice()),
         };
         let lit = theme.accent;
+        let said = Style {
+            fg: parts.tone.unwrap_or(base.fg),
+            ..base
+        };
         let after = runs(
             grid,
             (x, cell, y),
             (&words, hits),
-            (base, lit),
+            (said, lit),
             (stop, 100),
             measure,
         );
@@ -1856,6 +1934,26 @@ impl Palette {
                 parts.icon = if *is_folder { folder(path) } else { file(path) };
                 named(&mut parts, label, self.typed());
             }
+            Item::NewFolder(_, written, making) => {
+                use crate::folders::Making;
+                match making {
+                    Making::Make(false) => {
+                        parts.icon = Some((Icon::Folder, "+", theme.accent));
+                        parts.words = format!("Create folder {written} and open it");
+                    }
+                    Making::Make(true) => {
+                        parts.icon = Some((Icon::Git, "+", theme.accent));
+                        // Under the row that names it, so it needn't again: with its name it
+                        // was cut short in the list's width.
+                        parts.words = "Create it with a new git repository and open it".to_string();
+                    }
+                    Making::Cant(why) => {
+                        parts.icon = Some((Icon::CircleX, "!", theme.error));
+                        parts.words = format!("Can't create {written}: {why}");
+                        parts.tone = Some(theme.error);
+                    }
+                }
+            }
             Item::Folder(path, ..) => {
                 parts.icon = folder(path);
                 parts.path = true;
@@ -1910,6 +2008,8 @@ struct Parts {
     aside_path: bool,
     /// At the row's far end: its keys, a note, its group, the line it opens at.
     far: Option<String>,
+    /// The words' own colour, where it isn't the list's: why a folder can't be made.
+    tone: Option<Rgb>,
 }
 
 /// Paints `text` from `x`, the letters in `hits` picked out in `lit` and bold. Returns

@@ -79,8 +79,11 @@ EXPECT = {
     "103-running-here": "workspaces are open",
     "104-logout-card": "when you disconnect",
     "105-new-workspace-hover": "Resume",
-    "106-folder-finder": "Folder to open",
+    "106-folder-finder": "Folder or path to open",
     "107-folder-path": "Enter opens it",
+    "107-folder-create": "Create folder",
+    "107-folder-create-light": "Create folder",
+    "107-folder-cant": "Can't create",
     "108-terminal-ask": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
@@ -796,6 +799,7 @@ def workspaces(scratch):
     # Every later scene here stands on what these three leave, and they run for any of them.
     group = ["143-bell-news", "143-bell-news-light", "100-workspaces", "144-bell-needs-you",
              "144-bell-needs-you-light", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
+             "107-folder-create", "107-folder-create-light", "107-folder-cant",
              "101-workspace-hover", "140-inbox", "141-inbox-hover", "142-inbox-find",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
@@ -838,6 +842,12 @@ def workspaces(scratch):
     shoot("106-folder-finder", [*told, ["click", *new_workspace], ["wait", 0.6]], CODE_FILE, size="150x44", **space)
     shoot("107-folder-path", [*told, ["click", *new_workspace], ["keys", "../in"], ["wait", 0.6]], CODE_FILE,
           size="150x44", **space)
+    # A path that names no folder yet offers to create it and open it, or says why it can't.
+    create = [*told, ["click", *new_workspace], ["keys", "~/dev/newproj"], ["wait", 0.6]]
+    shoot("107-folder-create", create, CODE_FILE, size="150x44", **space)
+    shoot("107-folder-create-light", create, CODE_FILE, size="150x44", background="eff1f5", **space)
+    shoot("107-folder-cant", [*told, ["click", *new_workspace], ["keys", "./Cargo.toml/x"], ["wait", 0.6]],
+          CODE_FILE, size="150x44", **space)
     # A tile's name is cut short in the screen's text by the words after it, so less is asked for.
     shoot("101-workspace-hover", [*told, ["move", *FOOT("infr")], ["wait", 0.4]], CODE_FILE, size="150x44", **space)
     # What waits everywhere, in the side pane: an agent asking, a finished turn, a failed run.
