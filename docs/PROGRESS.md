@@ -5597,3 +5597,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Under load (15-40) the gate failed on unrelated timing tests (`pty_pixel_tier_uses_the_reported_cell_size_without_window_pixels`, `a_received_file_already_there_is_kept_both`); each passed alone and the next gate passed.
 - Unverified: a real agent given the catch-up prompt on a long history; the layer and the table colours in the light theme and on the cell tier; Insert/Delete Row or Column in a LaTeX table that already has `\multicolumn` (can land a column off); the folder finder on Windows.
 - Later: the ui-expert's open lists in each entry above (Cell Colour swatches, a spinner on the running catch-up, date labels on All projects snapping to cells, the bar's buttons touching at 100 columns).
+
+## Release 0.25.1 (2026-12-03)
+
+- The user found the layer's "Back to … Esc" button off the standards: its own chip 0.62 of a row tall, a column of air, words at 100 and "Esc" snapped to a whole column (18 px before "Back", 8 after "Esc"). It now takes the tab row's chip height, BUTTON_TEXT words and BUTTON_ROOM either side (23 and 25 px to the ink), and the cell text under it starts at its first column so it isn't cut ("Back to queue E").
+- The ui-expert review of scenes 140-144, 202 and 215 then found the chip 7 px under the sheet's top edge (a line in the row's first pixels) and "Esc" at 4.2:1 on the chip. The chip now stands in the row's middle under that edge (9 px over, 8 under), and "Esc" takes the secondary words' grey (152,153,155).
+- Unverified: the button in the light theme (no light scene shows the layer). Released on CI's run rather than the local no-agents and dev-tty passes, as nothing else changed.
+- Later (ui-expert, optional): the chip ends 16 px inside the sheet's right edge where the tabs' underline starts 8 px inside the left; the page's own buttons (New Workspace, Manage, Clear finished) have different air from each other.

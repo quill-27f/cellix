@@ -2,6 +2,13 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.25.1] - 2026-12-03
+
+The way back from Workspaces, All projects and Notifications is a button like the others.
+
+### Fixed
+- **Back to your workspace looks like every other button.** The **Back to … Esc** button at the right of the layer's tabs was drawn its own way: shorter, with less air round its words, more of it before "Back" than after "Esc", and "Esc" too dim to read easily. It now has the same height, word size and air on both sides as the buttons in Cellix's other tab rows, keeps clear of the lines above and below it, and shows "Esc" in the same grey as the tabs beside it.
+
 ## [0.25.0] - 2026-12-03
 
 A layer above your workspaces for what spans them: Workspaces, All projects and Notifications. Compass catches an older project up on its history with an agent, table cells merge and take colours, the bell tells news from what needs you, and New Workspace can make the folder.
