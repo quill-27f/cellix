@@ -109,6 +109,7 @@ EXPECT = {
     "13-source-message-select": "what changed and",
     "11-find-select": "1 of",
     "11-find-drag": "1 of",
+    "11-find-scrolled": "1 of",
     "11-find-select-light": "1 of",
     "136-settings-filter-select": " setting",
     "08-open-file-select": "src/queue",
@@ -2368,6 +2369,11 @@ with tempfile.TemporaryDirectory() as made:
     # Once the file is read: a Ctrl+F while it said "Reading…" opened no bar.
     shoot("11-find", [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("f")], ["keys", "item"],
                       ["until", "1 of"]], CODE_FILE)
+    # The file scrolls under Find's bar, which keeps its words, its count and its marks: in
+    # 0.25.1 the bar took the wheel and nothing moved. A short window, so the file overflows.
+    shoot("11-find-scrolled", [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("f")], ["keys", "item"],
+                               ["until", "1 of"], ["wheel", 60, 12, 3], ["wait", 0.5]], CODE_FILE,
+          size="120x24")
     # Shift+Home in Find's box selects what's typed, as in the file.
     shoot("11-find-select", [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("f")], ["keys", "item"],
                              ["until", "1 of"], ["keys", "\\e[1;2H"], ["wait", 0.4]], CODE_FILE)

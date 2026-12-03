@@ -19517,6 +19517,26 @@ impl App {
             self.mouse(mouse);
             return;
         }
+        // Find's bar isn't a dialog: the wheel moves what it looks through, under the pointer
+        // or under the bar itself, as VS Code's editor scrolls under its find widget. The bar
+        // stays up with its words, its marks and the keyboard. It took the wheel and did
+        // nothing with it, so a file, a page, Review, a pane's list or a terminal stopped
+        // scrolling while it was open.
+        let wheel = matches!(
+            mouse.kind,
+            MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
+        );
+        if wheel && matches!(self.overlay, Overlay::Find(_)) {
+            let find = std::mem::replace(&mut self.overlay, Overlay::None);
+            self.mouse(mouse);
+            if matches!(self.overlay, Overlay::None) {
+                self.overlay = find;
+            }
+            return;
+        }
         if let Overlay::Emoji(picker) = &mut self.overlay {
             match mouse.kind {
                 MouseKind::ScrollUp => picker.scroll(-2),
@@ -26238,6 +26258,8 @@ mod changes_tests;
 mod compass_tests;
 #[cfg(test)]
 mod docflow_tests;
+#[cfg(test)]
+mod find_wheel_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]

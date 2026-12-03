@@ -9343,5 +9343,47 @@
     "title": "Inside Claude Code's pane there's no layer: its commands aren't offered and say where it is",
     "test": "inside_claude_codes_pane_there_is_no_layer",
     "passes": true
+  },
+  {
+    "id": "find-wheel-file",
+    "milestone": 20,
+    "title": "With Find open, the wheel scrolls the file under it, over the text or over the bar itself, as VS Code's editor scrolls under its find widget; the bar keeps its words, count and marks, and typing still goes into it",
+    "test": "the_wheel_scrolls_a_file_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-page",
+    "milestone": 20,
+    "title": "With Find open, the wheel scrolls a Markdown page under it",
+    "test": "the_wheel_scrolls_a_page_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-review",
+    "milestone": 20,
+    "title": "With Find looking through Review, the wheel scrolls Review",
+    "test": "the_wheel_scrolls_review_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-pane-list",
+    "milestone": 20,
+    "title": "With Find looking through a list in the side pane, the wheel scrolls that list",
+    "test": "the_wheel_scrolls_a_pane_list_under_find",
+    "passes": true
+  },
+  {
+    "id": "find-wheel-terminal",
+    "milestone": 20,
+    "title": "With Find looking through a terminal's tab, the wheel scrolls its scrollback",
+    "test": "the_wheel_scrolls_a_terminal_under_find",
+    "passes": true
+  },
+  {
+    "id": "search-wheel-while-typing",
+    "milestone": 20,
+    "title": "The project's Search scrolls its results under the wheel while its field has the keyboard",
+    "test": "the_wheel_scrolls_search_results_while_typing_in_search",
+    "passes": true
   }
 ]
