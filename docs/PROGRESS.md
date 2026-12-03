@@ -5543,3 +5543,10 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - The ui-expert reviewed the pictures; fixed from it: the rows ran straight on from the matching folders (a rule now), the second row's wording, the field's "creates it and opens it", the refusal's words in the list's colour. Left: a refusal that's the only row still has the picked row's fill, and the field's border doesn't turn red as VS Code's does; in the light theme typed words and the field's grey hint are near each other (the light theme's own foreground, every surface).
 - Unverified: Windows (paths with `\`, and `writable` reads only the read-only flag there); a typed path long enough to meet the field's far end.
 - Fixed a test that failed once 2 December 2026 was over: `since_says_what_changed_in_a_few_sentences` (Compass) asked what changed a day after a fixed date, but its note is written with the clock's time; it now asks a day after whichever is later.
+
+## A dot on the bell while something needs you (2026-12-03)
+
+- From the ui-expert's review of `143-bell-news-light` and `144-bell-needs-you-light`: in the light theme the bell's amber (news) and peach (needs you) are near in lightness (L* 42 and 45) and 22° apart in hue, so at the bell's size, one at a time, they read alike, and for deuteranopes not at all. What needs the person now also puts a dot at the bell's top right, cut out of it by a ring of the bar's colour, as VS Code's bell-dot; news has none. `BELL_DOT` in `app.rs`. The test `the_bell_is_yellow_for_news_and_red_when_something_needs_you` checks the dot comes and goes with the red.
+- Changed test: `the_bar_and_the_picker_have_the_marks_tabs_have` refused any attention-coloured panel on the bar, meant for a small dot before "An agent needs you"; it now looks left of the bell, whose dot is its own.
+- Left from that review: making the light theme's attention colour Latte red rather than peach (it changes every needs-you in the app), the bell's wider gaps either side (kept for its open chip), links underlined at rest rather than on hover, and the light card's darker rules.
+

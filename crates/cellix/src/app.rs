@@ -303,6 +303,9 @@ fn status_icon(measure: &dyn Measure) -> f32 {
 }
 /// Columns the bell has in the bar before its count, which its chip fills.
 const BELL_WIDTH: u16 = 3;
+/// How tall the dot on the bell is, in rows, while something needs the person: under a third
+/// of the bell, at its top right corner.
+const BELL_DOT: f32 = 0.2;
 /// What the explorer's status holds for a folder with changes inside, not a file.
 const DIRECTORY_MARK: char = '•';
 /// The count on the rail's Source Control icon: the size of its digits, of the words', and
@@ -25598,6 +25601,22 @@ impl App {
         if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
             *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
         }
+        // What needs the person has a dot on the bell, as VS Code's bell-dot has, so the two
+        // states differ in shape and not only in colour: in the light theme the amber and the
+        // peach were near each other's lightness (0.25.0's review). It's cut out of the bell
+        // by a ring of the bar's own colour.
+        if lit == Some(theme.attention) {
+            // Columns to a row's height in the words' lines, as an icon's square is sized.
+            let across = self.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
+                tall as f32 / self.measure.row_air().max(1.0) / wide.max(1) as f32
+            });
+            for (size, fill) in [(BELL_DOT + 0.1, bar.bg), (BELL_DOT, theme.attention)] {
+                let x = middle + icon * 0.6 - size * across / 2.0;
+                let y = level - icon * 0.28 - size / 2.0;
+                let dot = Bounds::cells(x, y, size * across, size);
+                grid.panel(dot, (size * 50.0) as u8, Some(fill), None);
+            }
+        }
         if let Some(digits) = digits {
             let painted = grid.paint.len();
             grid.label_at(count_at, at + 2, y, &digits, style, end, 90);
@@ -40939,6 +40958,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 (painted.expect("the bell"), digit)
             };
             let theme = app.theme;
+            // What needs the person has a dot on the bell too, so it isn't told by colour alone.
+            let dotted = |app: &App| {
+                let grid = screen(app);
+                let (at, end) = app.status_bell().unwrap();
+                let row = i32::from(y) * cellix_render::UNIT;
+                let (left, right) = (i32::from(at) * 64, i32::from(end) * 64);
+                grid.paint.iter().any(|p| {
+                    matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
+                        if *fill == theme.attention && bounds.y >= row - 64
+                            && bounds.x >= left && bounds.x < right)
+                })
+            };
             let quiet = bell(&app).0;
             assert_ne!(quiet, theme.attention, "nothing waits: quiet");
             assert_ne!(quiet, theme.git_modified, "nothing waits: quiet");
@@ -40947,6 +40978,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.tab_for("Claude Code", "s1");
             app.serve(Request::Agent(agent(Idle, "Finished")));
             assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
+            assert!(!dotted(&app), "news has no dot");
 
             // A run failed beside it: red.
             let run = |passed| {
@@ -40958,6 +40990,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             };
             app.serve(run(false));
             assert_eq!(bell(&app), (theme.attention, Some(theme.attention)));
+            assert!(dotted(&app), "what needs you has its dot");
             app.serve(run(true));
             assert_eq!(bell(&app).0, theme.git_modified, "back to news");
 
@@ -40980,6 +41013,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             // An agent asking: red, and the yellow and the red differ in either theme.
             app.serve(Request::Agent(agent(NeedsYou, "Needs your attention")));
             assert_eq!(bell(&app).0, theme.attention, "asking");
+            assert!(dotted(&app));
             assert_ne!(theme.attention, theme.git_modified);
         }
     }

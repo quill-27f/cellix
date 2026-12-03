@@ -327,8 +327,12 @@ fn the_bar_and_the_picker_have_the_marks_tabs_have() {
         .collect();
     let size = (crate::measures::WAIT_SPIN * UNIT as f32).round() as i32;
     assert_eq!(dots, [size], "the dot, at the spinner's size");
+    // The bell at the bar's end has a dot of its own while something needs you, which isn't
+    // the words' (A dot on the bell, 0.25.0).
+    let bell = i32::from(app.status_bell().map_or(grid.width(), |(at, _)| at)) * UNIT;
     let small = grid.paint.iter().any(|p| {
-        matches!(p, Paint::Panel { bounds, fill: Some(f), .. } if bounds.y >= y && *f == attention)
+        matches!(p, Paint::Panel { bounds, fill: Some(f), .. }
+            if bounds.y >= y && bounds.x < bell && *f == attention)
     });
     assert!(!small, "no smaller dot of its own");
     // The picker names each agent with its own mark.
