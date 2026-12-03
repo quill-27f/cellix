@@ -55,8 +55,6 @@ const TAB_PADDING: u16 = 2;
 const CLOSE_WIDTH: u16 = 2;
 /// The Comments tab at the far end, and what a count adds to it.
 const COMMENTS_WIDTH: u16 = 10;
-/// The Inbox tab, which counts what's waiting the same way.
-const INBOX_WIDTH: u16 = 7;
 const COUNT_WIDTH: u16 = 2;
 /// The button that starts something, and the tab it becomes while that list shows.
 const NEW_WIDTH: u16 = 3;
@@ -674,7 +672,6 @@ fn view_icon(view: Front) -> Icon {
     match view {
         Front::Agents => Icon::Agents,
         Front::Comments => Icon::Comment,
-        Front::Inbox => Icon::Bell,
         Front::Pdf => Icon::Picture,
         Front::Problems => Icon::CircleX,
         _ => Icon::Log,
@@ -2512,14 +2509,12 @@ pub enum Front {
     Problems,
     /// What can be started, and what's running elsewhere.
     Agents,
-    /// What waits for the person, in every workspace.
-    Inbox,
 }
 
 /// How far each view of the pane has scrolled, in its own rows. They're kept in one place and
 /// turned one way, so a view can't be left out of scrolling, or scroll past its end.
 #[derive(Default)]
-pub struct Tops([usize; 7]);
+pub struct Tops([usize; 6]);
 
 impl Tops {
     pub fn of(&self, view: Front) -> usize {
@@ -2583,9 +2578,6 @@ pub struct Dock {
     pub agents_tab: bool,
     /// Whether the comments have a tab.
     pub comments_tab: bool,
-    /// Whether the inbox has a tab, and how much is in it.
-    pub inbox_tab: bool,
-    pub inbox_count: Cell<usize>,
     /// The column tabs stop at, for what stands past them.
     pub tabs_end: Cell<u16>,
     /// The columns of air kept clear after `tabs_end`, before the icons at the top right. In
@@ -2660,8 +2652,7 @@ pub fn names_of(sessions: &[Session]) -> Vec<(String, String)> {
 const FAILED_START: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The views' tabs in the order they come in until one is dragged.
-const VIEW_ORDER: [Front; 6] = [
-    Front::Inbox,
+const VIEW_ORDER: [Front; 5] = [
     Front::Comments,
     Front::Agents,
     Front::Pdf,
@@ -2838,7 +2829,6 @@ impl Dock {
     /// Goes to what's left in the pane, which closes when that's nothing.
     fn next_tab(&mut self) {
         let standing = [
-            (self.inbox_tab, Front::Inbox),
             (self.comments_tab, Front::Comments),
             (self.agents_tab, Front::Agents),
             (self.pdf.is_some(), Front::Pdf),
@@ -2858,19 +2848,6 @@ impl Dock {
 
     fn comments_width(&self) -> u16 {
         counted_width(COMMENTS_WIDTH, self.comment_count.get())
-    }
-
-    fn inbox_width(&self) -> u16 {
-        counted_width(INBOX_WIDTH, self.inbox_count.get())
-    }
-
-    /// Brings the inbox forward, in a tab of its own.
-    pub fn show_inbox(&mut self) {
-        self.inbox_tab = true;
-        self.tops.set(Front::Inbox, 0);
-        self.open = true;
-        self.front = Front::Inbox;
-        self.focused = false;
     }
 
     /// Whether the list of what can be started is showing. With nothing running, it's what
@@ -2895,10 +2872,6 @@ impl Dock {
     /// The views with a tab just now, in order, each with its name and width.
     fn views(&self) -> Vec<(Front, &'static str, u16)> {
         let mut views = Vec::new();
-        // The inbox has no icon among the panel's, so it keeps its tab even docked.
-        if self.inbox_tab || self.front == Front::Inbox {
-            views.push((Front::Inbox, "Inbox", self.inbox_width()));
-        }
         let tabbed = !self.docked;
         if tabbed && (self.comments_tab || self.front == Front::Comments) {
             views.push((Front::Comments, "Comments", self.comments_width()));
@@ -2997,7 +2970,6 @@ impl Dock {
         let views = self.views().into_iter().map(|(view, name, _)| {
             let counted = match view {
                 Front::Comments => self.comment_count.get(),
-                Front::Inbox => self.inbox_count.get(),
                 _ => 0,
             };
             let text = if counted > 0 {
@@ -3006,8 +2978,8 @@ impl Dock {
                 name.to_string()
             };
             // Every view's tab has a mark, as every session's has: the Agents tab the one its
-            // icon at the top right has, Comments its bubble, the inbox its bell, so a narrow
-            // pane cuts each short as it does an agent's, its mark kept. The inbox's had none.
+            // icon at the top right has, Comments its bubble, so a narrow pane cuts each short
+            // as it does an agent's, its mark kept.
             // On cells each is its name, as it was, until it's cut to its mark: the letter its
             // icon has at the top right.
             let icon = pictures.then(|| view_icon(view));
@@ -3546,7 +3518,6 @@ impl Dock {
         let views = self.views().into_iter().map(|(view, name, _)| {
             let counted = match view {
                 Front::Comments => self.comment_count.get(),
-                Front::Inbox => self.inbox_count.get(),
                 _ => 0,
             };
             let name = if counted > 0 {
@@ -3700,7 +3671,6 @@ impl Dock {
             Front::Problems => self.problems = false,
             Front::Agents => self.agents_tab = false,
             Front::Comments => self.comments_tab = false,
-            Front::Inbox => self.inbox_tab = false,
             Front::Session => {}
         }
         if showing {

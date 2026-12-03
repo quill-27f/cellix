@@ -1,5 +1,6 @@
 //! The Cellix application: state, views and the terminal loop.
 
+mod above;
 mod agent_task;
 mod agents;
 mod app;

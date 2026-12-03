@@ -132,6 +132,9 @@ pub enum Icon {
     /// A compass: a ring, and a needle through its middle, filled at its north end. Compass,
     /// where every project stands.
     Compass = 98,
+    /// Four rounded squares, Lucide's layout-grid: every workspace on the machine, the layer
+    /// above them all that lists them.
+    Workspaces = 99,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -330,6 +333,7 @@ fn half_stroke(icon: Icon) -> f32 {
         | Icon::ShowSidebar
         | Icon::ListTodo
         | Icon::Compass
+        | Icon::Workspaces
         | Icon::ReplaceAll => 0.9,
         Icon::Agents => 0.8,
         Icon::AgentClaude => 1.3,
@@ -562,6 +566,11 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             ))
             .min(segment(p, (12.0, 7.6), (12.0, 11.6)))
             .min(segment(p, (11.0, 11.0), (13.0, 11.0))),
+        // Four squares with round corners, two by two.
+        Icon::Workspaces => rounded(p, (3.5, 3.5), (10.5, 10.5), 1.8)
+            .min(rounded(p, (13.5, 3.5), (20.5, 10.5), 1.8))
+            .min(rounded(p, (3.5, 13.5), (10.5, 20.5), 1.8))
+            .min(rounded(p, (13.5, 13.5), (20.5, 20.5), 1.8)),
         // Two boxes down the left, the first ticked, and two lines beside each.
         Icon::ListTodo => rounded(p, (3.2, 4.0), (10.4, 11.2), 1.8)
             .min(path(p, &[(5.1, 7.6), (6.5, 9.0), (8.8, 6.1)]))
@@ -1164,6 +1173,7 @@ mod tests {
             Icon::Copy,
             Icon::ListTodo,
             Icon::Compass,
+            Icon::Workspaces,
         ] {
             let dots = (0..50)
                 .flat_map(|y| (0..50).map(move |x| (x, y)))

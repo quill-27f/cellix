@@ -162,6 +162,8 @@ impl App {
             | C::PreviousConflict => editor.is_some_and(|e| !crate::conflicts::found(e).is_empty()),
 
             // The rest open, show, toggle or start something whatever is in view.
+            // The layer above the workspaces is the window's, which Claude Code's pane isn't.
+            C::ShowInbox | C::ShowWorkspaces | C::CompassAllProjects => !self.in_pane,
             _ => true,
         }
     }

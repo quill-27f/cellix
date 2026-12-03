@@ -2,6 +2,17 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [Unreleased]
+
+### Added
+- **Above your workspaces.** What covers many workspaces no longer opens inside one. **Workspaces**, **All projects** and **Notifications** are tabs of a layer over the whole window, above every workspace, with the bar still at the foot and a way back to the workspace you came from (Esc). The squares at the right of the bar open Workspaces, Compass's item All projects, and the bell Notifications; pressing the one that's open puts it away. The palette has **View: Show Workspaces**, **View: Show All Projects** and **View: Show Notifications**.
+- **Workspaces** shows a card for every workspace Cellix keeps on the machine, running or stopped: its folder and branch, each agent and what it's doing, its Compass status and what it last did, with **Open** or **Resume**, and **Stop** or **Close**. A card at the end opens a new workspace.
+- **Notifications** puts what needs you first and finished turns after, each under its workspace, with chips for **Needs you** and **Finished**, a chooser for one workspace's, and **Clear finished**. A row's button opens the prompt, plan, session, thread or failures in its workspace.
+
+### Changed
+- **All projects** moved from a tab in whichever workspace was in front to the layer above them all. Each project is a row with a wider name column, and a press goes to its workspace (opening it if it isn't open) with Compass and the project's map open there. Workspaces Compass doesn't track are offered with **Track it**. The sidebar's Compass view shows this project only.
+- **The side pane has no Inbox tab any more**: what was in it is Notifications, above the workspaces.
+
 ## [0.24.0] - 2026-12-02
 
 Compass: where every project you track stands, what changed and why, and what needs you.

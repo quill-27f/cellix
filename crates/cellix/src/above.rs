@@ -1,0 +1,1579 @@
+//! The layer above every workspace: what covers many of them, and so belongs to none. It
+//! covers the window's work area over whichever workspace is in front, with the bar at the
+//! foot still under it, and has three tabs along its top: Workspaces, a card for each one
+//! Cellix keeps on this machine, running or stopped; All projects, Compass's lanes for every
+//! tracked project; and Notifications, what waits for the person in every workspace, what
+//! needs them first. On the right, a way back to the workspace it was opened from, which
+//! Escape is too. No left pane: each tab is its list. A press on a card, a project or a
+//! notification puts the layer away and goes to that workspace.
+//!
+//! Laid out once by an ink that either draws or only notes where its controls are, so what's
+//! pressed is what was drawn there, as Compass's surfaces are.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
+use cellix_review::compass::Status;
+
+use crate::agents::Urgency;
+use crate::compass::Compass;
+use crate::compass_view::{self, Around, Page as CompassPage};
+use crate::hold::Activity;
+use crate::inbox::{Kind, Listed};
+use crate::theme::{Theme, mix};
+
+/// A page's title.
+const TITLE: u8 = 145;
+/// Words that explain, smaller than a row's own.
+const NOTE: u8 = 90;
+/// Columns either side of a tab's text.
+const MARGIN: u16 = 4;
+/// Columns kept clear inside a card, either side.
+const INSET: u16 = 2;
+/// Columns between two cards side by side: about as much as between two rows of them.
+const CARD_GAP: u16 = 2;
+/// The most agents a card lists before it counts the rest.
+const AGENTS: usize = 3;
+/// How far a card's panel reaches past its first and last rows, in rows, so its words have
+/// air above and below them.
+const CARD_PAD: f32 = 0.25;
+/// The accent line under the tab in front, in rows.
+const TAB_LINE: f32 = 0.08;
+
+/// The layer's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tab {
+    Workspaces,
+    Projects,
+    Notifications,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::Workspaces, Tab::Projects, Tab::Notifications];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Workspaces => "Workspaces",
+            Tab::Projects => "All projects",
+            Tab::Notifications => "Notifications",
+        }
+    }
+
+    fn icon(self) -> (Icon, &'static str) {
+        match self {
+            Tab::Workspaces => (Icon::Workspaces, "⊞"),
+            Tab::Projects => (Icon::Compass, "◈"),
+            Tab::Notifications => (Icon::Bell, "◬"),
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Tab::Workspaces => 0,
+            Tab::Projects => 1,
+            Tab::Notifications => 2,
+        }
+    }
+}
+
+/// Which notifications show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    NeedsYou,
+    Finished,
+}
+
+impl Filter {
+    fn takes(self, kind: Kind) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::NeedsYou => kind != Kind::Finished,
+            Filter::Finished => kind == Kind::Finished,
+        }
+    }
+}
+
+/// The layer, while it's up.
+pub struct Layer {
+    pub tab: Tab,
+    /// Rows scrolled past, a tab each.
+    pub tops: [u16; 3],
+    pub filter: Filter,
+    /// The one workspace Notifications shows, by its folder; every one when none.
+    pub place: Option<PathBuf>,
+    /// Whether the list of workspaces to show notifications from is open.
+    pub choosing: bool,
+    /// What All projects keeps while the layer is up: when the person had last looked at each
+    /// project before it opened, and whether Manage is open.
+    pub page: CompassPage,
+    /// Whether All projects has been shown since the layer came up, which is looking.
+    pub looked: bool,
+    /// The folders on this machine with something running, stopped or open in a Cellix, as
+    /// last read, and when.
+    pub machine: Vec<(PathBuf, Activity)>,
+    pub read_at: Option<Instant>,
+    pub hover: Option<(u16, u16)>,
+}
+
+impl Layer {
+    pub fn new(tab: Tab) -> Self {
+        Self {
+            tab,
+            tops: [0; 3],
+            filter: Filter::All,
+            place: None,
+            choosing: false,
+            page: CompassPage::all(Default::default()),
+            looked: false,
+            machine: Vec::new(),
+            read_at: None,
+            hover: None,
+        }
+    }
+
+    pub fn top(&self) -> u16 {
+        self.tops[self.tab.index()]
+    }
+
+    /// Scrolls the tab in front by `delta` rows, no further than its last row at the foot.
+    pub fn scroll(&mut self, delta: isize, (rows, shown): (u16, u16)) {
+        let most = rows.saturating_sub(shown.saturating_sub(1));
+        let top = (self.top() as isize + delta).clamp(0, most as isize);
+        self.tops[self.tab.index()] = top as u16;
+    }
+}
+
+/// How a workspace is, by its agents: its dot's colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Asking,
+    Working,
+    Done,
+    Idle,
+    Stopped,
+}
+
+/// Whether Compass tracks a workspace, and how it stands if it's been read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tracked {
+    No,
+    Reading,
+    Read(String, Status),
+}
+
+/// An agent on a workspace's card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentLine {
+    pub name: String,
+    pub urgency: Urgency,
+    /// What it's doing, in a few words.
+    pub words: String,
+}
+
+/// A workspace's card.
+#[derive(Clone, Debug)]
+pub struct Card {
+    pub root: PathBuf,
+    pub name: String,
+    /// Its folder from home, and its branch.
+    pub place: String,
+    /// Its place among the workspaces open in this window; none for one that isn't.
+    pub index: Option<usize>,
+    /// The one the layer was opened from.
+    pub here: bool,
+    pub state: State,
+    pub agents: Vec<AgentLine>,
+    pub tracked: Tracked,
+    /// What it last did, or how it was left.
+    pub last: String,
+    /// Its main button says Resume rather than Open: sessions wait to be resumed.
+    pub resume: bool,
+}
+
+impl Card {
+    /// A folder Cellix keeps on this machine that isn't open in this window: stopped with the
+    /// machine, open in another Cellix, or open when the last one ended.
+    pub fn away(root: &Path, activity: &Activity, compass: &Compass) -> Self {
+        let name = compass_view::folder_name(root);
+        let last = if !activity.stopped.is_empty() {
+            format!(
+                "Stopped with the machine: {}, kept to resume",
+                activity.stopped.join(", ")
+            )
+        } else if !activity.running.is_empty() {
+            format!("Running in another Cellix: {}", activity.running.join(", "))
+        } else {
+            "Open when Cellix last ended, nothing running".to_string()
+        };
+        let state = if activity.running.is_empty() {
+            State::Stopped
+        } else {
+            State::Working
+        };
+        Self {
+            root: root.to_path_buf(),
+            place: tilde(root, None),
+            name,
+            index: None,
+            here: false,
+            state,
+            agents: Vec::new(),
+            tracked: tracked(compass, root),
+            last,
+            resume: !activity.stopped.is_empty(),
+        }
+    }
+}
+
+/// How Compass has a folder, for its card.
+pub fn tracked(compass: &Compass, root: &Path) -> Tracked {
+    if compass.tracked(root).is_none() {
+        return Tracked::No;
+    }
+    match compass.project_of(root) {
+        Some(project) => Tracked::Read(
+            compass_view::status_words(project.status, project),
+            project.status,
+        ),
+        None => Tracked::Reading,
+    }
+}
+
+/// A folder from the home folder, with its branch after it.
+pub fn tilde(root: &Path, branch: Option<&str>) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path = match home.as_deref().and_then(|h| root.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => root.display().to_string(),
+    };
+    match branch {
+        Some(branch) => format!("{path} · {branch}"),
+        None => path,
+    }
+}
+
+/// What the layer shows, from the workspaces around it.
+pub struct Shown<'a> {
+    pub cards: &'a [Card],
+    /// What waits, in every workspace, newest first.
+    pub rows: &'a [Listed],
+    /// Compass, as the workspace the layer was opened from has read it.
+    pub compass: &'a Compass,
+    /// That workspace's folder and name.
+    pub here: &'a Path,
+    pub back: &'a str,
+    /// The workspaces Compass doesn't track.
+    pub untracked: &'a [PathBuf],
+    pub now: Instant,
+}
+
+/// What a press on the layer lands on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    Tab(Tab),
+    /// Back to the workspace it was opened from.
+    Back,
+    /// A card's main button, or the card: open the workspace, or resume it.
+    Open(usize),
+    /// A card's other button: stop an open workspace, or let go of one that isn't open.
+    Stop(usize),
+    New,
+    /// What a press on All projects lands on.
+    Compass(compass_view::Hit),
+    Filter(Filter),
+    /// The list of workspaces to show notifications from, opened or shut.
+    Chooser,
+    Place(Option<PathBuf>),
+    ClearFinished,
+    /// A notification, by its place in `Shown::rows`: go there and open it.
+    Attend(usize),
+    Dismiss(usize),
+    Settings,
+    StartAgent,
+}
+
+/// The ink a tab is laid out with: it draws where it has a grid, and notes where its controls
+/// are either way.
+struct Ink<'g> {
+    grid: Option<&'g mut Grid>,
+    theme: &'g Theme,
+    measure: &'g dyn Measure,
+    hover: Option<(u16, u16)>,
+    /// The colour under what's drawn now.
+    ground: Rgb,
+    /// The rows a tab has on screen.
+    area: Rect,
+    top: u16,
+    spots: Vec<(Rect, Hit)>,
+}
+
+fn font(size: u8, bold: bool) -> Font {
+    Font {
+        size,
+        bold,
+        ..Font::default()
+    }
+}
+
+impl Ink<'_> {
+    fn y(&self, r: u16) -> Option<u16> {
+        let y = (self.area.y + r).checked_sub(self.top)?;
+        (y >= self.area.y && y < self.area.bottom()).then_some(y)
+    }
+
+    fn cells(&self) -> bool {
+        self.measure.in_cells()
+    }
+
+    fn style(&self, fg: Rgb, bold: bool) -> Style {
+        Style {
+            fg,
+            bg: self.ground,
+            bold,
+            italic: false,
+            underline: false,
+            painted: false,
+        }
+    }
+
+    /// Notes a place `w` columns wide and `rows` tall from row `r` that takes a press, and
+    /// says whether the pointer is on it.
+    fn spot(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), hit: Hit) -> bool {
+        let Some(top) = (0..rows).find_map(|i| self.y(r + i)) else {
+            return false;
+        };
+        let bottom = ((r + rows).saturating_sub(self.top) + self.area.y).min(self.area.bottom());
+        let rect = Rect::new(x, top, w, bottom.saturating_sub(top));
+        let on = self.hover.is_some_and(|(hx, hy)| rect.contains(hx, hy));
+        self.spots.push((rect, hit));
+        on
+    }
+
+    /// The rows `from` to `to` of a tab on screen, in fractions, cut to what shows.
+    fn rows(&self, from: f32, to: f32) -> Option<(f32, f32)> {
+        let shift = f32::from(self.area.y) - f32::from(self.top);
+        let (from, to) = (from + shift, to + shift);
+        let from = from.max(f32::from(self.area.y));
+        let to = to.min(f32::from(self.area.bottom()));
+        (to > from).then_some((from, to))
+    }
+
+    /// A panel from column `x`, `w` wide, over rows `from` to `to` of the tab.
+    fn panel(
+        &mut self,
+        (x, w): (f32, f32),
+        (from, to): (f32, f32),
+        look: (u8, Option<Rgb>, Option<Rgb>),
+    ) {
+        let Some((from, to)) = self.rows(from, to) else {
+            return;
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.panel(Bounds::cells(x, from, w, to - from), look.0, look.1, look.2);
+        }
+    }
+
+    /// Words from column `x` on row `r`, cut short at `right`; gives where they end.
+    fn words(
+        &mut self,
+        (x, r): (u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> f32 {
+        self.words_at((f32::from(x), x, r), text, (fg, bold, size), right)
+    }
+
+    /// The same, starting between columns.
+    fn words_at(
+        &mut self,
+        (at, x, r): (f32, u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> f32 {
+        let font = font(size, bold);
+        let room = f32::from(right).max(at) - at;
+        let shown = crate::context::elide_in(text, room, font, self.measure);
+        let end = at + self.measure.width(&shown, font);
+        let Some(y) = self.y(r) else {
+            return end;
+        };
+        let style = self.style(fg, bold);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_at(at, x, y, &shown, style, right, size);
+        }
+        end
+    }
+
+    /// Words whose right edge is at `right`.
+    fn words_right(&mut self, (right, r): (u16, u16), text: &str, (fg, size): (Rgb, u8)) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let style = self.style(fg, false);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_right(right, y, text, style, size);
+        }
+    }
+
+    /// A paragraph wrapped to the columns from `x` to `right`: the rows it took.
+    fn para(&mut self, (x, r): (u16, u16), text: &str, (fg, size): (Rgb, u8), right: u16) -> u16 {
+        let lines = crate::threads::wrap_in(
+            text,
+            f32::from(right.saturating_sub(x).max(4)),
+            font(size, false),
+            self.measure,
+        );
+        for (i, line) in lines.iter().enumerate() {
+            self.words((x, r + i as u16), line, (fg, false, size), right);
+        }
+        lines.len().max(1) as u16
+    }
+
+    fn heading(&mut self, (x, r): (u16, u16), name: &str, right: u16) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let theme = self.theme;
+        let ground = Theme {
+            sidebar: Style {
+                bg: self.ground,
+                ..theme.sidebar
+            },
+            ..*theme
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            crate::palette::section_heading(
+                grid,
+                (x, right, y),
+                (&name.to_uppercase(), None),
+                None,
+                &ground,
+            );
+        }
+    }
+
+    fn button_width(&self, label: &str) -> u16 {
+        crate::measures::button_cells(label, self.measure)
+            .chars()
+            .count() as u16
+    }
+
+    /// A button from column `x` on row `r`, the main one filled and the rest quiet; gives
+    /// the column after it.
+    fn button(&mut self, (x, r): (u16, u16), label: &str, primary: bool, hit: Hit) -> u16 {
+        let cells = crate::measures::button_cells(label, self.measure);
+        let width = cells.chars().count() as u16;
+        let on = self.spot((x, r), (width, 1), hit);
+        let theme = self.theme;
+        let (fill, fg) = if primary {
+            (theme.button, theme.button_text)
+        } else {
+            (theme.quiet_button(self.ground), theme.text.fg)
+        };
+        let fill = if on { theme.quiet_button(fill) } else { fill };
+        let style = self.style(fg, false);
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.button(x, y, &cells, label, fill, style);
+        }
+        x + width
+    }
+
+    /// How wide a chip of `text` is, in columns.
+    fn chip_width(&self, text: &str) -> f32 {
+        let pad = if self.cells() { 1.0 } else { 0.7 };
+        self.measure.width(text, font(NOTE, false)) + pad * 2.0
+    }
+
+    /// A chip of coloured words on their colour's wash; dashed and unwashed where it says
+    /// what isn't so. Gives where it ends.
+    fn chip(&mut self, (x, r): (f32, u16), text: &str, color: Rgb, dashed: bool) -> f32 {
+        let pad = if self.cells() { 1.0 } else { 0.7 };
+        let wide = self.measure.width(text, font(NOTE, false));
+        let end = x + wide + pad * 2.0;
+        let Some(y) = self.y(r) else {
+            return end;
+        };
+        let style = Style {
+            painted: true,
+            ..self.style(color, false)
+        };
+        let ground = self.ground;
+        let border = self.theme.border;
+        let cell = x.ceil() as u16;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let chip = Bounds::cells(x, f32::from(y) + 0.08, wide + pad * 2.0, 0.84);
+            if dashed {
+                grid.dashed_panel(chip, 30, None, mix(border, color, 0.3));
+            } else {
+                grid.panel(chip, 30, Some(mix(ground, color, 0.16)), None);
+            }
+            let first = cell + if pad >= 1.0 { 1 } else { 0 };
+            grid.put_str(first, y, text, style, end.ceil() as u16);
+            grid.text_run(
+                (x + pad, f32::from(y)),
+                end,
+                text,
+                (color, false),
+                font(NOTE, false),
+            );
+        }
+        end
+    }
+
+    /// A still dot of `color` centred at column `x`.
+    fn dot(&mut self, (x, r): (f32, u16), size: f32, color: Rgb) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let style = self.style(color, false);
+        let across =
+            crate::measures::rows_to_columns(self.measure) / self.measure.row_air().max(1.0);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.dot_in(
+                (x - size * across / 2.0, x.floor() as u16),
+                y,
+                size,
+                color,
+                style,
+            );
+        }
+    }
+}
+
+/// Where the layer's sheet is: the work area less a column of the frame either side.
+fn sheet(area: Rect) -> Rect {
+    if area.w > 8 {
+        Rect::new(area.x + 1, area.y, area.w - 2, area.h)
+    } else {
+        area
+    }
+}
+
+/// Draws the layer into `area`, and gives where its controls are and how many rows the tab in
+/// front has; with no grid, only where they are.
+pub fn draw(
+    grid: Option<&mut Grid>,
+    area: Rect,
+    (layer, shown): (&Layer, &Shown),
+    (theme, measure): (&Theme, &dyn Measure),
+) -> (Vec<(Rect, Hit)>, u16) {
+    let mut grid = grid;
+    let sheet = sheet(area);
+    if let Some(grid) = grid.as_deref_mut() {
+        grid.fill(area, theme.activity);
+        grid.fill(sheet, theme.text);
+    }
+    let mut spots = Vec::new();
+    // The tabs along the top, and the way back.
+    let row = Rect::new(sheet.x, sheet.y, sheet.w, 1.min(sheet.h));
+    let mut ink = Ink {
+        grid: grid.as_deref_mut(),
+        theme,
+        measure,
+        hover: layer.hover,
+        ground: theme.text.bg,
+        area: row,
+        top: 0,
+        spots: Vec::new(),
+    };
+    tab_row(&mut ink, layer, shown);
+    spots.append(&mut ink.spots);
+    if let Some(grid) = grid.as_deref_mut()
+        && !measure.in_cells()
+    {
+        let rule = Bounds::cells(
+            f32::from(sheet.x),
+            f32::from(sheet.y) + 1.0,
+            f32::from(sheet.w),
+            0.0,
+        );
+        grid.hairline(rule, theme.border);
+    }
+    // The tab in front, a margin in from either side.
+    let body = Rect::new(sheet.x, sheet.y + 2, sheet.w, sheet.h.saturating_sub(2));
+    let x = (sheet.x + MARGIN).min(sheet.right());
+    let right = sheet.right().saturating_sub(MARGIN).max(x + 10);
+    let mut ink = Ink {
+        grid: grid.as_deref_mut(),
+        theme,
+        measure,
+        hover: layer.hover.filter(|(hx, hy)| body.contains(*hx, *hy)),
+        ground: theme.text.bg,
+        area: body,
+        top: layer.top(),
+        spots: Vec::new(),
+    };
+    let rows = match layer.tab {
+        Tab::Workspaces => workspaces(&mut ink, (x, right), shown.cards),
+        Tab::Notifications => notifications(&mut ink, (x, right), layer, shown),
+        Tab::Projects => {
+            let column = Rect::new(x, body.y, right - x, body.h);
+            let around = Around {
+                here: shown.here,
+                known: shown.cards.len(),
+                untracked: shown.untracked,
+            };
+            let mut page = layer.page.clone();
+            page.top = layer.top();
+            let (found, rows) = compass_view::all(
+                ink.grid.as_deref_mut(),
+                column,
+                (shown.compass, &page, &around),
+                (ink.hover, theme, measure),
+            );
+            ink.spots.extend(
+                found
+                    .into_iter()
+                    .map(|(rect, hit)| (rect, Hit::Compass(hit))),
+            );
+            rows
+        }
+    };
+    spots.append(&mut ink.spots);
+    if let Some(grid) = grid
+        && !measure.in_cells()
+    {
+        let bounds = Bounds::cells(
+            f32::from(sheet.x),
+            f32::from(sheet.y),
+            f32::from(sheet.w),
+            f32::from(sheet.h),
+        );
+        crate::app::sheet_edge(grid, bounds, theme.activity.bg, theme.border);
+    }
+    (spots, rows)
+}
+
+/// What a tab says after its name: how many workspaces, what needs the person, or what waits;
+/// with the colour it's said in.
+fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
+    match tab {
+        Tab::Workspaces => (!shown.cards.is_empty())
+            .then(|| (shown.cards.len().to_string(), theme.secondary_words())),
+        Tab::Projects => {
+            let n = shown.compass.needs_count();
+            (n > 0).then(|| {
+                let said = if n == 1 {
+                    "1 needs you".to_string()
+                } else {
+                    format!("{n} need you")
+                };
+                (said, theme.attention)
+            })
+        }
+        Tab::Notifications => {
+            let needs = shown.rows.iter().any(|r| r.item.kind != Kind::Finished);
+            let color = if needs {
+                theme.attention
+            } else {
+                theme.warning()
+            };
+            (!shown.rows.is_empty()).then(|| (shown.rows.len().to_string(), color))
+        }
+    }
+}
+
+/// The tabs, each its mark, its name and what it counts, and at the right the way back. Each
+/// tab is as wide as what it holds and the same air either side, so the gaps between them are
+/// even; what stands in the row is short enough to keep 8 px from the lines above and below.
+fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
+    let theme = ink.theme;
+    let area = ink.area;
+    let quiet = theme.secondary_words();
+    let measure = ink.measure;
+    let cells = measure.in_cells();
+    let pad = if cells { 1.0 } else { 1.4 };
+    // On cells every gap is a whole column, so words never run into each other.
+    let (name_gap, count_gap) = if cells { (1.0, 1.0) } else { (0.6, 0.8) };
+    let name_font = font(100, false);
+    let note = font(NOTE, false);
+    // The way back, sized first: the tabs give way to it.
+    let full = format!("Back to {}", shown.back);
+    let back_wide = |words: &str| {
+        if cells {
+            format!("[{words} · Esc]").chars().count() as f32
+        } else {
+            measure.width(words, name_font) + 1.2 + measure.width("Esc", note) + 2.0
+        }
+    };
+    // A count: plain words for how many workspaces, a chip for what needs the person.
+    let count_wide = |tab: Tab, count: &str| {
+        let words = measure.width(count, note);
+        match tab {
+            Tab::Workspaces => words,
+            _ if cells => words + 2.0,
+            _ => words + 1.2,
+        }
+    };
+    let tab_wide = |tab: Tab, named: bool| {
+        let mut wide = pad + 2.0;
+        if named {
+            wide += name_gap + measure.width(tab.name(), name_font);
+        }
+        if let Some((count, _)) = tab_count(tab, shown, theme) {
+            wide += count_gap + count_wide(tab, &count);
+        }
+        let wide = wide + pad;
+        if cells { wide.ceil() } else { wide }
+    };
+    let room = f32::from(area.w.saturating_sub(2));
+    let tabs_full: f32 = Tab::ALL.iter().map(|t| tab_wide(*t, true)).sum();
+    let (back, named_all) = if tabs_full + back_wide(&full) + 2.0 <= room {
+        (full, true)
+    } else if tabs_full + back_wide("Back") + 2.0 <= room {
+        ("Back".to_string(), true)
+    } else {
+        ("Back".to_string(), false)
+    };
+    let y = area.y;
+    // Chips in the row: half a row tall, in its middle.
+    let (chip_top, chip_tall) = (0.24, 0.52);
+    let mut at = f32::from(area.x) + if cells { 1.0 } else { 0.5 };
+    for tab in Tab::ALL {
+        let named = named_all || tab == layer.tab;
+        let wide = tab_wide(tab, named);
+        let (first, last) = (at.floor() as u16, (at + wide).ceil() as u16);
+        let on = ink.spot((first, 0), (last - first, 1), Hit::Tab(tab));
+        let chosen = tab == layer.tab;
+        let color = if chosen || on { theme.text.fg } else { quiet };
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            if cells {
+                if chosen {
+                    let style = Style {
+                        bg: theme.tint,
+                        ..theme.text
+                    };
+                    grid.fill(Rect::new(first, y, last - first, 1), style);
+                }
+            } else if chosen {
+                let line = Bounds::cells(at, f32::from(y) + 1.0 - TAB_LINE, wide, TAB_LINE);
+                grid.panel(line, 0, Some(theme.accent), None);
+            } else if on {
+                let chip = Bounds::cells(at + 0.3, f32::from(y) + 0.2, wide - 0.6, 0.6);
+                grid.panel(chip, 22, Some(theme.row_hover), None);
+            }
+        }
+        let ground = if chosen && cells {
+            theme.tint
+        } else {
+            theme.text.bg
+        };
+        let saved = ink.ground;
+        ink.ground = ground;
+        let (icon, fallback) = tab.icon();
+        let mut x = at + pad;
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            let style = Style {
+                fg: color,
+                bg: ground,
+                ..theme.text
+            };
+            let mark = if chosen && tab == Tab::Projects {
+                theme.accent
+            } else {
+                color
+            };
+            grid.glyph(x, y, icon, mark, fallback, style);
+        }
+        x += 2.0;
+        if named {
+            x += name_gap;
+            let cell = x.ceil() as u16;
+            x = ink.words_at((x, cell, 0), tab.name(), (color, chosen, 100), last);
+        }
+        if let Some((count, tint)) = tab_count(tab, shown, theme) {
+            let start = x + count_gap;
+            let cell = start.ceil() as u16;
+            if tab == Tab::Workspaces || cells {
+                let shade = if tab == Tab::Workspaces { quiet } else { tint };
+                ink.words_at((start, cell, 0), &count, (shade, false, NOTE), last);
+            } else {
+                let wide = measure.width(&count, note);
+                if let Some(grid) = ink.grid.as_deref_mut() {
+                    let chip = Bounds::cells(start, f32::from(y) + chip_top, wide + 1.2, chip_tall);
+                    grid.panel(chip, 30, Some(mix(ground, tint, 0.16)), None);
+                    let style = Style {
+                        fg: tint,
+                        bg: ground,
+                        painted: true,
+                        ..theme.text
+                    };
+                    grid.put_str(cell, y, &count, style, last);
+                    grid.text_run(
+                        (start + 0.6, f32::from(y)),
+                        start + wide + 1.2,
+                        &count,
+                        (tint, false),
+                        note,
+                    );
+                }
+            }
+        }
+        ink.ground = saved;
+        at += wide;
+    }
+    // The way back, at the right: a quiet button that says the key too.
+    let wide = back_wide(&back);
+    let cols = wide.ceil() as u16;
+    let start = area.right().saturating_sub(cols + 1);
+    let on = ink.spot((start, 0), (cols, 1), Hit::Back);
+    let ground = theme.text.bg;
+    if let Some(grid) = ink.grid.as_deref_mut() {
+        let fill = theme.secondary(ground, on);
+        // The cells under the words keep the sheet's ground: they're more than the words'
+        // pixels, and in the button's colour they showed past its round end as a square.
+        let style = Style {
+            fg: theme.text.fg,
+            bg: ground,
+            ..theme.text
+        };
+        if cells {
+            grid.put_str(start, y, &format!("[{back} · Esc]"), style, area.right());
+        } else {
+            let chip = Bounds::cells(f32::from(start), f32::from(y) + 0.19, wide, 0.62);
+            grid.panel(chip, 22, Some(fill), None);
+            let x = f32::from(start) + 1.0;
+            grid.label_at(x, start + 1, y, &back, style, area.right(), 100);
+            let after = x + measure.width(&back, name_font) + 1.2;
+            let dim = Style {
+                fg: theme.gutter.fg,
+                ..style
+            };
+            grid.label_at(
+                after,
+                after.ceil() as u16,
+                y,
+                "Esc",
+                dim,
+                area.right(),
+                NOTE,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Workspaces
+
+/// The title of a tab, what it says beside it, and a button at the right if it has one.
+fn title(
+    ink: &mut Ink,
+    (x, right): (u16, u16),
+    (name, said): (&str, &str),
+    button: Option<(&str, Hit)>,
+) {
+    let theme = ink.theme;
+    let end_room = button
+        .as_ref()
+        .map_or(0, |(label, _)| ink.button_width(label) + 2);
+    let end = ink.words((x, 0), name, (theme.heading, true, TITLE), right);
+    let after = (end + 2.0).ceil() as u16;
+    ink.words(
+        (after, 0),
+        said,
+        (theme.secondary_words(), false, 100),
+        right.saturating_sub(end_room),
+    );
+    if let Some((label, hit)) = button {
+        let wide = ink.button_width(label);
+        ink.button((right.saturating_sub(wide), 0), label, false, hit);
+    }
+}
+
+fn state_colour(state: State, theme: &Theme) -> Rgb {
+    match state {
+        State::Asking => theme.attention,
+        State::Working => theme.accent,
+        State::Done => theme.git_added,
+        State::Idle | State::Stopped => theme.disabled,
+    }
+}
+
+fn urgency_colour(urgency: Urgency, theme: &Theme) -> Rgb {
+    match urgency {
+        Urgency::NeedsYou => theme.attention,
+        Urgency::Working => theme.accent,
+        Urgency::Done => theme.git_added,
+        Urgency::Idle => theme.disabled,
+    }
+}
+
+/// The rows a card's words take: its name, its folder, its agents, and its foot.
+fn card_rows(card: &Card) -> u16 {
+    let listed = card.agents.len().clamp(1, AGENTS) as u16;
+    let more = u16::from(card.agents.len() > AGENTS);
+    2 + listed + more + 1
+}
+
+/// Every workspace as a card, three or two to a row where there's room, and a card that
+/// opens another.
+fn workspaces(ink: &mut Ink, (x, right): (u16, u16), cards: &[Card]) -> u16 {
+    title(
+        ink,
+        (x, right),
+        (
+            "Workspaces",
+            "Every folder Cellix keeps on this machine, running or stopped",
+        ),
+        Some(("+ New Workspace", Hit::New)),
+    );
+    let mut r = 2;
+    let width = right - x;
+    let across: u16 = if width >= 120 {
+        3
+    } else if width >= 70 {
+        2
+    } else {
+        1
+    };
+    // As even as whole columns allow: what's left of dividing the row goes a column each to
+    // the first cards.
+    let room = width - CARD_GAP * (across - 1);
+    let (card_w, spare) = (room / across, room % across);
+    let places: Vec<usize> = (0..=cards.len()).collect();
+    for chunk in places.chunks(usize::from(across)) {
+        let height = chunk
+            .iter()
+            .map(|i| cards.get(*i).map_or(4, card_rows))
+            .max()
+            .unwrap_or(4);
+        for (column, index) in chunk.iter().enumerate() {
+            let column = column as u16;
+            let left = x + column * (card_w + CARD_GAP) + column.min(spare);
+            let w = card_w + u16::from(column < spare);
+            match cards.get(*index) {
+                Some(card) => draw_card(ink, (left, r, w, height), card, *index),
+                None => new_card(ink, (left, r, w, height)),
+            }
+        }
+        r += height + 1;
+    }
+    r
+}
+
+/// The ground of a card where there are only cells: a little lighter than the sheet's.
+fn card_ground(theme: &Theme) -> Rgb {
+    mix(theme.text.bg, theme.text.fg, 0.05)
+}
+
+fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, index: usize) {
+    let theme = ink.theme;
+    let right = left + w;
+    let on = ink.spot((left, r), (w, h), Hit::Open(index));
+    let fill = card_ground(theme);
+    let line = if card.here {
+        mix(theme.text.bg, theme.accent, 0.55)
+    } else if on {
+        mix(theme.border, theme.text.fg, 0.25)
+    } else {
+        theme.border
+    };
+    let cells = ink.cells();
+    if cells {
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            for row in r..r + h {
+                let y = (ink.area.y + row).checked_sub(ink.top);
+                if let Some(y) = y.filter(|y| *y >= ink.area.y && *y < ink.area.bottom()) {
+                    let style = Style {
+                        bg: fill,
+                        ..theme.text
+                    };
+                    grid.fill(Rect::new(left, y, w, 1), style);
+                }
+            }
+        }
+    } else {
+        ink.panel(
+            (f32::from(left), f32::from(w)),
+            (f32::from(r) - CARD_PAD, f32::from(r + h) + CARD_PAD),
+            (24, Some(fill), Some(line)),
+        );
+    }
+    let saved = ink.ground;
+    ink.ground = fill;
+    let x = left + INSET;
+    let inner = right.saturating_sub(INSET);
+    let text = theme.text.fg;
+    let quiet = theme.secondary_words();
+    // Its dot and name, "you are here", and Compass's word on it at the right.
+    ink.dot(
+        (f32::from(x) + 0.5, r),
+        crate::measures::WAIT_SPIN,
+        state_colour(card.state, theme),
+    );
+    let (said, color, dashed) = match &card.tracked {
+        Tracked::No => ("Not in Compass".to_string(), quiet, true),
+        Tracked::Reading => ("Reading…".to_string(), quiet, true),
+        Tracked::Read(words, status) => (
+            words.clone(),
+            compass_view::status_colour(*status, theme),
+            false,
+        ),
+    };
+    let chip_wide = ink.chip_width(&said);
+    let chip_at = f32::from(inner) - chip_wide;
+    let name_end = (chip_at - 1.0).max(f32::from(x + 4)) as u16;
+    let end = ink.words((x + 2, r), &card.name, (text, true, 100), name_end);
+    let here = "you are here";
+    if card.here && end + 1.0 + ink.chip_width(here) < chip_at - 1.0 {
+        ink.chip((end + 0.8, r), here, theme.accent, false);
+    }
+    ink.chip((chip_at, r), &said, color, dashed);
+    // Where it is.
+    ink.words((x, r + 1), &card.place, (quiet, false, NOTE), inner);
+    // Its agents, each with what it's doing.
+    let mut at = r + 2;
+    if card.agents.is_empty() {
+        ink.words((x, at), "No agents running", (quiet, false, NOTE), inner);
+        at += 1;
+    }
+    for agent in card.agents.iter().take(AGENTS) {
+        ink.dot(
+            (f32::from(x) + 0.5, at),
+            0.5,
+            urgency_colour(agent.urgency, theme),
+        );
+        let end = ink.words((x + 2, at), &agent.name, (text, false, NOTE), inner);
+        let words_at = end + 1.0;
+        let said_color = if agent.urgency == Urgency::NeedsYou {
+            theme.attention
+        } else {
+            quiet
+        };
+        ink.words_at(
+            (words_at, words_at.ceil() as u16, at),
+            &agent.words,
+            (said_color, false, NOTE),
+            inner,
+        );
+        at += 1;
+    }
+    if card.agents.len() > AGENTS {
+        let more = format!("and {} more", card.agents.len() - AGENTS);
+        ink.words((x + 2, at), &more, (quiet, false, NOTE), inner);
+    }
+    // Its foot: what it last did, and its buttons.
+    let foot = r + h - 1;
+    // A workspace whose sessions stopped is closed, not stopped: there's nothing to stop.
+    let (main, other) = match (card.index, card.resume) {
+        (_, true) => ("Resume", "Close"),
+        (Some(_), false) => ("Open", "Stop"),
+        (None, false) => ("Open", "Close"),
+    };
+    let other_wide = ink.button_width(other);
+    let main_wide = ink.button_width(main);
+    let other_at = inner.saturating_sub(other_wide);
+    let main_at = other_at.saturating_sub(main_wide + 1);
+    ink.words(
+        (x, foot),
+        &card.last,
+        (quiet, false, NOTE),
+        main_at.saturating_sub(1),
+    );
+    ink.button((main_at, foot), main, true, Hit::Open(index));
+    ink.button((other_at, foot), other, false, Hit::Stop(index));
+    ink.ground = saved;
+}
+
+/// The card that opens another workspace, where the next card would be.
+fn new_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16)) {
+    let theme = ink.theme;
+    let on = ink.spot((left, r), (w, h), Hit::New);
+    let line = if on {
+        theme.accent
+    } else {
+        mix(theme.border, theme.text.fg, 0.12)
+    };
+    if ink.cells() {
+        let style = Style {
+            fg: line,
+            ..theme.text
+        };
+        if let Some(y) = ink.y(r)
+            && let Some(grid) = ink.grid.as_deref_mut()
+        {
+            let dashes = "┄".repeat(usize::from(w));
+            grid.put_str(left, y, &dashes, style, left + w);
+        }
+    } else {
+        let Some((from, to)) = ink.rows(f32::from(r) - CARD_PAD, f32::from(r + h) + CARD_PAD)
+        else {
+            return;
+        };
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            let bounds = Bounds::cells(f32::from(left), from, f32::from(w), to - from);
+            let fill = on.then_some(theme.page_hover);
+            grid.dashed_panel(bounds, 24, fill, line);
+        }
+    }
+    let middle = r + h / 2;
+    let label = "+ New Workspace";
+    let note = "Open a folder, or make a new one";
+    let measure = ink.measure;
+    let centre = |words: &str, size: u8| {
+        let wide = measure.width(words, font(size, false));
+        let at = f32::from(left) + (f32::from(w) - wide).max(0.0) / 2.0;
+        (at, at.floor() as u16)
+    };
+    let (at, cell) = centre(label, 100);
+    let row = middle.saturating_sub(1);
+    let from = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
+    ink.words_at((at, cell, row), label, (theme.accent, true, 100), left + w);
+    let (at, cell) = centre(note, NOTE);
+    let quiet = theme.secondary_words();
+    ink.words_at((at, cell, middle), note, (quiet, false, NOTE), left + w);
+    // An odd number of rows has its middle in a row's middle: the two lines go down half a
+    // row to stand either side of it.
+    if h % 2 == 1
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        grid.lift_since(from, -0.5);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Notifications
+
+/// Whether a kind is one that needs the person rather than one that's only finished.
+fn needs(kind: Kind) -> bool {
+    kind != Kind::Finished
+}
+
+/// Notifications: what needs the person first, then finished turns, each grouped by
+/// workspace; chips to show one or the other, and one workspace's; and Clear finished.
+fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &Shown) -> u16 {
+    let theme = ink.theme;
+    let rows = shown.rows;
+    let finished = rows
+        .iter()
+        .filter(|r| r.item.kind == Kind::Finished)
+        .count();
+    let clear = (finished > 0).then_some(("Clear finished", Hit::ClearFinished));
+    title(
+        ink,
+        (x, right),
+        (
+            "Notifications",
+            "From every workspace, what needs you first",
+        ),
+        clear,
+    );
+    if rows.is_empty() {
+        return empty(ink, (x, right));
+    }
+    // The chips.
+    let r = 2;
+    let needing = rows.len() - finished;
+    let mut at = f32::from(x);
+    for (filter, name, count, color) in [
+        (Filter::All, "All", rows.len(), theme.text.fg),
+        (Filter::NeedsYou, "Needs you", needing, theme.attention),
+        (Filter::Finished, "Finished", finished, theme.warning()),
+    ] {
+        at = filter_chip(
+            ink,
+            (at, r),
+            &format!("{name} {count}"),
+            (color, layer.filter == filter),
+            Hit::Filter(filter),
+        ) + 1.0;
+    }
+    if let Some(y) = ink.y(r)
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        let rule = Bounds::cells(at + 0.2, f32::from(y) + 0.2, 0.0, 0.6);
+        grid.hairline(rule, theme.border);
+    }
+    at += 1.4;
+    let place_name = layer
+        .place
+        .as_deref()
+        .and_then(|root| rows.iter().find(|r| r.root == root))
+        .map_or("Every workspace".to_string(), |r| r.place.clone());
+    let chooser_at = at;
+    filter_chip(
+        ink,
+        (at, r),
+        &format!("{place_name} ▾"),
+        (theme.text.fg, layer.choosing),
+        Hit::Chooser,
+    );
+
+    // The rows, needs-you first, each section grouped by workspace in the order its newest
+    // came.
+    let mut r = r + 2;
+    let picked: Vec<(usize, &Listed)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| layer.filter.takes(row.item.kind))
+        .filter(|(_, row)| layer.place.as_deref().is_none_or(|p| row.root == p))
+        .collect();
+    if picked.is_empty() {
+        let said = match layer.filter {
+            Filter::NeedsYou => "Nothing needs you here.",
+            Filter::Finished => "Nothing finished here.",
+            Filter::All => "Nothing waits here.",
+        };
+        ink.words((x, r), said, (theme.secondary_words(), false, 100), right);
+        r += 1;
+    }
+    for (heading, section) in [("Needs you", true), ("Finished", false)] {
+        let listed: Vec<&(usize, &Listed)> = picked
+            .iter()
+            .filter(|(_, row)| needs(row.item.kind) == section)
+            .collect();
+        if listed.is_empty() {
+            continue;
+        }
+        ink.heading((x, r), heading, right);
+        r += 1;
+        let mut places: Vec<&Path> = Vec::new();
+        for (_, row) in &listed {
+            if !places.contains(&row.root.as_path()) {
+                places.push(&row.root);
+            }
+        }
+        for place in places {
+            let group: Vec<&&(usize, &Listed)> =
+                listed.iter().filter(|(_, row)| row.root == place).collect();
+            let first = group[0].1;
+            let end = ink.words((x, r), &first.place, (theme.text.fg, true, 100), right);
+            if first.here {
+                ink.chip((end + 0.8, r), "you are here", theme.accent, false);
+            }
+            r += 1;
+            for (index, row) in group {
+                notification(ink, (x, r, right), (*index, *row), shown.now);
+                r += 2;
+            }
+            r += 1;
+        }
+    }
+    if layer.choosing {
+        chooser(ink, (chooser_at, 3), layer, rows);
+    }
+    r
+}
+
+/// A chip that picks what shows: filled when it's the one picked. Gives where it ends.
+fn filter_chip(
+    ink: &mut Ink,
+    (x, r): (f32, u16),
+    text: &str,
+    (color, picked): (Rgb, bool),
+    hit: Hit,
+) -> f32 {
+    let theme = ink.theme;
+    let pad = 1.0;
+    let wide = ink.measure.width(text, font(NOTE, false));
+    let end = x + wide + pad * 2.0;
+    let cell = x.floor() as u16;
+    let on = ink.spot(
+        (cell, r),
+        ((end.ceil() as u16).saturating_sub(cell), 1),
+        hit,
+    );
+    let Some(y) = ink.y(r) else {
+        return end;
+    };
+    let ground = ink.ground;
+    let fill = if picked {
+        Some(mix(ground, color, 0.16))
+    } else if on {
+        Some(theme.row_hover)
+    } else {
+        None
+    };
+    let style = Style {
+        fg: color,
+        bg: ground,
+        painted: true,
+        ..theme.text
+    };
+    if let Some(grid) = ink.grid.as_deref_mut() {
+        if ink.measure.in_cells() {
+            let shown = if picked {
+                format!("[{text}]")
+            } else {
+                format!(" {text} ")
+            };
+            let style = Style {
+                painted: false,
+                ..style
+            };
+            grid.put_str(cell, y, &shown, style, end.ceil() as u16 + 1);
+        } else {
+            let chip = Bounds::cells(x, f32::from(y) + 0.08, wide + pad * 2.0, 0.84);
+            let border = (!picked).then_some(theme.border);
+            grid.panel(chip, 40, fill, border);
+            grid.put_str(cell + 1, y, text, style, end.ceil() as u16);
+            grid.text_run(
+                (x + pad, f32::from(y)),
+                end,
+                text,
+                (color, false),
+                font(NOTE, false),
+            );
+        }
+    }
+    end
+}
+
+/// One notification: its mark, what happened and where, how long ago; under the pointer, the
+/// button that says what a press does, and an × to let it go.
+fn notification(
+    ink: &mut Ink,
+    (x, r, right): (u16, u16, u16),
+    (index, row): (usize, &Listed),
+    now: Instant,
+) {
+    let theme = ink.theme;
+    let item = &row.item;
+    let on = ink.spot((x, r), (right - x, 2), Hit::Attend(index));
+    if on && let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92) {
+        let bounds = Bounds::cells(
+            f32::from(x) - 1.0,
+            from,
+            f32::from(right - x) + 2.0,
+            to - from,
+        );
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            grid.panel(bounds, 22, Some(theme.row_hover), None);
+        }
+    }
+    let ground = if on { theme.row_hover } else { ink.ground };
+    let saved = ink.ground;
+    ink.ground = ground;
+    let color = item.kind.colour(theme);
+    if let Some(y) = ink.y(r)
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        if !ink.measure.in_cells() {
+            let square = Bounds::cells(f32::from(x) - 0.1, f32::from(y) + 0.06, 2.2, 0.88);
+            grid.panel(square, 26, Some(mix(ground, color, 0.15)), None);
+        }
+        let style = Style {
+            bg: ground,
+            ..theme.text
+        };
+        let mark = Rect::new(x, y, 2, 1);
+        crate::toolbar::draw_icon(
+            grid,
+            (item.kind.icon(), crate::dock::ACTION_ICON * 0.8),
+            mark,
+            color,
+            style,
+        );
+    }
+    let text_x = x + 4;
+    // At the end of the first line: how long ago, or under the pointer the button and the ×.
+    let title_end = if on {
+        let close = right.saturating_sub(2);
+        let on_close = ink.spot((close, r), (3, 1), Hit::Dismiss(index));
+        if let Some(y) = ink.y(r)
+            && let Some(grid) = ink.grid.as_deref_mut()
+        {
+            let quiet = Style {
+                fg: if on_close {
+                    theme.text.fg
+                } else {
+                    theme.gutter.fg
+                },
+                bg: ground,
+                ..theme.text
+            };
+            grid.glyph(f32::from(close) + 0.5, y, Icon::Close, quiet.fg, "×", quiet);
+        }
+        let action = item.kind.action();
+        let wide = ink.button_width(action);
+        let at = close.saturating_sub(wide + 1);
+        ink.button((at, r), action, false, Hit::Attend(index));
+        at.saturating_sub(1)
+    } else {
+        let when = crate::inbox::age(item.since, now);
+        ink.words_right((right, r), &when, (theme.secondary_words(), NOTE));
+        let wide = ink.measure.width(&when, font(NOTE, false)).ceil() as u16;
+        right.saturating_sub(wide + 2)
+    };
+    ink.words(
+        (text_x, r),
+        &item.title,
+        (theme.text.fg, false, 100),
+        title_end,
+    );
+    // Who or where, under it and nearer it than the next one is: what only says again who the
+    // title names is left out.
+    let repeats = item.title.starts_with(&item.detail);
+    // Its cells keep the sheet's ground: the band under the pointer stops short of the row's
+    // foot, and cells in its colour showed under it as a strip.
+    ink.ground = saved;
+    if !item.detail.is_empty() && !repeats {
+        let from = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
+        ink.words(
+            (text_x, r + 1),
+            &item.detail,
+            (theme.secondary_words(), false, NOTE),
+            right,
+        );
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            grid.lift_since(from, 0.22);
+        }
+    }
+    ink.ground = saved;
+}
+
+/// The list of workspaces to show notifications from, under its chip, over the rows.
+fn chooser(ink: &mut Ink, (x, r): (f32, u16), layer: &Layer, rows: &[Listed]) {
+    let theme = ink.theme;
+    let mut places: Vec<(&Path, &str)> = Vec::new();
+    for row in rows {
+        if !places.iter().any(|(root, _)| *root == row.root) {
+            places.push((row.root.as_path(), row.place.as_str()));
+        }
+    }
+    places.sort_by_key(|(_, name)| name.to_lowercase());
+    let mut items: Vec<(Option<PathBuf>, String)> = vec![(None, "Every workspace".to_string())];
+    items.extend(
+        places
+            .iter()
+            .map(|(root, name)| (Some(root.to_path_buf()), name.to_string())),
+    );
+    let wide = items
+        .iter()
+        .map(|(_, name)| ink.measure.width(name, font(100, false)))
+        .fold(0.0_f32, f32::max)
+        + 5.0;
+    let left = x.floor() as u16;
+    let w = wide.ceil() as u16;
+    let h = items.len() as u16;
+    let ground = theme.popup;
+    if !ink.cells() {
+        ink.panel(
+            (f32::from(left), f32::from(w)),
+            (f32::from(r) + 0.08, f32::from(r + h) + 0.3),
+            (18, Some(ground), Some(theme.popup_border)),
+        );
+    }
+    let saved = ink.ground;
+    ink.ground = ground;
+    for (i, (place, name)) in items.into_iter().enumerate() {
+        let row = r + i as u16;
+        let picked = layer.place == place;
+        let on = ink.spot((left, row), (w, 1), Hit::Place(place));
+        if let Some(y) = ink.y(row)
+            && let Some(grid) = ink.grid.as_deref_mut()
+        {
+            let style = Style {
+                bg: ground,
+                ..theme.text
+            };
+            grid.fill(Rect::new(left, y, w, 1), style);
+            if on && !ink.measure.in_cells() {
+                let band = Bounds::cells(
+                    f32::from(left) + 0.3,
+                    f32::from(y) + 0.05,
+                    f32::from(w) - 0.6,
+                    0.9,
+                );
+                grid.panel(band, 18, Some(theme.popup_hover), None);
+            }
+            if picked {
+                grid.glyph(
+                    f32::from(left) + 0.6,
+                    y,
+                    Icon::Check,
+                    theme.accent,
+                    "✓",
+                    style,
+                );
+            }
+        }
+        ink.words(
+            (left + 3, row),
+            &name,
+            (theme.text.fg, picked, 100),
+            left + w,
+        );
+    }
+    ink.ground = saved;
+}
+
+/// With nothing waiting anywhere: what would show here, and what to do meanwhile.
+fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
+    let theme = ink.theme;
+    let quiet = theme.secondary_words();
+    let mut r = 2;
+    if let Some(y) = ink.y(r)
+        && let Some(grid) = ink.grid.as_deref_mut()
+    {
+        let style = Style {
+            fg: theme.gutter.fg,
+            ..theme.text
+        };
+        grid.glyph(f32::from(x), y, Icon::Bell, theme.gutter.fg, "◬", style);
+    }
+    ink.words(
+        (x + 3, r),
+        "Nothing is waiting for you",
+        (theme.text.fg, true, 100),
+        right,
+    );
+    r += 2;
+    r += ink.para(
+        (x, r),
+        "These show here as they happen, in any workspace:",
+        (quiet, 100),
+        right,
+    );
+    r += 1;
+    for kind in [
+        Kind::Permission,
+        Kind::Plan,
+        Kind::Reply,
+        Kind::TestFailed,
+        Kind::Finished,
+    ] {
+        let words = match kind {
+            Kind::Permission => "An agent asks permission to run something",
+            Kind::Plan => "A plan is ready for you to review",
+            Kind::Reply => "An agent answers one of your comments",
+            Kind::TestFailed => "A test run fails",
+            Kind::Finished => "An agent finishes its turn",
+        };
+        if let Some(y) = ink.y(r)
+            && let Some(grid) = ink.grid.as_deref_mut()
+        {
+            let mark = Rect::new(x, y, 2, 1);
+            crate::toolbar::draw_icon(
+                grid,
+                (kind.icon(), crate::dock::ACTION_ICON * 0.8),
+                mark,
+                kind.colour(theme),
+                theme.text,
+            );
+        }
+        ink.words((x + 4, r), words, (quiet, false, 100), right);
+        r += 1;
+    }
+    r += 1;
+    r += ink.para(
+        (x, r),
+        "While Cellix isn't the window in front, these reach your terminal as notifications too, through tmux and SSH.",
+        (quiet, NOTE),
+        right,
+    );
+    r += 1;
+    let after = ink.button((x, r), "Notification Settings", false, Hit::Settings);
+    ink.button(
+        (after + crate::measures::BUTTON_GAP, r),
+        "Start an Agent",
+        false,
+        Hit::StartAgent,
+    );
+    r + 2
+}

@@ -54,7 +54,7 @@ def command(words, opened="\x1b[112;6u"):
             ["gone", words]]
 F1 = "\\eOP"
 LIST_AGENTS = [*command("List Agents"), ["until", "WORKTREES"]]
-SHOW_INBOX = command("Show Inbox")
+SHOW_NOTIFICATIONS = command("Show Notifications")
 # A word each scene's surface shows, where one can be named: the scene's picture is only
 # taken once the screen says it. Hover scenes and plain pages have none.
 EXPECT = {
@@ -124,9 +124,11 @@ EXPECT = {
     "137-settings-keys-record": " setting",
     "138-welcome-recent": "RECENT",
     "14-agents": "WORKTREES",
-    "140-inbox": "waiting",
-    "141-inbox-hover": "waiting",
-    "142-inbox-find": "1 of",
+    "140-notifications": "NEEDS YOU",
+    "141-notifications-hover": "NEEDS YOU",
+    "142-notifications-filter": "NEEDS YOU",
+    "143-workspaces": "Every folder Cellix keeps",
+    "144-workspaces-narrow": "New Workspace",
     "15-settings-appearance": "Changes apply",
     "150-task-page": "test run",
     "151-task-plan": "test run",
@@ -212,7 +214,7 @@ EXPECT = {
     # A button's cells are fewer than its words, so less of it is waited for.
     "50-comments-resolved-shown": "Hide 2",
     "51-agent-list": "WORKTREES",
-    "51-inbox-empty": "Nothing",
+    "51-notifications-empty": "Nothing is waiting",
     "56-narrow-note": "WORKTREES",
     "57-dock-agents": "WORKTREES",
     "64-transcript-tab": "stand-in",
@@ -250,7 +252,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 376
+SCENES_IN_ALL = 379
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -791,7 +793,8 @@ def workspaces(scratch):
     # passed.
     # Every later scene here stands on what these three leave, and they run for any of them.
     group = ["100-workspaces", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
-             "101-workspace-hover", "140-inbox", "141-inbox-hover", "142-inbox-find",
+             "101-workspace-hover", "140-notifications", "141-notifications-hover",
+             "142-notifications-filter", "143-workspaces", "144-workspaces-narrow",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
     shoot("w0-notes", [*terminal, ["keys", "echo building the index\r"], ["wait", 0.5]],
@@ -827,22 +830,29 @@ def workspaces(scratch):
           size="150x44", **space)
     # A tile's name is cut short in the screen's text by the words after it, so less is asked for.
     shoot("101-workspace-hover", [*told, ["move", *FOOT("infr")], ["wait", 0.4]], CODE_FILE, size="150x44", **space)
-    # What waits everywhere, in the side pane: an agent asking, a finished turn, a failed run.
+    # What waits everywhere, in the layer above the workspaces, from the bell: an agent asking,
+    # a finished turn, a failed run.
     failed = hook("tool-failed", others["api-server"], tool_input={"command": "cargo test orders"},
                   tool_response={"stdout": "test refunds::rejects_twice ... FAILED\ntest result: FAILED. 13 passed; 1 failed"})
     # The agent's run fails, and then it asks again: news of a tool it ran after asking says
     # the ask was answered, so it asks last.
-    inbox = [*told, failed, ["wait", 0.3], asking, ["wait", 0.6], *SHOW_INBOX, ["wait", 0.8]]
-    shoot("140-inbox", inbox, CODE_FILE, size="150x44", **space)
-    # The pointer on the failed run, and Find after a press under the list's heading, which
-    # are there whatever else waits: the scenes waited for "finished its turn" and "waiting
-    # in", which an agent with no tab in its workspace doesn't leave. The heading is found by
-    # "waiting", the start of it: in the pane it's cut at "newest fir…".
-    shoot("141-inbox-hover", [*inbox, ["move", *ON("tests failed")], ["wait", 0.4]], CODE_FILE, size="150x44", **space)
-    # Find, after a press on the pane, looks through the list in front of it.
-    find = [*inbox, ["click", *ON("waiting", 1, 1)], ["wait", 0.3], ["keys", CTRL("f")], ["wait", 0.4],
-            ["keys", "server"], ["wait", 0.6]]
-    shoot("142-inbox-find", find, CODE_FILE, size="150x44", **space)
+    inbox = [*told, failed, ["wait", 0.3], asking, ["wait", 0.6], ["click", *FOOT("◬", 0)],
+             ["until", "NEEDS YOU"], ["wait", 0.8]]
+    shoot("140-notifications", inbox, CODE_FILE, size="150x44", **space)
+    # The pointer on the failed run: its button says what a press does.
+    shoot("141-notifications-hover", [*inbox, ["move", *ON("tests failed")], ["wait", 0.4]], CODE_FILE,
+          size="150x44", **space)
+    # Only what needs you, and the list of workspaces to show one's from.
+    shoot("142-notifications-filter", [*inbox, ["click", *ON("Needs you")], ["wait", 0.4],
+                                       ["click", *ON("Every")], ["wait", 0.6]],
+          CODE_FILE, size="150x44", **space)
+    # Every workspace on the machine, from the bar's item before Compass's and the bell: three
+    # open, the one that stopped with the machine, and a new one's card.
+    every = [*told, ["click", *FOOT("⊞", 0)], ["until", "Every folder"], ["wait", 0.8]]
+    shoot("143-workspaces", every, CODE_FILE, size="150x44", **space)
+    # Narrow, two cards to a row.
+    shoot("144-workspaces-narrow", [*told, *command("Show Workspaces"), ["until", "New Workspace"],
+                                    ["wait", 0.8]], CODE_FILE, size="100x40", **space)
     # Its tile brings back what stopped, with what it last showed.
     shoot("102-stopped-card", [["wait", 1.0], ["keys", "\x1b[6;7~"], ["keys", "\x1b[6;7~"],
                                 ["keys", "\x1b[6;7~"], ["wait", 1.0]], CODE_FILE, size="150x44", **space)
@@ -2077,13 +2087,13 @@ def compass_home(projects, seen_days=6, track=True):
 
 def compass_scenes(scratch):
     """Compass: the sidebar's view of a workspace not tracked and of one that is, with an
-    agent's note to answer; All projects from the bar at the foot; a project's map with a mark
-    in detail, its decisions, and its plan then and now; and the bar's item in a narrow
-    window. The home's tracking is taken out again after, so no other scene has the item."""
+    agent's note to answer; All projects in the layer above the workspaces, from the bar at
+    the foot, and in a narrow window; a project's map with a mark in detail, its decisions,
+    and its plan then and now; and the bar's item in a narrow window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
              "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
-             "210-compass-research-narrow"]
+             "210-compass-research-narrow", "211-compass-all-narrow"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2100,6 +2110,10 @@ def compass_scenes(scratch):
     shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                               ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
+    compass_home(tracked)
+    shoot("211-compass-all-narrow", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                     ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
+          cwd=atlas, size="100x40", expect="WHERE EACH ONE IS")
     compass_home(tracked)
     shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", expect="Press a mark")
@@ -2745,7 +2759,7 @@ with tempfile.TemporaryDirectory() as made:
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:
         json.dump(review, f)
     shoot("51-agent-list", [*LIST_AGENTS, ["wait", 1.0]], NOTE_FILE, size="150x44")
-    shoot("51-inbox-empty", [*SHOW_INBOX, ["wait", 0.6]], NOTE_FILE, size="150x44")
+    shoot("51-notifications-empty", [*SHOW_NOTIFICATIONS, ["wait", 0.6]], NOTE_FILE, size="150x44")
     # More agents: stand-ins for OpenCode, Copilot CLI and Cursor's agent on the PATH put them
     # under START. Copilot's, started, runs the hooks `cellix setup copilot` wrote into the
     # tour's home, as Copilot CLI runs them, and asks to run something.
@@ -3112,14 +3126,14 @@ with tempfile.TemporaryDirectory() as made:
              ["wait", 0.4], ["keys", "queue"], ["wait", 0.5]]
     shoot("108-terminal-find", found, CODE_FILE, size="150x44", env=in_shell(caches[2]))
     # A script in a terminal says it's waiting for the person through OSC 7501, as any program
-    # can: the Agents list and the inbox say so as they would an agent's.
+    # can: the Agents list and Notifications say so as they would an agent's.
     caches += [tempfile.mkdtemp(prefix="cx", dir="/tmp") for _ in range(2)]
     asks = ("printf 'deploying\\n\\033]7501;state=blocked:app=deploy:kind=question:"
             "msg=RGVwbG95IHRvIHByb2Q/\\033\\\\'\r")
     program = [["keys", CTRL("j")], ["wait", 1.5], ["keys", asks], ["wait", 1.0]]
     shoot("108-program-asks-agents", [*program, *LIST_AGENTS, ["wait", 0.5]], CODE_FILE,
           size="150x44", env=in_shell(caches[3]), expect="Deploy to prod?")
-    shoot("108-program-asks-inbox", [*program, *SHOW_INBOX, ["wait", 0.6]], CODE_FILE,
+    shoot("108-program-asks-notifications", [*program, *SHOW_NOTIFICATIONS, ["wait", 0.6]], CODE_FILE,
           size="150x44", env=in_shell(caches[4]), expect="Deploy to prod?")
     # A command that runs on in a terminal: its tab is named after it, with a shell's mark, and
     # turns. The host looks every half second, and the tab waits a second before it says so.

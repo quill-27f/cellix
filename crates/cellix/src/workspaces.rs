@@ -1,5 +1,7 @@
 //! Several folders in one Cellix, each a workspace with its own files, agents and sessions,
-//! and a bar along the bottom to move between them. With sessions held by hosts and tabs
+//! and a bar along the bottom to move between them. Over them all, when it's asked for, the
+//! layer that shows what covers many of them (`crate::above`): every workspace, All projects
+//! and Notifications. With sessions held by hosts and tabs
 //! kept on disk, this does for work over SSH what a multiplexer did: close the laptop, and
 //! the next Cellix on the machine finds everything as it was.
 
@@ -10,8 +12,9 @@ use std::time::Instant;
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 
+use crate::above::{Card, Hit as LayerHit, Layer, Shown, Tab};
 use crate::app::{App, TileState, WorkspaceRequest};
-use crate::inbox::Notifier;
+use crate::inbox::{Listed, Notifier};
 use crate::theme::Theme;
 
 /// The bar's size, relative to the interface font, as the status bar's.
@@ -165,10 +168,16 @@ pub struct Workspaces {
     behind: bool,
     /// When the workspaces' sockets were last looked at, for one another Cellix took.
     agents_look: Instant,
+    /// The layer above every workspace, while it's up.
+    pub layer: Option<Layer>,
 }
 
 /// How often a workspace whose folder another Cellix took looks to take it back.
 const AGENTS_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
+/// How often the layer reads again what's kept on the machine, while it's up.
+const MACHINE_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+/// Rows a notch of the wheel moves the layer.
+const LAYER_WHEEL: isize = 3;
 
 impl Workspaces {
     pub fn new(size: (u16, u16), machine: String, start: Starter) -> Self {
@@ -191,6 +200,7 @@ impl Workspaces {
             printed: false,
             behind: false,
             agents_look: Instant::now(),
+            layer: None,
         }
     }
 
@@ -404,6 +414,7 @@ impl Workspaces {
                 }
             }
             Event::Mouse(mouse) if self.choosing => self.choose_mouse(mouse),
+            Event::Mouse(mouse) if self.layer.is_some() => self.layer_mouse(mouse),
             Event::Mouse(mouse) if self.on_bar(mouse.y) && self.bar_owns(&mouse) => {
                 self.bar_mouse(mouse)
             }
@@ -413,6 +424,7 @@ impl Workspaces {
                 self.app_mut().handle(Event::Mouse(mouse));
             }
             Event::Key(key) if self.choosing => self.choose_key(key),
+            Event::Key(key) if self.layer.is_some() => self.layer_key(key),
             _ if self.choosing => {}
             event => self.app_mut().handle(event),
         }
@@ -425,6 +437,9 @@ impl Workspaces {
         use std::hash::{Hash, Hasher};
         let mut mark = std::collections::hash_map::DefaultHasher::new();
         (self.active, self.list.len(), self.choosing).hash(&mut mark);
+        if let Some(layer) = &self.layer {
+            (layer.tab, layer.machine.len()).hash(&mut mark);
+        }
         for workspace in &self.list {
             workspace.app.tick_mark().hash(&mut mark);
         }
@@ -487,6 +502,7 @@ impl Workspaces {
             }
         }
         changed |= self.notify();
+        changed |= self.layer.is_some() && self.read_machine(false);
         let count = self.list.len();
         let active = self.active;
         self.settle();
@@ -581,6 +597,7 @@ impl Workspaces {
                     workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
                 }
             }
+            Some(WorkspaceRequest::Above(tab)) => self.above(tab),
             None => {}
         }
         self.share_inbox();
@@ -903,7 +920,18 @@ impl Workspaces {
             return;
         }
         self.share_row();
-        self.app().draw(grid);
+        let tab = self.layer.as_ref().map(|layer| layer.tab);
+        for (index, workspace) in self.list.iter().enumerate() {
+            let shown = tab.filter(|_| index == self.active);
+            workspace.app.above.set(shown);
+        }
+        if self.layer.is_some() {
+            // Under the layer only the foot shows, so only the foot is drawn.
+            self.app().draw_foot(grid);
+            self.draw_layer(grid);
+        } else {
+            self.app().draw(grid);
+        }
         if self.shows_bar() {
             // With a row of its own under the status bar, the foot is those two rows, and
             // what's left of the window under them is shared out round both.
@@ -983,8 +1011,15 @@ impl Workspaces {
             );
             // The workspace in front is in the accent, with everything on it in the colour
             // that reads there. Without pictures there's no chip, and its name is brighter.
-            let ink = (active && pictures).then_some(theme.button_text);
-            if active {
+            // Under the layer above them all, the one it was opened from is outlined, and
+            // the others are dimmed.
+            let layered = self.layer.is_some();
+            let ink = (active && pictures && !layered).then_some(theme.button_text);
+            let dimmed = layered && !active;
+            if active && layered {
+                let line = crate::theme::mix(theme.border, theme.text.fg, 0.35);
+                grid.panel(chip, CHIP_RADIUS, None, Some(line));
+            } else if active {
                 let fill = if pictures { theme.accent } else { theme.tint };
                 grid.panel(chip, CHIP_RADIUS, Some(fill), None);
             } else if hovered {
@@ -1004,7 +1039,13 @@ impl Workspaces {
             self.draw_mark(grid, (x, y), shown, base);
             x += self.mark_room(mark);
             let name = name_of(&workspace.app);
-            let bright = if active { theme.text.fg } else { base.fg };
+            let bright = if active {
+                theme.text.fg
+            } else if dimmed {
+                crate::theme::mix(base.fg, base.bg, 0.5)
+            } else {
+                base.fg
+            };
             let name_style = Style {
                 fg: ink.unwrap_or(bright),
                 ..base
@@ -1013,6 +1054,11 @@ impl Workspaces {
             x += self.text_width(&name);
             if !word.is_empty() {
                 x += self.room(WORD_GAP);
+                let color = if dimmed {
+                    crate::theme::mix(color, base.bg, 0.5)
+                } else {
+                    color
+                };
                 let said = Style {
                     fg: ink.unwrap_or(color),
                     ..base
@@ -1534,6 +1580,414 @@ pub fn open_elsewhere(root: &Path) -> bool {
     cellix_agent::request(root, "comments").is_ok()
 }
 
+// ---------------------------------------------------------------------------------------
+// The layer above every workspace
+
+impl Workspaces {
+    /// Brings the layer up on `tab`, or puts it away when it's up on that tab already: a
+    /// press on the bar's item for the tab in front closes it.
+    fn above(&mut self, tab: Tab) {
+        if self.layer.as_ref().is_some_and(|layer| layer.tab == tab) {
+            self.layer = None;
+            return;
+        }
+        self.show_tab(tab);
+    }
+
+    /// The layer up on `tab`, as it was if it was up already.
+    fn show_tab(&mut self, tab: Tab) {
+        let fresh = self.layer.is_none();
+        let layer = self.layer.get_or_insert_with(|| Layer::new(tab));
+        layer.tab = tab;
+        layer.choosing = false;
+        if fresh {
+            self.read_machine(true);
+        }
+        // All projects shown is looking: what it says since the last look counts from the
+        // look before this one for as long as the layer stays up.
+        if tab == Tab::Projects && !self.layer.as_ref().is_some_and(|l| l.looked) {
+            let seen = self.app_mut().compass_looked();
+            if let Some(layer) = &mut self.layer {
+                layer.looked = true;
+                layer.page = crate::compass_view::Page::all(seen);
+            }
+        }
+    }
+
+    /// Reads again what Cellix keeps on this machine, for Workspaces: now, or when it's been
+    /// a while. Says whether it read.
+    fn read_machine(&mut self, now: bool) -> bool {
+        let Some(layer) = &mut self.layer else {
+            return false;
+        };
+        if !now && layer.read_at.is_some_and(|at| at.elapsed() < MACHINE_LOOK) {
+            return false;
+        }
+        layer.read_at = Some(Instant::now());
+        // Tests run on whatever machine they're on, whose own list this is: they say what's
+        // there themselves.
+        if !cfg!(test) {
+            layer.machine = crate::hold::projects_with_activity();
+        }
+        true
+    }
+
+    /// Where the layer stands: the window's work area, over the workspace in front, down to
+    /// its status bar.
+    fn layer_area(&self) -> Rect {
+        let (width, height) = self.app_size();
+        Rect::new(0, 0, width, height.saturating_sub(1))
+    }
+
+    /// A card for each workspace open here, then for each folder on the machine that isn't.
+    fn cards(&self) -> Vec<Card> {
+        let mut cards: Vec<Card> = (self.list.iter().enumerate())
+            .map(|(index, w)| w.app.above_card(index, index == self.active))
+            .collect();
+        if let Some(layer) = &self.layer {
+            let compass = self.app().compass();
+            for (root, activity) in &layer.machine {
+                if self.find(root).is_none() {
+                    cards.push(Card::away(root, activity, compass));
+                }
+            }
+        }
+        cards
+    }
+
+    /// What waits in every workspace, newest first, each saying whether it's in the one the
+    /// layer was opened from.
+    fn waiting(&self) -> Vec<Listed> {
+        let mut rows = Vec::new();
+        for (index, workspace) in self.list.iter().enumerate() {
+            let root = workspace.app.workspace.root().to_path_buf();
+            let place = name_of(&workspace.app);
+            for item in &workspace.app.inbox.items {
+                rows.push(Listed {
+                    root: root.clone(),
+                    place: place.clone(),
+                    here: index == self.active,
+                    item: item.clone(),
+                });
+            }
+        }
+        crate::inbox::sorted(rows)
+    }
+
+    /// Lays the layer out, drawing it where there's a grid: where its controls are, and how
+    /// many rows its tab in front has.
+    fn lay_out_layer(&self, grid: Option<&mut Grid>) -> (Vec<(Rect, LayerHit)>, u16) {
+        let Some(layer) = &self.layer else {
+            return (Vec::new(), 0);
+        };
+        let cards = self.cards();
+        let rows = self.waiting();
+        let untracked: Vec<PathBuf> = (cards.iter())
+            .filter(|card| card.tracked == crate::above::Tracked::No)
+            .map(|card| card.root.clone())
+            .collect();
+        let app = self.app();
+        let back = name_of(app);
+        let shown = Shown {
+            cards: &cards,
+            rows: &rows,
+            compass: app.compass(),
+            here: app.workspace.root(),
+            back: &back,
+            untracked: &untracked,
+            now: Instant::now(),
+        };
+        let measure = app.measure();
+        let look = (app.theme(), measure.as_ref());
+        crate::above::draw(grid, self.layer_area(), (layer, &shown), look)
+    }
+
+    fn draw_layer(&self, grid: &mut Grid) {
+        self.lay_out_layer(Some(grid));
+    }
+
+    /// Whether a place on the foot is one of the items that open the layer: Workspaces',
+    /// Compass's and the bell.
+    fn opens_layer(&self, mouse: &MouseEvent) -> bool {
+        let app = self.app();
+        let (x, y) = (mouse.x, mouse.y);
+        if y + 1 != app.size().1 {
+            return false;
+        }
+        let on = |spot: Option<(u16, u16)>| spot.is_some_and(|(at, end)| x >= at && x < end);
+        on(app.status_workspaces()) || on(app.status_compass()) || on(app.status_bell())
+    }
+
+    /// The pointer and presses while the layer is up. On the foot they're the bar's and the
+    /// status bar's as ever, and a press there on anything but what opens the layer puts it
+    /// away first: what it does is in a workspace.
+    fn layer_mouse(&mut self, mouse: MouseEvent) {
+        let area = self.layer_area();
+        if !area.contains(mouse.x, mouse.y) {
+            if let Some(layer) = &mut self.layer {
+                layer.hover = None;
+            }
+            let press = matches!(mouse.kind, MouseKind::Left | MouseKind::Middle);
+            if press && !self.opens_layer(&mouse) {
+                self.layer = None;
+            }
+            if self.on_bar(mouse.y) && self.bar_owns(&mouse) {
+                self.bar_mouse(mouse);
+            } else {
+                self.hover = None;
+                self.app_mut().handle(Event::Mouse(mouse));
+            }
+            return;
+        }
+        self.hover = None;
+        // Off the foot, the workspace in front has no pointer: nothing there stays lit.
+        self.app_mut().unpoint();
+        let Some(layer) = &mut self.layer else {
+            return;
+        };
+        layer.hover = Some((mouse.x, mouse.y));
+        match mouse.kind {
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                let delta = if mouse.kind == MouseKind::ScrollUp {
+                    -LAYER_WHEEL
+                } else {
+                    LAYER_WHEEL
+                };
+                self.scroll_layer(delta);
+            }
+            MouseKind::Left => {
+                let hit = self
+                    .lay_out_layer(None)
+                    .0
+                    .into_iter()
+                    // What was drawn last is on top: a button on a card is its own.
+                    .rev()
+                    .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
+                    .map(|(_, hit)| hit);
+                let choosing = self.layer.as_ref().is_some_and(|l| l.choosing);
+                match hit {
+                    // With the list of workspaces open, a press anywhere else shuts it.
+                    Some(hit @ (LayerHit::Place(_) | LayerHit::Chooser)) => self.use_layer_hit(hit),
+                    _ if choosing => {
+                        if let Some(layer) = &mut self.layer {
+                            layer.choosing = false;
+                        }
+                    }
+                    Some(hit) => self.use_layer_hit(hit),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn scroll_layer(&mut self, delta: isize) {
+        let (_, rows) = self.lay_out_layer(None);
+        let shown = self.layer_area().h.saturating_sub(2);
+        if let Some(layer) = &mut self.layer {
+            layer.scroll(delta, (rows, shown));
+        }
+    }
+
+    /// Keys while the layer is up: Escape goes back, Tab and the arrows across move between
+    /// its tabs, the arrows up and down and the page keys scroll. The keys of the layer's own
+    /// commands move to their tab or put it away; any other command's put it away and go to
+    /// the workspace, as Quit's does.
+    fn layer_key(&mut self, key: KeyEvent) {
+        let command = self.app().command_for(key);
+        let page = self.layer_area().h.saturating_sub(4) as isize;
+        let Some(layer) = &self.layer else {
+            return;
+        };
+        let plain = !key.mods.ctrl && !key.mods.alt;
+        let at = Tab::ALL.iter().position(|t| *t == layer.tab).unwrap_or(0);
+        let choosing = layer.choosing;
+        match key.key {
+            Key::Esc if choosing => {
+                if let Some(layer) = &mut self.layer {
+                    layer.choosing = false;
+                }
+            }
+            Key::Esc => self.layer = None,
+            Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 3]),
+            Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 2) % 3]),
+            Key::Down if plain => self.scroll_layer(1),
+            Key::Up if plain => self.scroll_layer(-1),
+            Key::PageDown if plain => self.scroll_layer(page),
+            Key::PageUp if plain => self.scroll_layer(-page),
+            _ => match command {
+                Some(Command::ShowInbox) => self.above(Tab::Notifications),
+                Some(Command::ShowWorkspaces) => self.above(Tab::Workspaces),
+                Some(Command::CompassAllProjects) => self.above(Tab::Projects),
+                Some(_) => {
+                    self.layer = None;
+                    self.app_mut().handle(Event::Key(key));
+                }
+                None => {}
+            },
+        }
+    }
+
+    /// Does what a press on the layer landed on.
+    fn use_layer_hit(&mut self, hit: LayerHit) {
+        match hit {
+            LayerHit::Tab(tab) => self.show_tab(tab),
+            LayerHit::Back => self.layer = None,
+            LayerHit::Open(index) => {
+                let Some(card) = self.cards().into_iter().nth(index) else {
+                    return;
+                };
+                self.layer = None;
+                let at = match card.index {
+                    Some(at) => at,
+                    None => self.open(card.root.clone()),
+                };
+                self.switch(at);
+                if card.resume {
+                    self.resume_in(at);
+                }
+            }
+            LayerHit::Stop(index) => {
+                let Some(card) = self.cards().into_iter().nth(index) else {
+                    return;
+                };
+                match card.index {
+                    Some(at) => self.stop_from_layer(at),
+                    None => {
+                        // Closed as a tile's × closes one: it isn't opened again next time.
+                        if !cfg!(test) {
+                            crate::hold::forget_open(&card.root);
+                        }
+                        if let Some(layer) = &mut self.layer {
+                            layer.machine.retain(|(root, _)| *root != card.root);
+                        }
+                        self.read_machine(true);
+                    }
+                }
+            }
+            LayerHit::New => {
+                self.layer = None;
+                self.app_mut().run(Command::OpenWorkspace);
+            }
+            LayerHit::Compass(hit) => self.layer_compass(hit),
+            LayerHit::Filter(filter) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.filter = filter;
+                    layer.tops[2] = 0;
+                }
+            }
+            LayerHit::Chooser => {
+                if let Some(layer) = &mut self.layer {
+                    layer.choosing = !layer.choosing;
+                }
+            }
+            LayerHit::Place(place) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.place = place;
+                    layer.choosing = false;
+                    layer.tops[2] = 0;
+                }
+            }
+            LayerHit::ClearFinished => {
+                for workspace in &mut self.list {
+                    workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
+                }
+            }
+            LayerHit::Attend(index) => {
+                let Some(row) = self.waiting().into_iter().nth(index) else {
+                    return;
+                };
+                if let Some(at) = self.find(&row.root) {
+                    self.layer = None;
+                    self.switch(at);
+                    self.list[at].app.attend(&row.item.key);
+                }
+            }
+            LayerHit::Dismiss(index) => {
+                let Some(row) = self.waiting().into_iter().nth(index) else {
+                    return;
+                };
+                if let Some(at) = self.find(&row.root) {
+                    self.list[at].app.inbox.drop_key(&row.item.key);
+                }
+            }
+            LayerHit::Settings => {
+                self.layer = None;
+                self.app_mut().run(Command::OpenSettings);
+            }
+            LayerHit::StartAgent => {
+                self.layer = None;
+                self.app_mut().run(Command::ListAgents);
+            }
+        }
+    }
+
+    /// Resumes what stopped with the machine in one workspace, and says so.
+    fn resume_in(&mut self, index: usize) {
+        let count = self.list[index].app.revive_all();
+        let what = if count == 1 { "session" } else { "sessions" };
+        if count > 0 {
+            self.list[index].app.say(format!("Resumed {count} {what}"));
+        }
+    }
+
+    /// Stop on an open workspace's card: it closes as its tile's × closes it, asking first
+    /// about what's unsaved or running. A question puts the layer away so it can be answered
+    /// in that workspace; with nothing to ask the layer stays, over the one it came from.
+    fn stop_from_layer(&mut self, index: usize) {
+        let from = self.app().workspace.root().to_path_buf();
+        self.close(index);
+        self.settle();
+        if self.list.is_empty() {
+            return;
+        }
+        if self.list.get(self.active).is_some_and(|w| w.app.asking()) {
+            self.layer = None;
+            return;
+        }
+        if let Some(back) = self.find(&from) {
+            self.switch(back);
+        }
+    }
+
+    /// A press on All projects: a project goes to its workspace, opening it if it isn't open
+    /// here, with Compass in the sidebar and the project's map in front. Manage is the
+    /// layer's; tracking and the rest are Compass's, as the workspace in front has it.
+    fn layer_compass(&mut self, hit: crate::compass_view::Hit) {
+        use crate::compass_view::Hit as CompassHit;
+        match hit {
+            CompassHit::Open(root, ..) => {
+                self.layer = None;
+                let found = self.list.iter().position(|w| {
+                    let app = &w.app;
+                    let here = app.workspace.root();
+                    here == root
+                        || app
+                            .compass()
+                            .tracked(here)
+                            .is_some_and(|t| t.folder == root)
+                });
+                let at = match found {
+                    Some(at) => at,
+                    None => self.open(root.clone()),
+                };
+                self.switch(at);
+                self.list[at].app.open_project_compass(root);
+            }
+            CompassHit::Manage => {
+                if let Some(layer) = &mut self.layer {
+                    layer.page.managing = !layer.page.managing;
+                }
+            }
+            hit => self.app_mut().use_compass_hit(hit),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "above_tests.rs"]
+mod above_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1854,12 +2308,15 @@ mod tests {
             at("Ctrl+P") >= lead,
             "the status bar's words start after them: {row}"
         );
+        // Before the bar's own items at its right end: Workspaces', then the bell.
+        let items = spaces.app().status_tail().expect("the bar's items");
+        assert!(items < bell, "{row}");
         assert!(
-            at("dev-box") + 7 <= bell,
-            "the machine's name, before the bell: {row}"
+            at("dev-box") + 7 <= items,
+            "the machine's name, before the bar's items: {row}"
         );
         assert!(
-            at("dev-box") >= bell - tail - 1,
+            at("dev-box") >= items - tail - 1,
             "in the room kept for it: {row}"
         );
         // A press on the bell is the status bar's, and one on a workspace is the bar's.
@@ -2540,107 +2997,6 @@ mod tests {
     }
 
     /// The row on screen holding `text`, and the column it starts at.
-    fn find_text(grid: &Grid, text: &str) -> (u16, u16) {
-        (0..grid.height())
-            .find_map(|y| {
-                let row = grid.row_text(y);
-                let at = row.find(text)?;
-                Some((row[..at].chars().count() as u16, y))
-            })
-            .unwrap_or_else(|| panic!("no {text} in\n{}", grid.text()))
-    }
-
-    #[test]
-    fn the_inbox_lists_what_waits_everywhere_and_a_click_goes_there() {
-        let (_dir, first, second) = projects();
-        let mut spaces = spaces();
-        spaces.open(first);
-        spaces.open(second);
-        spaces.handle(Event::Resize(170, 36));
-        // The bell at the right end of the status bar opens it. Empty, it says what would
-        // fill it, and what to do meanwhile.
-        // The workspaces lead the status bar's row, and the bell still ends what it says,
-        // before the button that quits.
-        let status = spaces.size().1 - 1;
-        let row = screen(&spaces).row_text(status);
-        let said = row
-            .trim_end()
-            .strip_suffix("Quit")
-            .expect("quit ends the row");
-        assert!(said.trim_end().ends_with('◬'), "{row}");
-        let bell = (spaces.app().status_bell().unwrap().0, status);
-        click(&mut spaces, MouseKind::Left, bell);
-        spaces.poll();
-        let text = screen(&spaces).text();
-        assert!(text.contains("Nothing is waiting for you"), "{text}");
-        assert!(text.contains("A plan is ready for you to review"), "{text}");
-        assert!(text.contains("Notification Settings"), "{text}");
-
-        // An agent asks in the workspace behind, from its tab there, then tests fail in this
-        // one.
-        spaces.list[1].app.tab_for("Claude Code", "s1");
-        spaces.list[1]
-            .app
-            .serve(event(AgentState::NeedsYou, "Allow sqlx migrate run?"));
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        spaces.list[0]
-            .app
-            .serve(Request::Test(cellix_agent::TestRun {
-                command: "cargo test".to_string(),
-                passed: false,
-                output: "test refunds ... FAILED".to_string(),
-            }));
-        spaces.poll();
-        let grid = screen(&spaces);
-        let text = grid.text();
-        assert!(text.contains("Inbox 2"), "the tab counts them: {text}");
-        // Both tiles say they need you now, and they have a row of their own under the status
-        // bar's, which keeps the bell.
-        assert!(!spaces.one_bar());
-        let bell = grid.row_text(status - 1);
-        let said = bell.trim_end().strip_suffix("Quit").unwrap_or(&bell);
-        assert!(said.trim_end().ends_with("◬ 2"), "and the bell: {bell}");
-        assert!(text.contains("2 waiting in 2 workspaces"), "{text}");
-        let (_, failed) = find_text(&grid, "cargo test failed");
-        let (x, asking) = find_text(&grid, "Allow sqlx migrate run?");
-        assert!(failed < asking, "newest first");
-        assert!(
-            grid.row_text(asking + 1).contains("infra"),
-            "where it waits"
-        );
-
-        // Under the pointer, a row says what a click does.
-        spaces.handle(Event::Mouse(MouseEvent {
-            kind: MouseKind::Move,
-            x,
-            y: asking,
-            fine_x: f32::from(x),
-            fine_y: f32::from(asking) + 0.5,
-            mods: cellix_input::Mods::default(),
-        }));
-        assert!(screen(&spaces).row_text(asking).contains("Show Prompt"));
-
-        // A click goes to its workspace, and brings its agent's tab forward.
-        click(&mut spaces, MouseKind::Left, (x, asking));
-        assert_eq!(spaces.active, 1);
-        assert_eq!(spaces.app().front_tab_for_test(), Some(0));
-        assert!(
-            spaces.list[1].app.inbox.has("ask:s1"),
-            "it waits until answered"
-        );
-
-        // From there, the × on the other workspace's row lets it go.
-        spaces.app_mut().run(Command::ShowInbox);
-        spaces.poll();
-        let grid = screen(&spaces);
-        let (_, failed) = find_text(&grid, "cargo test failed");
-        click(&mut spaces, MouseKind::Move, (grid.width() - 4, failed));
-        click(&mut spaces, MouseKind::Left, (grid.width() - 4, failed));
-        assert!(spaces.list[0].app.inbox.items.is_empty());
-        assert!(!screen(&spaces).text().contains("cargo test failed"));
-        assert!(screen(&spaces).text().contains("Inbox 1"));
-    }
-
     #[test]
     fn closing_a_tile_asks_as_quitting_does_and_the_rest_carry_on() {
         let (_dir, first, second) = projects();

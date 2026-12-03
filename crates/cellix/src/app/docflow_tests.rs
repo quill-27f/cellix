@@ -1120,13 +1120,12 @@ fn the_document_review_exercise_opens_at_its_comment() {
         screen(&app).text()
     );
 
-    // From the Inbox, the reply opens the changed sentence.
-    app.run(Command::ShowInbox);
-    let (x, y) = find(&screen(&app), "Claude answered your comment");
-    click(&mut app, x + 1, y);
+    // From Notifications, the reply opens the changed sentence.
+    assert!(app.inbox.has("reply:1"), "the reply waits");
+    app.attend("reply:1");
     assert!(
         screen(&app).text().contains("The study sampled 24 plots"),
-        "the Inbox goes to the passage"
+        "Notifications go to the passage"
     );
 
     // Quitting and opening the workspace again comes back to the same comment.

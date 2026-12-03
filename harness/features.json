@@ -4188,8 +4188,8 @@
   {
     "id": "attention-inbox",
     "milestone": 11,
-    "title": "The side pane's Inbox lists what waits in every workspace, newest first; a click goes to the workspace and opens it, the x lets it go, and empty it says what would fill it",
-    "test": "the_inbox_lists_what_waits_everywhere_and_a_click_goes_there",
+    "title": "Notifications, in the layer above the workspaces, lists what waits in every workspace, needs-you first and grouped by workspace; a press goes to the workspace and opens it, the x lets it go, and empty it says what would fill it",
+    "test": "notifications_list_what_waits_everywhere_and_a_press_goes_there",
     "passes": true
   },
   {
@@ -9088,7 +9088,7 @@
   {
     "id": "compass-bar-item",
     "milestone": 19,
-    "title": "Compass's item in the bar at the foot counts what needs you across projects and opens All projects",
+    "title": "The bar's Compass item counts what needs you and opens All projects in the layer above the workspaces; pressed again it puts the layer away",
     "test": "the_bar_item_counts_what_needs_you_and_opens_all_projects",
     "passes": true
   },
@@ -9160,6 +9160,48 @@
     "milestone": 19,
     "title": "All projects gives a project's counts the row's room",
     "test": "all_projects_gives_a_projects_counts_their_room",
+    "passes": true
+  },
+  {
+    "id": "above-layer-tabs",
+    "milestone": 20,
+    "title": "The layer above every workspace opens from the bar's items (Workspaces, Compass, the bell) and the palette, switches tabs by a press and the arrows, and goes back with Escape or its button; the workspace it came from is outlined in the bar and the others dimmed",
+    "test": "the_layer_opens_from_the_bar_switches_tabs_and_goes_back_with_escape",
+    "passes": true
+  },
+  {
+    "id": "above-notifications-filters",
+    "milestone": 20,
+    "title": "Notifications filter to what needs you or what finished, show one workspace's from the chooser, and Clear finished lets every finished turn go",
+    "test": "notifications_filter_by_kind_and_workspace_and_clear_finished",
+    "passes": true
+  },
+  {
+    "id": "above-workspace-cards",
+    "milestone": 20,
+    "title": "Workspaces has a card for every workspace Cellix keeps on the machine, open or stopped, with its agents and Compass status; Open, Resume, Stop and New Workspace act on it",
+    "test": "a_workspace_card_opens_its_workspace_and_stop_closes_it",
+    "passes": true
+  },
+  {
+    "id": "above-project-press",
+    "milestone": 20,
+    "title": "A project pressed in All projects puts the layer away and opens its Compass and Map in its workspace",
+    "test": "a_project_row_opens_its_map_and_a_mark_shows_its_detail",
+    "passes": true
+  },
+  {
+    "id": "above-track-from-all",
+    "milestone": 20,
+    "title": "All projects offers untracked workspaces at its foot, and Track it tracks one",
+    "test": "an_untracked_workspace_is_tracked_from_all_projects",
+    "passes": true
+  },
+  {
+    "id": "above-not-in-pane",
+    "milestone": 20,
+    "title": "Inside Claude Code's pane there's no layer: its commands aren't offered and say where it is",
+    "test": "inside_claude_codes_pane_there_is_no_layer",
     "passes": true
   }
 ]

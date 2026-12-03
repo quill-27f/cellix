@@ -28,7 +28,9 @@ tmux to keep it running there.
 - **Agents that keep working.** Each project is a workspace with its own agents and terminals. Close
   the laptop or lose the connection and they carry on; the next `cellix` has them back, with your
   tabs and unsaved edits, and a bar along the bottom says which agent is working, done or waiting
-  for you. After a reboot, Resume picks up each agent's own conversation.
+  for you. After a reboot, Resume picks up each agent's own conversation. The squares at the
+  right of the bar show every workspace on the machine as a card, running or stopped, with what
+  each agent is doing.
 - **Agents that work together.** An agent can start another as its helper, message it and wait
   for it, with `cellix agent`; you see each one's state on its tab, and the Agents list puts the one
   that needs you first. A reviewer agent's findings arrive as comments you keep or dismiss.
@@ -241,8 +243,10 @@ reason behind a change that can't be read anywhere else, and what they add waits
 - An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
   the record; **Not a decision** sets it aside.
 - **Compass** in the bar at the foot says what needs you across every tracked project, and opens
-  **All projects**: what changed since you last looked, and each project's lane over the weeks,
-  with its releases, decisions, changes of plan and what waits on you.
+  **All projects** above your workspaces: what changed since you last looked, and a row for each
+  project with its lane over the weeks (its releases, decisions, changes of plan and what waits
+  on you) and what's next for it. A press on a project goes to its workspace and opens its map.
+  Workspaces Compass doesn't track are offered at the foot with **Track it**.
 - A project's page has its **Map** (press a mark to read what happened, why, and where that comes
   from), its **Decisions**, grouped by what waits on you, and its **Plan then and now**: the plan
   file's headings kept, added and gone since the start or since you last looked, with the
@@ -546,8 +550,8 @@ keeps looking as more is printed. In the tab of an agent that keeps its own scre
 does, it opens the agent's transcript and finds there, since that holds the whole chat; a chat too
 big for its page can be read whole with Show All Turns, so Find reaches the turns before it.
 
-After a click in one of the side pane's lists (Comments, the Inbox, Problems, Agents, a build's
-log), Ctrl+F finds in that list: everything it holds, not only what's in view. Enter goes to the
+After a click in one of the side pane's lists (Comments, Problems, Agents, a build's log),
+Ctrl+F finds in that list: everything it holds, not only what's in view. Enter goes to the
 next match and the list scrolls to it. A click on a file takes Find back to the file.
 
 In Review and on the Task page Ctrl+F finds in what that page shows: every change of the file in
@@ -561,7 +565,9 @@ Claude's prompt.
 When an agent needs you, Cellix says so once and drops it when you've answered: an agent asking, a
 question or a permission dialog in Claude Code from the moment it shows, and until the agent or
 helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, a finished turn, a reply to your comment, or a failed test run. The bell at the right
-of the status bar opens the Inbox with every workspace's, newest first. While Cellix is behind another
+of the status bar opens **Notifications** above your workspaces, with every workspace's: what
+needs you first, then finished turns, each under its workspace, with chips to show only one kind
+or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it. While Cellix is behind another
 window, the terminal shows each as a notification, through tmux too; `notify: false` turns that
 off. An agent's tab shows how full its context is, against its model's window (a million tokens for
 every current Claude model), orange from 80% and red from 95%. A compaction clears it until the

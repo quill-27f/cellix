@@ -1,6 +1,6 @@
-//! Compass's surfaces, drawn on the grid: the sidebar's view of this workspace, the All
-//! projects page, and a project's page with its map, its decisions, and its plan then and
-//! now. Each is laid out once by a pen that either draws or only notes where its controls
+//! Compass's surfaces, drawn on the grid: the sidebar's view of this workspace, All projects
+//! as the layer above the workspaces shows it, and a project's page with its map, its
+//! decisions, and its plan then and now. Each is laid out once by a pen that either draws or only notes where its controls
 //! are, so what's pressed is what was drawn there.
 //!
 //! Lanes over time are cells: a line of `─` where the project was worked on, `┄` for a quiet
@@ -31,7 +31,13 @@ const MARGIN: u16 = 4;
 /// The widest a page's text runs, as a page of Markdown keeps a reading width.
 const PAGE_MOST: u16 = 150;
 /// Columns before a lane on All projects: a project's name and status.
-const NAMES: u16 = 28;
+const NAMES: u16 = 34;
+/// Columns after a lane on All projects, where there's room: what's next for the project.
+const NEXT: u16 = 30;
+/// The most columns a name takes in "Since you last looked".
+const SINCE_NAMES: u16 = 16;
+/// The widest what changed runs there, as a page keeps a reading width.
+const READING: u16 = 88;
 /// Columns before a lane on a project's map: the lane's name.
 const LANE_NAMES: u16 = 12;
 /// The detail panel beside the map, in columns, where the page has room for both.
@@ -81,8 +87,10 @@ pub enum Hit {
     Research,
     /// Track this workspace as research, from the page.
     TrackResearch,
-    /// The All projects page.
+    /// All projects, in the layer above the workspaces.
     All,
+    /// A workspace that isn't tracked, offered at the foot of All projects.
+    TrackFolder(PathBuf),
     /// A project's page, in a view, with an event picked.
     Open(PathBuf, View, Option<usize>),
     /// An agent's note, said yes to or set aside.
@@ -92,7 +100,7 @@ pub enum Hit {
     Manage,
     Untrack(PathBuf),
     SwitchKind(PathBuf),
-    /// Back to All projects from a project's page.
+    /// All projects, from a project's page.
     Back,
     View(View),
     Event(usize),
@@ -108,7 +116,8 @@ pub enum Hit {
     Todo(String),
 }
 
-/// The Compass page, in the main area as Settings is: All projects, or one project's.
+/// A project's Compass page, in the main area as Settings is; with no project, the state All
+/// projects keeps in the layer above the workspaces.
 #[derive(Clone, Debug)]
 pub struct Page {
     /// None for All projects.
@@ -185,7 +194,7 @@ pub fn status_words(status: Status, project: &Project) -> String {
 }
 
 /// The colour a status is drawn in.
-fn status_colour(status: Status, theme: &Theme) -> Rgb {
+pub fn status_colour(status: Status, theme: &Theme) -> Rgb {
     match status {
         Status::NeedsYou => theme.attention,
         Status::Moving => theme.accent,
@@ -1016,14 +1025,7 @@ pub fn side(
         );
         r += 1;
     }
-    let tracked_count = compass.tracking.tracked.len().to_string();
-    side_link(
-        &mut pen,
-        (x, r, right),
-        ("All projects", &tracked_count),
-        Hit::All,
-    );
-    r += 2;
+    r += 1;
 
     // What was decided or changed lately.
     pen.heading((x, r), "Recent", None, right);
@@ -1316,33 +1318,96 @@ pub fn page(
         .and_then(|root| compass.project(root))
     {
         Some(project) => project_page(&mut pen, compass, page, project),
-        None => all_projects(&mut pen, compass, page, here),
+        None => {
+            let (x, right) = column(area);
+            let name = page.project.as_deref().unwrap_or(here);
+            let quiet = theme.secondary_words();
+            pen.words(
+                (x, 1),
+                &folder_name(name),
+                (theme.heading, true, NAME),
+                right,
+            );
+            pen.words((x, 2), "Reading…", (quiet, false, 100), right);
+            3
+        }
     };
     (pen.spots, rows)
 }
 
-/// All projects: what changed since the person last looked, then a lane for each project
-/// over one span of weeks.
-fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, here: &Path) -> u16 {
+/// What All projects is told of the workspaces around it.
+pub struct Around<'a> {
+    /// The workspace the layer was opened from, which Track this workspace tracks.
+    pub here: &'a Path,
+    /// How many workspaces Cellix keeps on this machine.
+    pub known: usize,
+    /// Those of them not tracked, by folder, offered at the foot.
+    pub untracked: &'a [PathBuf],
+}
+
+/// All projects, in the layer above the workspaces: what changed since the person last
+/// looked, then a project a row, its lane over one span of weeks; untracked workspaces at the
+/// foot. `area` is the text's column. Gives where its controls are, and how many rows it has.
+pub fn all(
+    grid: Option<&mut Grid>,
+    area: Rect,
+    (compass, page, around): (&Compass, &Page, &Around),
+    (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
+) -> (Vec<(Rect, Hit)>, u16) {
+    let mut pen = Pen {
+        grid,
+        theme,
+        measure,
+        hover,
+        ground: theme.text.bg,
+        area,
+        top: page.top,
+        spots: Vec::new(),
+    };
+    let rows = all_projects(&mut pen, compass, page, around);
+    (pen.spots, rows)
+}
+
+/// All projects: its title with how many workspaces are tracked, what changed since the
+/// person last looked, then a row for each project beside its lane over one span of weeks,
+/// and the workspaces not tracked at the foot.
+fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) -> u16 {
     let theme = pen.theme;
-    let (x, right) = column(pen.area);
+    let (x, right) = (pen.area.x, pen.area.right());
     let text = theme.text.fg;
     let quiet = theme.secondary_words();
-    let mut r = 1;
+    let mut r = 0;
     let tracked = compass.tracking.tracked.len();
-    pen.words((x, r), "All projects", (theme.heading, true, TITLE), right);
-    if tracked > 0 {
-        let label = format!("{tracked} tracked · Manage");
-        let wide = pen.button_width(&label);
-        pen.button((right.saturating_sub(wide), r), &label, false, Hit::Manage);
+    let end = pen.words((x, r), "All projects", (theme.heading, true, TITLE), right);
+    let managing = "Manage";
+    let manage_wide = pen.button_width(managing);
+    let mut said = count(tracked, "project tracked", "projects tracked");
+    if !around.untracked.is_empty() {
+        let untracked = around.untracked.len();
+        let open = count(untracked, "workspace isn't", "workspaces aren't");
+        said.push_str(&format!(" · {open}"));
     }
-    r += 1;
+    let after = (end + 2.0).ceil() as u16;
+    pen.words(
+        (after, r),
+        &said,
+        (quiet, false, 100),
+        right.saturating_sub(manage_wide + 2),
+    );
+    if tracked > 0 {
+        pen.button(
+            (right.saturating_sub(manage_wide), r),
+            managing,
+            page.managing,
+            Hit::Manage,
+        );
+    }
+    r += 2;
     if tracked == 0 {
-        r += 1;
         r += pen.para(
             (x, r),
-            "Compass keeps where each of your projects stands in one place. Nothing is tracked \
-             yet: track this workspace to start.",
+            "Compass keeps where each of your projects stands in one place: what changed and \
+             why, and what needs you. Nothing is tracked yet: track this workspace to start.",
             (quiet, 100),
             right,
         );
@@ -1354,25 +1419,28 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, here: &Path) -> u
             false,
             Hit::TrackResearch,
         );
-        return r + 2;
+        r += 2;
+        return untracked(pen, (x, r, right), around);
     }
-    pen.words(
-        (x, r),
-        "Read from each project's commits, changelog, decision and progress files. What an \
-         agent wrote waits for your yes.",
-        (quiet, false, NOTE),
-        right,
-    );
-    r += 2;
     if page.managing {
-        r = manage(pen, compass, (x, r, right), here);
+        r = manage(pen, compass, (x, r, right), around.here);
     }
     if compass.projects.is_empty() || !compass.fresh && compass.projects.len() != tracked {
         pen.words((x, r), "Reading each project…", (quiet, false, 100), right);
         return r + 1;
     }
 
-    // What changed since the person last looked, a project a line.
+    // What changed since the person last looked, a project a line, after a column as wide as
+    // the longest name.
+    let bold = Font {
+        bold: true,
+        ..Font::default()
+    };
+    let names = (compass.projects.iter())
+        .map(|p| pen.measure.width(&p.name, bold).ceil() as u16 + 3)
+        .max()
+        .unwrap_or(SINCE_NAMES)
+        .min(SINCE_NAMES);
     pen.heading((x, r), "Since you last looked", None, right);
     r += 1;
     let mut any = false;
@@ -1382,9 +1450,11 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, here: &Path) -> u
         };
         any = true;
         let said = cellix_review::compass::since(project, *seen).join(" ");
-        let names = 18.min(right - x);
+        let names = names.min(right - x);
         pen.words((x, r), &project.name, (text, true, 100), x + names - 1);
-        r += pen.para((x + names, r), &said, (text, 100), right);
+        // A reading width, as a page has.
+        let end = right.min(x + names + READING);
+        r += pen.para((x + names, r), &said, (text, 100), end);
     }
     if !any {
         pen.words(
@@ -1397,19 +1467,41 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, here: &Path) -> u
     }
     r += 1;
 
-    // Where each one is.
+    // Where each one is: a project a row, its lane, and what's next for it where there's
+    // room for that after the lane.
     pen.heading((x, r), "Where each one is", None, right);
     legend(pen, (x, r, right));
     r += 1;
+    let next = if right.saturating_sub(x) >= NAMES + NEXT + 50 {
+        NEXT
+    } else {
+        0
+    };
+    let lane_right = right.saturating_sub(if next > 0 { next + 3 } else { 0 });
     let projects: Vec<&Project> = compass.projects.iter().collect();
     let now = crate::compass::now_ms();
-    let span = Span::over(&projects, now, (x + NAMES, right));
+    let span = Span::over(&projects, now, (x + NAMES, lane_right));
     draw_axis(pen, r, span);
     r += 1;
     for project in projects {
-        r = project_row(pen, (x, r, right), span, project);
+        r = project_row(pen, (x, r, right), (span, next), project);
     }
-    r + 1
+    r += 1;
+    untracked(pen, (x, r, right), around)
+}
+
+/// The workspaces Compass doesn't track, each with a way to track it. Gives the row after.
+fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> u16 {
+    let quiet = pen.theme.secondary_words();
+    let mut r = r;
+    for folder in around.untracked {
+        let said = format!("{} isn't tracked.", folder_name(folder));
+        let end = pen.words((x, r), &said, (quiet, false, 100), right);
+        let at = (end + 1.5).ceil() as u16;
+        pen.button((at, r), "Track it", false, Hit::TrackFolder(folder.clone()));
+        r += 2;
+    }
+    r
 }
 
 /// The legend for lanes, at the right of the heading's row.
@@ -1444,18 +1536,20 @@ fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) {
     pen.words((at + 3, r), "Quiet", (quiet, false, 80), right);
 }
 
-/// One project on All projects: its name and status beside its lane, where it stands, and
-/// what needs the person. The whole block opens its page. Gives the row after it.
+/// One project on All projects, a row of its own: its name and status beside its lane, and
+/// after it what's next for it; under them what it has, counted, and where it stands. Where
+/// there's no room after the lane, what's next has a line under them. The whole row opens the
+/// project's Compass in its workspace. Gives the row after it.
 fn project_row(
     pen: &mut Pen,
     (x, r, right): (u16, u16, u16),
-    span: Span,
+    (span, next): (Span, u16),
     project: &Project,
 ) -> u16 {
     let theme = pen.theme;
     let text = theme.text.fg;
     let quiet = theme.secondary_words();
-    let rows = 4;
+    let rows = if next > 0 { 3 } else { 4 };
     let hit = Hit::Open(project.root.clone(), View::Map, None);
     let on = pen.spot((x, r), (right - x, rows), hit);
     if on {
@@ -1476,39 +1570,67 @@ fn project_row(
         .iter()
         .filter_map(|p| span.column(p.at.saturating_sub(3 * DAY).max(span.from)))
         .min();
-    let counts_end = first_path.map_or(right, |at| at.saturating_sub(2));
+    let counts_end = first_path.map_or(span.right, |at| at.saturating_sub(2));
     pen.words((x, r + 1), &counts(project), (quiet, false, 80), counts_end);
     side_paths(pen, r + 1, span, project);
     pen.words(
         (x, r + 2),
         &project.where_it_stands,
-        (text, false, 100),
+        (text, false, NOTE),
         right,
     );
-    match project.needs_you.as_slice() {
-        [] => {
-            let next = match project.flags.first() {
-                Some(flag) => flag.plain.clone(),
-                None => "Nothing waiting on you.".to_string(),
-            };
-            pen.words((x, r + 3), &next, (quiet, false, NOTE), right);
-        }
+    // What's next for it: what needs the person, with the dot that says so, or what Compass
+    // makes of it, or that nothing waits.
+    let (said, needs) = match project.needs_you.as_slice() {
+        [] => match project.flags.first() {
+            Some(flag) => (flag.plain.clone(), false),
+            None => ("Nothing waiting on you.".to_string(), false),
+        },
         [one, rest @ ..] => {
-            // The dot and the colour say it needs the person; the words say what.
             let mut said = one.title.clone();
             if !rest.is_empty() {
-                said.push_str(&format!(" And {} more.", rest.len()));
+                said.push_str(&format!(" +{}\u{a0}more", rest.len()));
             }
-            if let Some(y) = pen.y(r + 3) {
-                let grid_spin = crate::measures::WAIT_SPIN;
-                let color = theme.attention;
-                let style = pen.style(color, false);
-                if let Some(grid) = pen.grid.as_deref_mut() {
-                    grid.dot(f32::from(x) - 0.1, y, grid_spin, color, style);
-                }
-            }
-            pen.words((x + 2, r + 3), &said, (theme.attention, false, NOTE), right);
+            (said, true)
         }
+    };
+    let (at, line) = if next > 0 {
+        (right - next, r)
+    } else {
+        (x, r + 3)
+    };
+    let mut words_at = at;
+    if needs {
+        if let Some(y) = pen.y(line) {
+            let color = theme.attention;
+            let style = pen.style(color, false);
+            if let Some(grid) = pen.grid.as_deref_mut() {
+                grid.dot(
+                    f32::from(at) - 0.1,
+                    y,
+                    crate::measures::WAIT_SPIN,
+                    color,
+                    style,
+                );
+            }
+        }
+        words_at += 2;
+    }
+    // The dot says it needs the person; the words are plain.
+    let color = if needs { text } else { quiet };
+    if next > 0 {
+        // Two lines at most, in the column it has.
+        let lines = pen.wrap(&said, right - words_at, NOTE);
+        for (i, words) in lines.iter().take(2).enumerate() {
+            pen.words(
+                (words_at, line + i as u16),
+                words,
+                (color, false, NOTE),
+                right,
+            );
+        }
+    } else {
+        pen.words((words_at, line), &said, (color, false, NOTE), right);
     }
     pen.rule((x, r + rows), right, 0.5);
     r + rows + 1
