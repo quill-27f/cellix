@@ -412,6 +412,10 @@ impl App {
             member = format!("catch-up-{n}");
             n += 1;
         }
+        // A tab of that name closed before is the last one's, not this one's: where the
+        // folder's broker starts the agent, it joins this window only some time after, and
+        // till then the closed tab would read as this one stopped.
+        self.team.gone.remove(&member);
         let (reply, answer) = std::sync::mpsc::channel();
         self.catch_up = Some(CatchUpRun {
             root: root.clone(),

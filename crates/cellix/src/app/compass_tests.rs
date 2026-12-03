@@ -1081,6 +1081,67 @@ fn a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes() {
     });
 }
 
+/// Try again in a window whose agents the folder's broker runs: the last catch-up's tab was
+/// closed, and the new one's agent, called as that one was, only joins this window once the
+/// broker has started it. Until then the closed tab is the last one's, not the new one's, so
+/// the new catch-up runs on, and isn't said to have stopped before it began.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_tried_again_through_the_broker_isnt_ended_by_the_last_ones_tab() {
+    use cellix_agent::AgentState;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    let index = app.member_index("catch-up").unwrap();
+    app.dock.close(index);
+    let grid = until(&mut app, "said it stopped", |t| t.contains("Try again"));
+
+    // From here the folder's broker runs the team: a stand-in that takes the start and is
+    // still starting the agent.
+    app.team.remote = true;
+    let socket = cellix_agent::socket_path(app.workspace.root());
+    let folder = socket.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (asked, heard) = std::sync::mpsc::channel();
+    let (done, finish) = std::sync::mpsc::channel::<()>();
+    let broker = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        asked.send(line).unwrap();
+        let _ = finish.recv();
+        drop(stream);
+    });
+    click(&mut app, place(&grid, "Try again", false));
+    let line = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(line.contains("\"name\":\"catch-up\""), "{line}");
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("Go to Claude Code"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    let ends = model::load(dir.path())
+        .into_iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .count();
+    assert_eq!(ends, 1, "only the first one ended");
+    done.send(()).unwrap();
+    broker.join().unwrap();
+    let _ = fs::remove_file(&socket);
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]
