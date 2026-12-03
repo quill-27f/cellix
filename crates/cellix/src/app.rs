@@ -30,6 +30,7 @@ use cellix_review::{
 use cellix_agent::hook::comments_message;
 use cellix_agent::ide::{IdeCall, IdeServer};
 use cellix_agent::{Decision, Request, SharedComments, TestRun};
+use cellix_doc::cells::{CellEdit, Package, Shade};
 use cellix_doc::changes::Change;
 use cellix_doc::latex::ENGINES;
 use cellix_doc::notebook::{Marker, Notebook};
@@ -44,7 +45,7 @@ pub use agent_task::Act as TaskAct;
 use crate::agent_task::TaskPage;
 use crate::context::{ContextPanel, Hit as ContextHit};
 use crate::dock::{ACTION_ICON, ACTION_PILL, BROWSER, CellPixels, Dock, Front, Session, TabHit};
-use crate::editor::{self, Editor, Marks};
+use crate::editor::{self, CellForm, Editor, Marks};
 use crate::explorer::Explorer;
 use crate::field::TextBox;
 use crate::find::{Find, Looked};
@@ -793,6 +794,8 @@ enum ProblemRow {
 #[derive(Clone)]
 enum Choice {
     Cancel,
+    /// Merge, split or colour cells, having said a Markdown table may become HTML.
+    Cells(CellEdit),
     Save(Leaving),
     Discard(Leaving),
     Delete(PathBuf),
@@ -9014,6 +9017,7 @@ impl App {
     fn choose(&mut self, choice: Choice) {
         match choice {
             Choice::Cancel => {}
+            Choice::Cells(edit) => self.edit_cells(edit, true),
             Choice::Overwrite => self.write_file(),
             Choice::Reload => {
                 if let Some(editor) = self.editor_mut() {
@@ -11352,6 +11356,16 @@ impl App {
             }
             Command::GoToLine => self.ask("Go to line", PromptAction::GoToLine),
             Command::RenameSymbol => self.ask("Rename to", PromptAction::RenameSymbol),
+            Command::ShowContextMenu => {
+                let area = self.focused_area();
+                let caret = self
+                    .editors
+                    .get(self.active())
+                    .and_then(|e| e.caret_cell(area));
+                if let Some((x, y)) = caret {
+                    self.open_editor_menu(x as u16, y, None);
+                }
+            }
             Command::BlameLine => self.blame(),
             Command::ToggleSidebar => self.toggle_sidebar(),
             // A full Review stands where Source Control was, so its icon goes back to Source
@@ -19260,10 +19274,7 @@ impl App {
                 if let Some(editor) = self.editor_mut() {
                     let at = editor.position_at(area, fine_x, y);
                     // A click on the selection is about the selection, so it stays.
-                    let on_it = editor
-                        .selections
-                        .iter()
-                        .any(|s| at >= s.start() && at < s.end());
+                    let on_it = editor.holds(at);
                     if !on_it {
                         editor.selections.set_single(Selection::cursor(at));
                     }
@@ -19884,14 +19895,28 @@ impl App {
             }
             if editor.table_at_caret().is_some() {
                 let table = |name, edit| MenuItem::new(name, MenuAction::Table(edit));
+                // Cells merge and take colours where a selection takes them, in a paper's
+                // table or a page's, which becomes an HTML table to do it.
+                let block = editor.cell_block();
+                let cells = |name: &'static str, edit| MenuItem::new(name, MenuAction::Cells(edit));
+                let mut colours: Vec<MenuItem> = Shade::ALL
+                    .iter()
+                    .map(|shade| cells(shade.name(), CellEdit::Shade(Some(*shade))))
+                    .collect();
+                colours.push(cells("No Colour", CellEdit::Shade(None)).after_rule());
                 items.extend([
                     table("Insert Row Above", TableEdit::RowAbove).after_rule(),
                     table("Insert Row Below", TableEdit::RowBelow),
                     table("Insert Column Left", TableEdit::ColumnLeft),
                     table("Insert Column Right", TableEdit::ColumnRight),
+                    cells("Merge Cells", CellEdit::Merge)
+                        .after_rule()
+                        .when(block.is_some_and(|b| b.cells > 1)),
+                    cells("Split Cell", CellEdit::Split).when(block.is_some_and(|b| b.merged)),
                     table("Align Left", TableEdit::Align(Align::Left)).after_rule(),
                     table("Align Center", TableEdit::Align(Align::Centre)),
                     table("Align Right", TableEdit::Align(Align::Right)),
+                    MenuItem::submenu("Cell Colour", colours).when(block.is_some()),
                     table("Delete Row", TableEdit::DeleteRow).after_rule(),
                     table("Delete Column", TableEdit::DeleteColumn),
                     table("Delete Table", TableEdit::Delete),
@@ -19993,6 +20018,82 @@ impl App {
         } else if !items.is_empty() {
             self.show_menu((x, y), items);
         }
+    }
+
+    /// Merges, splits or colours the selected cells of the table at the caret. A Markdown
+    /// table asks first, since it has to become an HTML table, which GitHub shows without
+    /// its colours.
+    fn edit_cells(&mut self, edit: CellEdit, asked: bool) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        let Some(block) = editor.cell_block() else {
+            return;
+        };
+        if block.form == CellForm::Markdown && !asked {
+            self.overlay = Overlay::Confirm(Confirm {
+                title: "Make this an HTML table?".to_string(),
+                detail: "A Markdown table can't merge or colour cells, so Cellix will write \
+                         this one as HTML in the file. GitHub shows the merged cells but not the \
+                         colours."
+                    .to_string(),
+                buttons: vec![
+                    ("Write as HTML", Choice::Cells(edit)),
+                    ("Cancel", Choice::Cancel),
+                ],
+                selected: 0,
+            });
+            return;
+        }
+        let path = editor.buffer.path().map(Path::to_path_buf);
+        let text = editor.buffer.text();
+        let Some(missing) = editor.edit_cells(edit) else {
+            return;
+        };
+        if let (false, Some(path)) = (missing.is_empty(), path) {
+            self.load_table_packages(&path, &text, &missing);
+        }
+    }
+
+    /// Loads what a paper's table now needs in the preamble of the file the paper is built
+    /// from, where that isn't the file the table is in, and says what it did, or that it
+    /// couldn't find a preamble to do it in.
+    fn load_table_packages(&mut self, path: &Path, text: &str, packages: &[Package]) {
+        let root = cellix_doc::latex::root_of(path, text);
+        let name = root
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let lines: Vec<&str> = packages.iter().map(|p| p.line()).collect();
+        let lines = lines.join(" and ");
+        if root != path {
+            let open = self
+                .editors
+                .iter()
+                .position(|e| e.buffer.path() == Some(root.as_path()));
+            if let Some(index) = open {
+                let editor = &mut self.editors[index];
+                let edits = cellix_doc::cells::preamble_edits(&editor.buffer.text(), packages);
+                if let Some(edits) = edits {
+                    editor.buffer.edit_ranges(&mut editor.selections, &edits);
+                    self.say(format!("Added {lines} to {name}, not yet saved"));
+                    return;
+                }
+            } else if let Ok(main) = std::fs::read_to_string(&root)
+                && let Some(edits) = cellix_doc::cells::preamble_edits(&main, packages)
+            {
+                if edits.is_empty() {
+                    return;
+                }
+                let written = cellix_doc::cells::edited(&main, &edits);
+                if std::fs::write(&root, written).is_ok() {
+                    self.say(format!("Added {lines} to {name}"));
+                    return;
+                }
+            }
+        }
+        self.say(format!(
+            "This table needs {lines} in the paper's preamble, which Cellix couldn't find"
+        ));
     }
 
     fn copy_text(&mut self, text: String, note: &str) {
@@ -20233,6 +20334,7 @@ impl App {
                     editor.edit_table(edit);
                 }
             }
+            MenuAction::Cells(edit) => self.edit_cells(edit, false),
             MenuAction::NewFile(dir) => {
                 self.overlay = prompt("New file", String::new(), PromptAction::NewFile(dir));
             }
@@ -26111,6 +26213,8 @@ mod box_tests;
 mod card_copy_tests;
 #[cfg(test)]
 mod cards_tests;
+#[cfg(test)]
+mod cell_merge_tests;
 #[cfg(test)]
 mod changes_tests;
 #[cfg(test)]

@@ -127,6 +127,7 @@ pub(super) fn layout(
         starts,
         &places,
         (&aligns, f32::INFINITY, false),
+        &[],
         rows,
     );
     if present.len() > MAX_ROWS {

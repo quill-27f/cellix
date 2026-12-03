@@ -3077,8 +3077,13 @@ mod tests {
             needs_you: Vec::new(),
             ..project.clone()
         };
+        // The note is stamped with the clock's time, so "since then" is a day past both: past
+        // the stand-in day alone, a run the day after it saw the note as new.
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         assert_eq!(
-            since(&empty, ms(NOW_DAY) + DAY),
+            since(&empty, ms(NOW_DAY).max(clock) + DAY),
             ["Nothing has changed since then."]
         );
     }

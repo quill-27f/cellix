@@ -37,6 +37,8 @@ const QUIET: [&str; 16] = [
     "\\cmidrule",
     "\\cline",
 ];
+/// The environments that set a table's cells.
+const TABULARS: [&str; 3] = ["tabular", "tabular*", "tabularx"];
 /// Commands whose argument is just text here.
 const TEXT_COMMANDS: [&str; 6] = ["textrm", "textsf", "textsc", "textnormal", "mbox", "text"];
 
@@ -264,6 +266,14 @@ fn command(rest: &[char], at: usize, look: Look, context: &Context, out: &mut Ve
     };
     match name {
         "thanks" => {}
+        // A cell's colour shows as its ground, not as words.
+        "cellcolor" | "rowcolor" | "columncolor" => {
+            if rest.get(close + 1) == Some(&'[') {
+                let shut = rest[close + 1..].iter().position(|c| *c == ']');
+                return shut.map_or(close + 1, |p| close + p + 2);
+            }
+            return close + 1;
+        }
         "multicolumn" | "multirow" => {
             let Some(end) = last_argument(close, 3) else {
                 return close + 1;
@@ -878,63 +888,35 @@ impl Page<'_, '_> {
         }
     }
 
-    /// `tabular` as a real table: `&` and `\\` hide, and each cell stays editable.
+    /// `tabular` as a real table: `&` and `\\` hide, and each cell stays editable. A merged
+    /// cell takes its columns, and a coloured one stands on its colour, as in the PDF.
     fn tabular(&mut self, first: usize, last: usize) {
+        let source: Vec<&str> = self.lines[first..=last].iter().map(|(_, l)| *l).collect();
+        let Some(table) = cellix_doc::cells::Table::tex(&source.join("\n")) else {
+            return;
+        };
+        let base = self.lines[first].0;
+        let text: Vec<char> = source.join("\n").chars().collect();
+        let aligns = table.aligns();
         let mut parsed: Vec<Vec<Vec<Glyph>>> = Vec::new();
         let mut starts: Vec<Vec<usize>> = Vec::new();
         let mut places: Vec<(usize, usize)> = Vec::new();
-        let spec = argument(self.lines[first].1, "begin{tabular}");
-        let aligns: Vec<char> = spec.map_or_else(Vec::new, |(start, end)| {
-            let chars: Vec<char> = self.lines[first].1.chars().collect();
-            let letters = chars[start..end].iter().copied();
-            letters.filter(|c| "lcr".contains(*c)).collect()
-        });
-        for index in first + 1..last {
-            let (offset, line) = self.lines[index];
-            let trimmed = line.trim();
-            if trimmed.is_empty() || QUIET.iter().any(|q| trimmed.starts_with(q)) {
-                continue;
-            }
-            let chars: Vec<char> = line.chars().collect();
-            let end = (0..chars.len())
-                .find(|i| chars[*i] == '\\' && chars.get(*i + 1) == Some(&'\\'))
-                .unwrap_or(chars.len());
-            let header = parsed.is_empty();
-            let look = if header { bold(PLAIN) } else { PLAIN };
-            let (mut cells, mut cell_starts) = (Vec::new(), Vec::new());
-            let mut start = 0;
-            for i in 0..=end {
-                let split = i == end || (chars[i] == '&' && (i == 0 || chars[i - 1] != '\\'));
-                if !split {
-                    continue;
-                }
-                let lead = chars[start..i]
-                    .iter()
-                    .take_while(|c| c.is_whitespace())
-                    .count();
-                let tail = chars[start..i]
-                    .iter()
-                    .rev()
-                    .take_while(|c| c.is_whitespace())
-                    .count();
-                let from = start + lead;
-                let to = i.saturating_sub(tail).max(from);
+        let mut shapes = Vec::new();
+        for (row, line) in table.lines.iter().enumerate() {
+            let look = if row == 0 { bold(PLAIN) } else { PLAIN };
+            let mut cells = Vec::new();
+            for cell in &line.cells {
                 let mut out = Vec::new();
-                inline(
-                    &chars[from..to],
-                    offset + from,
-                    look,
-                    self.context,
-                    &mut out,
-                );
+                let (from, to) = (cell.start.min(text.len()), cell.end.min(text.len()));
+                inline(&text[from..to], base + from, look, self.context, &mut out);
                 measure_glyphs(&mut out, self.context.measure);
                 cells.push(out);
-                cell_starts.push(offset + from);
-                start = i + 1;
             }
             parsed.push(cells);
-            starts.push(cell_starts);
-            places.push((index, offset + chars.len()));
+            starts.push(line.cells.iter().map(|c| base + c.start).collect());
+            let (offset, written) = self.lines[first + line.line];
+            places.push((first + line.line, offset + written.chars().count()));
+            shapes.push(super::Shape::of(line));
         }
         let ruled = self.context.measure.in_cells();
         place_table(
@@ -942,6 +924,7 @@ impl Page<'_, '_> {
             starts,
             &places,
             (&aligns, self.width, ruled),
+            &shapes,
             self.rows,
         );
     }
@@ -1218,16 +1201,18 @@ impl Page<'_, '_> {
             "figure" | "figure*" => self.figure(index, last),
             "table" | "table*" => {
                 self.counters.tables += 1;
-                let inner = (index..last).find(|n| env_begin(self.lines[*n].1) == Some("tabular"));
+                let inner = (index..last).find(|n| {
+                    env_begin(self.lines[*n].1).is_some_and(|name| TABULARS.contains(&name))
+                });
                 let close = inner.and_then(|from| {
-                    (from..=last).find(|n| self.lines[*n].1.contains("\\end{tabular}"))
+                    (from..=last).find(|n| self.lines[*n].1.contains("\\end{tabular"))
                 });
                 if let (Some(from), Some(to)) = (inner, close) {
                     self.tabular(from, to);
                 }
                 self.caption("Table", self.counters.tables, index, last);
             }
-            "tabular" => self.tabular(index, last),
+            name if TABULARS.contains(&name) => self.tabular(index, last),
             "algorithm" | "algorithm*" => self.algorithm(index, last),
             _ if cellix_doc::latex::DRAWN.contains(&name) => self.drawn(index, last),
             _ if VERBATIM.contains(&name) => {

@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [Unreleased]
+
+### Added
+- **Table cells merge and take colours, in LaTeX and Markdown.** Drag across cells, or click one and Shift+click another, then right-click: **Merge Cells** joins them, **Split Cell** parts them again, and **Cell Colour** offers seven light tints and **No Colour**. In a paper this writes `\multicolumn`, `\multirow`, `\cellcolor` and, for a whole row, `\rowcolor`, and adds `\usepackage[table]{xcolor}` and `\usepackage{multirow}` to the preamble when they're missing, in the main file if the table is in one it takes in. A Markdown table asks first, then becomes an HTML table with `colspan`, `rowspan` and the colours (GitHub keeps the merged cells and drops the colours); inserting, aligning and deleting rows and columns keep working on it. The page shows merged cells across their columns and rows and coloured cells on their colour, as the PDF does. Each change to the file is one undo.
+- **Shift+F10 opens the right-click menu at the caret**, so a table's cells can be selected, merged and coloured from the keyboard.
+
 ## [0.24.0] - 2026-12-02
 
 Compass: where every project you track stands, what changed and why, and what needs you.

@@ -1180,6 +1180,27 @@ from the menu. A long file shows its first 2,000 rows and says so. Every table m
 Tab and Shift+Tab go along the row and select what they land on, so typing replaces it, Enter goes
 down the column, and going past the end adds a row.
 
+Cells merge and take colours in a paper's `tabular` (and `tabular*`, `tabularx`) and in a page's
+table. A selection from one cell into another takes the cells between its corners, as a sheet's
+does, and is drawn that way; the menu's Merge Cells joins them, Split Cell parts a merged one, and
+Cell Colour offers seven light tints and No Colour. Both formats read into one grid
+(`cellix_doc::cells`), where a merge grows to take whole any merged cell it cuts. LaTeX writes
+`\multicolumn` across and `\multirow` down, keeping an empty cell in each row a merge runs into, and
+a row it didn't change is written back exactly as it was. A colour is `\cellcolor`, or `\rowcolor`
+for a whole row; a coloured cell merged down is written in its last row as `\multirow{-n}`, since
+colortbl paints each later row over the words of one written in its first. The packages go into the
+preamble of the file the paper is built from: xcolor with `table` right after `\documentclass`, before
+anything such as TikZ loads it with no options, or `table` added to an xcolor already there, or
+`\PassOptionsToPackage` when it's loaded with others; multirow after the last package. Markdown has
+no merged or coloured cells, so the first merge or colour asks, then writes that table as an HTML
+table a row to a line, its header in `<th>`, its alignment as `align`, its spans as `colspan` and
+`rowspan`, its colours as `style="background:…"` (GitHub keeps the spans and drops the colours). The
+page draws such a table as a table, and its rows, columns and alignment edit as a Markdown table's
+do; an HTML table written other ways shows as written. The tints are xcolor's own colours mixed with
+white, and the HTML writes the same hex, so a light page, the PDF and a browser agree; a dark page
+washes the sheet with the colour instead. A merge across columns with no alignment of its own is centred. Each change, with what it adds to the same file's preamble, is one step to undo.
+Shift+F10 opens the menu at the caret, so all of it works from the keys.
+
 Spelling and grammar come from Harper, which runs here with no network. What isn't prose is blanked
 out first, keeping every char in place, so a finding lands on the right word in the source. It runs
 on its own thread after a pause in typing. Words added to the dictionary go in

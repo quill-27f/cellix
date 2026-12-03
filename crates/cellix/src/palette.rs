@@ -282,6 +282,7 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
         Command::GoToReferences => "Shift+F12",
         Command::FormatDocument => "Alt+Shift+F",
         Command::RenameSymbol => "F2",
+        Command::ShowContextMenu => "Shift+F10",
         Command::AddComment => "Alt+C",
         Command::AskAgent => "Alt+A",
         Command::SplitPane => "Ctrl+\\",
@@ -324,7 +325,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 150] = [
+pub const COMMANDS: [(&str, Command); 151] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -478,6 +479,7 @@ pub const COMMANDS: [(&str, Command); 150] = [
     ("Edit: Format Document", Command::FormatDocument),
     ("Edit: Complete", Command::Complete),
     ("Edit: Rename Symbol", Command::RenameSymbol),
+    ("Edit: Show Context Menu", Command::ShowContextMenu),
     // Git
     ("Git: Stash Changes", Command::Stash),
     ("Git: Stash Including Untracked", Command::StashUntracked),

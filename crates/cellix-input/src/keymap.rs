@@ -68,6 +68,7 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         Key::Esc => Cancel,
         Key::F(1) => CommandPalette,
         Key::F(2) => RenameSymbol,
+        Key::F(10) if shift => ShowContextMenu,
         Key::F(5) if mods.alt && shift => PreviousChange,
         Key::F(5) if mods.alt => NextChange,
         Key::F(8) if shift => PreviousProblem,

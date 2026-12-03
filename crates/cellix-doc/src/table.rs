@@ -82,6 +82,12 @@ fn parse(text: &str) -> Option<Table> {
     Some(Table { rows, aligns })
 }
 
+/// A table's rows, header first, each as long as the widest, and each column's alignment.
+pub fn rows_of(text: &str) -> Option<(Vec<Vec<String>>, Vec<Align>)> {
+    let table = parse(text)?;
+    Some((table.rows, table.aligns))
+}
+
 fn print(table: &Table) -> String {
     let columns = table.aligns.len();
     let widths: Vec<usize> = (0..columns)
