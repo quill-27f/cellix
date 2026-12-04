@@ -383,5 +383,9 @@ mod host {
         pub fn program_size(&self) -> Option<[u16; 4]> {
             match *self {}
         }
+
+        pub fn replayed(&self) -> usize {
+            match *self {}
+        }
     }
 }

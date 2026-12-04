@@ -2677,7 +2677,12 @@ cursor keys, the mouse's reporting and its encoding, the wheel's arrows, bracket
 host follows what drops out of what it keeps, so it knows the modes in force where that begins,
 and sets them again ahead of it, the alternate screen first. Codex runs on the alternate screen
 with the mouse its own; joined again after a long session, as after an SSH link dropped, it was
-shown on the main screen with the mouse Cellix's, and the wheel scrolled nothing. Peek has the
+shown on the main screen with the mouse Cellix's, and the wheel scrolled nothing. What the host
+kept is the program's past, and the questions it asked its terminal there (the device's
+attributes, the cursor's place, colours, modes) were answered when it asked: a joining Cellix
+takes them in for what they change and answers none of them. The host sends what it kept, then
+whether a shell is at its prompt, then anything new, under one lock, so the first word of the
+prompt is where the past ends (`Held::replayed`); only what comes after is answered. Peek has the
 keys while it's open, as it had the pastes: keys went to the tab under its card while the pane
 had the keyboard.
 

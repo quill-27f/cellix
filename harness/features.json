@@ -9518,5 +9518,19 @@
     "title": "The wheel over a full-screen program in a held terminal tab reaches the program after a hang-up and a new Cellix joins it, its modes long gone from what the host keeps (the real binary)",
     "test": "the_wheel_over_a_rejoined_full_screen_program_still_reaches_it",
     "passes": true
+  },
+  {
+    "id": "rejoin-answers-only-live-questions",
+    "milestone": 20,
+    "title": "A Cellix joining a held program answers none of the questions to its terminal in what the host kept, only those it asks after the join (the real binary)",
+    "test": "a_rejoined_program_is_answered_only_what_it_asks_after_the_join",
+    "passes": true
+  },
+  {
+    "id": "rejoin-types-nothing-at-a-prompt",
+    "milestone": 20,
+    "title": "A prompt in a held terminal tab isn't typed old answers when a Cellix joins it again (the real binary)",
+    "test": "a_prompt_rejoined_is_not_typed_answers_to_old_questions",
+    "passes": true
   }
 ]

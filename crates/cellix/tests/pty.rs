@@ -2298,6 +2298,141 @@ fn the_wheel_over_a_rejoined_full_screen_program_still_reaches_it() {
     let _ = next.wait_end();
 }
 
+/// The questions a program in a terminal tab asks its terminal as it starts, as Codex does:
+/// the device's attributes, the cursor's place, the colours, a mode, the Kitty keys.
+#[cfg(unix)]
+const ASKED_AT_START: &str =
+    "printf '\\033[c\\033[6n\\033]10;?\\033\\\\\\033]11;?\\033\\\\\\033[?1007$p\\033[?u'";
+
+/// Starts `script` as a program in a terminal tab of a Cellix on `root`, waits for `shown`,
+/// hangs that Cellix up and starts the next, which joins the program, and gives it once it
+/// shows `shown` again and has had a moment to take in what the host kept, with how long
+/// `heard` was as the first one hung up.
+#[cfg(unix)]
+fn rejoined_after_a_hang_up(
+    root: &Path,
+    cache: &Path,
+    (script, shown): (&str, &str),
+    heard: &Path,
+) -> (Screen, usize) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = root.join("stand-in");
+    std::fs::write(&program, format!("#!/bin/sh\n{script}")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("XDG_CACHE_HOME", cache), ("SHELL", Path::new("/bin/sh"))];
+    let mut screen = Screen::start_with(root, &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane
+    screen.send(format!("{}\r", program.display()).as_bytes());
+    screen.wait_for(shown);
+    std::thread::sleep(Duration::from_millis(500));
+    let before = std::fs::read(heard).map_or(0, |h| h.len());
+    let pid = screen.child.process_id().unwrap() as i32;
+    // SAFETY: kill only sends a signal to the child this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.wait_exit();
+    drop(screen);
+    let mut next = Screen::start_with(root, &["hello.txt"], &env);
+    next.wait_for("kept running while you were away");
+    next.wait_for(shown);
+    std::thread::sleep(Duration::from_millis(1500));
+    (next, before)
+}
+
+/// What a file holds from `since` on, with its escapes made visible.
+#[cfg(unix)]
+fn heard_since(file: &Path, since: usize) -> String {
+    let all = std::fs::read(file).unwrap_or_default();
+    String::from_utf8_lossy(all.get(since..).unwrap_or_default()).replace('\x1b', "\\e")
+}
+
+/// A Cellix joining a program again shows it what the host kept, the program's old questions
+/// to its terminal among it, and answered every one of them again: the answers reached the
+/// program as input long after it had stopped waiting for them. Only what the program asks
+/// after the join is answered. Seen with Codex behind a relay that logged its input: each
+/// rejoin sent it `\e[?1007;1$y\e[?6c\e[2;1R\e]10;rgb:…` and the cursor places it asked for
+/// since.
+#[test]
+#[cfg(unix)]
+fn a_rejoined_program_is_answered_only_what_it_asks_after_the_join() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let heard = root.join("heard");
+    let again = root.join("ask-again");
+    // It asks at its start, and asks again whenever `ask-again` appears, as a program does
+    // when something tells it to look at its terminal anew.
+    let script = format!(
+        "stty raw -echo\n{ASKED_AT_START}\nprintf 'stand-in asked\\r\\n'\n\
+         ( while :; do if [ -f '{again}' ]; then rm -f '{again}'; printf '\\033[5n'; fi; \
+         sleep 0.1; done ) &\nexec cat >> '{heard}'\n",
+        again = again.display(),
+        heard = heard.display(),
+    );
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let shown = (script.as_str(), "stand-in asked");
+    let (mut next, since) = rejoined_after_a_hang_up(&root, cache.path(), shown, &heard);
+    // The first Cellix answered as it asked.
+    let first = heard_since(&heard, 0);
+    assert!(
+        first.contains("rgb:"),
+        "the first Cellix never answered: {first}"
+    );
+    // Nothing reached it as the next Cellix joined, though its questions were in what it showed.
+    let joined = heard_since(&heard, since);
+    for answer in ["$y", "R", "rgb:", "?6c"] {
+        assert!(
+            !joined.contains(answer),
+            "answered an old question again ({answer}): {joined}"
+        );
+    }
+    // A question asked now is answered.
+    std::fs::write(&again, "").unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !heard_since(&heard, since).contains("\\e[0n") {
+        assert!(
+            Instant::now() < deadline,
+            "a question asked after the join went unanswered: {}\n{}",
+            heard_since(&heard, since),
+            next.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    next.close();
+    let _ = next.wait_end();
+}
+
+/// The same at a prompt, which is where those answers showed: a program asks its questions,
+/// reads the answers and ends, and a line is read at the prompt after it, as a shell's is. A
+/// Cellix joining it again typed the old answers there, as if the person had.
+#[test]
+#[cfg(unix)]
+fn a_prompt_rejoined_is_not_typed_answers_to_old_questions() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let script = format!(
+        "stty raw -echo min 0 time 10\n{ASKED_AT_START}\nsleep 1\n\
+         dd bs=4096 count=1 > /dev/null 2>&1\nstty sane\nprintf 'prompt> '\nexec cat\n"
+    );
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let shown = (script.as_str(), "prompt>");
+    let nothing = root.join("nothing");
+    let (mut next, _) = rejoined_after_a_hang_up(&root, cache.path(), shown, &nothing);
+    let screen = next.contents();
+    let prompt = screen.lines().find(|l| l.contains("prompt>")).unwrap_or("");
+    assert!(
+        !prompt.contains("rgb:") && !prompt.contains("6c"),
+        "old answers typed at the prompt: {prompt:?}\n{screen}"
+    );
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    next.close();
+    let _ = next.wait_end();
+}
+
 /// Everything Cellix has written, as text.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn written(screen: &Screen) -> String {
