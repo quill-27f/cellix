@@ -2314,7 +2314,7 @@ def many_scenes(scratch, tracked, side):
     shoot("216-compass-decisions-many", decisions, cwd=maven, size="110x34",
           expect="Not on the record")
     compass_home(every)
-    shoot("217-compass-decisions-many-wide", decisions, cwd=maven, size="170x28",
+    shoot("217-compass-decisions-many-wide", decisions, cwd=maven, size="170x24",
           expect="Not on the record")
     compass_home(every)
     shoot("218-compass-map-short", [*side, ["click", *ON("Map")], ["until", "Press a mark"],

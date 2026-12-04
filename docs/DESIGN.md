@@ -3762,8 +3762,11 @@ was read, else `you` or an agent), `confirmed`, a note's `id`, `before`/`after`,
   last commit.
 - Where it stands: the latest release's changelog summary while the last commit is within a
   week of it ("Released 0.23.0: terminal-browser opens its pages in Cellix…"), else the latest
-  progress heading, else the last commit's subject, else "Nothing recorded yet." Always one
-  sentence.
+  progress heading, else the last commit's subject. With none of them it's said from what's
+  recorded, the takeaway first: what waits for the person's yes ("21 decisions and changes from
+  the catch-up wait for your yes."), else the latest decision or change, said again as notes
+  are answered; "Nothing recorded yet." only with nothing at all (0.25.3 said it over a
+  catch-up's 21 notes). Always one sentence.
 - `since(&project, t)`: what changed after `t` in a few sentences: commits counted, releases
   (one with its summary, several as a range), milestones merged, the three latest decisions and
   notes (an unconfirmed one says so), and what needs the person.

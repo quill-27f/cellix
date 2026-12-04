@@ -1834,7 +1834,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     // Where each one is: a project a row, its lane, and what's next for it where there's
     // room for that after the lane.
     pen.heading((x, r), "Where each one is", None, right);
-    legend(pen, (x, r, right));
+    let _ = legend(pen, (x, r, right));
     r += 1;
     let next = if right.saturating_sub(x) >= NAMES + NEXT + 50 {
         NEXT
@@ -1868,8 +1868,9 @@ fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> 
     r
 }
 
-/// The legend for lanes, at the right of the heading's row.
-fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) {
+/// The legend for lanes, at the right of the heading's row; none where there's no room for
+/// it. Whether it was drawn.
+fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) -> bool {
     let theme = pen.theme;
     let quiet = theme.secondary_words();
     let items = [
@@ -1884,7 +1885,7 @@ fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) {
         .sum::<u16>()
         + 8;
     if right < x + 24 + wide {
-        return;
+        return false;
     }
     let mut at = right - wide;
     for (mark, words) in items {
@@ -1898,6 +1899,7 @@ fn legend(pen: &mut Pen, (x, r, right): (u16, u16, u16)) {
         pen.line((at, at + 2), y, true, quiet);
     }
     pen.words((at + 3, r), "Quiet", (quiet, false, 80), right);
+    true
 }
 
 /// One project on All projects, a row of its own: its name and status beside its lane, and
@@ -2228,9 +2230,12 @@ fn map(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, 
             r += 1;
         }
     }
-    r += 1;
-    legend(pen, (x, r, lanes_right));
-    r += 2;
+    // The legend under the lanes, a row clear of them; where there's no room for it, the
+    // detail under the lanes stands right under them rather than under its empty rows, which
+    // pushed it three rows down and past a short window's foot.
+    if legend(pen, (x, r + 1, lanes_right)) {
+        r += 3;
+    }
     match beside(x, right) {
         Some(_) => r.max(detail_beside(pen, page, project, (detail_x, top, r, right))),
         None => detail(pen, page, project, (x, r, right)),

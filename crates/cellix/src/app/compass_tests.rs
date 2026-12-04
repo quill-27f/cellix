@@ -1645,3 +1645,47 @@ fn a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view() {
         "{text}"
     );
 }
+
+/// Where a project with nothing Compass reads but a catch-up's notes stands says what waits
+/// for the person, on its page and in the sidebar, where it said "Nothing recorded yet." over
+/// the notes listed under it (the report on 0.25.3); once they're all recorded, the latest.
+#[test]
+fn where_a_project_of_notes_alone_stands_says_what_waits_for_you() {
+    let dir = many_decisions(3);
+    let mut app = App::new(dir.path().to_path_buf(), (170, 40));
+    let grid = decisions_page(&mut app);
+    let text = grid.text();
+    assert!(!text.contains("Nothing recorded yet."), "{text}");
+    assert!(
+        text.contains("3 decisions and changes from the catch-up wait for your yes."),
+        "{text}"
+    );
+    // The sidebar's says it too, wrapped to its width.
+    let sidebar = |y: u16| -> String {
+        grid.row_text(y)
+            .chars()
+            .take(usize::from(app.sheet_area().x))
+            .collect()
+    };
+    assert!(
+        (0..grid.height()).any(|y| sidebar(y).contains("3 decisions and changes")),
+        "{text}"
+    );
+
+    // Recorded, it's the latest of them.
+    click(&mut app, place(&grid, "Review them", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Record all 3", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Yes, record all", false));
+    let text = screen(&app).text();
+    assert!(
+        text.contains(
+            "Decided: note 03 members will sign in through each brand's own Ory instance, not \
+             one login shared by every brand."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("wait for your yes"), "{text}");
+    assert!(!text.contains("Nothing recorded yet."), "{text}");
+}

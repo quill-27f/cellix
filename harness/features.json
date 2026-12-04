@@ -9525,5 +9525,19 @@
     "title": "On a wide Compass page the detail beside a long list stays beside the rows in view as it scrolls",
     "test": "a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view",
     "passes": true
+  },
+  {
+    "id": "compass-stands-on-notes",
+    "milestone": 20,
+    "title": "Where a project with no release, progress or commit stands says what waits for the person's yes, else the latest decision or change, never \"Nothing recorded yet.\" over notes",
+    "test": "where_it_stands_without_history_says_what_waits_then_the_latest_change",
+    "passes": true
+  },
+  {
+    "id": "compass-stands-on-notes-shown",
+    "milestone": 20,
+    "title": "A catch-up's notes alone: the project's page and the sidebar say what waits for the person where it stands, and the latest once they're recorded",
+    "test": "where_a_project_of_notes_alone_stands_says_what_waits_for_you",
+    "passes": true
   }
 ]

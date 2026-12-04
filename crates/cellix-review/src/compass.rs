@@ -738,6 +738,9 @@ pub fn recount_catch_ups(project: &mut Project) {
         }
     }
     project.needs_you.sort_by_key(|need| need.at);
+    if !project.stands_read {
+        project.where_it_stands = stands_on_notes(&project.events);
+    }
 }
 
 /// When `text` says: a date, `yyyy-mm-dd`, at its noon, or a commit, at its time, with its
@@ -1194,6 +1197,10 @@ pub struct Project {
     pub status: Status,
     /// One plain sentence.
     pub where_it_stands: String,
+    /// Whether where it stands was read from a release, the progress file or a commit. If not,
+    /// it's said from the decisions and notes (`stands_on_notes`), and again as they're answered.
+    #[serde(skip)]
+    pub stands_read: bool,
     pub needs_you: Vec<Need>,
     /// Oldest first.
     pub events: Vec<Event>,
@@ -1628,13 +1635,14 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
     }
 
     events.sort_by_key(|event| event.at);
-    let where_it_stands = where_it_stands(&releases, latest_progress, last);
+    let read_stands = where_it_stands(&releases, latest_progress, last);
     let mut project = Project {
         root: root.clone(),
         name,
         kind: tracked.kind,
         status: Status::Quiet { days: 0 },
-        where_it_stands,
+        stands_read: read_stands.is_some(),
+        where_it_stands: read_stands.unwrap_or_default(),
         needs_you: needs,
         events,
         releases,
@@ -1672,16 +1680,17 @@ pub fn status_of(finished: bool, needs: &[Need], last_commit: Option<u64>, now: 
 }
 
 /// The latest release's summary while the work hasn't gone far past it, else the latest
-/// progress entry, else the last commit's subject: one sentence, always.
+/// progress entry, else the last commit's subject: one sentence. None with none of them, for
+/// `stands_on_notes` to say.
 fn where_it_stands(
     releases: &[Release],
     progress: Option<(u64, String)>,
     last: Option<&Commit>,
-) -> String {
+) -> Option<String> {
     if let Some(release) = releases.last()
         && last.is_none_or(|c| c.at.saturating_sub(release.at) <= RECENT_RELEASE_DAYS * DAY)
     {
-        return if release.summary.is_empty() {
+        return Some(if release.summary.is_empty() {
             format!("Released {}.", release.version)
         } else {
             format!(
@@ -1689,15 +1698,49 @@ fn where_it_stands(
                 release.version,
                 lower_first(&sentence(&release.summary))
             )
-        };
+        });
     }
     if let Some((_, title)) = progress {
-        return sentence(&title);
+        return Some(sentence(&title));
     }
-    if let Some(commit) = last {
-        return sentence(&without_ids(&commit.subject));
+    last.map(|commit| sentence(&without_ids(&commit.subject)))
+}
+
+/// Where a project with no release, progress or commit to read stands, by what's recorded in
+/// it, the takeaway first: what waits for the person's yes ("21 decisions and changes from the
+/// catch-up wait for your yes."), else the latest decision or change, else nothing. Said
+/// "Nothing recorded yet." over a catch-up's 21 notes (the report on 0.25.3).
+fn stands_on_notes(events: &[Event]) -> String {
+    let waiting: Vec<&Event> = events.iter().filter(|e| !e.confirmed).collect();
+    if !waiting.is_empty() {
+        let n = waiting.len();
+        let what = if waiting.iter().all(|e| e.kind.is_change()) {
+            if n == 1 {
+                "decision or change"
+            } else {
+                "decisions and changes"
+            }
+        } else if n == 1 {
+            "note"
+        } else {
+            "notes"
+        };
+        let from = if waiting.iter().all(|e| e.catch_up.is_some()) {
+            " from the catch-up"
+        } else {
+            ""
+        };
+        let verb = if n == 1 { "waits" } else { "wait" };
+        return format!("{n} {what}{from} {verb} for your yes.");
     }
-    "Nothing recorded yet.".to_string()
+    events
+        .iter()
+        .filter(|e| e.kind.is_change())
+        .max_by_key(|e| e.at)
+        .map_or_else(
+            || "Nothing recorded yet.".to_string(),
+            |e| sentence(&e.title),
+        )
 }
 
 /// A commit's subject without the identifiers it ends with, which belong to the evidence:
@@ -3493,6 +3536,49 @@ mod tests {
         assert_eq!(nothing.status, Status::Quiet { days: 0 });
         let kinds: Vec<FlagKind> = nothing.flags.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, [FlagKind::NoDecisions, FlagKind::NoPlan]);
+    }
+
+    /// With no release, progress or commit to read, where it stands is said from the notes:
+    /// what waits for the person's yes, then the latest decided or changed; never "Nothing
+    /// recorded yet." over notes.
+    #[test]
+    fn where_it_stands_without_history_says_what_waits_then_the_latest_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let tracked = Tracked::new(root, Kind::Product);
+        let now = ms("2026-12-21");
+        let agent = |title: &str, day: &str| NewNote {
+            title: title.into(),
+            by: "Claude Code".into(),
+            at: Some(ms(day)),
+            ..NewNote::default()
+        };
+        let first = note(
+            root,
+            NoteKind::Decision,
+            agent("Brands sign in on their own", "2026-12-01"),
+        )
+        .unwrap();
+        let second = note(
+            root,
+            NoteKind::Change,
+            agent("Gift cards wait until launch", "2026-12-10"),
+        )
+        .unwrap();
+        let stands = || read(&tracked, now).where_it_stands;
+        assert_eq!(stands(), "2 decisions and changes wait for your yes.");
+        confirm(root, &second).unwrap();
+        assert_eq!(stands(), "1 decision or change waits for your yes.");
+        confirm(root, &first).unwrap();
+        assert_eq!(stands(), "Plan changed: gift cards wait until launch.");
+        // Answered where the read hasn't caught up, it's said again as the rest is counted.
+        let mut project = read(&tracked, now);
+        project.events.iter_mut().for_each(|e| e.confirmed = false);
+        recount_catch_ups(&mut project);
+        assert_eq!(
+            project.where_it_stands,
+            "2 decisions and changes wait for your yes."
+        );
     }
 
     /// What changed since a time: commits counted, releases as a range, the milestone, the
