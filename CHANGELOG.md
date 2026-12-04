@@ -2,6 +2,15 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.25.5] - 2026-12-04
+
+A catch-up reaches Claude Code however its hooks stand, a hover no longer resizes a full-screen program, and catch-ups write the plan and a research project's runs and paper.
+
+### Fixed
+- **A catch-up reaches Claude Code whose hooks don't reach Cellix.** The work went in only once the agent said it was ready, which a corporate build or a wrapper never does, so the tab opened empty. The work now goes in as the program's own argument — Claude Code's first prompt — so it owns its startup, its trust question and submitting it, with nothing typed in and no readiness to wait on. The card says "starting" until the start has answered; a start that never answers offers **Send instructions now** after the longest a start may take, never sending the whole work again on a guess where the start itself carried it; and a catch-up taken on by a new window after a restart offers the button rather than pretending the work was sent.
+- **A hover no longer resizes a full-screen program.** Moving the mouse over a Codex session sized the program to the window, making it reflow and blink until it settled. Mouse reports now reach the program without ever sizing it, the mouse-reporting modes replay as the terminal takes them — the last asked for wins — and a session started by the folder's broker is fitted to the pane at once.
+- **Catch-ups write the plan, and a research project's runs and paper.** Projects tracked before a plan file existed showed "There's no plan file to compare" and an empty Research tab. The catch-up now reuses the plan Compass reads (`docs/PLAN.md` and the others), copies one that lives elsewhere such as `paper/PLAN.md`, and only where none exists writes `docs/PLAN.md` from the history. In a research project it sets up what the Research view reads: the manuscript under `paper/`, reference rows from the paper's published numbers with their sources, and run rows from actual results. The Plan tab's empty state says a catch-up writes the plan.
+
 ## [0.25.4] - 2026-12-04
 
 A catch-up starts after an upgrade and reaches Claude Code however it's set up, Compass keeps its cards on the page, and programs rejoined after a restart aren't answered old questions.

@@ -5758,3 +5758,9 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Test: `the_catch_up_prompt_is_the_skills_catching_up` now proves the plan and research steps are in the prompt (`compass-catch-up-prompt`'s title says so).
 - Unverified: a real catch-up writing a plan and setting up a research project (the gensr project's `paper/PLAN.md` is exactly the copy case); a manuscript outside the repo's conventions still needs the person to say where it is.
 - Next: replies' buttons and Edit/Delete (#11), Codex's replies not reaching the Comments pane (#12).
+
+## Release 0.25.5 (2026-12-04)
+
+- Three fixes merged in one commit with each as a parent: the catch-up's work as the start's own argument (a2ee5340), the hover that never sizes a program and the mouse modes' replay (0bdcac19), and the catch-up writing plans and research setup (9c2dfdab). The user's word: "release automatically".
+- Unverified: the corporate machine's catch-up with its Claude Code (delivery by launch now, which a wrapper can only break by dropping arguments); the Codex pane on the corporate machine end to end; a real catch-up writing a plan and setting up a research project.
+- Still open: replies' buttons and Edit/Delete in the remote doc review (#11), Codex's replies not reaching the Comments pane (#12).
