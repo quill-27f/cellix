@@ -5851,3 +5851,39 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   table and quiet here; the Research page scrolls its tabs away. Say which to take next.
 - Unverified: the light theme; the cell tier's pictures (the App tests draw cells, but
   no tour scene shows them); the narrow research detail with its third button.
+
+## The Runs tab, held by Codex's gate and opened again (2026-12-04)
+
+- Codex's second review held the gate on two correctness issues and named the rest;
+  this slice applies them:
+  - The pick and the pin are the runs' folders, and the read sample its step, never a
+    row or a place in the series: a reference row added, a run alphabetically earlier,
+    or a capped tail dropping an old sample no longer silently changes what's charted.
+    The indices derive against the refreshed snapshot; Tab walks the folders; the keys
+    hold a step, so an appended line never moves the sample the person was inspecting.
+  - The cell tier's bucket rows quantize the same way at both ends (floor..ceil), so a
+    bucket crossing one sub-row still lands; rows clip to the plot and to the page. A
+    two-point ramp's test asserts a glyph in every column between the ends.
+  - Only a degenerate range is expanded, so a real short span keeps its own scale and
+    its axis says the truth; the pointer maps back through the plot's own transform.
+  - A chart whose top is scrolled away still draws its foot: rows and strips clip to
+    the page, the divider follows it, and the readout stays.
+  - The picked row's wash was reversed (84% accent under accent text); it's the blue
+    at 16% over the sheet. FROM THE PAPERS no longer heads a project with no reference
+    rows, and a pick of None never lights the published rows.
+  - The Compass window's reader dropped every re-read after a look, because the guard
+    compared seen times: a commit's new run never reached a window whose settings file
+    was absent. The guard now compares what's tracked, and the window's seen times
+    stand.
+- The skill's Catching up gained step 5, on the user's direction: training can run
+  anywhere — this machine, a Kubernetes cluster, SageMaker, another box — and the agent
+  brings the data points into the project (runs/<name>/results.json, and
+  runs/<name>/history.jsonl appended with only the samples since the last copy), a
+  finished run once from whatever logs remain, a running one each check-in, numbers
+  only from files read. The Runs tab's poll follows the appended file, so the person
+  sees the monitoring without touching the trainer.
+- Tests, each failed before its fix: the two-point ramp's columns; a pick holding its
+  run as a committed new run reshuffles the rows; a chart following its run's append
+  until a key holds a step, then staying; a page scrolled past the chart's top still
+  drawing the foot; the table's detail opening the run's history (earlier). The catch-up
+  prompt's test covers the new step's words.

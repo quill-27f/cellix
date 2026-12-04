@@ -364,9 +364,13 @@ impl Compass {
             match answer {
                 Answer::Read(tracking, projects) => {
                     // A read of what was tracked before a change here is stale: the one
-                    // asked for after it is on its way.
-                    if self.file.is_some() || tracking == self.tracking {
+                    // asked for after it is on its way. What's been looked at isn't what's
+                    // tracked, so the seen times don't count, and the window's own stand.
+                    let same = tracking.tracked == self.tracking.tracked;
+                    if self.file.is_some() || same {
+                        let seen = std::mem::take(&mut self.tracking.seen);
                         self.tracking = tracking;
+                        self.tracking.seen = seen;
                         self.projects = projects;
                         self.fresh = true;
                         // A plan compared before is compared again when next shown.

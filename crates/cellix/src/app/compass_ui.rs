@@ -401,7 +401,8 @@ impl App {
                     .as_deref()
                     .and_then(|r| self.compass.project(r))
                     .and_then(|p| p.research.as_ref())
-                    .map_or(0, |research| research.reference.len());
+                    .and_then(|research| research.runs.first())
+                    .map(|run| run.folder.clone());
                 let to_runs = self
                     .compass_page
                     .as_ref()
@@ -411,9 +412,9 @@ impl App {
                         page.selected = picked;
                     }
                     if to_runs {
-                        page.runs.row = first_run;
+                        page.runs.run = first_run;
                         page.runs.metric.clear();
-                        page.runs.hover = None;
+                        page.runs.step = None;
                         page.runs.pinned = None;
                     }
                     page.view = which;
@@ -436,29 +437,24 @@ impl App {
             // the pointer.
             CompassHit::RunPick(row) => self.pick_runs_row(row),
             CompassHit::RunPin(row) => {
+                let folder = self.runs_row_folder(row);
                 if let Some(page) = &mut self.compass_page {
-                    if page.runs.pinned == Some(row) {
+                    if page.runs.pinned == folder {
                         page.runs.pinned = None;
                     } else {
                         // Only a run pins: a published row has no steps to chart.
-                        let is_run = page
-                            .project
-                            .as_deref()
-                            .and_then(|root| self.compass.project(root))
-                            .and_then(|project| project.research.as_ref())
-                            .is_some_and(|research| row >= research.reference.len());
-                        if is_run {
-                            page.runs.pinned = Some(row);
+                        if folder.is_some() {
+                            page.runs.pinned = folder;
                         }
                     }
-                    page.runs.hover = None;
+                    page.runs.step = None;
                 }
                 self.load_runs_histories();
             }
             CompassHit::RunMetric(metric) => {
                 if let Some(page) = &mut self.compass_page {
                     page.runs.metric = metric;
-                    page.runs.hover = None;
+                    page.runs.step = None;
                 }
             }
             CompassHit::RunsOf(folder) => {
@@ -466,20 +462,9 @@ impl App {
                 // folder, however the table orders the rows.
                 if let Some(page) = &mut self.compass_page {
                     page.view = crate::compass_view::View::Runs;
-                    if let Some(row) = page
-                        .project
-                        .as_deref()
-                        .and_then(|root| self.compass.project(root))
-                        .and_then(|project| project.research.as_ref())
-                        .and_then(|research| {
-                            let at = research.runs.iter().position(|run| run.folder == folder)?;
-                            Some(at + research.reference.len())
-                        })
-                    {
-                        page.runs.row = row;
-                    }
+                    page.runs.run = Some(folder);
                     page.runs.pinned = None;
-                    page.runs.hover = None;
+                    page.runs.step = None;
                     page.runs.metric.clear();
                     page.top = 0;
                 }
@@ -1612,34 +1597,44 @@ impl App {
     /// pick and pin, so the two stay compared and a run never stands beside itself. The
     /// histories keep only what the two still need, by their folders, never by a row's
     /// place.
+    /// A list row's run folder: None for a published row, whose numbers have no steps.
+    fn runs_row_folder(&self, row: usize) -> Option<String> {
+        let page = self.compass_page.as_ref()?;
+        let research = page
+            .project
+            .as_deref()
+            .and_then(|root| self.compass.project(root))?
+            .research
+            .as_ref()?;
+        research
+            .runs
+            .get(row.checked_sub(research.reference.len())?)
+            .map(|run| run.folder.clone())
+    }
+
+    /// The Runs view's pick, moved to the run at `row` by a press: picking the pinned
+    /// run swaps pick and pin, so the two stay compared and a run never stands beside
+    /// itself. The pick is the run's folder, so the rows may move under it.
     pub(super) fn pick_runs_row(&mut self, row: usize) {
+        let folder = self.runs_row_folder(row);
+        self.pick_runs_folder(folder);
+    }
+
+    /// The Runs view's pick, moved to `folder` (None for a published row): the swap as
+    /// above, the histories kept for what the two runs still need.
+    pub(super) fn pick_runs_folder(&mut self, folder: Option<String>) {
         let Some(page) = &mut self.compass_page else {
             return;
         };
-        if page.runs.pinned == Some(row) {
-            page.runs.pinned = Some(page.runs.row);
+        if page.runs.pinned.is_some() && page.runs.pinned == folder {
+            page.runs.pinned = page.runs.run.clone();
         }
-        page.runs.row = row;
-        page.runs.hover = None;
-        let keep: Vec<String> = page
-            .project
-            .as_deref()
-            .and_then(|root| self.compass.project(root))
-            .and_then(|project| project.research.as_ref())
-            .map(|research| {
-                [Some(page.runs.row), page.runs.pinned]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|at| {
-                        research
-                            .runs
-                            .get(at.checked_sub(research.reference.len())?)
-                            .map(|run| run.folder.clone())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        page.runs.history.retain(|folder, _| keep.contains(folder));
+        page.runs.run = folder;
+        page.runs.step = None;
+        page.runs.history.retain(|kept, _| {
+            Some(kept.as_str()) == page.runs.run.as_deref()
+                || Some(kept.as_str()) == page.runs.pinned.as_deref()
+        });
         self.load_runs_histories();
     }
 
@@ -1657,23 +1652,12 @@ impl App {
         else {
             return false;
         };
-        let Some(research) = &project.research else {
-            return false;
-        };
-        let mut want: Vec<String> = Vec::new();
-        for row in [Some(page.runs.row), page.runs.pinned]
+        let _ = &project.research;
+        let want: Vec<String> = [&page.runs.run, &page.runs.pinned]
             .into_iter()
             .flatten()
-        {
-            // A published row holds no steps: its numbers stand in the reference alone.
-            let Some(run) = row
-                .checked_sub(research.reference.len())
-                .and_then(|at| research.runs.get(at))
-            else {
-                continue;
-            };
-            want.push(run.folder.clone());
-        }
+            .cloned()
+            .collect();
         let mut changed = false;
         for folder in &want {
             let path = project.root.join("runs").join(folder).join("history.jsonl");
@@ -1702,10 +1686,9 @@ impl App {
         // the run has it, and none yet (or one the new run lacks) takes its first.
         let picked = page
             .runs
-            .row
-            .checked_sub(research.reference.len())
-            .and_then(|at| research.runs.get(at))
-            .and_then(|run| page.runs.history.get(&run.folder))
+            .run
+            .as_deref()
+            .and_then(|folder| page.runs.history.get(folder))
             .map(|(_, history)| {
                 history
                     .series

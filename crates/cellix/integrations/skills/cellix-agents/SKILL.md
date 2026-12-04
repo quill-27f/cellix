@@ -191,6 +191,24 @@ cellix compass note --kind change "Search waits until sync is done" --why "Sync 
    never from memory. What's already there stays.
 6. Finish with one paragraph on where the project stands now.
 
+5. In a research project, the results stand here too, so their tab reads them: each run's
+   `runs/<name>/results.json` (its metrics, `status` and `progress`), and, for the Runs
+   tab's charts, `runs/<name>/history.jsonl` — one sample a line, appended as the run
+   trains:
+
+   {"step": 40, "metrics": {"val/loss": 0.31}}
+
+   Training can run anywhere: on this machine, on a Kubernetes cluster, on SageMaker, on
+   another box. A run on this machine may write these files itself; wherever the data
+   lives, it's yours to bring into the project so the person sees the monitoring: read the
+   run's logs or metrics however you can (its files, `kubectl logs`, `aws sagemaker`,
+   `aws logs`, `scp`, the trainer's own endpoint), and write what you found —
+   `results.json` for a run's state, `history.jsonl` appended with only the samples since
+   the last copy, never rewriting lines already there. A run that finished gets its files
+   written once, from whatever of its logs still exists; a run still going gets a fresh
+   copy each time you check in, at most every few hours. Numbers only from the files you
+   read, never invented.
+
 Your notes wait for the person's yes, and they review them together.
 
 ## Clean up

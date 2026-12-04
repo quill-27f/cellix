@@ -11071,45 +11071,35 @@ impl App {
                     .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
             {
                 // The keys move within the same snapshot the chart draws, so the two
-                // never disagree; the poll re-reads the file as it grows.
+                // never disagree; the poll re-reads the file as it grows. The held
+                // sample is the step, so an appended line never moves it.
                 self.load_runs_histories();
                 let Some(page) = &mut self.compass_page else {
                     return;
                 };
-                let Some(project) = page
-                    .project
-                    .as_deref()
-                    .and_then(|root| self.compass.project(root))
-                else {
+                let Some(folder) = page.runs.run.clone() else {
                     return;
                 };
-                let Some(research) = &project.research else {
-                    return;
-                };
-                let Some(run) = page
-                    .runs
-                    .row
-                    .checked_sub(research.reference.len())
-                    .and_then(|at| research.runs.get(at))
-                else {
-                    return;
-                };
-                let Some((_, history)) = page.runs.history.get(&run.folder) else {
+                let Some((_, history)) = page.runs.history.get(&folder) else {
                     return;
                 };
                 let Some(series) = history.metric(&page.runs.metric) else {
                     return;
                 };
+                if series.points.is_empty() {
+                    return;
+                }
                 let at = page
                     .runs
-                    .hover
+                    .step
+                    .and_then(|step| crate::compass_view::nearest(series, step))
                     .unwrap_or(series.points.len().saturating_sub(1));
-                let step = if matches!(command, Command::Move(cellix_input::Direction::Left, _)) {
+                let at = if matches!(command, Command::Move(cellix_input::Direction::Left, _)) {
                     at.saturating_sub(1)
                 } else {
                     (at + 1).min(series.points.len().saturating_sub(1))
                 };
-                page.runs.hover = Some(step);
+                page.runs.step = Some(series.points[at].0);
             }
             Command::Move(cellix_input::Direction::Top, _)
             | Command::Move(cellix_input::Direction::Bottom, _)
@@ -11123,36 +11113,24 @@ impl App {
                 let Some(page) = &mut self.compass_page else {
                     return;
                 };
-                let Some(project) = page
-                    .project
-                    .as_deref()
-                    .and_then(|root| self.compass.project(root))
-                else {
+                let Some(folder) = page.runs.run.clone() else {
                     return;
                 };
-                let Some(research) = &project.research else {
-                    return;
-                };
-                let Some(run) = page
-                    .runs
-                    .row
-                    .checked_sub(research.reference.len())
-                    .and_then(|at| research.runs.get(at))
-                else {
-                    return;
-                };
-                let Some((_, history)) = page.runs.history.get(&run.folder) else {
+                let Some((_, history)) = page.runs.history.get(&folder) else {
                     return;
                 };
                 let Some(series) = history.metric(&page.runs.metric) else {
                     return;
                 };
+                if series.points.is_empty() {
+                    return;
+                }
                 let at = if matches!(command, Command::Move(cellix_input::Direction::Top, _)) {
                     0
                 } else {
                     series.points.len().saturating_sub(1)
                 };
-                page.runs.hover = Some(at);
+                page.runs.step = Some(series.points[at].0);
             }
             // Tab walks the pick down the runs, past the published rows, whose numbers
             // have no steps; Shift+Tab walks it back.
@@ -11175,23 +11153,25 @@ impl App {
                 let Some(research) = &project.research else {
                     return;
                 };
-                let runs_start = research.reference.len();
-                let Some(runs_end) = runs_start.checked_add(research.runs.len()) else {
-                    return;
-                };
-                if runs_end == runs_start {
+                let folders: Vec<&str> = research
+                    .runs
+                    .iter()
+                    .map(|run| run.folder.as_str())
+                    .collect();
+                if folders.is_empty() {
                     return;
                 }
-                let row = if matches!(command, Command::Indent) {
-                    page.runs
-                        .row
-                        .saturating_add(1)
-                        .max(runs_start)
-                        .min(runs_end - 1)
+                let at = page
+                    .runs
+                    .run
+                    .as_deref()
+                    .and_then(|folder| folders.iter().position(|f| *f == folder));
+                let at = if matches!(command, Command::Indent) {
+                    at.map_or(0, |i| (i + 1).min(folders.len() - 1))
                 } else {
-                    page.runs.row.saturating_sub(1).max(runs_start)
+                    at.map_or(0, |i| i.saturating_sub(1))
                 };
-                self.pick_runs_row(row);
+                self.pick_runs_folder(Some(folders[at].to_string()));
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),

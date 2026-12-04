@@ -842,6 +842,201 @@ fn a_narrow_page_lists_the_runs_above_the_chart() {
     );
 }
 
+/// A two-point ramp fills every column between its ends: the cell tier's buckets join
+/// consecutive samples, so a sparse pair still reads as a line.
+#[test]
+fn a_two_point_ramp_fills_every_column_between_its_ends() {
+    let dir = research_project();
+    let path = dir.path().join("runs/a-tiger/history.jsonl");
+    fs::write(
+        path,
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    )
+    .unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    let grid = until(&mut app, "the ramp", |t| t.contains("Step 5 · loss 0.5"));
+    // The picked line's glyphs, column by column: from the first to the last, none
+    // skipped.
+    let columns: Vec<u16> = (0..grid.width())
+        .filter(|c| (0..grid.height()).any(|r| grid.cell(*c, r).symbol == "█"))
+        .collect();
+    assert!(
+        columns.len() >= 3,
+        "the ramp spans columns:\n{}",
+        grid.text()
+    );
+    for pair in columns.windows(2) {
+        assert_eq!(
+            pair[0] + 1,
+            pair[1],
+            "no column is skipped:\n{}",
+            grid.text()
+        );
+    }
+}
+
+/// A run's place in the list may move as the project's files change; the pick holds
+/// the run itself, by its folder.
+#[test]
+fn a_pick_holds_its_run_as_the_rows_reorder() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 0.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the picked run", |t| {
+        t.contains("Step 3 · loss 0.7")
+    });
+    // A new run, alphabetically first, reshuffles the rows: the pick stays on the
+    // run it was, not on the row's new owner.
+    write(
+        "runs/aa-new/results.json",
+        r#"{"method": "A brand new run", "status": "done", "metrics": {"loss": 0.2}}"#,
+    );
+    write(
+        "runs/aa-new/history.jsonl",
+        "{\"step\": 1, \"metrics\": {\"loss\": 0.2}}\n",
+    );
+    // Committed, so the compass's reader sees the change and reads the rows again.
+    git(dir.path(), &["add", "-A"], now_secs());
+    git(dir.path(), &["commit", "-qm", "Add a new run"], now_secs());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        app.poll();
+        let fresh = app
+            .compass
+            .projects
+            .iter()
+            .any(|p| p.research.as_ref().is_some_and(|r| r.runs.len() == 4));
+        if fresh {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the reader never re-read the commit"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    until(&mut app, "the rows reordered", |t| {
+        t.contains("A brand new run") && t.contains("Step 3 · loss 0.7")
+    });
+}
+
+/// A chart follows its run's growing file until a key holds a step; then new samples
+/// leave it where it stands.
+#[test]
+fn a_chart_follows_its_run_until_a_key_holds_a_step() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 0.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the last sample", |t| {
+        t.contains("Step 3 · loss 0.7")
+    });
+    // An appended line moves the readout to it, without a press.
+    let path = dir.path().join("runs/a-tiger/history.jsonl");
+    let mut log = fs::read_to_string(&path).unwrap();
+    log.push_str("{\"step\": 4, \"metrics\": {\"loss\": 0.6}}\n");
+    fs::write(&path, log).unwrap();
+    until(&mut app, "the new last sample", |t| {
+        t.contains("Step 4 · loss 0.6")
+    });
+    // A key holds a step; further samples leave the readout there.
+    app.run(cellix_input::Command::Move(
+        cellix_input::Direction::Left,
+        false,
+    ));
+    until(&mut app, "the held step", |t| {
+        t.contains("Step 3 · loss 0.7")
+    });
+    let mut log = fs::read_to_string(&path).unwrap();
+    log.push_str("{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n");
+    fs::write(&path, log).unwrap();
+    for _ in 0..10 {
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Step 3 · loss 0.7") && !text.contains("Step 5 · loss"),
+        "the held step stays while the run grows:\n{text}"
+    );
+}
+
+/// A page scrolled past the chart's top still draws the chart's foot: the rows and
+/// the readout stay, however the page moved.
+#[test]
+fn a_scrolled_page_keeps_drawing_the_charts_foot() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 0.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
+            "{\"step\": 4, \"metrics\": {\"loss\": 0.6}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 40));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the chart", |t| t.contains("Step 5 · loss 0.5"));
+    // The page scrolled so the chart's top is gone; its foot still draws.
+    if let Some(page) = &mut app.compass_page {
+        page.top = 14;
+    }
+    let grid = screen(&app);
+    let text = grid.text();
+    assert!(
+        text.contains("Step 5 · loss 0.5"),
+        "the readout stays once the chart's top is scrolled away:\n{text}"
+    );
+    assert!(
+        (0..grid.width()).any(|c| (0..grid.height()).any(|r| grid.cell(c, r).symbol == "█")),
+        "the chart's visible rows still fill:\n{text}"
+    );
+}
+
 /// The results table: the published rows with their sources, then the runs; a column a
 /// metric, the reference file's first; the best final number of each column in bold, lower
 /// for the loss; a running row's progress and no bold for its better numbers; a dash where

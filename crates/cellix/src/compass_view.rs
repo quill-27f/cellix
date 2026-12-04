@@ -160,13 +160,15 @@ pub enum Hit {
 /// histories are read on demand and kept until their files change, as (modified, length).
 #[derive(Clone, Debug, Default)]
 pub struct RunsPick {
-    /// The row picked, as the results table orders them: the reference's first, then the
-    /// runs'.
-    pub row: usize,
+    /// The run picked to chart, by its folder: the rows may move under it as the
+    /// project's files change, and the pick stays on the run.
+    pub run: Option<String>,
+    /// The second run, pinned beside the picked one, by its folder.
+    pub pinned: Option<String>,
     pub metric: String,
-    pub pinned: Option<usize>,
-    /// The sample under the pointer, by its place in the series' points.
-    pub hover: Option<usize>,
+    /// The sample the pointer or the keys chose, by its step; None reads the latest,
+    /// so a chart follows its run as it trains.
+    pub step: Option<f64>,
     /// The list's rows scrolled past.
     pub top: u16,
     /// Each loaded run's history, by its folder, so a row's place in the table never
@@ -442,6 +444,14 @@ impl Pen<'_> {
     fn y(&self, r: u16) -> Option<u16> {
         let y = (self.area.y + r).checked_sub(self.top)?;
         (y >= self.area.y && y < self.area.bottom()).then_some(y)
+    }
+
+    /// A page row's screen row, kept within the area even when the page is scrolled past
+    /// it: a chart whose top has gone may still show its foot, and paints must follow.
+    fn y_loose(&self, r: u16) -> u16 {
+        (self.area.y + r)
+            .saturating_sub(self.top)
+            .clamp(self.area.y, self.area.bottom().saturating_sub(1))
     }
 
     fn cells(&self) -> bool {
@@ -3661,56 +3671,60 @@ fn figures(
 
 /// The rows the Runs view charts, as the results table orders them: the reference's first,
 /// then the runs'. A row's name and whether it has a history file of its own.
-fn run_rows(project: &Project) -> Vec<(&str, bool)> {
+/// The list's rows: the reference's first, then the runs', each with its folder where
+/// it has one, so a pick can hold a run by name-of-place, not by place.
+fn run_rows(project: &Project) -> Vec<(Option<&str>, &str)> {
     let Some(research) = &project.research else {
         return Vec::new();
     };
     research
         .reference
         .iter()
-        .map(|r| (r.name.as_str(), false))
-        .chain(research.runs.iter().map(|r| (r.name.as_str(), true)))
+        .map(|r| (None, r.name.as_str()))
+        .chain(
+            research
+                .runs
+                .iter()
+                .map(|r| (Some(r.folder.as_str()), r.name.as_str())),
+        )
         .collect()
 }
 
-/// A results-table row's run, by its place: the reference's rows first, then the runs'.
-/// None for a published row, whose numbers have no steps.
-fn row_run(
-    research: &cellix_review::compass::Research,
-    row: usize,
-) -> Option<&cellix_review::compass::Run> {
-    research
-        .runs
-        .get(row.checked_sub(research.reference.len())?)
+/// A run's name, by its folder.
+fn run_name<'a>(project: &'a Project, folder: &'a str) -> &'a str {
+    project
+        .research
+        .as_ref()
+        .and_then(|research| research.runs.iter().find(|run| run.folder == folder))
+        .map_or("", |run| run.name.as_str())
 }
 
-/// A picked row's history, as the app read it by the run's folder: None for a published
-/// row, whose numbers have no steps, and for one whose history hasn't been read yet.
+/// A picked run's history, as the app read it, by its folder.
 fn picked_history<'a>(
     page: &'a Page,
-    project: &'a Project,
-    row: usize,
+    folder: &Option<String>,
 ) -> Option<&'a cellix_review::compass::RunHistory> {
-    let run = row_run(project.research.as_ref()?, row)?;
-    page.runs
-        .history
-        .get(&run.folder)
+    folder
+        .as_ref()
+        .and_then(|folder| page.runs.history.get(folder))
         .map(|(_, history)| history)
 }
 
-/// The chart's two runs: the picked row's history and the pinned one's, when there is one.
-fn chart_histories<'a>(
-    page: &'a Page,
-    project: &'a Project,
+/// The chart's two runs: the picked run's history and the pinned one's, each with its
+/// folder, so the legend and the readout name the runs themselves.
+fn chart_histories(
+    page: &Page,
 ) -> (
-    Option<&'a cellix_review::compass::RunHistory>,
-    Option<(usize, &'a cellix_review::compass::RunHistory)>,
+    Option<&cellix_review::compass::RunHistory>,
+    Option<(&str, &cellix_review::compass::RunHistory)>,
 ) {
-    let picked = picked_history(page, project, page.runs.row);
-    let pinned = page
-        .runs
-        .pinned
-        .and_then(|row| picked_history(page, project, row).map(|h| (row, h)));
+    let picked = picked_history(page, &page.runs.run);
+    let pinned = page.runs.pinned.as_deref().and_then(|folder| {
+        page.runs
+            .history
+            .get(folder)
+            .map(|(_, history)| (folder, history))
+    });
     (picked, pinned)
 }
 
@@ -3747,13 +3761,15 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         .research
         .as_ref()
         .map_or(&[][..], |research| research.runs.as_slice());
-    for (index, (name, _)) in rows.iter().enumerate() {
+    for (index, (folder, name)) in rows.iter().enumerate() {
         if index < page.runs.top as usize {
             continue;
         }
         // The published rows and the runs told apart, as the table does, so a row
         // without steps is never mistaken for one with them.
-        if (index == 0 && reference_len > 0) || index == reference_len {
+        if (index == 0 && reference_len > 0)
+            || (index == reference_len && !research_runs.is_empty())
+        {
             let words = if index == 0 {
                 "FROM THE PAPERS"
             } else {
@@ -3762,16 +3778,25 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             pen.words((x, at), words, (quiet, false, 80), list);
             at += 1;
         }
-        let lit = page.runs.row == index;
-        let pinned = page.runs.pinned == Some(index);
+        // A pick or a pin is a run; None never matches a published row.
+        let lit = page
+            .runs
+            .run
+            .as_deref()
+            .is_some_and(|run| *folder == Some(run));
+        let pinned = page
+            .runs
+            .pinned
+            .as_deref()
+            .is_some_and(|pin| *folder == Some(pin));
         let on = pen.spot((x, at), (list - x, 1), Hit::RunPick(index));
         if lit {
-            // The pick's wash, the blue at 16% as the results table has it; the hover
-            // stays the fainter white.
+            // The pick's wash, the blue at 16% over the sheet as the results table has
+            // it; the hover stays the fainter white.
             pen.band(
                 (x, at),
                 (list - x, 1),
-                crate::theme::mix(theme.accent, pen.ground, 0.16),
+                crate::theme::mix(pen.ground, theme.accent, 0.16),
             );
         } else if on {
             pen.band((x, at), (list - x, 1), theme.row_hover);
@@ -3829,7 +3854,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     }
     // The metric chips: the picked run's series, and the pinned's own names too. They
     // are buttons, the picked one filled, and wrap onto rows of their own.
-    let (picked, pinned) = chart_histories(page, project);
+    let (picked, pinned) = chart_histories(page);
     let metrics: Vec<&String> = picked
         .map(|history| history.series.iter().map(|series| &series.metric).collect())
         .unwrap_or_default();
@@ -3858,7 +3883,8 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     if !no_history {
         let mut ink_at = f32::from(chart_x);
         let mut cell_at = chart_x;
-        if let Some(name) = rows.get(page.runs.row).map(|(name, _)| *name) {
+        if let Some(folder) = page.runs.run.as_deref() {
+            let name = run_name(project, folder);
             (ink_at, cell_at) = pen.say(
                 (ink_at, cell_at),
                 legend_row,
@@ -3867,8 +3893,11 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                 right,
             );
         }
-        if let Some((pinned_row, _)) = pinned
-            && let Some(name) = rows.get(pinned_row).map(|(name, _)| *name)
+        if let Some((pinned_folder, _)) = pinned
+            && let Some(name) = {
+                let name = run_name(project, pinned_folder);
+                (!name.is_empty()).then_some(name)
+            }
         {
             ink_at += 1.0;
             cell_at += 1;
@@ -3918,15 +3947,17 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     }
     let chart_top = legend_row + 2;
     if beside {
-        // The list fills the left; the chart the right, from the same top, the two apart
-        // by a faint line down their rows.
+        // The list fills the left; the chart the right, the two apart by a faint line
+        // down their rows, followed with the page as it scrolls.
+        let divider_top = f32::from(pen.y_loose(top));
+        let divider_bottom = f32::from(pen.y_loose(chart_top + CHART_TALL + 4));
         if let Some(grid) = pen.grid.as_deref_mut() {
             grid.hairline(
                 Bounds::cells(
                     f32::from(chart_x - 2),
-                    f32::from(top),
+                    divider_top,
                     0.0,
-                    f32::from(chart_top - top + CHART_TALL + 5),
+                    (divider_bottom - divider_top).max(1.0),
                 ),
                 theme.guide,
             );
@@ -3941,11 +3972,11 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         pen.para((chart_x, chart_top), said, (quiet, NOTE), right);
         return at.max(chart_top + 3);
     }
-    let pointed = chart(pen, page, project, (chart_x, chart_top, right));
+    let pointed = chart(pen, page, (chart_x, chart_top, right));
     // The exact sample under the pointer, and the pinned run's value at the same step:
     // the readout, at body size, its numbers bold and the pinned words in their line's
     // colour.
-    let sample = pointed.or_else(|| hovered_sample(page, project));
+    let sample = pointed.or_else(|| hovered_sample(page));
     let read_row = chart_top + CHART_TALL + 2;
     let mut ink_at = f32::from(chart_x);
     let mut cell_at = chart_x;
@@ -3969,10 +4000,10 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             right,
         );
     }
-    if let Some((pinned_row, history)) = pinned
+    if let Some((pinned_folder, history)) = pinned
         && let Some(sample) = sample
     {
-        let name = rows.get(pinned_row).map_or("", |(n, _)| n);
+        let name = run_name(project, pinned_folder);
         let primary_step = picked
             .and_then(|h| h.metric(&page.runs.metric))
             .and_then(|series| series.points.get(sample))
@@ -4031,13 +4062,17 @@ const CHART_TALL: u16 = 12;
 
 /// The sample the pointer is on, by its place in the picked run's series: the pointer's,
 /// or the last one, as W&B's chart reads the latest until the pointer says otherwise.
-fn hovered_sample(page: &Page, project: &Project) -> Option<usize> {
-    let history = picked_history(page, project, page.runs.row)?;
+/// The read sample, by its place in the picked run's series: the held step's point,
+/// or the last one, as W&B's chart reads the latest until the pointer says otherwise.
+fn hovered_sample(page: &Page) -> Option<usize> {
+    let history = picked_history(page, &page.runs.run)?;
     let series = history.metric(&page.runs.metric)?;
+    let last = series.points.len().saturating_sub(1);
     Some(
         page.runs
-            .hover
-            .unwrap_or(series.points.len().saturating_sub(1)),
+            .step
+            .and_then(|step| nearest(series, step))
+            .unwrap_or(last),
     )
 }
 
@@ -4057,15 +4092,10 @@ fn trim_number(number: f64) -> String {
 /// Draws the picked run's chart, step along the bottom, the metric up the side, and the
 /// pinned run's on the same axes in its own colour. The pointer's column stands under the
 /// nearest sample.
-fn chart(
-    pen: &mut Pen,
-    page: &Page,
-    project: &Project,
-    (x, top, right): (u16, u16, u16),
-) -> Option<usize> {
+fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option<usize> {
     let theme = pen.theme;
     let quiet = theme.secondary_words();
-    let (picked, pinned) = chart_histories(page, project);
+    let (picked, pinned) = chart_histories(page);
     let history = picked?;
     let series = history.metric(&page.runs.metric)?;
     // Both runs' extents, so the pinned one stands on the picked one's axes.
@@ -4089,31 +4119,35 @@ fn chart(
     if !lo.is_finite() {
         return None;
     }
-    let span = (hi - lo).max(1e-6);
-    let step_span = (last_step - first_step).max(1.0);
+    // Only a degenerate range is expanded: a real one keeps its own scale, so its ends
+    // say the truth and the pointer's place maps back the same way.
+    let span = if hi > lo { hi - lo } else { 1e-6 };
+    let step_span = if last_step > first_step {
+        last_step - first_step
+    } else {
+        1.0
+    };
     let height = f32::from(CHART_TALL);
     let width = f32::from(right.saturating_sub(x).max(4));
-    // The chart's rows on the screen: the page may be scrolled, and the paint follows.
-    let screen_top = pen.y(top)?;
+    // The chart's rows on the screen: the page may be scrolled past the top, and the
+    // plot's visible part still paints.
+    let screen_top = f32::from(pen.y_loose(top));
+    let area_top = f32::from(pen.area.y);
+    let area_bottom = f32::from(pen.area.bottom());
     // The frame's baseline and the grid's faint rows.
-    let baseline = f32::from(screen_top) + height;
+    let baseline = screen_top + height;
     if let Some(grid) = pen.grid.as_deref_mut() {
         // The frame a step up from the page's hairlines; the gridlines at the
         // page's own, so an empty plot isn't a ladder.
         let frame = crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5);
-        grid.hairline(
-            Bounds::cells(x as f32, f32::from(screen_top), width, 0.0),
-            frame,
-        );
+        grid.hairline(Bounds::cells(x as f32, screen_top, width, 0.0), frame);
         grid.hairline(Bounds::cells(x as f32, baseline, width, 0.0), frame);
         for part in 1..4 {
-            let y = f32::from(screen_top) + height * part as f32 / 4.0;
+            let y = screen_top + height * part as f32 / 4.0;
             grid.hairline(Bounds::cells(x as f32, y, width, 0.0), theme.guide);
         }
     }
-    let y_of = |value: f64| -> f32 {
-        f32::from(screen_top) + height * (1.0 - ((value - lo) / span) as f32)
-    };
+    let y_of = |value: f64| -> f32 { screen_top + height * (1.0 - ((value - lo) / span) as f32) };
     // The plot's columns stand half a cell in from its edges, so the end samples are
     // seen whole.
     let x_of = |step: f64| -> f32 {
@@ -4179,8 +4213,17 @@ fn chart(
                         painted: true,
                         ..ground
                     };
-                    let first_row = (y_of(most).ceil() as u16).min(screen_top + CHART_TALL - 1);
-                    let last_row = (y_of(least).floor() as u16).min(screen_top + CHART_TALL - 1);
+                    // The rows the bucket's span touches, quantized the same way at
+                    // both ends so even a sliver of a row still lands, and clipped to
+                    // the plot and to the page.
+                    let plot_bottom = screen_top as u16 + CHART_TALL - 1;
+                    let first_row = (y_of(most).floor() as u16)
+                        .max(screen_top as u16)
+                        .max(pen.area.y)
+                        .min(plot_bottom);
+                    let last_row = (y_of(least).ceil() as u16)
+                        .min(plot_bottom)
+                        .min(pen.area.bottom() - 1);
                     for row in first_row..=last_row {
                         grid.put_str(x + col as u16, row, glyph, style, x + col as u16 + 1);
                     }
@@ -4209,15 +4252,18 @@ fn chart(
                 if !most.is_finite() {
                     continue;
                 }
-                let plot_bottom = f32::from(screen_top) + height - 0.04;
-                let top_y = y_of(most).min(plot_bottom - 0.16);
-                let bottom_y = y_of(least).min(plot_bottom);
+                let plot_bottom = screen_top + height - 0.04;
+                let top_y = y_of(most).min(plot_bottom - 0.16).max(area_top - 0.2);
+                let bottom_y = y_of(least).min(plot_bottom).min(area_bottom);
+                if bottom_y <= top_y {
+                    continue;
+                }
                 grid.panel(
                     Bounds::cells(
                         x as f32 + 0.5 + strip * col as f32,
                         top_y,
                         strip.max(0.1),
-                        (bottom_y - top_y).max(0.16),
+                        bottom_y - top_y,
                     ),
                     0,
                     Some(colour),
@@ -4237,7 +4283,9 @@ fn chart(
             if (points.len() as u16) <= (right - x) * 2 {
                 for (step, value) in points {
                     let (hx, hy) = (x_of(*step), y_of(*value));
-                    let hy = hy.clamp(f32::from(screen_top) + 0.08, baseline - 0.08);
+                    let hy = hy
+                        .clamp(screen_top + 0.08, baseline - 0.08)
+                        .clamp(area_top + 0.08, area_bottom - 0.08);
                     grid.panel(
                         Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
                         4,
@@ -4254,19 +4302,22 @@ fn chart(
             marks(grid, &pinned_series.points, theme.string);
         }
     }
-    // The pointer's column, quietly, on the sample nearest it; the keys' column too.
-    // Without either, the readout still says the last sample, but no cursor stands.
+    // The pointer's column, quietly, on the sample nearest it; the keys' held step's
+    // column too. Without either, the readout still says the last sample, but no cursor
+    // stands.
     let pointed = pen.hover.and_then(|(hx, hy)| {
-        (hx >= x && hx <= right && hy >= screen_top && hy <= screen_top + CHART_TALL)
+        (f32::from(hy) >= area_top && f32::from(hy) <= area_bottom && hx >= x && hx <= right)
             .then(|| {
-                let step =
-                    first_step + step_span * f64::from(hx.saturating_sub(x)) / f64::from(width);
+                // The pointer's place maps back through the plot's own transform, so a
+                // press and a hover say the same sample.
+                let along = (f32::from(hx.saturating_sub(x)) - 0.5) / (width - 1.0);
+                let step = first_step + step_span * f64::from(along.clamp(0.0, 1.0));
                 nearest(series, step)
             })
             .flatten()
     });
     let cursor = pointed
-        .or(page.runs.hover)
+        .or_else(|| page.runs.step.and_then(|step| nearest(series, step)))
         .filter(|h| *h < series.points.len());
     if let (Some(grid), Some((step, value))) = (
         pen.grid.as_deref_mut(),
@@ -4274,11 +4325,13 @@ fn chart(
     ) {
         let hx = x_of(*step);
         grid.hairline(
-            Bounds::cells(hx, f32::from(screen_top), 0.0, height),
+            Bounds::cells(hx, screen_top, 0.0, height),
             crate::theme::mix(theme.accent, theme.sidebar.bg, 0.55),
         );
         // The read sample's mark stands on the line, so the cursor never hides it.
-        let hy = y_of(*value).clamp(f32::from(screen_top) + 0.08, baseline - 0.08);
+        let hy = y_of(*value)
+            .clamp(screen_top + 0.08, baseline - 0.08)
+            .clamp(area_top + 0.08, area_bottom - 0.08);
         grid.panel(
             Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
             4,
@@ -4306,7 +4359,7 @@ fn chart(
 }
 
 /// The sample nearest `step`, by its step, among a series sorted by step.
-fn nearest(series: &cellix_review::compass::Series, step: f64) -> Option<usize> {
+pub(crate) fn nearest(series: &cellix_review::compass::Series, step: f64) -> Option<usize> {
     let at = series.points.partition_point(|(s, _)| *s < step);
     match (
         series.points.get(at),
