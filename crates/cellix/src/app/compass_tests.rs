@@ -126,6 +126,20 @@ fn until(app: &mut App, what: &str, done: impl Fn(&str) -> bool) -> Grid {
 
 /// Where `words` start on screen: their column and row, the last row that has them when
 /// `last`, else the first.
+/// A run's list row, told from the status line and the legend by its state: the row
+/// whose words say `words` and the run's state.
+fn list_row(grid: &Grid, words: &str) -> (u16, u16) {
+    let y = (0..grid.height())
+        .find(|y| {
+            let row = grid.row_text(*y);
+            row.contains(words) && (row.contains("Done") || row.contains("Unpin"))
+        })
+        .unwrap_or_else(|| panic!("{words:?}'s list row isn't drawn:\n{}", grid.text()));
+    let row = grid.row_text(y);
+    let at = row.find(words).unwrap();
+    ((row[..at].chars().count()) as u16, y)
+}
+
 fn place(grid: &Grid, words: &str, last: bool) -> (u16, u16) {
     let mut rows = (0..grid.height()).filter(|y| grid.row_text(*y).contains(words));
     let y = if last { rows.next_back() } else { rows.next() };
@@ -719,14 +733,14 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     }
     // A second run pinned: its line stands on the picked one's axes, and the readout says
     // its value at the same step — the later line's, where a step was said twice.
-    let (x, y) = place(&screen(&app), "Item text IDs", false);
+    let (x, y) = list_row(&screen(&app), "Item text IDs");
     click(&mut app, (x + 2, y));
     until(&mut app, "b-text charted", |t| {
         t.contains("Step 3 · loss 1.6")
     });
     // The pointer on another row shows its Pin; a press pins it beside the picked run.
     // The legend names only the picked run yet, so the row's full name is its own.
-    let (px, py) = place(&screen(&app), "TIGER, reproduced", false);
+    let (px, py) = list_row(&screen(&app), "TIGER, reproduced");
     point_at(&mut app, px + 2, py);
     let (x, y) = place(&screen(&app), "Pin", false);
     click(&mut app, (x + 1, y));
@@ -735,6 +749,11 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     })
     .text();
     assert!(text.contains("Item text IDs"), "{text}");
+    // The status line covers both charted runs, each in words.
+    assert!(
+        text.contains("Item text IDs: loss falls 2 → 1.6"),
+        "the pinned run's trend joins the status line:\n{text}"
+    );
     // Picked again, the five-sample run at step 4: the pinned three-sample run has no
     // value there, and the readout says so rather than invent one.
     // The legend now says the full name too, so the press finds the row that carries
@@ -826,18 +845,37 @@ fn a_published_row_pressed_offers_no_chart_and_tab_reaches_the_runs() {
 #[test]
 fn a_narrow_page_lists_the_runs_above_the_chart() {
     let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
     let mut app = App::new(dir.path().to_path_buf(), (80, 44));
     track_research(&mut app);
     let grid = open_research(&mut app);
     click(&mut app, place(&grid, "Runs", false));
     let grid = until(&mut app, "the Runs view", |t| {
-        t.contains("No step history recorded")
+        t.contains("Step 5 · loss 0.5")
     });
     let (_, list_y) = place(&grid, "SASRec", false);
-    let (_, said_y) = place(&grid, "No step history recorded", false);
+    let (_, said_y) = place(&grid, "Step 5 · loss 0.5", false);
     assert!(
         list_y < said_y,
         "the list stands above the chart's words:\n{}",
+        grid.text()
+    );
+    // The status line wraps at its own seams on a narrow page: the comparison that
+    // wouldn't fit one row still says itself whole.
+    assert!(
+        grid.text().contains("Recall@10 0.0701 best"),
+        "the status line's pieces survive the wrap:\n{}",
         grid.text()
     );
 }
@@ -916,7 +954,7 @@ fn a_pick_holds_its_run_as_the_rows_reorder() {
     });
     // The second run pinned: its row's Pin, on hover; both identities must hold
     // through a reshuffle.
-    let (px, py) = place(&screen(&app), "Item text IDs", false);
+    let (px, py) = list_row(&screen(&app), "Item text IDs");
     point_at(&mut app, px + 2, py);
     let (x, y) = place(&screen(&app), "Pin", false);
     click(&mut app, (x + 1, y));
@@ -1020,15 +1058,11 @@ fn a_chart_follows_its_run_until_a_key_holds_a_step() {
     let mut log = fs::read_to_string(&path).unwrap();
     log.push_str("{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n");
     fs::write(&path, log).unwrap();
-    for _ in 0..10 {
-        app.poll();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let text = screen(&app).text();
-    assert!(
-        text.contains("Step 3 · loss 0.7") && !text.contains("Step 5 · loss"),
-        "the held step stays while the run grows:\n{text}"
-    );
+    // The new sample is read though — the axis says the run reached step 5 — while
+    // the readout stays on the held step 3, in the same frame.
+    until(&mut app, "the axis follows the appended sample", |t| {
+        t.contains("Step 5") && t.contains("Step 3 · loss 0.7") && !t.contains("Step 5 · loss")
+    });
 }
 
 /// A page scrolled past the chart's top still draws the chart's foot: the rows and
@@ -1135,6 +1169,31 @@ fn a_scrolled_page_moves_the_same_sample_by_the_scroll() {
         "a plot fully off the page draws no glyphs:\n{}",
         grid.text()
     );
+    // Every step of the scroll, a plot just above the sheet never writes into the
+    // window's header rows.
+    let header_through = {
+        let grid = screen(&app);
+        (0..grid.height())
+            .find(|r| grid.row_text(*r).contains("FROM THE PAPERS"))
+            .map_or(0, |r| r.saturating_sub(1))
+    };
+    for scroll in 10..=25 {
+        if let Some(page) = &mut app.compass_page {
+            page.top = scroll;
+        }
+        let grid = screen(&app);
+        let stray = (0..grid.width()).any(|c| {
+            (0..=header_through).any(|r| {
+                let symbol = &grid.cell(c, r).symbol;
+                symbol == "█" || symbol == "▒"
+            })
+        });
+        assert!(
+            !stray,
+            "a chart just above the sheet wrote into the header at scroll {scroll}:\n{}",
+            grid.text()
+        );
+    }
     if let Some(page) = &mut app.compass_page {
         page.top = 0;
     }

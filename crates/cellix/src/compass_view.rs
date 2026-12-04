@@ -3690,6 +3690,24 @@ fn run_rows(project: &Project) -> Vec<(Option<&str>, &str)> {
         .collect()
 }
 
+/// Who holds a metric's best final value, the published rows first: its name, and the
+/// value.
+fn best_owner<'a>(
+    research: &'a cellix_review::compass::Research,
+    metric: &'a str,
+) -> Option<(&'a str, f64)> {
+    let best = research.best(metric)?;
+    research
+        .reference
+        .iter()
+        .find_map(|r| (r.metrics.get(metric) == Some(&best)).then_some((r.name.as_str(), best)))
+        .or_else(|| {
+            research.runs.iter().filter(|r| !r.going()).find_map(|r| {
+                (r.metrics.get(metric) == Some(&best)).then_some((r.name.as_str(), best))
+            })
+        })
+}
+
 /// A run's name, by its folder.
 fn run_name<'a>(project: &'a Project, folder: &'a str) -> &'a str {
     project
@@ -3747,6 +3765,176 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             right,
         );
         return r;
+    }
+    // A plain line on where the charted runs stand, since a chart isn't always read at
+    // a glance: the picked run leads in its line's colour, the pinned one follows in
+    // its own, each series' trend from its first sample to its last, then the picked
+    // run's final numbers against the best. The pieces wrap at their own ends, never
+    // cutting a metric in two.
+    let (picked, pinned) = chart_histories(page);
+    if let Some((run, history)) = page.runs.run.as_deref().and_then(|folder| {
+        project
+            .research
+            .as_ref()
+            .and_then(|research| research.runs.iter().find(|run| run.folder == folder))
+            .zip(picked)
+    }) {
+        let mut pieces: Vec<(Rgb, bool, String)> = Vec::new();
+        pieces.push((theme.accent, true, format!("{}:", run.name)));
+        let mut said_series: Vec<&str> = Vec::new();
+        for series in history.series.iter().take(2) {
+            said_series.push(&series.metric);
+            match (series.points.first(), series.points.last()) {
+                (Some((_, first)), Some((_, last))) => {
+                    let trend = if last < first {
+                        "falls"
+                    } else if last > first {
+                        "rises"
+                    } else {
+                        "holds"
+                    };
+                    pieces.push((
+                        text,
+                        false,
+                        format!(
+                            " {} {} {} → {}",
+                            series.metric,
+                            trend,
+                            trim_number(*first),
+                            trim_number(*last)
+                        ),
+                    ));
+                }
+                (None, Some((_, value))) | (Some((_, value)), None) => {
+                    pieces.push((
+                        text,
+                        false,
+                        format!(" {} {}", series.metric, trim_number(*value)),
+                    ));
+                }
+                (None, None) => {}
+            }
+        }
+        if let (Some((pinned_folder, pinned_history)), Some(research)) = (pinned, &project.research)
+            && let Some(pinned_run) = research.runs.iter().find(|run| run.folder == pinned_folder)
+        {
+            pieces.push((theme.string, true, format!(" {}:", pinned_run.name)));
+            for series in pinned_history.series.iter().take(2) {
+                if let (Some((_, first)), Some((_, last))) =
+                    (series.points.first(), series.points.last())
+                {
+                    let trend = if last < first {
+                        "falls"
+                    } else if last > first {
+                        "rises"
+                    } else {
+                        "holds"
+                    };
+                    pieces.push((
+                        text,
+                        false,
+                        format!(
+                            " {} {} {} → {}",
+                            series.metric,
+                            trend,
+                            trim_number(*first),
+                            trim_number(*last)
+                        ),
+                    ));
+                }
+            }
+        }
+        if let Some(research) = &project.research {
+            let mut bests: Vec<(&String, f64)> = Vec::new();
+            let mut behind: Vec<(&String, f64, &str, f64)> = Vec::new();
+            for metric in &research.columns {
+                if bests.len() + behind.len() >= 3 {
+                    break;
+                }
+                if said_series.iter().any(|said| said == metric) {
+                    continue;
+                }
+                let Some(value) = run.metrics.get(metric) else {
+                    continue;
+                };
+                match best_owner(research, metric) {
+                    Some((_, best)) if *value == best => bests.push((metric, *value)),
+                    Some((owner, best)) => behind.push((metric, *value, owner, best)),
+                    None => {}
+                }
+            }
+            if !bests.is_empty() || !behind.is_empty() {
+                pieces.push((text, false, " finals:".to_string()));
+            }
+            for (metric, value) in bests {
+                pieces.push((
+                    text,
+                    false,
+                    format!(" {} {} best", metric, trim_number(value)),
+                ));
+            }
+            if !behind.is_empty() {
+                // The owner said once when every gap is the same run's.
+                let one_owner = behind
+                    .first()
+                    .is_some_and(|(_, _, owner, _)| behind.iter().all(|(_, _, o, _)| *o == *owner));
+                if one_owner && behind.len() > 1 {
+                    let (_, _, owner, _) = behind[0];
+                    pieces.push((
+                        quiet,
+                        false,
+                        format!(" {} metrics behind {}:", behind.len(), owner),
+                    ));
+                    for (metric, value, _, best) in behind {
+                        pieces.push((
+                            quiet,
+                            false,
+                            format!(
+                                " {} {} vs {}",
+                                metric,
+                                trim_number(value),
+                                trim_number(best)
+                            ),
+                        ));
+                    }
+                } else {
+                    for (metric, value, owner, best) in behind {
+                        let of = if owner.ends_with('s') { "'" } else { "'s" };
+                        pieces.push((
+                            quiet,
+                            false,
+                            format!(
+                                " {} {} vs {}{} {}",
+                                metric,
+                                trim_number(value),
+                                owner,
+                                of,
+                                trim_number(best)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        if run.going() {
+            pieces.push((quiet, false, " so far".to_string()));
+        }
+        // Laid out piece by piece, wrapping at the pieces' own ends, two rows at most.
+        let mut row = r;
+        let mut ink_at = f32::from(x);
+        let mut cell_at = x;
+        let mut first = true;
+        for (colour, bold, words) in pieces {
+            let cells = unicode_width::UnicodeWidthStr::width(words.as_str()) as u16;
+            if !first && cell_at + cells > right && row == r {
+                row += 1;
+                ink_at = f32::from(x);
+                cell_at = x;
+            }
+            (ink_at, cell_at) = pen.say((ink_at, cell_at), row, &words, (colour, bold, 100), right);
+            first = false;
+        }
+        r = row + 2;
     }
     let beside = x + LIST_WIDE <= right.saturating_sub(CHART_LEAST);
     let list = if beside { x + LIST_WIDE } else { right };
@@ -3854,7 +4042,6 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     }
     // The metric chips: the picked run's series, and the pinned's own names too. They
     // are buttons, the picked one filled, and wrap onto rows of their own.
-    let (picked, pinned) = chart_histories(page);
     let metrics: Vec<&String> = picked
         .map(|history| history.series.iter().map(|series| &series.metric).collect())
         .unwrap_or_default();
@@ -4145,13 +4332,13 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
         // page's own, so an empty plot isn't a ladder.
         let frame = crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5);
         for y in [screen_top, baseline] {
-            if y >= area_top - 1.0 && y <= area_bottom {
+            if (area_top..=area_bottom).contains(&y) {
                 grid.hairline(Bounds::cells(x as f32, y, width, 0.0), frame);
             }
         }
         for part in 1..4 {
             let y = screen_top + height * part as f32 / 4.0;
-            if y >= area_top - 1.0 && y <= area_bottom {
+            if (area_top..=area_bottom).contains(&y) {
                 grid.hairline(Bounds::cells(x as f32, y, width, 0.0), theme.guide);
             }
         }
@@ -4230,13 +4417,13 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
                     // the plot's shown rows.
                     let plot_first = screen_top as i32;
                     let plot_last = screen_top as i32 + i32::from(CHART_TALL) - 1;
-                    let first_row = (y_of(most).floor() as i32)
-                        .max(plot_first)
-                        .max(i32::from(pen.area.y))
-                        .min(plot_last);
-                    let last_row = (y_of(least).ceil() as i32)
-                        .min(plot_last)
-                        .min(i32::from(pen.area.bottom()) - 1);
+                    // Into the plot's rows first, then into the page's: the bounds stay
+                    // signed through the empty check, so a plot just above the viewport
+                    // writes nothing, not into the header.
+                    let first_row = (y_of(most).floor() as i32).clamp(plot_first, plot_last);
+                    let last_row = (y_of(least).ceil() as i32).clamp(plot_first, plot_last);
+                    let first_row = first_row.max(i32::from(pen.area.y));
+                    let last_row = last_row.min(i32::from(pen.area.bottom()) - 1);
                     if last_row < first_row {
                         continue;
                     }

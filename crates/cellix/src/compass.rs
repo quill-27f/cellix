@@ -115,18 +115,34 @@ const READ_EVERY: Duration = Duration::from_secs(60);
 fn merge_seen(
     local: &std::collections::BTreeMap<String, u64>,
     incoming: &std::collections::BTreeMap<String, u64>,
+    tracked: &[Tracked],
     shared: bool,
 ) -> std::collections::BTreeMap<String, u64> {
     if !shared {
         return local.clone();
     }
     let mut seen = local.clone();
+    // A folder the shared record no longer tracks keeps no seen: an explicit untrack
+    // isn't undone by a stale look's entry.
+    let folders: Vec<&std::path::Path> = tracked.iter().map(|t| t.folder.as_path()).collect();
     for (folder, at) in incoming {
+        if !folders.iter().any(|f| *f == std::path::Path::new(folder)) {
+            continue;
+        }
         seen.entry(folder.clone())
             .and_modify(|kept| *kept = (*kept).max(*at))
             .or_insert(*at);
     }
     seen
+}
+
+/// Writes `edit` into the latest record of the shared settings file: the file is read
+/// again, changed, and saved as one, so a window acting on older memory doesn't write
+/// another window's newer looks or tracks away.
+fn edit_file(file: &Path, edit: impl FnOnce(&mut Tracking)) -> io::Result<()> {
+    let mut latest = Tracking::from_settings(file);
+    edit(&mut latest);
+    save_in(file, &latest)
 }
 
 /// What a window asks of its thread.
@@ -393,8 +409,12 @@ impl Compass {
                     // the only record.
                     let same = tracking.tracked == self.tracking.tracked;
                     if self.file.is_some() || same {
-                        let seen =
-                            merge_seen(&self.tracking.seen, &tracking.seen, self.file.is_some());
+                        let seen = merge_seen(
+                            &self.tracking.seen,
+                            &tracking.seen,
+                            &tracking.tracked,
+                            self.file.is_some(),
+                        );
                         self.tracking = tracking;
                         self.tracking.seen = seen;
                         self.projects = projects;
@@ -419,7 +439,7 @@ impl Compass {
     /// Keeps what's tracked in the settings file, and reads it.
     fn changed(&mut self) -> io::Result<()> {
         let saved = match &self.file {
-            Some(file) => save_in(file, &self.tracking),
+            Some(file) => edit_file(file, |latest| *latest = self.tracking.clone()),
             None => Ok(()),
         };
         self.read();
@@ -524,13 +544,19 @@ impl Compass {
     /// Notes the person looked at these projects now.
     pub fn look(&mut self, roots: &[PathBuf]) -> io::Result<()> {
         let now = now_ms();
+        // The look lands in the latest shared record, so this window's memory of other
+        // projects never writes another window's newer looks away.
+        if let Some(file) = &self.file {
+            edit_file(file, |latest| {
+                for root in roots {
+                    latest.look(root, now);
+                }
+            })?;
+        }
         for root in roots {
             self.tracking.look(root, now);
         }
-        match &self.file {
-            Some(file) => save_in(file, &self.tracking),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     /// The tracked project a workspace is, or is in.
@@ -603,7 +629,14 @@ mod tests {
             ("harbor".to_string(), 200),
             ("lumen".to_string(), 300),
         ]);
-        let shared = merge_seen(&local, &incoming, true);
+        let tracked = |folder: &str| {
+            vec![Tracked {
+                folder: folder.into(),
+                kind: Kind::Product,
+                finished: false,
+            }]
+        };
+        let shared = merge_seen(&local, &incoming, &tracked("harbor")[..], true);
         assert_eq!(
             shared.get("atlas"),
             Some(&100),
@@ -614,12 +647,59 @@ mod tests {
             Some(&200),
             "the other window's later look stands"
         );
-        assert_eq!(shared.get("lumen"), Some(&300), "a new look joins");
-        let own = merge_seen(&local, &incoming, false);
+        assert_eq!(
+            shared.get("lumen"),
+            None,
+            "a look for an untracked folder doesn't join"
+        );
+        let own = merge_seen(&local, &incoming, &tracked("harbor")[..], false);
         assert_eq!(
             own, local,
             "without a shared file the window's own looks stand"
         );
+    }
+
+    /// Two windows sharing a settings file: each look lands in the latest record, so a
+    /// stale window writing later never takes the other's newer look away, and an
+    /// untrack is never undone by a stale seen entry.
+    #[test]
+    fn looks_land_in_the_latest_shared_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cellix/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let atlas: PathBuf = dir.path().join("atlas");
+        let harbor: PathBuf = dir.path().join("harbor");
+        let mut first = Compass {
+            file: Some(file.clone()),
+            tracking: Tracking::from_settings(&file),
+            ..Compass::default()
+        };
+        first.track(&atlas, Kind::Product).unwrap();
+        // The second window loads the file; the first looks after that.
+        let mut second = Compass {
+            file: Some(file.clone()),
+            tracking: Tracking::from_settings(&file),
+            ..Compass::default()
+        };
+        first.look(std::slice::from_ref(&atlas)).unwrap();
+        // The second, still on its older memory, looks at its project: the first's
+        // newer look must survive the write.
+        second.look(std::slice::from_ref(&harbor)).unwrap();
+        let saved = Tracking::from_settings(&file);
+        assert!(
+            saved.seen(&atlas).is_some(),
+            "the first window's look survives"
+        );
+        assert!(
+            saved.seen(&harbor).is_some(),
+            "the second window's look lands"
+        );
+        // An untrack removes the folder and its seen, and a stale reply's union never
+        // brings either back.
+        first.untrack(&atlas).unwrap();
+        let saved = Tracking::from_settings(&file);
+        assert!(!saved.tracked.iter().any(|t| t.folder == atlas));
+        assert_eq!(saved.seen(&atlas), None);
     }
 
     /// Tracking is kept under `compass` in the settings file, beside the person's other

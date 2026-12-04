@@ -5913,3 +5913,27 @@ The product plan's section 1, and its to-do parts of section 3, after the review
     trainer wrote, appended only; a log gone or unreachable leaves the run final-only
     with its real snapshot; a finished catch-up doesn't watch the cluster, later updates
     come from a trainer or exporter or a later catch-up.
+
+## The Runs tab, through Codex's fourth review, and a status line (2026-12-04)
+
+- Codex's fourth review found two leftovers; this slice fixes them:
+  - A chart just above the viewport could write its baseline's row into the header: the
+    cell rows quantize into the plot first, then meet the page, signed through the empty
+    check, so nothing outside is written (tested at every scroll step across the
+    transition, checking the header's cells). The frame and gridlines meet the
+    viewport's own edges.
+  - Looks now land in the latest shared record: a window's look reads the settings file
+    again, applies the look, and saves, so a stale window never writes another's newer
+    look away (two windows sharing one file, the second's write before either polls,
+    tested). Tracking edits stay distinct, and the seen-times merge keeps entries only
+    for folders still tracked, so an untrack is never undone by a stale entry (tested).
+  - The held-step test now waits for the step-5 axis label and the held step-3 readout
+    in one frame, proving the appended sample was read.
+- On the user's ask ("sometimes reading those charts are not directly intuitive"), the
+  view's first line says where the picked run stands in words: each charted series'
+  trend, first sample to last ("loss falls 1 → 0.5"), then up to three snapshot metrics
+  against the best ("Recall@10 0.0701 best", "NDCG@10 0.035 behind TIGER's 0.0384"),
+  and "so far" for a running run. The trend words and the best come from the model's
+  own rules (lower_is_better, Research::best). The list and chart moved down two rows;
+  the tour's pin scene hovers the run's state cell, since the status line also names
+  runs.
