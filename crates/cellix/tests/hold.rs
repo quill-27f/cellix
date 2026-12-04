@@ -126,6 +126,66 @@ fn a_new_size_reaches_the_program() {
     held.kill();
 }
 
+/// A folder's broker starts an agent at a size of its own and watches it; the person's
+/// window joins later with its pane's size. The program is sized to the pane at once, with
+/// no input from the person to bring it about: a Codex screen must not sit at the broker's
+/// size until a stray hover resizes it under it.
+#[test]
+fn a_windows_join_sizes_the_brokers_program_to_its_pane_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = "trap 'stty size' WINCH; echo ready; while read line; do echo \"got $line at $(stty size)\"; done";
+    let mut job = job("Brokered", script, dir.path());
+    job.size = (100, 30);
+    let held = start(&folder, &job);
+    // The broker, as it launches the program: a watcher, which sizes nothing.
+    let broker = Held::connect(&held.socket).unwrap();
+    let (_watched, _over) = attach(&broker);
+    broker.watch().unwrap();
+    // The person's window joins with its pane's size, sending no keys at all.
+    let window = Held::connect(&held.socket).unwrap();
+    let (seen, _) = attach(&window);
+    read_until(&seen, "ready");
+    window.resize((90, 35), (900, 700));
+    read_until(&seen, "35 90");
+    // What the person types is at the pane's size, not the broker's.
+    window.keys().unwrap().write_all(b"hi\n").unwrap();
+    read_until(&seen, "got hi at 35 90");
+    held.kill();
+}
+
+/// A mouse report a program asked for reaches it without sizing it: with two windows open,
+/// a stray hover over one must not reflow a full-screen program to that window's size, as a
+/// hover did to Codex. Only the person's own input sizes the program.
+#[test]
+fn a_mouse_report_reaches_the_program_without_sizing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = "echo ready; while read line; do echo \"got $line at $(stty size)\"; done";
+    let held = start(&folder, &job("Moused", script, dir.path()));
+    // The first window, sized as its pane is.
+    let (person, _) = attach(&held);
+    read_until(&person, "ready");
+    held.resize((90, 20), (900, 400));
+    held.keys().unwrap().write_all(b"one\n").unwrap();
+    read_until(&person, "got one at 20 90");
+    // A second window joins, sized differently, and the pointer crosses it: the report is
+    // the program's, but it never sizes it.
+    let other = Held::connect(&held.socket).unwrap();
+    let (seen, _) = attach(&other);
+    read_until(&seen, "ready");
+    other.resize((85, 35), (850, 700));
+    other.passive(b"\x1b[<35;4;3M\n");
+    read_until(&seen, "got \x1b[<35;4;3M at 20 90");
+    // What the person types still sizes it, as whoever types decides.
+    held.keys().unwrap().write_all(b"two\n").unwrap();
+    read_until(&seen, "got two at 20 90");
+    // The second window's own typing sizes it after all.
+    other.keys().unwrap().write_all(b"three\n").unwrap();
+    read_until(&seen, "got three at 35 85");
+    held.kill();
+}
+
 /// A host is reached through its socket. Once that's gone, as when the folder holding it is
 /// cleared, nobody can attach again, so the host ends its program and itself rather than
 /// run on unseen: dozens of these were found days after the tests that started them.

@@ -40,6 +40,10 @@ const AT_PROMPT: u8 = b'p';
 /// held program is in front again. Sent when it changes; a Cellix from before ignores it.
 const FOREGROUND: u8 = b'f';
 const INPUT: u8 = b'i';
+/// Input that isn't the person's own: a mouse report a program asked for, forwarded but
+/// never sizing the program, so a stray hover over a pane doesn't resize a Codex screen
+/// under it.
+const PASSIVE: u8 = b'p';
 const RESIZE: u8 = b'r';
 const KILL: u8 = b'k';
 /// From a viewer that only watches, as a workspace's broker does: it never sets the program's
@@ -55,6 +59,15 @@ const SIZE: u8 = b's';
 const KEPT_MODES: [u16; 15] = [
     1, 47, 1047, 1049, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 2004, 66,
 ];
+/// Whether two mouse modes are of one kind, of which a terminal takes only the last asked
+/// for: what motion is reported (1000 click, 1002 drag, 1003 all), or how it's encoded
+/// (1005 UTF-8, 1006 SGR).
+fn same_mouse_kind(one: u16, other: u16) -> bool {
+    const MOTION: [u16; 3] = [1000, 1002, 1003];
+    const ENCODING: [u16; 2] = [1005, 1006];
+    MOTION.contains(&one) && MOTION.contains(&other)
+        || ENCODING.contains(&one) && ENCODING.contains(&other)
+}
 /// The alternate screens, which go first, so what's kept lands on the screen it was shown on.
 const ALTERNATE: [u16; 3] = [47, 1047, 1049];
 /// The longest unfinished private mode sequence carried from one output to the next.
@@ -369,6 +382,12 @@ impl Held {
             .unwrap_or_default()
     }
 
+    /// Sends the program input that isn't the person's own, as a mouse report: it reaches
+    /// the program, and never sizes it.
+    pub fn passive(&self, bytes: &[u8]) {
+        let _ = send_frame(&mut self.out.clone(), PASSIVE, bytes);
+    }
+
     pub fn resize(&self, size: (u16, u16), pixels: (u16, u16)) {
         let mut payload = Vec::with_capacity(8);
         for number in [size.0, size.1, pixels.0, pixels.1] {
@@ -466,6 +485,11 @@ impl Modes {
                 let modes = modes.filter_map(|m| std::str::from_utf8(m).ok()?.parse().ok());
                 for mode in modes.filter(|m| KEPT_MODES.contains(m)) {
                     if set {
+                        // The mouse-reporting modes replace each other, as a terminal takes
+                        // only the last: click, drag or all-motion, and one encoding. Kept
+                        // apart, a mode taken back later would be set again in the replay,
+                        // and a program that asked for clicks would hear of every hover.
+                        self.on.retain(|on| !same_mouse_kind(*on, mode));
                         self.on.insert(mode);
                     } else {
                         self.on.remove(&mode);
@@ -749,6 +773,12 @@ fn serve_client(
                 // comes next, such as the word to stop.
                 let _ = writer.clone().write_all(&payload);
             }
+            PASSIVE => {
+                // As INPUT, but it never sizes the program: a mouse report isn't the person
+                // choosing to work here, and taking the size on it reflows the program under
+                // a hover.
+                let _ = writer.clone().write_all(&payload);
+            }
             RESIZE if payload.len() == 8 => {
                 let size = shared
                     .lock()
@@ -995,7 +1025,9 @@ mod tests {
 
     /// The modes a joining viewer is told again are those in force where what's kept begins:
     /// the alternate screen first, then the mouse's, as Codex sets them; one taken back, or one
-    /// a viewer never needs, isn't.
+    /// a viewer never needs, isn't. The mouse-reporting modes replace each other, as a
+    /// terminal takes only the last asked for: set all three in a row, and only the last
+    /// stays, so a program that asked for clicks alone doesn't hear of every hover.
     #[test]
     fn the_modes_set_again_are_those_in_force_and_the_screen_first() {
         let mut modes = Modes::default();
@@ -1003,10 +1035,39 @@ mod tests {
         modes.follow(b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?1002;1004l");
         assert_eq!(
             String::from_utf8(modes.prelude()).unwrap(),
-            "\x1b[?1049h\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?2004h"
+            "\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?2004h"
         );
         modes.follow(b"\x1b[?1049l\x1bc");
         assert!(modes.prelude().is_empty(), "a full reset forgets them");
+    }
+
+    /// The mouse's reporting modes replace each other within their kind: click, drag and
+    /// all-motion, and one encoding, whatever the order they're asked in; the other kinds
+    /// stay, as the SGR encoding does beside a motion mode.
+    #[test]
+    fn a_mouse_mode_replaces_the_last_of_its_kind_alone() {
+        let mut modes = Modes::default();
+        modes.follow(b"\x1b[?1000;1006h");
+        modes.follow(b"\x1b[?1003h");
+        assert!(
+            modes.is_on(1003) && modes.is_on(1006),
+            "motion and SGR stay"
+        );
+        assert!(!modes.is_on(1000), "the click mode is gone");
+        modes.follow(b"\x1b[?1002;1005h");
+        assert!(
+            modes.is_on(1002) && modes.is_on(1005),
+            "drag and UTF-8 stay"
+        );
+        assert!(
+            !modes.is_on(1003) && !modes.is_on(1006),
+            "motion and SGR gave way"
+        );
+        modes.follow(b"\x1b[?1002l");
+        assert!(
+            !modes.is_on(1002) && modes.is_on(1005),
+            "only the drag mode went"
+        );
     }
 
     fn client(visit: u64, stream: UnixStream) -> Client {

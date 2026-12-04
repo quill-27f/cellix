@@ -177,6 +177,10 @@ impl App {
             session.member = job.member;
             session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
             self.dock.sessions.push(session);
+            // The join may have happened with the pane closed, at a size of the window's
+            // fallback: sized to the pane as it is now, so a program's screen doesn't sit
+            // small until some stray input resizes it.
+            self.fit_dock();
         }
     }
 

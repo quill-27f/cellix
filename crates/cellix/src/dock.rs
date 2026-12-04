@@ -1513,6 +1513,16 @@ impl Session {
         let _ = self.writer.flush();
     }
 
+    /// Sends the program input that isn't the person's own, as a mouse report: it reaches
+    /// the program, and never sizes it (the host's PASSIVE frame).
+    pub fn write_passive(&mut self, bytes: &[u8]) {
+        if let Link::Held(held) = &self.link {
+            held.passive(bytes);
+        } else {
+            self.write(bytes);
+        }
+    }
+
     /// Whether something sent since this was last asked was refused, unread.
     pub fn take_refused(&mut self) -> bool {
         std::mem::take(&mut self.refused)
@@ -1758,8 +1768,17 @@ impl Session {
     }
 
     /// Reports the mouse to a program that asked, in the SGR form they all read: in cells,
-    /// or in the terminal's pixels when the program asked for those (mode 1016).
-    fn report_mouse(&mut self, button: u8, spot: Spot, fine: (f32, f32), press: bool) {
+    /// or in the terminal's pixels when the program asked for those (mode 1016). A motion
+    /// report is passive input: it reaches the program, and never sizes it, so a stray hover
+    /// over a pane doesn't reflow a full-screen program under it.
+    fn report_mouse(
+        &mut self,
+        button: u8,
+        spot: Spot,
+        fine: (f32, f32),
+        press: bool,
+        passive: bool,
+    ) {
         let report = mouse_report(
             button,
             spot,
@@ -1769,12 +1788,16 @@ impl Session {
             self.size,
             press,
         );
-        self.write(report.as_bytes());
+        if passive {
+            self.write_passive(report.as_bytes());
+        } else {
+            self.write(report.as_bytes());
+        }
     }
 
     pub fn wheel(&mut self, up: bool, spot: Spot, fine: (f32, f32)) {
         if self.wants_mouse() {
-            self.report_mouse(if up { 64 } else { 65 }, spot, fine, true);
+            self.report_mouse(if up { 64 } else { 65 }, spot, fine, true, false);
         } else if self.term.mode().contains(TermMode::ALT_SCREEN) {
             let key = KeyEvent::plain(if up { Key::Up } else { Key::Down });
             for _ in 0..WHEEL_LINES {
@@ -1810,15 +1833,15 @@ impl Session {
         };
         if !own {
             match kind {
-                MouseKind::Left => self.report_mouse(0, spot, fine, true),
-                MouseKind::Up => self.report_mouse(0, spot, fine, false),
-                MouseKind::Drag => self.report_mouse(32, spot, fine, true),
+                MouseKind::Left => self.report_mouse(0, spot, fine, true, false),
+                MouseKind::Up => self.report_mouse(0, spot, fine, false, false),
+                MouseKind::Drag => self.report_mouse(32, spot, fine, true, false),
                 MouseKind::Right => {
-                    self.report_mouse(2, spot, fine, true);
-                    self.report_mouse(2, spot, fine, false);
+                    self.report_mouse(2, spot, fine, true, false);
+                    self.report_mouse(2, spot, fine, false, false);
                 }
                 MouseKind::Move if self.term.mode().contains(TermMode::MOUSE_MOTION) => {
-                    self.report_mouse(35, spot, fine, true);
+                    self.report_mouse(35, spot, fine, true, true);
                 }
                 _ => {}
             }
