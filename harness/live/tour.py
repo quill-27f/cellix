@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 427
+SCENES_IN_ALL = 430
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2147,6 +2147,17 @@ def compass_projects(scratch):
     files = {"runs/reference.json": json.dumps(reference, indent=1)}
     for name, run in runs.items():
         files[f"runs/{name}/results.json"] = json.dumps(run, indent=1)
+    # The Runs tab's charts: a falling loss for the reproduction, a shorter one for the
+    # item text, and a single sample for the run going.
+    def history(steps):
+        return "".join(
+            json.dumps({"step": step, "metrics": {"loss": loss}}) + "\n"
+            for step, loss in steps
+        )
+    files["runs/a-reproduce/history.jsonl"] = history(
+        [(1, 1.0), (2, 0.8), (3, 0.7), (3, 0.65), (4, 0.6), (5, 0.5)])
+    files["runs/b-item-text/history.jsonl"] = history([(1, 2.0), (2, 1.8), (3, 1.6)])
+    files["runs/c-user-token/history.jsonl"] = history([(10, 0.9)])
     # Its paper: five sections, written, a draft with a TODO, short, and not started, one
     # in a file of its own, and a figure with its caption.
     words = lambda n: " ".join(["the model reads each item as a short code"] * (n // 9)) + "\n"
@@ -2208,6 +2219,7 @@ def compass_scenes(scratch):
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
+             "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
@@ -2260,6 +2272,19 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x36", expect="Figure 1")
     compass_home(tracked)
     shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
+    # The Runs tab: the first run charted step by step, with its metric chip, the legend
+    # and the keys' line; a second run pinned on the same axes, the sample walked to a
+    # step both observed; and the tab in a narrow window, the list above the chart.
+    runs_tab = [*research, ["click", *ON("Runs")], ["until", "Step 5 · loss 0.5"], ["wait", 1.0]]
+    compass_home(tracked)
+    shoot("221-compass-runs-chart", runs_tab, cwd=lumen, size="170x48", expect="Step 5 · loss 0.5")
+    compass_home(tracked)
+    shoot("222-compass-runs-pinned",
+          [*runs_tab, ["move", *ON("Our item text")], ["until", "Pin"], ["click", *ON("Pin")],
+           ["keys", "\\e[D\\e[D"], ["until", "Our item text 1.6"], ["wait", 1.0]],
+          cwd=lumen, size="170x48", expect="Our item text 1.6")
+    compass_home(tracked)
+    shoot("223-compass-runs-narrow", runs_tab, cwd=lumen, size="100x44", expect="Step 5 · loss 0.5")
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)

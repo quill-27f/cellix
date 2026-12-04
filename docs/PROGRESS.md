@@ -5810,3 +5810,44 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Next: the tour scenes for the Runs tab, then the ui-expert; then "View history"
   from Table 1's detail and the catch-up backfill; then the ArtCraft look at W&B's
   workspace.
+
+## The Runs tab, through the ui-expert's two reviews (2026-12-04)
+
+- The ui-expert reviewed the Runs tab's tour scenes twice, once as built and once after
+  fixes; this slice is the second round, and everything the expert found in the Runs
+  surfaces:
+  - The chart's lines join their samples through every column, on both tiers, and the
+    picked and pinned series stand in the accent and the strings' green, full contrast,
+    with marks at their samples; the samples are inset half a cell, and marks clip to the
+    plot so the frame stays whole.
+  - The picked row carries the blue wash the results table's does, its name in the
+    accent; the hover is the fainter white; a mark gutter on every row keeps one name
+    edge, the pinned row's ◆ in its line's colour.
+  - The metric chips are real buttons (the chosen one filled), laid on the page's rows;
+    the legend names the lines in their colours with the series' most said just over the
+    plot's top edge, the least under its baseline, and both step labels under the plot by
+    painted width; the gridlines sit at the page's hairline weight, the frame a step up,
+    the list's divider at the page's weight.
+  - The readout is body size with bold values and the pinned words in the line's colour,
+    and says the pinned value once, since its step is the primary's. The cursor is quiet
+    and only stands while the pointer is on the chart or the keys moved the sample, with
+    the sample's mark drawn over it.
+  - The states right-align by painted ink with a fixed action column, so a Pin appearing
+    never moves a date; the running state is the violet chip, as the table has it; the
+    list groups its rows under FROM THE PAPERS and YOUR RUNS.
+  - A run's detail in the results table offers View history, which opens the Runs view
+    with that run picked by its folder, however the rows are ordered.
+  - Painted segments now lay their ink and their cells by separate measures (`Pen::say`):
+    the ink keeps its painted spacing while the cells read whole, so no segment overlaps
+    another and none leaves holes; the bold flag no longer paints as an underline.
+- Tests: the Runs test pins and re-picks with the swap, walks by Tab, grows a history
+  while picked, and charts a single sample's bucket; a published row pressed offers no
+  chart and Tab reaches the runs; a narrow page lists the runs above the chart; the
+  table's detail opens the run's history. The tour gained 221-compass-runs-chart,
+  222-compass-runs-pinned and 223-compass-runs-narrow.
+- Left from the expert's reviews, pre-existing and app-wide, not this tab's: one button
+  air for every button (their widths are label character counts); the run detail's card
+  spans the page where the note wraps at its reading column; YOUR RUNS is accent in the
+  table and quiet here; the Research page scrolls its tabs away. Say which to take next.
+- Unverified: the light theme; the cell tier's pictures (the App tests draw cells, but
+  no tour scene shows them); the narrow research detail with its third button.

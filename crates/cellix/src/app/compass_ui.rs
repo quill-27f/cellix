@@ -461,6 +461,30 @@ impl App {
                     page.runs.hover = None;
                 }
             }
+            CompassHit::RunsOf(folder) => {
+                // The run's detail led here: the Runs view, that run picked by its
+                // folder, however the table orders the rows.
+                if let Some(page) = &mut self.compass_page {
+                    page.view = crate::compass_view::View::Runs;
+                    if let Some(row) = page
+                        .project
+                        .as_deref()
+                        .and_then(|root| self.compass.project(root))
+                        .and_then(|project| project.research.as_ref())
+                        .and_then(|research| {
+                            let at = research.runs.iter().position(|run| run.folder == folder)?;
+                            Some(at + research.reference.len())
+                        })
+                    {
+                        page.runs.row = row;
+                    }
+                    page.runs.pinned = None;
+                    page.runs.hover = None;
+                    page.runs.metric.clear();
+                    page.top = 0;
+                }
+                self.load_runs_histories();
+            }
             CompassHit::RunChart => {
                 // The nearest sample is said by the page's own hover, set as the pointer
                 // moves; the press itself changes nothing.

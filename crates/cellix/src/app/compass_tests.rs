@@ -731,13 +731,21 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     let (x, y) = place(&screen(&app), "Pin", false);
     click(&mut app, (x + 1, y));
     let text = until(&mut app, "the pinned run's value", |t| {
-        t.contains("TIGER, reproduced at step 3: 0.65")
+        t.contains("TIGER, reproduced 0.65")
     })
     .text();
     assert!(text.contains("Item text IDs"), "{text}");
     // Picked again, the five-sample run at step 4: the pinned three-sample run has no
     // value there, and the readout says so rather than invent one.
-    let (px, py) = place(&screen(&app), "TIGER, reproduc…", false);
+    // The legend now says the full name too, so the press finds the row that carries
+    // the Unpin, and its name's first letter.
+    let grid = screen(&app);
+    let py = (0..grid.height())
+        .find(|y| {
+            grid.row_text(*y).contains("TIGER, reproduced") && grid.row_text(*y).contains("Unpin")
+        })
+        .unwrap_or_else(|| panic!("the pinned row isn't drawn:\n{}", grid.text()));
+    let px = grid.row_text(py).find("TIGER, reproduced").unwrap() as u16;
     click(&mut app, (px + 2, py));
     point_at(&mut app, 1, 1);
     until(&mut app, "a-tiger picked again", |t| {
@@ -787,6 +795,51 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     until(&mut app, "Tab back to the last", |t| {
         t.contains("Step 1 · loss 2")
     });
+}
+
+/// A published row pressed charts nothing: its numbers stand in the reference alone,
+/// and Tab from it reaches the first run.
+#[test]
+fn a_published_row_pressed_offers_no_chart_and_tab_reaches_the_runs() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    // With no histories written, the first run says so; the published row says to pick
+    // a run instead, since published numbers have no steps.
+    until(&mut app, "the first run", |t| {
+        t.contains("No step history recorded")
+    });
+    let (x, y) = place(&screen(&app), "SASRec", false);
+    click(&mut app, (x, y));
+    until(&mut app, "the published row", |t| {
+        t.contains("Pick a run to chart its history.")
+    });
+    app.run(cellix_input::Command::Indent);
+    until(&mut app, "Tab to the runs", |t| {
+        t.contains("No step history recorded")
+    });
+}
+
+/// A narrow page stacks the list above the chart, and both stand whole.
+#[test]
+fn a_narrow_page_lists_the_runs_above_the_chart() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (80, 44));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    let grid = until(&mut app, "the Runs view", |t| {
+        t.contains("No step history recorded")
+    });
+    let (_, list_y) = place(&grid, "SASRec", false);
+    let (_, said_y) = place(&grid, "No step history recorded", false);
+    assert!(
+        list_y < said_y,
+        "the list stands above the chart's words:\n{}",
+        grid.text()
+    );
 }
 
 /// The results table: the published rows with their sources, then the runs; a column a
@@ -842,6 +895,7 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
         "Your run, 40% of the way.",
         "Read from runs/c-big/results.json",
         "Open results.json",
+        "View history",
         "Add a To-do",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
@@ -854,6 +908,12 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
             .any(|i| i.text == "Check the run \"Bigger IDs\" once it finishes"),
         "{items:?}"
     );
+    // The detail's View history opens the Runs view with that run picked: no history
+    // file here, so the view says so for it.
+    click(&mut app, place(&grid, "View history", false));
+    until(&mut app, "the run's history", |t| {
+        t.contains("No step history recorded")
+    });
 }
 
 /// The manuscript: every section with how far it has got, one an agent said is behind; a

@@ -122,6 +122,9 @@ pub enum Hit {
     RunPin(usize),
     /// A metric picked to chart.
     RunMetric(String),
+    /// A run's detail opened in the Runs view, by its folder: the pick finds the run
+    /// however the table orders the rows.
+    RunsOf(String),
     /// The chart itself, under the pointer: the sample nearest the pointer is said.
     RunChart,
     /// A row of the results table, picked for its detail: the published rows first, then
@@ -651,6 +654,59 @@ impl Pen<'_> {
             grid.text_run((x + pad, f32::from(y)), end, text, (color, false), font);
         }
         end
+    }
+
+    /// A chip's painted width, as `chip` lays it out.
+    fn chip_wide(&self, text: &str) -> f32 {
+        let pad = if self.cells() { 1.0 } else { 0.7 };
+        self.measure.width(
+            text,
+            Font {
+                size: NOTE,
+                ..Font::default()
+            },
+        ) + pad * 2.0
+    }
+
+    /// Coloured words in a row of the page, one piece of a line: their ink starts at
+    /// `ink_x` and is laid by the tier's own measure, their cells start at `cell_x`, a
+    /// letter a column, complete and never overlapping the next piece's. On the cell
+    /// tier the two are the same place; on the pixel tier the ink keeps its painted
+    /// spacing while the cells read whole. Gives both ends, to start the next piece.
+    fn say(
+        &mut self,
+        (ink_x, cell_x): (f32, u16),
+        r: u16,
+        words: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> (f32, u16) {
+        use unicode_width::UnicodeWidthStr;
+        let font = Font {
+            bold,
+            size,
+            ..Font::default()
+        };
+        let ink_end = ink_x + self.measure.width(words, font);
+        let cell_end = cell_x + UnicodeWidthStr::width(words) as u16;
+        let Some(y) = self.y(r) else {
+            return (ink_end, cell_end);
+        };
+        let style = Style {
+            painted: true,
+            ..self.style(fg, bold)
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.put_str(cell_x, y, words, style, cell_end.min(right));
+            grid.text_run(
+                (ink_x, f32::from(y)),
+                f32::from(right),
+                words,
+                (fg, false),
+                font,
+            );
+        }
+        (ink_end, cell_end)
     }
 
     /// A mark on a lane: its letter on cells, a shape where there are pictures.
@@ -3414,11 +3470,18 @@ fn row_detail(
         false,
         Hit::OpenAt(file, None),
     );
-    if let Row::Run(run) = row
-        && run.going()
-    {
-        let words = format!("Check the run \"{}\" once it finishes", run.name);
-        pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
+    if let Row::Run(run) = row {
+        // The run's steps chart in the Runs view, its pick found by the folder.
+        let after = pen.button(
+            (after + 2, r),
+            "View history",
+            false,
+            Hit::RunsOf(run.folder.clone()),
+        );
+        if run.going() {
+            let words = format!("Check the run \"{}\" once it finishes", run.name);
+            pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
+        }
     }
     r + 1
 }
@@ -3674,50 +3737,98 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     let beside = x + LIST_WIDE <= right.saturating_sub(CHART_LEAST);
     let list = if beside { x + LIST_WIDE } else { right };
     let chart_x = if beside { list + 2 } else { x };
-    // The list: each row's name, how it stands, and its Pin.
+    // The list: each row's name, how it stands, and a fixed action column at the end,
+    // so a Pin appearing never moves the row's other words.
+    let action_room: u16 = 7;
     let top = r;
     let mut at = r;
     let reference_len = project.research.as_ref().map_or(0, |r| r.reference.len());
+    let research_runs = project
+        .research
+        .as_ref()
+        .map_or(&[][..], |research| research.runs.as_slice());
     for (index, (name, _)) in rows.iter().enumerate() {
         if index < page.runs.top as usize {
             continue;
         }
+        // The published rows and the runs told apart, as the table does, so a row
+        // without steps is never mistaken for one with them.
+        if (index == 0 && reference_len > 0) || index == reference_len {
+            let words = if index == 0 {
+                "FROM THE PAPERS"
+            } else {
+                "YOUR RUNS"
+            };
+            pen.words((x, at), words, (quiet, false, 80), list);
+            at += 1;
+        }
         let lit = page.runs.row == index;
         let pinned = page.runs.pinned == Some(index);
         let on = pen.spot((x, at), (list - x, 1), Hit::RunPick(index));
-        let name_color = if on || lit { text } else { quiet };
-        // The pointer on the row puts its Pin at the end; the state stands before it, and
-        // the name keeps the rest.
-        let pin_room: u16 = if (on || pinned) && !lit { 7 } else { 0 };
-        let state = match &project.research {
-            Some(research) if index >= reference_len => research
-                .runs
-                .get(index - reference_len)
-                .map_or_else(String::new, |run| run_state(run).to_string()),
-            _ => "Published".to_string(),
-        };
-        let state_wide = measure_width(pen, &state, NOTE).ceil() as u16;
-        let state_x = list.saturating_sub(pin_room + state_wide + 1);
+        if lit {
+            // The pick's wash, the blue at 16% as the results table has it; the hover
+            // stays the fainter white.
+            pen.band(
+                (x, at),
+                (list - x, 1),
+                crate::theme::mix(theme.accent, pen.ground, 0.16),
+            );
+        } else if on {
+            pen.band((x, at), (list - x, 1), theme.row_hover);
+        }
+        let state_right = list.saturating_sub(action_room + 1);
+        // A mark gutter on every row keeps one name edge; a pinned row carries the
+        // pinned line's mark, in that line's colour.
+        if pinned {
+            pen.words((x, at), "◆", (theme.string, false, NOTE), x + 2);
+        }
+        let name_x = x + 2;
+        let name_end = state_right.saturating_sub(2);
         pen.words(
-            (state_x, at),
-            &state,
-            (quiet, false, NOTE),
-            list.saturating_sub(pin_room),
+            (name_x, at),
+            name,
+            (
+                if lit {
+                    theme.accent
+                } else if on {
+                    text
+                } else {
+                    quiet
+                },
+                lit,
+                NOTE,
+            ),
+            name_end,
         );
-        let name_end = state_x.saturating_sub(2);
-        pen.words((x, at), name, (name_color, lit, NOTE), name_end);
+        // The state, right-aligned to the same edge whatever it says: the running
+        // run's is a chip in the keywords' violet, as the results table has it.
+        let run = index
+            .checked_sub(reference_len)
+            .and_then(|at| research_runs.get(at));
+        if let Some(run) = run
+            && run.going()
+        {
+            let state = run_state(run);
+            let wide = pen.chip_wide(&state);
+            let at_x = f32::from(state_right) - wide;
+            pen.chip((at_x, at), &state, theme.keyword);
+        } else {
+            let state =
+                run.map_or_else(|| "Published".to_string(), |run| run_state(run).to_string());
+            pen.words_right((state_right, at), &state, (quiet, NOTE));
+        }
         // A published row has no steps, so it's never offered a Pin; a pinned one
         // keeps its Unpin, so a stray pin can always be let go.
         if (on && !lit && index >= reference_len) || pinned {
             let pin = if pinned { "Unpin" } else { "Pin" };
-            let pin_cell = list.saturating_sub(6);
+            let pin_cell = list.saturating_sub(action_room);
             pen.spot((pin_cell, at), (list - pin_cell, 1), Hit::RunPin(index));
             pen.words((pin_cell, at), pin, (text, false, NOTE), list);
         }
         at += 1;
     }
     // The metric chips: the picked run's series, and the pinned's own names too. They
-    // wrap onto rows of their own, and the row after them names the chart's lines.
+    // are buttons, the picked one filled, and wrap onto rows of their own.
     let (picked, pinned) = chart_histories(page, project);
     let metrics: Vec<&String> = picked
         .map(|history| history.series.iter().map(|series| &series.metric).collect())
@@ -3728,64 +3839,81 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     let mut chip_at = chart_x;
     for metric in metrics {
         let chosen = page.runs.metric == *metric;
-        let wide = measure_width(pen, metric, NOTE) + 2.0;
-        if chip_at > chart_x && chip_at + wide.ceil() as u16 > right {
+        let wide = pen.button_width(metric);
+        if chip_at > chart_x && chip_at + wide > right {
             chip_at = chart_x;
             chip_row += 1;
         }
-        let on = pen.spot(
+        pen.button(
             (chip_at, chip_row),
-            (wide.ceil() as u16, 1),
+            metric,
+            chosen,
             Hit::RunMetric(metric.clone()),
         );
-        let fill = if chosen {
-            Some(theme.accent)
-        } else if on {
-            Some(theme.row_hover)
-        } else {
-            None
-        };
-        if let Some(fill) = fill
-            && let Some(grid) = pen.grid.as_deref_mut()
-        {
-            grid.panel(
-                Bounds::cells(chip_at as f32, chip_row as f32, wide, 1.0),
-                6,
-                Some(fill),
-                None,
-            );
-        }
-        let color = if chosen { theme.text.fg } else { text };
-        pen.words((chip_at, chip_row), metric, (color, chosen, NOTE), right);
-        chip_at += (wide + 1.0).ceil() as u16;
+        chip_at += wide + 1;
     }
-    // The legend names the chart's lines in their colours: the picked run's, then the
-    // pinned one's.
+    // The row after the chips names the chart's lines in their colours, and says the
+    // chart's top value at its far end, over the plot.
     let legend_row = chip_row + 1;
     if !no_history {
-        let mut at_col = chart_x;
+        let mut ink_at = f32::from(chart_x);
+        let mut cell_at = chart_x;
         if let Some(name) = rows.get(page.runs.row).map(|(name, _)| *name) {
-            pen.words(
-                (at_col, legend_row),
+            (ink_at, cell_at) = pen.say(
+                (ink_at, cell_at),
+                legend_row,
                 name,
                 (theme.accent, false, NOTE),
                 right,
             );
-            at_col += measure_width(pen, name, NOTE).ceil() as u16;
         }
         if let Some((pinned_row, _)) = pinned
             && let Some(name) = rows.get(pinned_row).map(|(name, _)| *name)
         {
-            if at_col > chart_x {
-                pen.words((at_col, legend_row), "  ·  ", (quiet, false, NOTE), right);
-                at_col += 5;
-            }
-            pen.words(
-                (at_col, legend_row),
-                name,
-                (theme.warning(), false, NOTE),
+            ink_at += 1.0;
+            cell_at += 1;
+            (ink_at, cell_at) = pen.say(
+                (ink_at, cell_at),
+                legend_row,
+                "·",
+                (quiet, false, NOTE),
                 right,
             );
+            ink_at += 1.0;
+            cell_at += 1;
+            pen.say(
+                (ink_at, cell_at),
+                legend_row,
+                name,
+                (theme.string, false, NOTE),
+                right,
+            );
+        }
+        // The series' most, said where the plot's top is, so the axis isn't guessed.
+        let picked_hi = picked
+            .and_then(|h| h.metric(&page.runs.metric))
+            .map(|series| {
+                series
+                    .points
+                    .iter()
+                    .map(|(_, v)| *v)
+                    .fold(f64::NEG_INFINITY, f64::max)
+            });
+        let pinned_hi = pinned.and_then(|(_, h)| {
+            h.metric(&page.runs.metric).map(|series| {
+                series
+                    .points
+                    .iter()
+                    .map(|(_, v)| *v)
+                    .fold(f64::NEG_INFINITY, f64::max)
+            })
+        });
+        let hi = picked_hi
+            .into_iter()
+            .chain(pinned_hi)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if hi.is_finite() {
+            pen.words_right((right, legend_row + 1), &trim_number(hi), (quiet, NOTE));
         }
     }
     let chart_top = legend_row + 2;
@@ -3798,9 +3926,9 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                     f32::from(chart_x - 2),
                     f32::from(top),
                     0.0,
-                    f32::from(chart_top - top + CHART_TALL + 4),
+                    f32::from(chart_top - top + CHART_TALL + 5),
                 ),
-                crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.7),
+                theme.guide,
             );
         }
     }
@@ -3814,25 +3942,32 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         return at.max(chart_top + 3);
     }
     let pointed = chart(pen, page, project, (chart_x, chart_top, right));
-    // The exact sample under the pointer, and the pinned run's value at the same step.
+    // The exact sample under the pointer, and the pinned run's value at the same step:
+    // the readout, at body size, its numbers bold and the pinned words in their line's
+    // colour.
     let sample = pointed.or_else(|| hovered_sample(page, project));
-    let readout = match (picked, sample) {
-        (Some(history), Some(step)) => history
+    let read_row = chart_top + CHART_TALL + 2;
+    let mut ink_at = f32::from(chart_x);
+    let mut cell_at = chart_x;
+    if let (Some(history), Some(step)) = (picked, sample)
+        && let Some((at_step, value)) = history
             .metric(&page.runs.metric)
             .and_then(|series| series.points.get(step))
-            .map(|(step, value)| {
-                format!(
-                    "Step {} · {} {}",
-                    trim_number(*step),
-                    page.runs.metric,
-                    trim_number(*value)
-                )
-            }),
-        _ => None,
-    };
-    let mut said = String::new();
-    if let Some(readout) = readout {
-        said.push_str(&readout);
+    {
+        (ink_at, cell_at) = pen.say(
+            (ink_at, cell_at),
+            read_row,
+            &format!("Step {} · {} ", trim_number(*at_step), page.runs.metric),
+            (quiet, false, 100),
+            right,
+        );
+        (ink_at, cell_at) = pen.say(
+            (ink_at, cell_at),
+            read_row,
+            &trim_number(*value),
+            (text, true, 100),
+            right,
+        );
     }
     if let Some((pinned_row, history)) = pinned
         && let Some(sample) = sample
@@ -3842,31 +3977,41 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             .and_then(|h| h.metric(&page.runs.metric))
             .and_then(|series| series.points.get(sample))
             .map(|(step, _)| *step);
-        let words = match primary_step.and_then(|step| {
+        let (words, value) = match primary_step.and_then(|step| {
             history
                 .metric(&page.runs.metric)
                 .and_then(|series| series.points.iter().find(|(s, _)| *s == step))
         }) {
-            Some((step, value)) => format!(
-                "{} at step {}: {}",
-                name,
-                trim_number(*step),
-                trim_number(*value)
-            ),
-            None => format!("{name}: no value at this step"),
+            // The pinned run's value at the picked run's step, said once, since
+            // the step is the primary's; a run without that step says so rather than
+            // inventing one.
+            Some((_, value)) => (format!("{name} "), Some(trim_number(*value))),
+            None => (format!("{name}: no value at this step"), None),
         };
-        if !said.is_empty() {
-            said.push_str("  ·  ");
+        if cell_at > chart_x {
+            ink_at += 1.0;
+            cell_at += 1;
+            (ink_at, cell_at) =
+                pen.say((ink_at, cell_at), read_row, "·", (quiet, false, 100), right);
+            ink_at += 1.0;
+            cell_at += 1;
         }
-        said.push_str(&words);
-    }
-    if !said.is_empty() {
-        pen.words(
-            (chart_x, chart_top + CHART_TALL + 2),
-            &said,
-            (quiet, false, NOTE),
+        (ink_at, cell_at) = pen.say(
+            (ink_at, cell_at),
+            read_row,
+            &words,
+            (theme.string, false, 100),
             right,
         );
+        if let Some(value) = value {
+            pen.say(
+                (ink_at, cell_at),
+                read_row,
+                &value,
+                (theme.string, true, 100),
+                right,
+            );
+        }
     }
     // What the keys do here, so the chart never has to be guessed.
     pen.words(
@@ -3879,7 +4024,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
 }
 
 /// How many columns the list takes, and the least the chart gets.
-const LIST_WIDE: u16 = 30;
+const LIST_WIDE: u16 = 34;
 const CHART_LEAST: u16 = 44;
 /// The chart's rows, its frame's included.
 const CHART_TALL: u16 = 12;
@@ -3953,36 +4098,71 @@ fn chart(
     // The frame's baseline and the grid's faint rows.
     let baseline = f32::from(screen_top) + height;
     if let Some(grid) = pen.grid.as_deref_mut() {
-        grid.hairline(Bounds::cells(x as f32, baseline, width, 0.0), quiet);
+        // The frame a step up from the page's hairlines; the gridlines at the
+        // page's own, so an empty plot isn't a ladder.
+        let frame = crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5);
+        grid.hairline(
+            Bounds::cells(x as f32, f32::from(screen_top), width, 0.0),
+            frame,
+        );
+        grid.hairline(Bounds::cells(x as f32, baseline, width, 0.0), frame);
         for part in 1..4 {
             let y = f32::from(screen_top) + height * part as f32 / 4.0;
-            grid.hairline(
-                Bounds::cells(x as f32, y, width, 0.0),
-                crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5),
-            );
+            grid.hairline(Bounds::cells(x as f32, y, width, 0.0), theme.guide);
         }
     }
     let y_of = |value: f64| -> f32 {
         f32::from(screen_top) + height * (1.0 - ((value - lo) / span) as f32)
     };
-    let x_of = |step: f64| -> f32 { x as f32 + width * ((step - first_step) / step_span) as f32 };
+    // The plot's columns stand half a cell in from its edges, so the end samples are
+    // seen whole.
+    let x_of = |step: f64| -> f32 {
+        x as f32 + 0.5 + (width - 1.0) * ((step - first_step) / step_span) as f32
+    };
     // Each run's line, in its own colour; the picked one full, the pinned one faint. The
     // samples bucket into the chart's columns, each column keeping its least and most, so
     // a short spike survives the narrowest grid, and a line never paints as the filled
     // wedge two corners would bound.
+    // Each run's line, in its own colour, the picked one the accent, the pinned one the
+    // keywords' violet, both full-strength. Consecutive samples join through every
+    // column between them, each column keeping the least and most the line reaches in
+    // it, so a line is a line however sparse or steep, and a short spike survives the
+    // narrowest grid.
     let buckets = |points: &[(f64, f64)], cols: usize| -> Vec<(f64, f64)> {
         let mut buckets = vec![(f64::INFINITY, f64::NEG_INFINITY); cols];
+        let col_of = |step: f64| -> usize {
+            (((step - first_step) / step_span) * (cols - 1) as f64).round() as usize
+        };
+        for pair in points.windows(2) {
+            let (s0, v0) = pair[0];
+            let (s1, v1) = pair[1];
+            let c0 = col_of(s0).min(cols - 1);
+            let c1 = col_of(s1).min(cols - 1);
+            if c0 == c1 {
+                let bucket = &mut buckets[c0];
+                bucket.0 = bucket.0.min(v0.min(v1));
+                bucket.1 = bucket.1.max(v0.max(v1));
+                continue;
+            }
+            for (col, bucket) in buckets
+                .iter_mut()
+                .enumerate()
+                .take(c0.max(c1) + 1)
+                .skip(c0.min(c1))
+            {
+                // The value where the segment crosses the column's middle.
+                let t = (col as f64 - c0 as f64) / (c1 as f64 - c0 as f64);
+                let v = v0 + (v1 - v0) * t;
+                bucket.0 = bucket.0.min(v);
+                bucket.1 = bucket.1.max(v);
+            }
+        }
         for (step, value) in points {
-            let at = (((*step - first_step) / step_span) * (cols - 1) as f64).round() as usize;
-            let bucket = &mut buckets[at.min(cols - 1)];
+            let bucket = &mut buckets[col_of(*step).min(cols - 1)];
             bucket.0 = bucket.0.min(*value);
             bucket.1 = bucket.1.max(*value);
         }
         buckets
-    };
-    let line_colour = |colour: cellix_render::Rgb, faint: bool| {
-        let mix = if faint { 0.45 } else { 1.0 };
-        crate::theme::mix(colour, theme.sidebar.bg, 1.0 - mix)
     };
     if pen.cells() {
         // The cell tier fills each of the chart's own columns between the least and most
@@ -3999,7 +4179,9 @@ fn chart(
                         painted: true,
                         ..ground
                     };
-                    for row in (y_of(most).ceil() as u16)..=(y_of(least).floor() as u16) {
+                    let first_row = (y_of(most).ceil() as u16).min(screen_top + CHART_TALL - 1);
+                    let last_row = (y_of(least).floor() as u16).min(screen_top + CHART_TALL - 1);
+                    for row in first_row..=last_row {
                         grid.put_str(x + col as u16, row, glyph, style, x + col as u16 + 1);
                     }
                 }
@@ -4011,9 +4193,9 @@ fn chart(
         if let Some((_, pinned_history)) = pinned
             && let Some(pinned_series) = pinned_history.metric(&page.runs.metric)
         {
-            let ground = pen.style(theme.warning(), false);
+            let ground = pen.style(theme.string, false);
             if let Some(grid) = pen.grid.as_deref_mut() {
-                fill(grid, &pinned_series.points, "▒", theme.warning(), ground);
+                fill(grid, &pinned_series.points, "▒", theme.string, ground);
             }
         }
     } else if let Some(grid) = pen.grid.as_deref_mut() {
@@ -4022,17 +4204,20 @@ fn chart(
         // however steep the slope.
         let strips = |grid: &mut Grid, points: &[(f64, f64)], colour: cellix_render::Rgb| {
             let cols = (right - x).saturating_mul(8).max(8) as usize;
-            let step = width / cols as f32;
+            let strip = (width - 1.0) / cols as f32;
             for (col, (least, most)) in buckets(points, cols).into_iter().enumerate() {
                 if !most.is_finite() {
                     continue;
                 }
+                let plot_bottom = f32::from(screen_top) + height - 0.04;
+                let top_y = y_of(most).min(plot_bottom - 0.16);
+                let bottom_y = y_of(least).min(plot_bottom);
                 grid.panel(
                     Bounds::cells(
-                        x as f32 + step * col as f32,
-                        y_of(most),
-                        step.max(0.1),
-                        (y_of(least) - y_of(most)).max(0.16),
+                        x as f32 + 0.5 + strip * col as f32,
+                        top_y,
+                        strip.max(0.1),
+                        (bottom_y - top_y).max(0.16),
                     ),
                     0,
                     Some(colour),
@@ -4040,77 +4225,84 @@ fn chart(
                 );
             }
         };
-        strips(grid, &series.points, line_colour(theme.accent, false));
+        strips(grid, &series.points, theme.accent);
         if let Some((_, pinned_history)) = pinned
             && let Some(pinned_series) = pinned_history.metric(&page.runs.metric)
         {
-            strips(
-                grid,
-                &pinned_series.points,
-                line_colour(theme.warning(), true),
-            );
+            strips(grid, &pinned_series.points, theme.string);
         }
-        // A series with a few samples gets a mark at each point, so a single point is seen.
-        if (series.points.len() as u16) <= (right - x) * 2 {
-            for (step, value) in &series.points {
-                let (hx, hy) = (x_of(*step), y_of(*value));
-                grid.panel(
-                    Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
-                    4,
-                    Some(theme.accent),
-                    None,
-                );
+        // A series with a few samples gets a mark at each point, so a single point is
+        // seen, and the pinned one's samples are told from the picked one's.
+        let marks = |grid: &mut Grid, points: &[(f64, f64)], colour: cellix_render::Rgb| {
+            if (points.len() as u16) <= (right - x) * 2 {
+                for (step, value) in points {
+                    let (hx, hy) = (x_of(*step), y_of(*value));
+                    let hy = hy.clamp(f32::from(screen_top) + 0.08, baseline - 0.08);
+                    grid.panel(
+                        Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
+                        4,
+                        Some(colour),
+                        None,
+                    );
+                }
             }
+        };
+        marks(grid, &series.points, theme.accent);
+        if let Some((_, pinned_history)) = pinned
+            && let Some(pinned_series) = pinned_history.metric(&page.runs.metric)
+        {
+            marks(grid, &pinned_series.points, theme.string);
         }
     }
-    // The pointer's column, on the sample nearest it; without the pointer, the sample the
-    // keys moved to, else the last one.
-    let hover = match pen.hover {
-        Some((hx, hy))
-            if hx >= x && hx <= right && hy >= screen_top && hy <= screen_top + CHART_TALL =>
-        {
-            let step = first_step + step_span * f64::from(hx.saturating_sub(x)) / f64::from(width);
-            nearest(series, step)
-        }
-        _ => page
-            .runs
-            .hover
-            .or_else(|| Some(series.points.len().saturating_sub(1))),
-    };
-    let hover = hover.filter(|h| *h < series.points.len());
+    // The pointer's column, quietly, on the sample nearest it; the keys' column too.
+    // Without either, the readout still says the last sample, but no cursor stands.
+    let pointed = pen.hover.and_then(|(hx, hy)| {
+        (hx >= x && hx <= right && hy >= screen_top && hy <= screen_top + CHART_TALL)
+            .then(|| {
+                let step =
+                    first_step + step_span * f64::from(hx.saturating_sub(x)) / f64::from(width);
+                nearest(series, step)
+            })
+            .flatten()
+    });
+    let cursor = pointed
+        .or(page.runs.hover)
+        .filter(|h| *h < series.points.len());
     if let (Some(grid), Some((step, value))) = (
         pen.grid.as_deref_mut(),
-        hover.and_then(|h| series.points.get(h)),
+        cursor.and_then(|h| series.points.get(h)),
     ) {
         let hx = x_of(*step);
         grid.hairline(
             Bounds::cells(hx, f32::from(screen_top), 0.0, height),
-            theme.text.fg,
+            crate::theme::mix(theme.accent, theme.sidebar.bg, 0.55),
         );
+        // The read sample's mark stands on the line, so the cursor never hides it.
+        let hy = y_of(*value).clamp(f32::from(screen_top) + 0.08, baseline - 0.08);
         grid.panel(
-            Bounds::cells(hx - 0.08, y_of(*value) - 0.08, 0.16, 0.16),
+            Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
             4,
             Some(theme.accent),
             None,
         );
     }
-    // The axes' labels.
-    pen.words((x, top), &trim_number(hi), (quiet, false, NOTE), right);
+    // The axes: the least said at the baseline's end, the steps under it, each at its
+    // own edge.
+    pen.words_right((right, top + CHART_TALL), &trim_number(lo), (quiet, NOTE));
     pen.words(
-        (x, baseline as u16 + 1),
+        (x, top + CHART_TALL + 1),
         &format!("Step {}", trim_number(first_step)),
         (quiet, false, NOTE),
         right,
     );
-    let last = format!("Step {}", trim_number(last_step));
-    let at = right.saturating_sub(1 + measure_width(pen, &last, NOTE).ceil() as u16);
-    pen.words(
-        (at, baseline as u16 + 1),
-        &last,
-        (quiet, false, NOTE),
-        right,
+    pen.words_right(
+        (right, top + CHART_TALL + 1),
+        &format!("Step {}", trim_number(last_step)),
+        (quiet, NOTE),
     );
-    hover
+    cursor
+        .or_else(|| Some(series.points.len().saturating_sub(1)))
+        .filter(|h| *h < series.points.len())
 }
 
 /// The sample nearest `step`, by its step, among a series sorted by step.
@@ -4131,17 +4323,6 @@ fn nearest(series: &cellix_review::compass::Series, step: f64) -> Option<usize> 
         (None, Some(_)) => Some(at - 1),
         (None, None) => None,
     }
-}
-
-/// A words' painted width, as the pen measures it.
-fn measure_width(pen: &Pen, words: &str, size: u8) -> f32 {
-    pen.measure.width(
-        words,
-        cellix_render::Font {
-            size,
-            ..cellix_render::Font::default()
-        },
-    )
 }
 
 #[cfg(test)]
