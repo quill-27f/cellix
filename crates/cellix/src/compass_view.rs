@@ -3768,9 +3768,9 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     }
     // A plain line on where the charted runs stand, since a chart isn't always read at
     // a glance: the picked run leads in its line's colour, the pinned one follows in
-    // its own, each series' trend from its first sample to its last, then the picked
-    // run's final numbers against the best. The pieces wrap at their own ends, never
-    // cutting a metric in two.
+    // its own, each clause starting with the chart's own metric, then the run's final
+    // numbers against the best. The pieces wrap at their own ends, never cutting a
+    // metric in two.
     let (picked, pinned) = chart_histories(page);
     if let Some((run, history)) = page.runs.run.as_deref().and_then(|folder| {
         project
@@ -3780,12 +3780,12 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             .zip(picked)
     }) {
         let mut pieces: Vec<(Rgb, bool, String)> = Vec::new();
-        pieces.push((theme.accent, true, format!("{}:", run.name)));
-        let mut said_series: Vec<&str> = Vec::new();
-        for series in history.series.iter().take(2) {
-            said_series.push(&series.metric);
+        // A series' clause: its trend between its first and last sample, or the one
+        // sample it has, never a "holds" over a single point.
+        let clause = |series: &cellix_review::compass::Series,
+                      pieces: &mut Vec<(Rgb, bool, String)>| {
             match (series.points.first(), series.points.last()) {
-                (Some((_, first)), Some((_, last))) => {
+                (Some((_, first)), Some((_, last))) if series.points.len() > 1 => {
                     let trend = if last < first {
                         "falls"
                     } else if last > first {
@@ -3805,111 +3805,148 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                         ),
                     ));
                 }
-                (None, Some((_, value))) | (Some((_, value)), None) => {
+                (Some((_, value)), _) => {
                     pieces.push((
                         text,
                         false,
                         format!(" {} {}", series.metric, trim_number(*value)),
                     ));
                 }
-                (None, None) => {}
+                (None, _) => {}
             }
+        };
+        pieces.push((theme.accent, true, format!("{}:", run.name)));
+        // The chart's own metric leads; then one more of the run's series, at most.
+        let mut said_series: Vec<&str> = Vec::new();
+        match history.metric(&page.runs.metric) {
+            Some(series) => {
+                said_series.push(&series.metric);
+                clause(series, &mut pieces);
+            }
+            None => {
+                pieces.push((text, false, format!(" no {} steps", page.runs.metric)));
+            }
+        }
+        for series in history
+            .series
+            .iter()
+            .filter(|series| series.metric != page.runs.metric)
+        {
+            if said_series.len() >= 2 {
+                break;
+            }
+            said_series.push(&series.metric);
+            clause(series, &mut pieces);
         }
         if let (Some((pinned_folder, pinned_history)), Some(research)) = (pinned, &project.research)
             && let Some(pinned_run) = research.runs.iter().find(|run| run.folder == pinned_folder)
         {
             pieces.push((theme.string, true, format!(" {}:", pinned_run.name)));
-            for series in pinned_history.series.iter().take(2) {
-                if let (Some((_, first)), Some((_, last))) =
-                    (series.points.first(), series.points.last())
-                {
-                    let trend = if last < first {
-                        "falls"
-                    } else if last > first {
-                        "rises"
-                    } else {
-                        "holds"
-                    };
-                    pieces.push((
-                        text,
-                        false,
-                        format!(
-                            " {} {} {} → {}",
-                            series.metric,
-                            trend,
-                            trim_number(*first),
-                            trim_number(*last)
-                        ),
-                    ));
+            match pinned_history.metric(&page.runs.metric) {
+                Some(series) => clause(series, &mut pieces),
+                None => {
+                    pieces.push((text, false, format!(" no {} steps", page.runs.metric)));
                 }
             }
         }
+        // The run's numbers, against the best: the direction by the metric's own rule,
+        // so a going run ahead of the best is never said to be behind it.
         if let Some(research) = &project.research {
-            let mut bests: Vec<(&String, f64)> = Vec::new();
-            let mut behind: Vec<(&String, f64, &str, f64)> = Vec::new();
+            struct Gap {
+                metric: String,
+                value: f64,
+                word: &'static str,
+                owner: String,
+                best: f64,
+            }
+            let mut behind: Vec<Gap> = Vec::new();
+            let mut bests: Vec<String> = Vec::new();
             for metric in &research.columns {
-                if bests.len() + behind.len() >= 3 {
+                if behind.len() + bests.len() >= 3 {
                     break;
-                }
-                if said_series.iter().any(|said| said == metric) {
-                    continue;
                 }
                 let Some(value) = run.metrics.get(metric) else {
                     continue;
                 };
-                match best_owner(research, metric) {
-                    Some((_, best)) if *value == best => bests.push((metric, *value)),
-                    Some((owner, best)) => behind.push((metric, *value, owner, best)),
-                    None => {}
+                let Some((owner, best)) = best_owner(research, metric) else {
+                    continue;
+                };
+                if *value == best {
+                    bests.push(format!(" {} {} best", metric, trim_number(*value)));
+                } else {
+                    let better = if lower_is_better(metric) {
+                        *value < best
+                    } else {
+                        *value > best
+                    };
+                    behind.push(Gap {
+                        metric: metric.clone(),
+                        value: *value,
+                        word: if better { "ahead of" } else { "behind" },
+                        owner: owner.to_string(),
+                        best,
+                    });
                 }
             }
             if !bests.is_empty() || !behind.is_empty() {
-                pieces.push((text, false, " finals:".to_string()));
+                let label = if run.going() { " numbers:" } else { " finals:" };
+                pieces.push((text, false, label.to_string()));
             }
-            for (metric, value) in bests {
-                pieces.push((
-                    text,
-                    false,
-                    format!(" {} {} best", metric, trim_number(value)),
-                ));
+            for words in bests {
+                pieces.push((text, false, words));
             }
             if !behind.is_empty() {
-                // The owner said once when every gap is the same run's.
-                let one_owner = behind
-                    .first()
-                    .is_some_and(|(_, _, owner, _)| behind.iter().all(|(_, _, o, _)| *o == *owner));
-                if one_owner && behind.len() > 1 {
-                    let (_, _, owner, _) = behind[0];
+                // The owner said once when every gap is the same run's, in the same
+                // direction.
+                let one = behind.first().is_some_and(|first| {
+                    behind
+                        .iter()
+                        .all(|gap| gap.word == first.word && gap.owner == first.owner)
+                });
+                if one && behind.len() > 1 {
+                    let first = &behind[0];
+                    let of = if first.owner.ends_with('s') {
+                        "'"
+                    } else {
+                        "'s"
+                    };
                     pieces.push((
                         quiet,
                         false,
-                        format!(" {} metrics behind {}:", behind.len(), owner),
+                        format!(
+                            " {} metrics {} {}{}:",
+                            behind.len(),
+                            first.word,
+                            first.owner,
+                            of
+                        ),
                     ));
-                    for (metric, value, _, best) in behind {
+                    for gap in &behind {
                         pieces.push((
                             quiet,
                             false,
                             format!(
                                 " {} {} vs {}",
-                                metric,
-                                trim_number(value),
-                                trim_number(best)
+                                gap.metric,
+                                trim_number(gap.value),
+                                trim_number(gap.best)
                             ),
                         ));
                     }
                 } else {
-                    for (metric, value, owner, best) in behind {
-                        let of = if owner.ends_with('s') { "'" } else { "'s" };
+                    for gap in &behind {
+                        let of = if gap.owner.ends_with('s') { "'" } else { "'s" };
                         pieces.push((
                             quiet,
                             false,
                             format!(
-                                " {} {} vs {}{} {}",
-                                metric,
-                                trim_number(value),
-                                owner,
+                                " {} {} {} {}{} {}",
+                                gap.metric,
+                                trim_number(gap.value),
+                                gap.word,
+                                gap.owner,
                                 of,
-                                trim_number(best)
+                                trim_number(gap.best)
                             ),
                         ));
                     }
@@ -3919,20 +3956,31 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         if run.going() {
             pieces.push((quiet, false, " so far".to_string()));
         }
-        // Laid out piece by piece, wrapping at the pieces' own ends, two rows at most.
+        // Laid out piece by piece, wrapping at the pieces' own ends, two rows at most;
+        // what still won't fit is said as a count, never cut.
         let mut row = r;
         let mut ink_at = f32::from(x);
         let mut cell_at = x;
         let mut first = true;
+        let mut skipped = 0;
         for (colour, bold, words) in pieces {
             let cells = unicode_width::UnicodeWidthStr::width(words.as_str()) as u16;
-            if !first && cell_at + cells > right && row == r {
-                row += 1;
-                ink_at = f32::from(x);
-                cell_at = x;
+            if !first && cell_at + cells > right {
+                if row == r {
+                    row += 1;
+                    ink_at = f32::from(x);
+                    cell_at = x;
+                } else {
+                    skipped += 1;
+                    continue;
+                }
             }
             (ink_at, cell_at) = pen.say((ink_at, cell_at), row, &words, (colour, bold, 100), right);
             first = false;
+        }
+        if skipped > 0 {
+            let words = format!(" +{skipped} more");
+            pen.say((ink_at, cell_at), row, &words, (quiet, false, 100), right);
         }
         r = row + 2;
     }

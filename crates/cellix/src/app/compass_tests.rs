@@ -132,7 +132,8 @@ fn list_row(grid: &Grid, words: &str) -> (u16, u16) {
     let y = (0..grid.height())
         .find(|y| {
             let row = grid.row_text(*y);
-            row.contains(words) && (row.contains("Done") || row.contains("Unpin"))
+            row.contains(words)
+                && (row.contains("Done") || row.contains("Unpin") || row.contains("Running"))
         })
         .unwrap_or_else(|| panic!("{words:?}'s list row isn't drawn:\n{}", grid.text()));
     let row = grid.row_text(y);
@@ -749,9 +750,14 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     })
     .text();
     assert!(text.contains("Item text IDs"), "{text}");
-    // The status line covers both charted runs, each in words.
+    // The status line covers both charted runs, each in words: the picked run leads,
+    // the pinned one follows.
     assert!(
         text.contains("Item text IDs: loss falls 2 → 1.6"),
+        "the picked run's trend leads the status line:\n{text}"
+    );
+    assert!(
+        text.contains("TIGER, reproduced: loss falls 1 → 0.5"),
         "the pinned run's trend joins the status line:\n{text}"
     );
     // Picked again, the five-sample run at step 4: the pinned three-sample run has no
@@ -814,6 +820,24 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     until(&mut app, "Tab back to the last", |t| {
         t.contains("Step 1 · loss 2")
     });
+    // The one-sample run's status says the sample alone, no invented trend; and the
+    // going run's numbers, against the best by the metric's own direction, are
+    // provisional, never "behind" when they're ahead.
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("holds"),
+        "one sample makes no trend:\n{text}"
+    );
+    let (x, y) = list_row(&screen(&app), "Bigger IDs");
+    click(&mut app, (x + 2, y));
+    let text = until(&mut app, "the going run's status", |t| {
+        t.contains("ahead of")
+    })
+    .text();
+    assert!(
+        text.contains("so far") && !text.contains("metrics behind"),
+        "the going run's numbers are provisional, and ahead stays ahead:\n{text}"
+    );
 }
 
 /// A published row pressed charts nothing: its numbers stand in the reference alone,
@@ -1062,6 +1086,41 @@ fn a_chart_follows_its_run_until_a_key_holds_a_step() {
     // the readout stays on the held step 3, in the same frame.
     until(&mut app, "the axis follows the appended sample", |t| {
         t.contains("Step 5") && t.contains("Step 3 · loss 0.7") && !t.contains("Step 5 · loss")
+    });
+}
+
+/// A pinned run without the chart's metric says so in words, rather than describing
+/// metrics the chart isn't drawing for it.
+#[test]
+fn a_pinned_run_without_the_charted_metric_says_so() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    write(
+        "runs/c-big/history.jsonl",
+        "{\"step\": 1, \"metrics\": {\"train/loss\": 0.9}}\n",
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the chart", |t| t.contains("Step 5 · loss 0.5"));
+    let (px, py) = list_row(&screen(&app), "Bigger IDs");
+    point_at(&mut app, px + 2, py);
+    let (x, y) = place(&screen(&app), "Pin", false);
+    click(&mut app, (x + 1, y));
+    until(&mut app, "the missing metric said", |t| {
+        t.contains("Bigger IDs: no loss steps")
     });
 }
 

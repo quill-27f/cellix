@@ -5937,3 +5937,25 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   own rules (lower_is_better, Research::best). The list and chart moved down two rows;
   the tour's pin scene hovers the run's state cell, since the status line also names
   runs.
+
+## The Runs tab, through Codex's fifth review (2026-12-05)
+
+- Codex's fifth review held the gate on the settings' lost updates and the status
+  line's wording; this slice applies it:
+  - Every shared-record edit — track, untrack, the kind, a look — is read, changed and
+    written as one, under a lock beside the settings file, so two windows' edits never
+    lose each other however they interleave, and a look lands only for folders the
+    latest record still tracks (a stale window's look can't bring an untracked folder
+    back). The seen-times merge keeps only the folders still tracked, from either side.
+    Tested: a stale track keeping the other's newer look, a stale look after an untrack,
+    and overlapping writers on one file.
+  - The status line leads with the chart's own metric for each charted run, says one
+    sample alone (never a "holds" over a single point), says "no {metric} steps" for a
+    run without the charted metric, and compares by the metric's own direction — a going
+    run ahead of the best says "ahead of", never "behind", and its numbers are labelled
+    "numbers:" with "so far". The pieces wrap at their own seams on two rows, and what
+    still won't fit is said as a count, never cut.
+  - The skill's catching-up section ends with the person's notes line, so a stand-in
+    agent that watches for it isn't woken mid-prompt.
+- The PTY catch-up test caught that the lock file's folder might not exist yet: the
+  edit creates it.
