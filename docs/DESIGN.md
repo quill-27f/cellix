@@ -2677,7 +2677,12 @@ cursor keys, the mouse's reporting and its encoding, the wheel's arrows, bracket
 host follows what drops out of what it keeps, so it knows the modes in force where that begins,
 and sets them again ahead of it, the alternate screen first. Codex runs on the alternate screen
 with the mouse its own; joined again after a long session, as after an SSH link dropped, it was
-shown on the main screen with the mouse Cellix's, and the wheel scrolled nothing. Peek has the
+shown on the main screen with the mouse Cellix's, and the wheel scrolled nothing. What the host
+kept is the program's past, and the questions it asked its terminal there (the device's
+attributes, the cursor's place, colours, modes) were answered when it asked: a joining Cellix
+takes them in for what they change and answers none of them. The host sends what it kept, then
+whether a shell is at its prompt, then anything new, under one lock, so the first word of the
+prompt is where the past ends (`Held::replayed`); only what comes after is answered. Peek has the
 keys while it's open, as it had the pastes: keys went to the tab under its card while the pane
 had the keyboard.
 
@@ -3762,8 +3767,11 @@ was read, else `you` or an agent), `confirmed`, a note's `id`, `before`/`after`,
   last commit.
 - Where it stands: the latest release's changelog summary while the last commit is within a
   week of it ("Released 0.23.0: terminal-browser opens its pages in Cellix…"), else the latest
-  progress heading, else the last commit's subject, else "Nothing recorded yet." Always one
-  sentence.
+  progress heading, else the last commit's subject. With none of them it's said from what's
+  recorded, the takeaway first: what waits for the person's yes ("21 decisions and changes from
+  the catch-up wait for your yes."), else the latest decision or change, said again as notes
+  are answered; "Nothing recorded yet." only with nothing at all (0.25.3 said it over a
+  catch-up's 21 notes). Always one sentence.
 - `since(&project, t)`: what changed after `t` in a few sentences: commits counted, releases
   (one with its summary, several as a range), milestones merged, the three latest decisions and
   notes (an unconfirmed one says so), and what needs the person.
@@ -4027,7 +4035,15 @@ on its tab close it, as Settings'.
   the person, else the newest decision or change, else the newest of all.
 - Decisions: every decision and change, newest first, in groups: Waiting on you (open
   decisions), Changed back, Not confirmed (agents' notes), Recent. A row picks its event for the
-  same detail beside the list.
+  same detail beside the list; where the page is too narrow for that, the detail opens in place
+  under the row pressed (under the whole list it opened out of sight below a long one, 0.25.3).
+- The detail beside a list stays beside the rows in view while the page scrolls: level with
+  the list's top, then a row under the view's top, never past the list's foot; one taller than
+  the view keeps to the list's top. A press that opens something (an event, its evidence, a
+  results row, a Recent row in the sidebar) scrolls the page as little as shows it, VS Code's
+  reveal; one taller than the view shows its top. Nothing a Compass surface paints goes past its
+  sheet: what's painted is kept to its rows (`Grid::keep_to_rows`), so a card cut by the sheet's
+  foot is cut there and isn't drawn over the bar (0.25.3 drew it there).
 - Plan then and now: compared from the start, or from the last time the person looked (the time
   from before the page opened), with now. The summary line, the file and the day compared from,
   then Added, Gone and Kept with their headings, and beside them Changes in between, each with

@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 402
+SCENES_IN_ALL = 427
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2207,7 +2207,8 @@ def compass_scenes(scratch):
              "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
-             "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow"]
+             "212-compass-catch-up-waiting", "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
+             *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2260,7 +2261,71 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("210-compass-research-narrow", research, cwd=lumen, size="100x44", expect="YOUR RUNS")
     catch_up_scenes(scratch, tracked, side)
+    many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+MANY_SCENES = ["216-compass-decisions-many", "217-compass-decisions-many-wide",
+               "218-compass-map-short", "219-compass-side-notes-only", "220-compass-all-short"]
+
+
+def many_scenes(scratch, tracked, side):
+    """Maven, a project with no commits whose catch-up left 21 decisions and changes, as the
+    report on 0.25.3 had it: in a short window, Decisions scrolled to its foot and its last row
+    pressed, its detail opened under the row and scrolled into view, narrow and wide (beside
+    the list there, kept beside the rows in view); its map in a short window, the detail cut at
+    the sheet's foot; the sidebar saying what waits; and All projects in a short window."""
+    maven = f"{scratch}/maven"
+    os.makedirs(f"{maven}/.cellix")
+    git(maven, "init", "-q", "-b", "main")
+    now = int(time.time())
+    day = 86_400
+    run = "m5d2c7a1"
+    lines = [{"kind": "catch_up", "at": (now - 3600) * 1000, "id": run, "by": "Claude Code"}]
+    found = [
+        ("decision", "Members will sign in through each brand's own Ory instance, not one shared login",
+         "Each brand keeps its own customers and its own terms"),
+        ("decision", "Orders are kept in one database for every brand",
+         "Reports across brands were the first thing finance asked for"),
+        ("change", "Gift cards wait until after the first brand launches",
+         "No brand asked for them before launch"),
+        ("reversed", "Brands set their own shipping rates again",
+         "One rate for all lost money on the heavy catalogues"),
+        ("decision", "Prices are shown with tax in every country",
+         "Two brands had complaints about prices that grew at the till"),
+        ("change", "The mobile app comes after the shop works on phones",
+         "Most orders come from a phone's browser already"),
+        ("decision", "Search runs on the shop's own index rather than a hosted one",
+         "The hosted one's price grew with every brand"),
+    ]
+    lines += [{"kind": kind, "at": (now - (60 - n * 2) * day) * 1000, "id": f"m{n:02d}c4e9b1",
+               "title": title, "why": why, "by": "Claude Code", "catch_up": run}
+              for n, (kind, title, why) in enumerate(found * 3)]
+    lines.append({"kind": "catch_up_end", "at": (now - 600) * 1000, "id": run, "title": "finished"})
+    with open(f"{maven}/.cellix/compass.jsonl", "w") as f:
+        f.write("".join(json.dumps(line) + "\n" for line in lines))
+    every = [*tracked, maven]
+    # Its oldest row, the last in the list: the decision the report pressed.
+    decisions = [*side, ["click", *ON("Decisions")], ["until", "NOT CONFIRMED"], ["wait", 0.4],
+                 ["wheel", *ON("NOT CONFIRMED"), 30], ["wait", 0.4],
+                 ["click", *ON("members will sign in", 1, 0, -1)], ["until", "Not on the record"],
+                 ["wait", 0.6]]
+    compass_home(every)
+    shoot("216-compass-decisions-many", decisions, cwd=maven, size="110x34",
+          expect="Not on the record")
+    compass_home(every)
+    shoot("217-compass-decisions-many-wide", decisions, cwd=maven, size="170x24",
+          expect="Not on the record")
+    compass_home(every)
+    shoot("218-compass-map-short", [*side, ["click", *ON("Map")], ["until", "Press a mark"],
+                                    ["wait", 0.6]],
+          cwd=maven, size="110x34", expect="Press a mark")
+    compass_home(every)
+    shoot("219-compass-side-notes-only", side, cwd=maven, size="110x34", expect="THIS PROJECT")
+    compass_home(every)
+    shoot("220-compass-all-short", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                    ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
+          cwd=maven, size="110x30", expect="WHERE EACH ONE IS")
 
 
 def catch_up_scenes(scratch, tracked, side):
@@ -2289,6 +2354,19 @@ def catch_up_scenes(scratch, tracked, side):
           [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
            ["until", "stand-in"], ["wait", 0.8]],
           cwd=atlas, size="160x44", expect="Go to Claude Code", env=env)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    with open(log, "w") as f:
+        f.write(kept)
+    # The stand-in never says it's ready, as where an agent's hooks don't reach Cellix: after
+    # a few seconds the card says what it waits for. Sessions of its own, so the last scene's
+    # stopped tab isn't offered here.
+    cache = tempfile.mkdtemp(prefix="cxc", dir="/tmp")
+    env = {**env, "XDG_CACHE_HOME": cache}
+    compass_home(tracked)
+    shoot("212-compass-catch-up-waiting",
+          [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
+           ["until", "stand-in"], ["until", "Starting catch-up"], ["wait", 0.5]],
+          cwd=atlas, size="160x44", expect="Starting catch-up", env=env)
     subprocess.run(["pkill", "-9", "-f", cache])
     with open(log, "w") as f:
         f.write(kept)

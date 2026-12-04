@@ -77,6 +77,26 @@ pub struct Workspace {
 /// A workspace whose folder another Cellix opened since, and so took its agents, says so once,
 /// and takes them back once that one has closed.
 fn follow_agents(workspace: &mut Workspace) -> bool {
+    // The folder's broker gone, ended or from a program an upgrade took away: this window
+    // attaches again, to one started afresh, so its agents reach it and what it asks of
+    // their team, such as a catch-up, starts. Tried at each look till one answers.
+    #[cfg(unix)]
+    if let Some(server) = &mut workspace.server
+        && server.attached()
+        && server.broker_gone()
+    {
+        let app = &mut workspace.app;
+        let root = app.workspace.root().to_path_buf();
+        let launch = || crate::broker::launch(&root);
+        if server.attach_again(app.agents_may_start(), launch).is_err() {
+            return false;
+        }
+        if let Some(words) = server.words() {
+            app.attach_team(words);
+        }
+        app.agents_elsewhere = false;
+        return true;
+    }
     // Attached to the folder's broker, which says which window is in front: this one is again
     // once the other leaves it, with nothing to take back.
     if let Some(server) = &workspace.server

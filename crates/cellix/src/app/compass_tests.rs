@@ -1235,6 +1235,293 @@ fn a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end()
     assert_eq!((starts, ends), (1, vec!["finished"]));
 }
 
+/// A stand-in for the folder's broker, which runs the window's agents' team: it takes one
+/// start for each of `answers`, says what it was asked on the receiver, and answers with that
+/// line, or holds the start, as one still starting its agent does, till the test says.
+#[cfg(unix)]
+fn stand_in_broker(
+    app: &mut App,
+    answers: Vec<Option<String>>,
+) -> (
+    std::sync::mpsc::Receiver<String>,
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    app.team.remote = true;
+    let socket = cellix_agent::socket_path(app.workspace.root());
+    let folder = socket.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (asked, heard) = std::sync::mpsc::channel();
+    let (done, finish) = std::sync::mpsc::channel::<()>();
+    let broker = std::thread::spawn(move || {
+        for answer in answers {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            asked.send(line).unwrap();
+            match answer {
+                Some(answer) => writeln!(stream, "{answer}").unwrap(),
+                None => {
+                    let _ = finish.recv();
+                }
+            }
+        }
+        let _ = fs::remove_file(&socket);
+    });
+    (heard, done, broker)
+}
+
+/// What the project's log says the catch-ups that ended ended with.
+fn ends_why(root: &Path) -> Vec<String> {
+    model::load(root)
+        .into_iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .map(|l| l.why)
+        .collect()
+}
+
+/// A start that fails at once says why on the card, where it said "Claude Code ended before it
+/// finished" whatever the reason, since the agent's tab wasn't there yet: the user's catch-up
+/// ended 86 ms after it began, each time, the folder's broker unable to start anything (its
+/// program taken away by an upgrade). Try again asks again, and says what went wrong then.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_start_fails_says_why_and_not_that_it_ended() {
+    let (dir, mut app) = catch_up_project((160, 50));
+    let gone = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::FAILED,
+        "could not start Claude Code: No such file or directory (os error 2)",
+    );
+    let away = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::FAILED,
+        "the folder's broker didn't answer: Connection refused (os error 61)",
+    );
+    let (heard, _done, broker) =
+        stand_in_broker(&mut app, vec![Some(gone.line()), Some(away.line())]);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let grid = until(&mut app, "said it didn't finish", |t| {
+        t.contains("Try again")
+    });
+    let text = grid.text();
+    assert!(!text.contains("ended before"), "{text}");
+    assert!(text.contains("couldn't start"), "{text}");
+    assert_eq!(
+        ends_why(dir.path()),
+        ["Cellix couldn't start Claude Code: No such file or directory."]
+    );
+
+    click(&mut app, place(&grid, "Try again", false));
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let grid = until(&mut app, "said why again", |t| {
+        t.contains("Try again") && t.contains("didn't answer")
+    });
+    assert!(!grid.text().contains("ended before"), "{}", grid.text());
+    let why = ends_why(dir.path());
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(
+        why[1].starts_with("Cellix's broker for this folder didn't answer"),
+        "{why:?}"
+    );
+    broker.join().unwrap();
+}
+
+/// The folder's broker already has an agent called catch-up that this window doesn't show, so
+/// it refuses the start under that name ("already called"), at once and on every Try again.
+/// The catch-up asks again under a free name, and runs; the log knows it by that name, so a
+/// window opened later still finds it.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_name_the_broker_has_starts_under_another() {
+    let (dir, mut app) = catch_up_project((160, 50));
+    let taken = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::USAGE,
+        "an agent here is already called catch-up: give another --name",
+    );
+    let (heard, done, broker) = stand_in_broker(&mut app, vec![Some(taken.line()), None]);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    let first = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(first.contains("\"name\":\"catch-up\""), "{first}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let second = loop {
+        app.poll();
+        if let Ok(line) = heard.try_recv() {
+            break line;
+        }
+        assert!(Instant::now() < deadline, "{}", screen(&app).text());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(second.contains("\"name\":\"catch-up-2\""), "{second}");
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("Go to Claude Code"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    assert!(ends_why(dir.path()).is_empty());
+    let runs = model::catch_ups(&model::load(dir.path()), &[]).runs;
+    assert_eq!(runs.len(), 1, "one catch-up, asked twice: {runs:?}");
+    assert_eq!(runs[0].member, "catch-up-2");
+    done.send(()).unwrap();
+    broker.join().unwrap();
+}
+
+/// A company's own build of Claude Code, whose hooks never reach Cellix (its managed settings
+/// may turn plugins off): it says its version its own way, asks first whether to trust the
+/// folder, and once answered waits at its prompt with Claude Code's hint under it. It says
+/// when it's given the catch-up's work, and echoes anything else typed in.
+#[cfg(unix)]
+const SILENT_AGENT: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo 'claude 2.1.336.1884 (ASBX Claude Code, channel head)'
+  exit 0
+fi
+printf 'Do you trust the files in this folder?\n> 1. Yes, proceed\n  2. No, exit\n'
+IFS= read -r answer
+printf '\033[2J\033[H'
+printf 'Welcome to ASBX Claude Code\n\n> \n  ? for shortcuts\n'
+while IFS= read -r line; do
+  case "$line" in
+    "Catch Compass up"*) printf 'given the work\n' ;;
+    "") ;;
+    *) printf 'got: %s\n' "$line" ;;
+  esac
+done
+"#;
+
+/// An agent that never says it's ready, through hooks that don't reach Cellix, was never
+/// given the catch-up's work: its start waited a minute and answered that the work hadn't
+/// gone in, and the card said it didn't finish, while the agent sat at its prompt. Now the
+/// card says it's waiting to give it the work, with a button to give it now; nothing is typed
+/// while the agent asks whether to trust the folder, since that would answer it; and once the
+/// person has answered and the agent waits at its prompt, it's given the work.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, mut app) = catch_up_project((160, 50));
+    let agent = _dir.path().join("bin/claude");
+    fs::write(&agent, SILENT_AGENT).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    // Its start's answer, as the team gives it after waiting the longest it waits.
+    let (_, give) = app.catch_up.as_mut().expect("it runs").hold_start();
+    agent_shows(&mut app, "Do you trust the files");
+    let not_sent = cellix_agent::team::Answer::ok(serde_json::json!({
+        "name": "catch-up", "kind": "claude", "started": true, "task_sent": false
+    }));
+    give.send(not_sent.line()).unwrap();
+    let grid = until(&mut app, "said it waits", |t| {
+        t.contains("Send instructions now")
+    });
+    let text = grid.text();
+    assert!(text.contains("Claude Code isn't ready"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    // While it asks, nothing is typed: that would answer it.
+    // Longer than a screen that stays the same is waited on before it's taken as a prompt.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !agent_screen(&app).contains("got"),
+        "{}",
+        agent_screen(&app)
+    );
+    assert!(app.catch_up.as_ref().is_some_and(|r| !r.work_sent()));
+
+    // The person answers it in its tab; it waits at its prompt, and is given the work.
+    let index = app.member_index("catch-up").unwrap();
+    app.dock.sessions[index].send_line("1");
+    agent_shows(&mut app, "given the work");
+    until(&mut app, "said it's reading", |t| {
+        t.contains("Claude Code is reading") && !t.contains("Send instructions")
+    });
+    assert!(app.catch_up.as_ref().is_some_and(|r| r.work_sent()));
+}
+
+/// A company's `claude` can be a script that runs the agent as its child without handing it
+/// its own process: the agent's hooks then name the child, not the program Cellix started,
+/// and their word was taken for another agent's, so it was never heard to be ready. A word
+/// from the program's own child is its word; from one its child ran, with a shell between,
+/// it isn't.
+#[test]
+#[cfg(unix)]
+fn an_agent_run_by_a_wrapper_is_heard_through_its_hooks() {
+    use cellix_agent::AgentState;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut app) = catch_up_project((160, 50));
+    let bin = dir.path().join("bin");
+    fs::write(
+        bin.join("real-agent"),
+        "#!/bin/sh\nprintf 'agent pid %s\\n' $$\nexec cat\n",
+    )
+    .unwrap();
+    // Not `exec`: the wrapper waits on the agent, as a script that sets things up after.
+    let wrapper = bin.join("claude");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n{} \"$@\"\necho wrapper done\n",
+            bin.join("real-agent").display()
+        ),
+    )
+    .unwrap();
+    for file in [&wrapper, &bin.join("real-agent")] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "agent pid");
+    let screen_text = agent_screen(&app);
+    let child: u32 = screen_text
+        .split("agent pid ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|pid| pid.parse().ok())
+        .expect("its pid");
+    let index = app.member_index("catch-up").unwrap();
+    assert_ne!(app.dock.sessions[index].program_pid(), Some(child));
+    let says = |app: &mut App, pid: u32| {
+        app.serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+            session: "s-catch-up".into(),
+            agent: "Claude Code".into(),
+            state: AgentState::Idle,
+            detail: "Ready".into(),
+            folder: String::new(),
+            pid: Some(pid),
+            transcript: String::new(),
+            name: "catch-up".into(),
+            prompt: String::new(),
+            by: None,
+        }));
+    };
+    // A process the agent didn't start isn't it.
+    says(&mut app, 1);
+    assert_eq!(app.doing(index), crate::team_core::Doing::Starting);
+    says(&mut app, child);
+    assert!(
+        matches!(app.doing(index), crate::team_core::Doing::Done(_)),
+        "{:?}",
+        app.doing(index)
+    );
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]
@@ -1451,4 +1738,241 @@ fn an_untracked_workspace_is_tracked_from_all_projects() {
     assert!(spaces.layer.is_some(), "the layer stays");
     let grid = window_screen(&spaces);
     assert!(!grid.text().contains(&said), "{}", grid.text());
+}
+
+/// A project with no history Compass reads (no commits, releases or progress) and `n`
+/// decisions a finished catch-up left waiting, a day apart: "Note 01" the oldest. Its titles
+/// are long, so a row cuts them short and the detail has them whole.
+fn many_decisions(n: usize) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"], now_secs());
+    let run = model::start_catch_up(root, "Claude Code", "catch-up").unwrap();
+    for i in 1..=n {
+        let days_ago = (n + 1 - i) as u64;
+        model::note(
+            root,
+            NoteKind::Decision,
+            NewNote {
+                title: format!(
+                    "Note {i:02} members will sign in through each brand's own Ory instance, \
+                     not one login shared by every brand"
+                ),
+                why: "Each brand keeps its own customers".into(),
+                by: "Claude Code".into(),
+                at: Some((now_secs() - days_ago * DAY_SECS) * 1000),
+                catch_up: Some(run.clone()),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+    }
+    model::end_catch_up(root, &run, model::CatchUpEnd::Finished, "").unwrap();
+    dir
+}
+
+/// The wheel turned down over `(x, y)` a notch at a time until `words` are on the page's
+/// sheet, as a person scrolls to a row: it's then at the sheet's foot.
+fn wheel_to(app: &mut App, (x, y): (u16, u16), words: &str) -> Grid {
+    for _ in 0..100 {
+        let grid = screen(app);
+        if in_the_sheet(app, &grid, words) {
+            return grid;
+        }
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::ScrollDown,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+    panic!(
+        "{words:?} never scrolled into view:\n{}",
+        screen(app).text()
+    );
+}
+
+/// The rows past the Compass page's sheet with a card's panel painted on them: the bar at the
+/// foot, which a card opened under a long list was drawn over.
+fn cards_past_the_sheet(app: &App, grid: &Grid) -> Vec<u16> {
+    let popup = app.theme.popup;
+    let card = |paint: &cellix_render::Paint| matches!(paint, cellix_render::Paint::Panel { fill: Some(fill), .. } if *fill == popup);
+    (app.sheet_area().bottom()..grid.height())
+        .filter(|y| grid.paint_on_row(*y).any(card))
+        .collect()
+}
+
+/// Whether `words` are on a row of the Compass page's sheet, not past its foot.
+fn in_the_sheet(app: &App, grid: &Grid, words: &str) -> bool {
+    let sheet = app.sheet_area();
+    (sheet.y..sheet.bottom()).any(|y| grid.row_text(y).contains(words))
+}
+
+/// The project's Decisions page, opened from the sidebar's This project once the catch-up's
+/// notes are read.
+fn decisions_page(app: &mut App) -> Grid {
+    app.run(Command::CompassTrack);
+    let grid = until(app, "read the notes", |t| t.contains("notes wait for"));
+    let (x, y) = place(&grid, "Decisions", true);
+    click(app, (x + 1, y));
+    until(app, "opened Decisions", |t| t.contains("NOT CONFIRMED"))
+}
+
+/// In a short, narrow window, the last of 21 decisions pressed opens its detail under its row,
+/// and the page scrolls to show it: the detail's words are on the sheet, and nothing of its
+/// panel is drawn past the sheet's foot onto the bar, where a detail opened under the whole
+/// list ran (the report on 0.25.3). The map's mark and its evidence do the same.
+#[test]
+fn a_decision_opened_near_the_foot_is_scrolled_into_view_and_kept_on_the_sheet() {
+    let dir = many_decisions(21);
+    let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+    decisions_page(&mut app);
+    let sheet = app.sheet_area();
+    let middle = (sheet.x + sheet.w / 2, sheet.y + sheet.h / 2);
+    let grid = wheel_to(&mut app, middle, "note 01");
+    let (x, y) = place(&grid, "note 01", true);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let text = grid.text();
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "a card's panel past the sheet:\n{text}"
+    );
+    // The row pressed and the whole of its detail are in view.
+    for words in [
+        "note 01",
+        "Each brand keeps its own customers.",
+        "Not on the record until you say yes.",
+        "More detail: where this comes from",
+    ] {
+        assert!(
+            in_the_sheet(&app, &grid, words),
+            "{words:?} not in view:\n{text}"
+        );
+    }
+    // Opened under its row: its line follows the row pressed.
+    let (_, row) = place(&grid, "note 01", false);
+    let (_, why) = place(&grid, "Each brand keeps its own customers.", false);
+    assert!(row < why && why - row <= 8, "{text}");
+
+    // The map: a mark pressed shows its detail, scrolled into view and kept on the sheet.
+    let (x, y) = place(&grid, "Map", false);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    // The page's own columns of a row, past the sidebar.
+    let page_row = |grid: &Grid, y: u16| -> String {
+        grid.row_text(y)
+            .chars()
+            .skip(usize::from(sheet.x))
+            .collect()
+    };
+    let lane = (sheet.y..sheet.bottom())
+        .find(|y| {
+            let row = page_row(&grid, *y);
+            row.trim_start().starts_with("Decisions") && row.contains(['○', '●'])
+        })
+        .unwrap_or_else(|| panic!("no decisions lane:\n{}", grid.text()));
+    let row = page_row(&grid, lane);
+    let at = row.find(['○', '●']).unwrap();
+    click(&mut app, (sheet.x + row[..at].chars().count() as u16, lane));
+    let grid = screen(&app);
+    let text = grid.text();
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "{text}"
+    );
+    assert!(
+        in_the_sheet(&app, &grid, "More detail: where this comes from"),
+        "{text}"
+    );
+    // Its evidence opened is scrolled into view too.
+    let (x, y) = place(&grid, "More detail: where this comes from", false);
+    click(&mut app, (x + 2, y));
+    let grid = screen(&app);
+    assert!(in_the_sheet(&app, &grid, "Written by"), "{}", grid.text());
+    assert_eq!(cards_past_the_sheet(&app, &grid), Vec::<u16>::new());
+}
+
+/// On a wide page the detail stands beside the list, and while the list is scrolled it stays
+/// beside the rows in view: the last of 40 pressed shows its detail at once, where it stood
+/// level with the list's top, scrolled out of sight.
+#[test]
+fn a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view() {
+    let dir = many_decisions(40);
+    let mut app = App::new(dir.path().to_path_buf(), (190, 30));
+    decisions_page(&mut app);
+    let sheet = app.sheet_area();
+    let middle = (sheet.x + sheet.w / 3, sheet.y + sheet.h / 2);
+    let grid = wheel_to(&mut app, middle, "note 01");
+    let (x, y) = place(&grid, "note 01", true);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let text = grid.text();
+    // The row stays where it was pressed, and its detail is beside it.
+    assert!(grid.row_text(y).contains("note 01"), "{text}");
+    for words in [
+        "Each brand keeps its own customers.",
+        "Not on the record until you say yes.",
+        "More detail: where this comes from",
+    ] {
+        assert!(
+            in_the_sheet(&app, &grid, words),
+            "{words:?} not in view:\n{text}"
+        );
+    }
+    let (detail_x, _) = place(&grid, "Each brand keeps its own customers.", false);
+    assert!(detail_x > x + 40, "{text}");
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "{text}"
+    );
+}
+
+/// Where a project with nothing Compass reads but a catch-up's notes stands says what waits
+/// for the person, on its page and in the sidebar, where it said "Nothing recorded yet." over
+/// the notes listed under it (the report on 0.25.3); once they're all recorded, the latest.
+#[test]
+fn where_a_project_of_notes_alone_stands_says_what_waits_for_you() {
+    let dir = many_decisions(3);
+    let mut app = App::new(dir.path().to_path_buf(), (170, 40));
+    let grid = decisions_page(&mut app);
+    let text = grid.text();
+    assert!(!text.contains("Nothing recorded yet."), "{text}");
+    assert!(
+        text.contains("3 decisions and changes from the catch-up wait for your yes."),
+        "{text}"
+    );
+    // The sidebar's says it too, wrapped to its width.
+    let sidebar = |y: u16| -> String {
+        grid.row_text(y)
+            .chars()
+            .take(usize::from(app.sheet_area().x))
+            .collect()
+    };
+    assert!(
+        (0..grid.height()).any(|y| sidebar(y).contains("3 decisions and changes")),
+        "{text}"
+    );
+
+    // Recorded, it's the latest of them.
+    click(&mut app, place(&grid, "Review them", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Record all 3", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Yes, record all", false));
+    let text = screen(&app).text();
+    assert!(
+        text.contains(
+            "Decided: note 03 members will sign in through each brand's own Ory instance, not \
+             one login shared by every brand."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("wait for your yes"), "{text}");
+    assert!(!text.contains("Nothing recorded yet."), "{text}");
 }

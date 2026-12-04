@@ -541,6 +541,10 @@ pub struct Link {
     stream: std::os::unix::net::UnixStream,
     pub front: Arc<AtomicBool>,
     out: Words,
+    /// Whether the broker went: its connection closed, as when it was ended.
+    gone: Arc<AtomicBool>,
+    /// The broker's process, where the system says it.
+    pid: Option<i32>,
 }
 
 impl Link {
@@ -548,6 +552,68 @@ impl Link {
     pub fn words(&self) -> Words {
         self.out.clone()
     }
+
+    /// Whether this window needs another broker: this one went, or runs on from a program an
+    /// upgrade took away, which can't start the agents it's asked to.
+    pub fn gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed) || self.pid.is_some_and(outdated)
+    }
+}
+
+/// The process at the other end of a Unix socket, where the system says.
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: an all-zero ucred is a valid value of it, and getsockopt writes at most the
+    // length it's given into it, saying how much it did.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let done = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut length,
+        )
+    };
+    (done == 0 && cred.pid > 0).then_some(cred.pid)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+    None
+}
+
+/// Whether process `pid` runs from a program file an upgrade has since taken away: Linux names
+/// it with " (deleted)" after its path. A broker started before `cargo install` or
+/// `brew upgrade` runs on for as long as anything it watches does, and one from before 0.25.4
+/// starts each agent it's asked to from that file, so each failed at once. Elsewhere the
+/// system doesn't say, and the path a program was started by stays put.
+fn outdated(pid: i32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)"))
+}
+
+/// Ends an outdated broker, so one from the program installed now takes the folder: the
+/// sessions it watched run on in their hosts, and the new one watches them. Says whether it
+/// ended one.
+#[cfg(unix)]
+fn retire(pid: Option<i32>) -> bool {
+    let Some(pid) = pid.filter(|pid| outdated(*pid)) else {
+        return false;
+    };
+    // SAFETY: kill only sends a signal.
+    unsafe {
+        libc::kill(pid, libc::SIGTERM);
+    }
+    // Gone once the system no longer names its program, as for a process that has ended and
+    // not yet been reaped.
+    let deadline = Instant::now() + START_TIME;
+    while outdated(pid) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 /// Tells a window's broker what the window says of its own accord.
@@ -592,10 +658,17 @@ pub(crate) fn attach(
         always,
         pane,
     };
-    let (stream, reader, welcome) = match greet(&path, &attach) {
-        Ok(greeted) => greeted,
+    // One that answers but runs from a program an upgrade took away is ended, and started
+    // again from the program installed now.
+    let greeted = match greet(&path, &attach) {
+        Ok(greeted) if retire(peer_pid(&greeted.0)) => None,
+        Ok(greeted) => Some(greeted),
         Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
-        Err(_) => {
+        Err(_) => None,
+    };
+    let (stream, reader, welcome) = match greeted {
+        Some(greeted) => greeted,
+        None => {
             launch()?;
             let deadline = Instant::now() + START_TIME;
             loop {
@@ -611,8 +684,9 @@ pub(crate) fn attach(
     let front = Arc::new(AtomicBool::new(!passive));
     let out = Arc::new(Mutex::new(stream.try_clone()?));
     let words = Words(out.clone());
+    let went = Arc::new(AtomicBool::new(false));
     {
-        let front = front.clone();
+        let (front, gone) = (front.clone(), went.clone());
         thread::spawn(move || {
             for line in reader.lines() {
                 let Ok(line) = line else {
@@ -644,13 +718,17 @@ pub(crate) fn attach(
             }
             // The broker went: nothing reaches this window from it now.
             front.store(false, Ordering::Relaxed);
+            gone.store(true, Ordering::Relaxed);
         });
     }
+    let pid = peer_pid(&stream);
     Ok((
         Link {
             stream,
             front,
             out: words,
+            gone: went,
+            pid,
         },
         welcome.took,
     ))

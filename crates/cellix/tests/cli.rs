@@ -456,6 +456,331 @@ fn a_pane_attaches_to_the_folders_broker_and_keeps_its_own_input() {
     );
 }
 
+/// A folder's broker runs on for as long as anything it watches runs, upgrades and all, and an
+/// upgrade takes away the file it was started from: Homebrew removes the old version's folder.
+/// Linux then names its program "…/cellix (deleted)", and every agent it was asked to start
+/// failed at once, "could not start Claude Code: No such file or directory", which the Compass
+/// catch-up showed as Claude Code ending before it finished. Now it starts them with the
+/// `cellix` on its PATH. A broker started from a copy of Cellix that's then removed is asked,
+/// as the catch-up asks it, to run a program.
+#[test]
+#[cfg(unix)]
+fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    let old = dir.path().join("Cellar/cellix/0.25.1/bin");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let root = root.canonicalize().unwrap();
+    // The version that was installed when the broker started.
+    let installed = old.join("cellix");
+    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    // The version an upgrade put on PATH.
+    let upgraded = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"))
+        .parent()
+        .unwrap();
+    let path = format!("{}:/usr/bin:/bin", upgraded.display());
+    let _broker = KillOnDrop(
+        Command::new(&installed)
+            .arg("workspace-broker")
+            .arg(&root)
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("PATH", &path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    // A window attached, as Cellix on the folder keeps it.
+    let socket = cellix_agent::socket_path(&root);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let _window = loop {
+        if let Ok(mut stream) = UnixStream::connect(&socket) {
+            let line = format!(
+                r#"attach {{"protocol":{},"version":"test"}}"#,
+                cellix_agent::route::PROTOCOL
+            );
+            writeln!(stream, "{line}").unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut welcome = String::new();
+            reader.read_line(&mut welcome).unwrap();
+            assert!(welcome.contains(r#""attached":true"#), "{welcome}");
+            break stream;
+        }
+        assert!(Instant::now() < deadline, "the broker never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    // The upgrade: the old version's folder is removed.
+    std::fs::remove_dir_all(dir.path().join("Cellar")).unwrap();
+
+    let asked = cellix_agent::team::Asked {
+        from: cellix_agent::team::Caller::default(),
+        call: cellix_agent::team::Call::Run {
+            name: Some("catch-up".to_string()),
+            cwd: root.display().to_string(),
+            program: vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "echo started; exec sleep 20".to_string(),
+            ],
+            task: None,
+            outlive_parent: false,
+            env: Vec::new(),
+        },
+    };
+    let line = format!("agent {}", serde_json::to_string(&asked).unwrap());
+    let said = cellix_agent::request(&root, &line).unwrap();
+    let answer: cellix_agent::team::Answer = serde_json::from_str(&said).unwrap();
+    // Its host, wherever the broker keeps it, ended with the test.
+    let sessions = home.join(".cache/cellix/sessions");
+    let hosts: Vec<std::path::PathBuf> = std::fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|folder| cellix::hold::left_running(&folder.path()))
+        .map(|(_, socket)| socket)
+        .collect();
+    for socket in &hosts {
+        if let Ok(held) = cellix::hold::Held::connect(socket) {
+            held.kill();
+        }
+    }
+    assert_eq!(answer.code, cellix_agent::team::code::OK, "{said}");
+    assert_eq!(answer.out["name"], "catch-up", "{said}");
+    assert_eq!(
+        hosts.len(),
+        1,
+        "it runs, under a host of the version now installed"
+    );
+}
+
+/// A folder in /tmp, whose short path leaves a host's socket under it within the length a
+/// Unix socket's path may have: macOS's own temporary folder is too long for it.
+#[cfg(unix)]
+fn short_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("cx")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+/// The environment a test's Cellix runs in: its own home, and PATH with the Cellix built.
+#[cfg(unix)]
+fn test_env(command: &mut Command, home: &std::path::Path) {
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"))
+        .parent()
+        .unwrap();
+    command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_DATA_HOME", home.join(".local/share"))
+        .env("PATH", format!("{}:/usr/bin:/bin", built.display()));
+}
+
+/// Starts `program` as `root`'s broker, as a window does.
+#[cfg(unix)]
+fn start_broker(
+    program: &std::path::Path,
+    root: &std::path::Path,
+    home: &std::path::Path,
+) -> KillOnDrop {
+    use std::process::Stdio;
+    let mut command = Command::new(program);
+    command.arg("workspace-broker").arg(root).current_dir(root);
+    test_env(&mut command, home);
+    KillOnDrop(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+/// Asks `root`'s broker, as a catch-up does, to run a command called catch-up, and ends what
+/// it started. The answer.
+#[cfg(unix)]
+fn run_through_broker(root: &std::path::Path, home: &std::path::Path) -> String {
+    let asked = cellix_agent::team::Asked {
+        from: cellix_agent::team::Caller::default(),
+        call: cellix_agent::team::Call::Run {
+            name: Some("catch-up".to_string()),
+            cwd: root.display().to_string(),
+            program: vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                "echo started; exec sleep 20".to_string(),
+            ],
+            task: None,
+            outlive_parent: false,
+            env: Vec::new(),
+        },
+    };
+    let line = format!("agent {}", serde_json::to_string(&asked).unwrap());
+    let said = cellix_agent::request(root, &line).unwrap();
+    let sessions = home.join(".cache/cellix/sessions");
+    for folder in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
+        for (_, socket) in cellix::hold::left_running(&folder.path()) {
+            if let Ok(held) = cellix::hold::Held::connect(&socket) {
+                held.kill();
+            }
+        }
+    }
+    said
+}
+
+/// A window whose folder broker was ended, as by `pkill -f 'cellix workspace-broker'`, heard
+/// nothing more from its agents and could start none: a catch-up's start found nobody on the
+/// socket at once, each time. It now sees the broker gone and attaches again, starting a new
+/// one, and what it asks is answered.
+#[test]
+#[cfg(unix)]
+fn a_window_attaches_again_once_its_broker_is_ended() {
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let root = root.canonicalize().unwrap();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let brokers = std::sync::Mutex::new(Vec::new());
+    let launch = || {
+        brokers
+            .lock()
+            .unwrap()
+            .push(start_broker(program, &root, &home));
+        Ok(())
+    };
+    let (mut window, _) =
+        cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
+    assert!(!window.broker_gone());
+
+    // Ended from outside.
+    let mut first = brokers.lock().unwrap().pop().unwrap();
+    first.0.kill().unwrap();
+    first.0.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !window.broker_gone() {
+        assert!(Instant::now() < deadline, "the window never saw it go");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let launch = || {
+        brokers
+            .lock()
+            .unwrap()
+            .push(start_broker(program, &root, &home));
+        Ok(())
+    };
+    window.attach_again(false, launch).unwrap();
+    assert!(!window.broker_gone());
+    assert!(!window.lost(), "this window is in front of the new one");
+    let said = run_through_broker(&root, &home);
+    let answer: cellix_agent::team::Answer = serde_json::from_str(&said).unwrap();
+    assert_eq!(answer.code, cellix_agent::team::code::OK, "{said}");
+    drop(window);
+    drop(first);
+}
+
+/// On Linux a broker whose program an upgrade took away is known by it ("… (deleted)"), and a
+/// window attaching ends it and starts one from the program installed now, which watches what
+/// the old one watched: one from before 0.25.4 can start nothing, and nothing else ends it
+/// while a tab it watches runs.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    let old = dir.path().join("old");
+    for folder in [&root, &home, &old] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let root = root.canonicalize().unwrap();
+    let installed = old.join("cellix");
+    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    let mut stale = start_broker(&installed, &root, &home);
+    let socket = cellix_agent::socket_path(&root);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        assert!(Instant::now() < deadline, "the broker never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_dir_all(&old).unwrap();
+
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let started = std::sync::Mutex::new(Vec::new());
+    let launch = || {
+        started
+            .lock()
+            .unwrap()
+            .push(start_broker(program, &root, &home));
+        Ok(())
+    };
+    let (window, _) =
+        cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
+    assert!(
+        stale.0.try_wait().unwrap().is_some(),
+        "the old broker ended"
+    );
+    assert_eq!(started.lock().unwrap().len(), 1, "a new one started");
+    assert!(!window.broker_gone());
+    let said = run_through_broker(&root, &home);
+    let answer: cellix_agent::team::Answer = serde_json::from_str(&said).unwrap();
+    assert_eq!(answer.code, cellix_agent::team::code::OK, "{said}");
+}
+
+/// Where Cellix runs from is used as it is while it's there; once an upgrade has taken it, it's
+/// the file now at that path, as an install over it leaves, or else `cellix` on PATH, as
+/// Homebrew leaves, whether the system names the old file with " (deleted)" or not.
+#[test]
+fn own_program_is_found_again_after_an_upgrade() {
+    use cellix::hold::own_program_from;
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("Cellar/0.25.1/bin");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(old.join("cellix"), "old").unwrap();
+    std::fs::write(bin.join("cellix"), "new").unwrap();
+    let path = std::env::join_paths([dir.path().join("nothing"), bin.clone()]).unwrap();
+    let running = old.join("cellix");
+    assert_eq!(own_program_from(running.clone(), &path).unwrap(), running);
+    // Replaced in place: Linux says the one that ran was deleted, and the new one is there.
+    let deleted = std::path::PathBuf::from(format!("{} (deleted)", running.display()));
+    assert_eq!(own_program_from(deleted.clone(), &path).unwrap(), running);
+    // Its folder removed: the one on PATH.
+    std::fs::remove_dir_all(dir.path().join("Cellar")).unwrap();
+    assert_eq!(
+        own_program_from(deleted, &path).unwrap(),
+        bin.join("cellix")
+    );
+    assert_eq!(
+        own_program_from(running.clone(), &path).unwrap(),
+        bin.join("cellix")
+    );
+    // Nowhere: said plainly.
+    let none = std::env::join_paths([dir.path().join("nothing")]).unwrap();
+    let error = own_program_from(running, &none).unwrap_err();
+    assert!(error.to_string().contains("is gone"), "{error}");
+}
+
 /// An upgrade replaces the binary but used to leave the plugin it wrote, so the old mod waited
 /// on "Starting Cellix…" for lines it couldn't read. Now the pane writes the new plugin and
 /// says to restart Claude Code, which the old mod shows.

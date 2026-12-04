@@ -9511,5 +9511,103 @@
     "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
     "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
     "passes": true
+  },
+  {
+    "id": "held-wheel-after-rejoin-pty",
+    "milestone": 20,
+    "title": "The wheel over a full-screen program in a held terminal tab reaches the program after a hang-up and a new Cellix joins it, its modes long gone from what the host keeps (the real binary)",
+    "test": "the_wheel_over_a_rejoined_full_screen_program_still_reaches_it",
+    "passes": true
+  },
+  {
+    "id": "rejoin-answers-only-live-questions",
+    "milestone": 20,
+    "title": "A Cellix joining a held program answers none of the questions to its terminal in what the host kept, only those it asks after the join (the real binary)",
+    "test": "a_rejoined_program_is_answered_only_what_it_asks_after_the_join",
+    "passes": true
+  },
+  {
+    "id": "rejoin-types-nothing-at-a-prompt",
+    "milestone": 20,
+    "title": "A prompt in a held terminal tab isn't typed old answers when a Cellix joins it again (the real binary)",
+    "test": "a_prompt_rejoined_is_not_typed_answers_to_old_questions",
+    "passes": true
+  },
+  {
+    "id": "own-program-after-upgrade",
+    "milestone": 20,
+    "title": "Cellix finds its own program again once an upgrade took the file it runs from: the file now at that path, else cellix on PATH",
+    "test": "own_program_is_found_again_after_an_upgrade",
+    "passes": true
+  },
+  {
+    "id": "broker-survives-upgrade",
+    "milestone": 20,
+    "title": "A folder's broker started before an upgrade took its program still starts the agents it's asked to",
+    "test": "a_folders_broker_starts_agents_after_an_upgrade_took_its_program",
+    "passes": true
+  },
+  {
+    "id": "window-reattaches-broker",
+    "milestone": 20,
+    "title": "A window whose folder broker was ended attaches again, starting a new one, and what it asks is answered",
+    "test": "a_window_attaches_again_once_its_broker_is_ended",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-start-failed",
+    "milestone": 20,
+    "title": "A catch-up whose start fails at once says why on its card, not that its agent ended before it finished",
+    "test": "a_catch_up_whose_start_fails_says_why_and_not_that_it_ended",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-name-taken",
+    "milestone": 20,
+    "title": "A catch-up whose name the folder's broker already has starts under a free one, and the log knows it by that",
+    "test": "a_catch_up_whose_name_the_broker_has_starts_under_another",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-given-work",
+    "milestone": 20,
+    "title": "A catch-up whose agent never says it's ready waits on its card, types nothing while the agent asks, and gives the work once it waits at its prompt",
+    "test": "a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt",
+    "passes": true
+  },
+  {
+    "id": "team-wrapper-hooks",
+    "milestone": 20,
+    "title": "An agent run as the child of a wrapper script is heard through its hooks, and a process it didn't start isn't",
+    "test": "an_agent_run_by_a_wrapper_is_heard_through_its_hooks",
+    "passes": true
+  },
+  {
+    "id": "compass-detail-in-view",
+    "milestone": 20,
+    "title": "A Compass detail opened near the sheet's foot opens under its row on a narrow page and is scrolled into view, and nothing of a Compass surface is drawn past its sheet onto the bar",
+    "test": "a_decision_opened_near_the_foot_is_scrolled_into_view_and_kept_on_the_sheet",
+    "passes": true
+  },
+  {
+    "id": "compass-detail-beside-follows",
+    "milestone": 20,
+    "title": "On a wide Compass page the detail beside a long list stays beside the rows in view as it scrolls",
+    "test": "a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view",
+    "passes": true
+  },
+  {
+    "id": "compass-stands-on-notes",
+    "milestone": 20,
+    "title": "Where a project with no release, progress or commit stands says what waits for the person's yes, else the latest decision or change, never \"Nothing recorded yet.\" over notes",
+    "test": "where_it_stands_without_history_says_what_waits_then_the_latest_change",
+    "passes": true
+  },
+  {
+    "id": "compass-stands-on-notes-shown",
+    "milestone": 20,
+    "title": "A catch-up's notes alone: the project's page and the sidebar say what waits for the person where it stands, and the latest once they're recorded",
+    "test": "where_a_project_of_notes_alone_stands_says_what_waits_for_you",
+    "passes": true
   }
 ]

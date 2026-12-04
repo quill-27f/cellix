@@ -260,6 +260,22 @@ pub struct Running {
     pub id: String,
     pub agent: String,
     pub asking: bool,
+    /// What it waits on before it's given its work: for the agent to say it's ready, or, once
+    /// it's been waited on that long, for the person or its screen to say it is.
+    pub waiting: Waiting,
+}
+
+/// What a catch-up's agent waits on before it's given its work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Waiting {
+    /// Nothing: it has it, or it's starting as agents do.
+    #[default]
+    No,
+    /// Starting, and it hasn't said it's ready yet.
+    Ready,
+    /// It never said it was ready, as where its hooks don't reach Cellix: it's given the work
+    /// once its screen shows it waiting for input, or the person says to.
+    Told,
 }
 
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.

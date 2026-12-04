@@ -430,6 +430,9 @@ pub struct Session {
     pub reports: Vec<(crate::program::Report, bool)>,
     /// Joined again, so what comes first is what the host kept, said before.
     pub replaying: bool,
+    /// How much of its output has been taken in, to tell what a joined host kept, shown again
+    /// (`Held::replayed`), from what the program writes now.
+    taken: usize,
     /// Tells it from the others when nothing outside names it.
     serial: u64,
     /// The title the program last gave its terminal: an agent's names what it's working on.
@@ -861,6 +864,7 @@ impl Session {
             usage: None,
             reports: Vec::new(),
             replaying: false,
+            taken: 0,
             serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             title: None,
             renamed: None,
@@ -1174,7 +1178,7 @@ impl Session {
         let channels = (output, finished);
         let writer = Box::new(io::sink());
         let mut session = Self::around(&name, Link::Gone, writer, channels, (size, cell));
-        session.take_in(&stopped.output);
+        session.take_in(&stopped.output, true);
         // What it said of itself was said by a program that's gone.
         session.reports.clear();
         session.exited = true;
@@ -1239,15 +1243,24 @@ impl Session {
     /// goes back ahead of anything the terminal says about what came after. Says whether
     /// any of it reached the screen: text inside a synchronized update waits in the parser
     /// until the update ends, and changes nothing until then.
-    fn take_in(&mut self, bytes: &[u8]) -> bool {
+    ///
+    /// What a joined host kept (`past`) is the program's past: the questions it asked its
+    /// terminal then were answered then, and are taken in for what they change but never
+    /// answered again. Answered as the past was shown, the answers reached the program as its
+    /// input long after it stopped waiting for them: typed at a shell's prompt, or read by Codex
+    /// on every rejoin.
+    fn take_in(&mut self, bytes: &[u8], past: bool) -> bool {
         let mut shown = false;
         for piece in self.scanner.feed(bytes) {
             match piece {
                 Piece::Text(text) => {
-                    self.answer_about_cells(&text);
+                    self.answer_about_cells(&text, past);
                     self.forget_on_clear(&text);
                     let (was, held) = (self.updating(), self.parser.sync_bytes_count());
                     self.parser.advance(&mut self.term, &text);
+                    if past {
+                        self.forget_answers();
+                    }
                     let kept = self.parser.sync_bytes_count();
                     shown |= match (was, self.updating()) {
                         // Not holding now: whatever came is on the screen.
@@ -1262,7 +1275,10 @@ impl Session {
                     // Text inside a synchronized update waits in the parser, cursor moves
                     // included, and a picture goes wherever the cursor is.
                     self.parser.stop_sync(&mut self.term);
-                    let outcome = self.protocol.command(&command);
+                    let mut outcome = self.protocol.command(&command);
+                    if past {
+                        outcome.reply = None;
+                    }
                     self.follow(outcome);
                     shown = true;
                 }
@@ -1301,9 +1317,35 @@ impl Session {
         false
     }
 
-    /// The one size question the terminal emulator leaves unanswered.
-    fn answer_about_cells(&mut self, text: &[u8]) {
-        if self.cell.0 > 0 && contains(text, b"\x1b[16t") {
+    /// What the terminal emulator would answer of what it was just shown, which isn't answered
+    /// when that is the program's past. Anything else it heard, as a title, stands.
+    fn forget_answers(&mut self) {
+        if let Ok(mut events) = self.events.0.lock() {
+            events.retain(|event| {
+                !matches!(
+                    event,
+                    TermEvent::PtyWrite(_)
+                        | TermEvent::ColorRequest(..)
+                        | TermEvent::TextAreaSizeRequest(_)
+                )
+            });
+        }
+    }
+
+    /// How much at the start of its output is what a joined host kept, shown again.
+    fn replayed(&self) -> usize {
+        match &self.link {
+            #[cfg(unix)]
+            Link::Held(held) => held.replayed(),
+            #[cfg(not(unix))]
+            Link::Held(held) => match *held {},
+            _ => 0,
+        }
+    }
+
+    /// The one size question the terminal emulator leaves unanswered, unless it's the past.
+    fn answer_about_cells(&mut self, text: &[u8], past: bool) {
+        if self.cell.0 > 0 && !past && contains(text, b"\x1b[16t") {
             let reply = format!("\x1b[6;{};{}t", self.cell.1, self.cell.0);
             self.write(reply.as_bytes());
         }
@@ -1311,7 +1353,7 @@ impl Session {
         // pixels, as it asked, and a reply to its question about the mode, as a terminal
         // answers one. A terminal-browser in the pane takes its page's clicks by pixels:
         // cells put every click near the page's top left.
-        if let Some(reply) = self.pixel_mouse.feed(text) {
+        if let Some(reply) = self.pixel_mouse.feed(text).filter(|_| !past) {
             self.write(reply.as_bytes());
         }
     }
@@ -1507,7 +1549,10 @@ impl Session {
         let mut changed = self.end_overdue_update(std::time::Instant::now());
         let mut came = false;
         while let Some(bytes) = self.output.take() {
-            changed |= self.take_in(&bytes);
+            // Counted before the chunk was passed on, so a chunk of the past is known for it.
+            let past = self.taken < self.replayed();
+            self.taken = self.taken.saturating_add(bytes.len());
+            changed |= self.take_in(&bytes, past);
             if let Some(trace) = &mut self.output_trace {
                 trace.record(
                     crate::prof::PtyTrace::now(),

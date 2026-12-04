@@ -7,6 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -238,6 +239,8 @@ pub struct Held {
     foreground: Arc<Mutex<String>>,
     /// The program's size as columns, rows and pixels, as the host told a watcher.
     size: Arc<Mutex<Option<[u16; 4]>>>,
+    /// How much of the output is what the host kept, shown again on joining (`replayed`).
+    replayed: Arc<AtomicUsize>,
     out: Outbox,
 }
 
@@ -265,8 +268,18 @@ impl Held {
             at_prompt: Arc::new(Mutex::new(true)),
             foreground: Arc::default(),
             size: Arc::default(),
+            replayed: Arc::default(),
             out,
         })
+    }
+
+    /// How many bytes at the start of the output are what the host kept, shown again: the
+    /// program's past, its questions to its terminal among it, which were answered when it
+    /// asked them. A host sends what it kept, then whether a shell is at its prompt, and
+    /// only then anything new, all as one, so the first word of the prompt ends the past. It's
+    /// final once anything after it has come; before, everything so far is the past.
+    pub fn replayed(&self) -> usize {
+        self.replayed.load(Ordering::SeqCst)
     }
 
     /// Only watches from now on: what this sends never sizes the program, and its hearing the
@@ -297,13 +310,20 @@ impl Held {
         let at_prompt = self.at_prompt.clone();
         let foreground = self.foreground.clone();
         let size = self.size.clone();
+        let replayed = self.replayed.clone();
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::spawn(move || {
+            let mut past = true;
             while let Ok((kind, payload)) = read_frame(&mut stream) {
                 match kind {
                     OUTPUT => {
                         if let Some(trace) = &mut trace {
                             trace.record(PtyTrace::now(), payload.len(), 0);
+                        }
+                        // Counted before it's passed on, so the session knows it for the past
+                        // when it takes it.
+                        if past {
+                            replayed.fetch_add(payload.len(), Ordering::SeqCst);
                         }
                         if !output.put(payload) {
                             return;
@@ -311,6 +331,7 @@ impl Held {
                     }
                     EXITED => break,
                     AT_PROMPT => {
+                        past = false;
                         if let Ok(mut flag) = at_prompt.lock() {
                             *flag = payload == [1];
                         }
