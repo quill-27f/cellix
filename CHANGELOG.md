@@ -2,6 +2,17 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.25.4] - 2026-12-04
+
+A catch-up starts after an upgrade and reaches Claude Code however it's set up, Compass keeps its cards on the page, and programs rejoined after a restart aren't answered old questions.
+
+### Fixed
+- **A catch-up starts after Cellix is upgraded.** On Linux, the background process that keeps sessions ran on after `cargo install` replaced the binary, and every catch-up then failed at once with "ended before it finished", even after Try again. Cellix now starts its sessions from the binary that's installed now, replaces a background process whose binary is gone, and shows the real error when a start fails. A session name already taken is retried under a new one.
+- **A catch-up reaches Claude Code when its hooks don't answer.** Where Claude Code runs through a wrapper or with hooks turned off, the catch-up's work was never typed in. Cellix now types it once Claude Code is ready and idle, and after a minute the card offers **Send instructions now**. Nothing is typed while Claude Code is asking a question.
+- **A Compass detail stays on the page.** A decision opened near the foot of a long list ran off the page and over the bottom bar. It now opens under the row you pressed on a narrow page, stays beside the rows in view on a wide one, and the page scrolls just enough to show it. Nothing on a Compass page draws past it any more.
+- **A project with notes and no history says where it stands.** With 21 decisions waiting, a project that has no commits, releases or progress file said "Nothing recorded yet." It now says how many decisions wait for your yes, or else the latest decision.
+- **Programs rejoined after a restart aren't answered old questions.** Joining a session again replayed the terminal's questions from before, and Cellix answered them again, so a shell or agent could get stray text typed at its prompt. Only questions asked after the join are answered now.
+
 ## [0.25.3] - 2026-12-04
 
 Ask's answers read like a page, tables and all, and a to-do's description scrolls as a page does.
