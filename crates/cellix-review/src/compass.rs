@@ -50,6 +50,13 @@ const PLANS: [&str; 7] = [
     "docs/PRODUCT-PLAN.md",
 ];
 const RUNS: &str = "runs";
+/// A run's history, one sample a line, which a trainer appends as it goes:
+/// `{"step": 40, "metrics": {"val/loss": 0.31}}`.
+pub const HISTORY: &str = "history.jsonl";
+/// The most history lines read from one run, and the most of its bytes: a long run's tail
+/// is read in, and the rest left, so a page of charts stays light.
+pub const MOST_HISTORY_LINES: usize = 20_000;
+pub const MOST_HISTORY_BYTES: u64 = 4 * 1024 * 1024;
 const REFERENCE: &str = "runs/reference.json";
 const PAPER: &str = "paper";
 
@@ -2874,7 +2881,12 @@ impl Stamp {
             paths.push(root.join(RUNS));
             paths.push(root.join(PAPER));
             if let Ok(folders) = fs::read_dir(root.join(RUNS)) {
-                paths.extend(folders.flatten().map(|f| f.path().join("results.json")));
+                for folder in folders.flatten() {
+                    // A run's snapshot and its history, which a trainer appends as it goes;
+                    // a file gone or replaced changes the times, and a read follows.
+                    paths.push(folder.path().join("results.json"));
+                    paths.push(folder.path().join(HISTORY));
+                }
             }
             paths.extend(paper_files(root));
         }
@@ -4010,6 +4022,182 @@ mod tests {
         assert_eq!(
             merged_name("Merge pull request #4 from me/milestone-3"),
             "milestone 3"
+        );
+    }
+}
+
+/// A run's history, read from its `history.jsonl`: each metric's samples, step by step, for
+/// the Runs view's charts. Absent values are gaps, never zeros: a metric without a value at
+/// a step is simply not there, and its line breaks.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct RunHistory {
+    /// Each metric's series, in the order each first appeared in the file.
+    pub series: Vec<Series>,
+}
+
+/// One metric's samples, sorted by step.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Series {
+    pub metric: String,
+    /// (step, value), sorted by step; the same step may stand once per metric, the last
+    /// line saying it winning.
+    pub points: Vec<(f64, f64)>,
+}
+
+impl RunHistory {
+    /// Whether the file said nothing readable.
+    pub fn is_empty(&self) -> bool {
+        self.series.is_empty()
+    }
+
+    /// A metric's series by name, once read.
+    pub fn metric(&self, name: &str) -> Option<&Series> {
+        self.series.iter().find(|s| s.metric == name)
+    }
+}
+
+/// Reads a run's whole history: every complete line of `runs/<id>/history.jsonl`, the last
+/// line a trainer is still writing left out, so the next read takes it whole once it's
+/// finished. Only the tail beyond `MOST_HISTORY_BYTES` is read, from a line's start, and at
+/// most `MOST_HISTORY_LINES` lines. A line that can't be read costs only itself. Where two
+/// lines observe one metric at one step, the later wins. A replaced or truncated file is
+/// read whole by the caller, which reads again whenever the file changed.
+pub fn read_history(path: &Path) -> RunHistory {
+    let Ok(bytes) = fs::read(path) else {
+        return RunHistory::default();
+    };
+    let bytes = if bytes.len() as u64 > MOST_HISTORY_BYTES {
+        let cut = bytes.len() - MOST_HISTORY_BYTES as usize;
+        let at = bytes[cut..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(cut, |n| cut + n + 1);
+        bytes[at..].to_vec()
+    } else {
+        bytes
+    };
+    // Each metric keeps its first appearance's place, so the legend follows the file.
+    let mut order: Vec<String> = Vec::new();
+    // (step's bits, metric's name) -> value, the last line winning, folded in file order.
+    let mut seen: std::collections::HashMap<(u64, String), f64> = std::collections::HashMap::new();
+    for line in String::from_utf8_lossy(&bytes)
+        .lines()
+        .take(MOST_HISTORY_LINES)
+    {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(step) = value["step"].as_f64() else {
+            continue;
+        };
+        let Some(metrics) = value["metrics"].as_object() else {
+            continue;
+        };
+        for (name, number) in metrics {
+            let Some(number) = number.as_f64() else {
+                continue;
+            };
+            if !order.iter().any(|known| known == name) {
+                order.push(name.clone());
+            }
+            seen.insert((step.to_bits(), name.clone()), number);
+        }
+    }
+    let mut series: Vec<Series> = order
+        .into_iter()
+        .map(|metric| Series {
+            metric,
+            points: Vec::new(),
+        })
+        .collect();
+    for series in series.iter_mut() {
+        let metric = series.metric.clone();
+        let mut points: Vec<(f64, f64)> = seen
+            .iter()
+            .filter(|((_, m), _)| *m == metric)
+            .map(|((step, _), value)| (f64::from_bits(*step), *value))
+            .collect();
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A step observed twice sorts beside itself, both holding the last line's value.
+        points.dedup_by(|a, b| a.0 == b.0);
+        series.points = points;
+    }
+    RunHistory { series }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use std::fs;
+
+    /// A run's history is read as one series a metric, sorted by step, the last line's
+    /// value winning at a step said twice; a metric absent from a step is a gap, never a
+    /// zero; a line that can't be read costs only itself; and the last line, still being
+    /// written, is left out for the next read, when it's whole.
+    #[test]
+    fn a_runs_history_is_read_as_series_with_later_lines_winning() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("history.jsonl");
+        fs::write(
+            &file,
+            concat!(
+                "{\"step\": 40, \"metrics\": {\"val/loss\": 0.31}}\n",
+                "{\"step\": 41, \"metrics\": {\"val/loss\": 0.29, \"train/loss\": 0.5}}\n",
+                "not json\n",
+                "{\"step\": 41, \"metrics\": {\"val/loss\": 0.28}}\n",
+                "{\"step\": 42, \"metrics\": {\"val/loss\": 0.27",
+            ),
+        )
+        .unwrap();
+        let history = read_history(&file);
+        assert_eq!(history.series.len(), 2);
+        assert_eq!(history.series[0].metric, "val/loss");
+        assert_eq!(
+            history.series[0].points,
+            vec![(40.0, 0.31), (41.0, 0.28)],
+            "the later line wins at step 41"
+        );
+        assert_eq!(history.series[1].metric, "train/loss");
+        assert_eq!(history.series[1].points, vec![(41.0, 0.5)]);
+        // The half-written last line isn't taken: once it's whole, it is.
+        fs::write(&file, fs::read_to_string(&file).unwrap() + "}}\n").unwrap();
+        let history = read_history(&file);
+        assert_eq!(
+            history.series[0].points,
+            vec![(40.0, 0.31), (41.0, 0.28), (42.0, 0.27)]
+        );
+    }
+
+    /// A history beyond the byte cap is read from a line's start, whole lines only.
+    #[test]
+    fn a_long_history_is_read_from_its_tail_whole_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("history.jsonl");
+        let mut log = String::new();
+        for step in 0..200_000u32 {
+            log.push_str(&format!(
+                "{{\"step\": {step}, \"metrics\": {{\"loss\": {value:.4}}}}}\n",
+                value = f64::from(step) / 1000.0
+            ));
+        }
+        fs::write(&file, log).unwrap();
+        let history = read_history(&file);
+        let loss = history.metric("loss").expect("the metric");
+        assert!(!loss.points.is_empty());
+        assert!(
+            loss.points.len() <= MOST_HISTORY_LINES,
+            "{}",
+            loss.points.len()
+        );
+        for pair in loss.points.windows(2) {
+            assert!(pair[0].0 < pair[1].0, "sorted by step");
+        }
+        // The tail's first point is a whole line's: its step's value is its own.
+        let first = loss.points[0];
+        let as_written = first.0 / 1000.0;
+        assert!(
+            (first.1 - as_written).abs() < 0.0001,
+            "the value matches its step"
         );
     }
 }
