@@ -206,9 +206,11 @@ impl Settings {
         key: &str,
         value: serde_json::Value,
     ) -> std::io::Result<()> {
-        let mut settings = crate::integrations::read_settings(file)?;
-        settings.insert(key.to_string(), value);
-        crate::integrations::write_settings(file, &settings)
+        crate::integrations::with_settings_lock(file, || {
+            let mut settings = crate::integrations::read_settings(file)?;
+            settings.insert(key.to_string(), value);
+            crate::integrations::write_settings_raw(file, &settings)
+        })
     }
 
     pub fn load(root: &Path) -> Self {

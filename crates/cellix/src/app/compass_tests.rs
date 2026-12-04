@@ -795,12 +795,18 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
         "the one sample fills a cell-tier bucket:\n{}",
         grid.text()
     );
-    // A run with no history says so rather than inventing a line.
+    // A run with no history says so rather than inventing a line, in the view's own
+    // words and in the status line.
     let (x, y) = place(&screen(&app), "Plain vanilla", false);
     click(&mut app, (x + 2, y));
-    until(&mut app, "no history said", |t| {
+    let text = until(&mut app, "no history said", |t| {
         t.contains("No step history recorded")
-    });
+    })
+    .text();
+    assert!(
+        text.contains("Plain vanilla: no step history"),
+        "the status line says the run has no steps:\n{text}"
+    );
     // A file that grows while its run is picked is followed: the poll reads the new
     // line, and the chart takes it without another press.
     write(
@@ -895,12 +901,25 @@ fn a_narrow_page_lists_the_runs_above_the_chart() {
         "the list stands above the chart's words:\n{}",
         grid.text()
     );
-    // The status line wraps at its own seams on a narrow page: the comparison that
-    // wouldn't fit one row still says itself whole.
+    // The status line wraps at its own seams on a narrow page: the charted metric's
+    // own number stands first, and what won't fit is said whole as a count.
+    let text = grid.text();
     assert!(
-        grid.text().contains("Recall@10 0.0701 best"),
-        "the status line's pieces survive the wrap:\n{}",
-        grid.text()
+        text.contains("TIGER, reproduced: loss falls 1 → 0.5"),
+        "the trend leads the status line:\n{text}"
+    );
+    assert!(
+        text.contains("loss 1.25 best"),
+        "the charted metric's final number stands first:\n{text}"
+    );
+    let tail_row = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("+"))
+        .unwrap_or_else(|| panic!("the +N more tail isn't drawn:\n{text}"));
+    let said = grid.row_text(tail_row);
+    let row = said.trim_end();
+    assert!(
+        row.ends_with("more"),
+        "the tail says itself whole:\n{row}\n{text}"
     );
 }
 

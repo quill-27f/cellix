@@ -3816,15 +3816,20 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             }
         };
         pieces.push((theme.accent, true, format!("{}:", run.name)));
-        // The chart's own metric leads; then one more of the run's series, at most.
+        // The chart's own metric leads; then one more of the run's series, at most. A
+        // run with no steps says the view's own words, never an empty metric's.
         let mut said_series: Vec<&str> = Vec::new();
-        match history.metric(&page.runs.metric) {
-            Some(series) => {
-                said_series.push(&series.metric);
-                clause(series, &mut pieces);
-            }
-            None => {
-                pieces.push((text, false, format!(" no {} steps", page.runs.metric)));
+        if history.series.is_empty() {
+            pieces.push((text, false, " no step history".to_string()));
+        } else {
+            match history.metric(&page.runs.metric) {
+                Some(series) => {
+                    said_series.push(&series.metric);
+                    clause(series, &mut pieces);
+                }
+                None => {
+                    pieces.push((text, false, format!(" no {} steps", page.runs.metric)));
+                }
             }
         }
         for series in history
@@ -3861,7 +3866,17 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             }
             let mut behind: Vec<Gap> = Vec::new();
             let mut bests: Vec<String> = Vec::new();
-            for metric in &research.columns {
+            // The charted metric's own final number stands first, however the table
+            // orders the columns.
+            let mut columns: Vec<&String> = research.columns.iter().collect();
+            if let Some(at) = columns
+                .iter()
+                .position(|metric| **metric == page.runs.metric)
+            {
+                let metric = columns.remove(at);
+                columns.insert(0, metric);
+            }
+            for metric in columns {
                 if behind.len() + bests.len() >= 3 {
                     break;
                 }
@@ -3965,7 +3980,10 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         let mut skipped = 0;
         for (colour, bold, words) in pieces {
             let cells = unicode_width::UnicodeWidthStr::width(words.as_str()) as u16;
-            if !first && cell_at + cells > right {
+            // The second row keeps room for the "+N more" tail, so the tail always
+            // says itself whole.
+            let room: u16 = if row > r { 10 } else { 0 };
+            if !first && cell_at + cells + room > right {
                 if row == r {
                     row += 1;
                     ink_at = f32::from(x);

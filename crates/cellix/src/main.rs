@@ -783,7 +783,7 @@ fn compass_project() -> Result<PathBuf, String> {
 /// JSON; tracking, which lives in the person's settings file; and the notes in a project's
 /// `.cellix/compass.jsonl`, which an agent writes and only the person confirms or dismisses.
 fn compass(args: &[&str]) -> ExitCode {
-    use cellix_review::compass::{self, Kind, NewNote, NoteKind, Tracked};
+    use cellix_review::compass::{self, Kind, NewNote, NoteKind};
     let fail = |message: &str| {
         eprintln!("cellix compass: {message}");
         ExitCode::FAILURE
@@ -830,7 +830,7 @@ fn compass(args: &[&str]) -> ExitCode {
             ExitCode::SUCCESS
         }
         [] => {
-            let mut tracking = cellix::compass::load();
+            let tracking = cellix::compass::load();
             if tracking.tracked.is_empty() {
                 if json {
                     println!("[]");
@@ -876,12 +876,14 @@ fn compass(args: &[&str]) -> ExitCode {
                 }
                 print_project(project, tracking.seen(&project.root));
             }
-            // The person looked; an agent reading it didn't.
+            // The person looked; an agent reading it didn't. The looks land in the
+            // latest shared record, whatever changed while this listing was being read.
             if agent.is_none() {
-                for project in &projects {
-                    tracking.look(&project.root, now);
-                }
-                if let Err(e) = cellix::compass::save(&tracking) {
+                let roots: Vec<std::path::PathBuf> = projects
+                    .iter()
+                    .map(|project| project.root.clone())
+                    .collect();
+                if let Err(e) = cellix::compass::look_cli(&roots) {
                     eprintln!("cellix compass: couldn't keep when you looked: {e}");
                 }
             }
@@ -897,13 +899,7 @@ fn compass(args: &[&str]) -> ExitCode {
             } else {
                 Kind::Product
             };
-            let mut tracking = cellix::compass::load();
-            tracking.track(Tracked {
-                folder: folder.clone(),
-                kind,
-                finished,
-            });
-            match cellix::compass::save(&tracking) {
+            match cellix::compass::track_cli(&folder, kind, finished) {
                 Ok(()) => {
                     let what = if research {
                         "a research project"
@@ -924,15 +920,12 @@ fn compass(args: &[&str]) -> ExitCode {
                 Ok(folder) => folder,
                 Err(e) => return fail(&e.to_string()),
             };
-            let mut tracking = cellix::compass::load();
-            if !tracking.untrack(&folder) {
-                return fail(&format!("{} isn't tracked", folder.display()));
-            }
-            match cellix::compass::save(&tracking) {
-                Ok(()) => {
+            match cellix::compass::untrack_cli(&folder) {
+                Ok(true) => {
                     println!("No longer tracking {}.", folder.display());
                     ExitCode::SUCCESS
                 }
+                Ok(false) => fail(&format!("{} isn't tracked", folder.display())),
                 Err(e) => fail(&e.to_string()),
             }
         }

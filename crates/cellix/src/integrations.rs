@@ -54,14 +54,50 @@ pub(crate) fn read_settings(path: &Path) -> io::Result<Map<String, Value>> {
 }
 
 /// Written beside the file and moved over it, so a failure can't leave half a file.
-pub(crate) fn write_settings(path: &Path, settings: &Map<String, Value>) -> io::Result<()> {
+/// Runs `write` with the settings file locked against the other Cellixes: the lock is
+/// a file beside it, claimed by creating it and released by removing it, so it works on
+/// every platform. A lock left by a crash is taken over after a bounded wait.
+pub(crate) fn with_settings_lock<T>(
+    path: &Path,
+    write: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    let lock_path = path.with_extension("lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(_claimed) => break,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = fs::remove_file(&lock_path);
+                    continue;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let result = write();
+    let _ = fs::remove_file(&lock_path);
+    result
+}
+
+/// The write itself, for a caller already inside the lock.
+pub(crate) fn write_settings_raw(path: &Path, settings: &Map<String, Value>) -> io::Result<()> {
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
     let draft = path.with_extension("cellix-new");
     fs::write(&draft, text + "\n")?;
     fs::rename(draft, path)
+}
+
+pub(crate) fn write_settings(path: &Path, settings: &Map<String, Value>) -> io::Result<()> {
+    with_settings_lock(path, || write_settings_raw(path, settings))
 }
 
 fn folders(env: &Map<String, Value>) -> Vec<String> {

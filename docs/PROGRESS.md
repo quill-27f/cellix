@@ -5959,3 +5959,22 @@ The product plan's section 1, and its to-do parts of section 3, after the review
     agent that watches for it isn't woken mid-prompt.
 - The PTY catch-up test caught that the lock file's folder might not exist yet: the
   edit creates it.
+
+## The Runs tab, through Codex's sixth review (2026-12-05)
+
+- Codex's sixth review held the release gate on the Windows build and the shared
+  settings write path; this slice applies it:
+  - The lock is a file beside the settings file, claimed by creating it and released by
+    removing it — no unix-only calls, so every platform compiles. The common settings
+    transaction owns it: the GUI's record edits, the CLI's track, untrack and the
+    listing's looks, and any settings key's write all read, change and write the latest
+    record under it. The CLI now applies operations to the latest record, never a
+    snapshot it read earlier; a listing begun before an untrack can't bring the project
+    back (tested).
+  - The status line's "+N more" tail reserves its room on the second row, so it always
+    says itself whole; a run with no steps says "no step history", the view's own
+    words, never an empty metric's; and the charted metric's final number stands first
+    among the comparisons, however the table orders the columns.
+  - The Windows target can't be checked on this machine (a C dependency's build script
+    needs a Windows cross toolchain); the shared path has no unix-only calls left, and
+    the Windows CI job will exercise it when Windows builds resume.

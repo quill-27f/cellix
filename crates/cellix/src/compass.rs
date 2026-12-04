@@ -27,15 +27,51 @@ pub fn load() -> Tracking {
     }
 }
 
-/// Saves what's tracked, keeping everything else in the settings file.
-pub fn save(tracking: &Tracking) -> io::Result<()> {
-    let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
-    save_in(&file, tracking)
+#[cfg(test)]
+fn save_in(file: &Path, tracking: &Tracking) -> io::Result<()> {
+    edit_file(file, |latest| *latest = tracking.clone())
 }
 
-pub(crate) fn save_in(file: &Path, tracking: &Tracking) -> io::Result<()> {
-    let value = serde_json::to_value(tracking).map_err(io::Error::other)?;
-    Settings::store_in(file, SETTINGS_KEY, value)
+/// Tracks `folder` in the shared record, as the CLI asks: the operation lands in the
+/// latest record, never a snapshot the CLI read a while ago.
+pub fn track_cli(folder: &Path, kind: Kind, finished: bool) -> io::Result<()> {
+    let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
+    edit_file(&file, |latest| {
+        latest.track(Tracked {
+            folder: folder.to_path_buf(),
+            kind,
+            finished,
+        });
+    })
+}
+
+/// Stops tracking `folder` in the shared record, as `track_cli` does.
+pub fn untrack_cli(folder: &Path) -> io::Result<bool> {
+    let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
+    let mut gone = false;
+    edit_file(&file, |latest| {
+        gone = latest.untrack(folder);
+    })?;
+    Ok(gone)
+}
+
+/// The person looked at these projects, in the latest shared record, and only for the
+/// folders it still tracks.
+pub fn look_cli(roots: &[PathBuf]) -> io::Result<()> {
+    let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
+    look_in(&file, roots)
+}
+
+/// `look_cli`'s own work, on a named file, for tests.
+fn look_in(file: &Path, roots: &[PathBuf]) -> io::Result<()> {
+    let now = now_ms();
+    edit_file(file, |latest| {
+        for root in roots {
+            if latest.tracked.iter().any(|t| t.folder == *root) {
+                latest.look(root, now);
+            }
+        }
+    })
 }
 
 /// How agents record for Compass: the skill's section on it, for `cellix compass --skill`.
@@ -141,30 +177,17 @@ fn merge_seen(
 }
 
 /// Writes `edit` into the latest record of the shared settings file: the file is read,
-/// changed, and saved as one, under a lock beside it, so two windows' edits never lose
-/// each other, however they interleave.
+/// changed, and saved as one, under the common settings lock, so two Cellixes' edits
+/// never lose each other, however they interleave.
 fn edit_file(file: &Path, edit: impl FnOnce(&mut Tracking)) -> io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let lock_path = file.with_extension("lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)?;
-    let fd = lock.as_raw_fd();
-    // SAFETY: an exclusive flock on the open descriptor, released by the close.
-    if unsafe { libc::flock(fd, libc::LOCK_EX) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut latest = Tracking::from_settings(file);
-    edit(&mut latest);
-    let result = save_in(file, &latest);
-    // SAFETY: the same descriptor, unlocked; the close releases it either way.
-    unsafe { libc::flock(fd, libc::LOCK_UN) };
-    result
+    crate::integrations::with_settings_lock(file, || {
+        let mut latest = Tracking::from_settings(file);
+        edit(&mut latest);
+        let value = serde_json::to_value(&latest).map_err(io::Error::other)?;
+        let mut settings = crate::integrations::read_settings(file)?;
+        settings.insert(SETTINGS_KEY.to_string(), value);
+        crate::integrations::write_settings_raw(file, &settings)
+    })
 }
 
 /// What a window asks of its thread.
@@ -752,6 +775,32 @@ mod tests {
         // Nor does a stale read's merge.
         let merged = merge_seen(&second.tracking.seen, &saved.seen, &saved.tracked, true);
         assert_eq!(merged.get(&atlas.display().to_string()), None);
+    }
+
+    /// A CLI listing that read its snapshot before a window untracked a project: the
+    /// listing's looks land in the latest record, so the untracked project stays gone.
+    #[test]
+    fn a_listings_looks_never_bring_back_an_untracked_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cellix/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let atlas: PathBuf = dir.path().join("atlas");
+        let mut first = Compass {
+            file: Some(file.clone()),
+            tracking: Tracking::from_settings(&file),
+            ..Compass::default()
+        };
+        first.track(&atlas, Kind::Product).unwrap();
+        // The CLI lists the projects, reading its snapshot; the window then untracks.
+        let snapshot = Tracking::from_settings(&file);
+        let roots: Vec<PathBuf> = snapshot.tracked.iter().map(|t| t.folder.clone()).collect();
+        first.untrack(&atlas).unwrap();
+        // The listing finishes and records the person's looks: its stale roots include
+        // the untracked project, and the look must not bring it back.
+        look_in(&file, &roots).unwrap();
+        let saved = Tracking::from_settings(&file);
+        assert!(!saved.tracked.iter().any(|t| t.folder == atlas));
+        assert_eq!(saved.seen(&atlas), None);
     }
 
     /// Overlapping writers on one settings file: the lock serializes the reads and
