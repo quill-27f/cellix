@@ -75,9 +75,11 @@ pub fn catch_up_prompt(since: Option<&str>) -> String {
     prompt.push_str(steps);
     if let Some(day) = since {
         prompt.push_str(&format!(
-            "\n\nCompass was caught up on {day}. Read only what came after it (`git log \
-             --since={day}`, and the files' changes since), and don't note again what \
-             `cellix compass --json` already has."
+            "\n\nCompass was caught up on {day}. For the notes, read only what came after \
+             it (`git log --since={day}`, and the files' changes since), and don't note \
+             again what `cellix compass --json` already has. The research files take their \
+             data from wherever their runs' logs still hold it, however far back that is: \
+             the day's cutoff is for the notes alone."
         ));
     }
     prompt.push('\n');
@@ -106,6 +108,26 @@ pub fn project_folder(folder: &Path) -> PathBuf {
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How often it reads every project whether or not anything it looked at changed.
 const READ_EVERY: Duration = Duration::from_secs(60);
+
+/// Two windows' look times, reconciled: with a settings file they share, each project
+/// keeps the later look, so one window never writes the other's newer time away; without
+/// one, the window's own record stands, since nothing else saw the project.
+fn merge_seen(
+    local: &std::collections::BTreeMap<String, u64>,
+    incoming: &std::collections::BTreeMap<String, u64>,
+    shared: bool,
+) -> std::collections::BTreeMap<String, u64> {
+    if !shared {
+        return local.clone();
+    }
+    let mut seen = local.clone();
+    for (folder, at) in incoming {
+        seen.entry(folder.clone())
+            .and_modify(|kept| *kept = (*kept).max(*at))
+            .or_insert(*at);
+    }
+    seen
+}
 
 /// What a window asks of its thread.
 enum Ask {
@@ -365,10 +387,14 @@ impl Compass {
                 Answer::Read(tracking, projects) => {
                     // A read of what was tracked before a change here is stale: the one
                     // asked for after it is on its way. What's been looked at isn't what's
-                    // tracked, so the seen times don't count, and the window's own stand.
+                    // tracked, so the seen times don't count for the guard. With a
+                    // settings file, another window's newer looks are news: each project
+                    // keeps the later of the two. Without one, this window's looks are
+                    // the only record.
                     let same = tracking.tracked == self.tracking.tracked;
                     if self.file.is_some() || same {
-                        let seen = std::mem::take(&mut self.tracking.seen);
+                        let seen =
+                            merge_seen(&self.tracking.seen, &tracking.seen, self.file.is_some());
                         self.tracking = tracking;
                         self.tracking.seen = seen;
                         self.projects = projects;
@@ -562,6 +588,39 @@ impl Compass {
 mod tests {
     use super::*;
     use cellix_review::compass::{Kind, Tracked};
+
+    /// Two windows sharing a settings file keep each project's later look: one window's
+    /// stale map never writes the other's newer timestamp away; without the file, the
+    /// window's own looks are the only record.
+    #[test]
+    fn seen_times_are_reconciled_between_windows() {
+        let local = std::collections::BTreeMap::from([
+            ("atlas".to_string(), 100),
+            ("harbor".to_string(), 40),
+        ]);
+        let incoming = std::collections::BTreeMap::from([
+            ("atlas".to_string(), 80),
+            ("harbor".to_string(), 200),
+            ("lumen".to_string(), 300),
+        ]);
+        let shared = merge_seen(&local, &incoming, true);
+        assert_eq!(
+            shared.get("atlas"),
+            Some(&100),
+            "the local later look stands"
+        );
+        assert_eq!(
+            shared.get("harbor"),
+            Some(&200),
+            "the other window's later look stands"
+        );
+        assert_eq!(shared.get("lumen"), Some(&300), "a new look joins");
+        let own = merge_seen(&local, &incoming, false);
+        assert_eq!(
+            own, local,
+            "without a shared file the window's own looks stand"
+        );
+    }
 
     /// Tracking is kept under `compass` in the settings file, beside the person's other
     /// picks, and read back as it was saved.

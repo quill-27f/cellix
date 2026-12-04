@@ -4129,22 +4129,31 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
     };
     let height = f32::from(CHART_TALL);
     let width = f32::from(right.saturating_sub(x).max(4));
-    // The chart's rows on the screen: the page may be scrolled past the top, and the
-    // plot's visible part still paints.
-    let screen_top = f32::from(pen.y_loose(top));
+    // The chart's rows on the screen: the plot's own origin, wherever the page has
+    // scrolled it, signed and unclamped, so its geometry never moves with the scroll.
+    let screen_top = (pen.area.y as i32 + i32::from(top) - i32::from(pen.top)) as f32;
     let area_top = f32::from(pen.area.y);
     let area_bottom = f32::from(pen.area.bottom());
-    // The frame's baseline and the grid's faint rows.
+    // The part of the plot the page shows; nothing outside it is drawn.
+    let shown_top = screen_top.max(area_top);
+    let shown_bottom = (screen_top + height).min(area_bottom);
     let baseline = screen_top + height;
-    if let Some(grid) = pen.grid.as_deref_mut() {
+    if shown_bottom > shown_top
+        && let Some(grid) = pen.grid.as_deref_mut()
+    {
         // The frame a step up from the page's hairlines; the gridlines at the
         // page's own, so an empty plot isn't a ladder.
         let frame = crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5);
-        grid.hairline(Bounds::cells(x as f32, screen_top, width, 0.0), frame);
-        grid.hairline(Bounds::cells(x as f32, baseline, width, 0.0), frame);
+        for y in [screen_top, baseline] {
+            if y >= area_top - 1.0 && y <= area_bottom {
+                grid.hairline(Bounds::cells(x as f32, y, width, 0.0), frame);
+            }
+        }
         for part in 1..4 {
             let y = screen_top + height * part as f32 / 4.0;
-            grid.hairline(Bounds::cells(x as f32, y, width, 0.0), theme.guide);
+            if y >= area_top - 1.0 && y <= area_bottom {
+                grid.hairline(Bounds::cells(x as f32, y, width, 0.0), theme.guide);
+            }
         }
     }
     let y_of = |value: f64| -> f32 { screen_top + height * (1.0 - ((value - lo) / span) as f32) };
@@ -4216,15 +4225,22 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
                     // The rows the bucket's span touches, quantized the same way at
                     // both ends so even a sliver of a row still lands, and clipped to
                     // the plot and to the page.
-                    let plot_bottom = screen_top as u16 + CHART_TALL - 1;
-                    let first_row = (y_of(most).floor() as u16)
-                        .max(screen_top as u16)
-                        .max(pen.area.y)
-                        .min(plot_bottom);
-                    let last_row = (y_of(least).ceil() as u16)
-                        .min(plot_bottom)
-                        .min(pen.area.bottom() - 1);
-                    for row in first_row..=last_row {
+                    // The rows the bucket's span touches, quantized the same way at
+                    // both ends so even a sliver of a row still lands, intersected with
+                    // the plot's shown rows.
+                    let plot_first = screen_top as i32;
+                    let plot_last = screen_top as i32 + i32::from(CHART_TALL) - 1;
+                    let first_row = (y_of(most).floor() as i32)
+                        .max(plot_first)
+                        .max(i32::from(pen.area.y))
+                        .min(plot_last);
+                    let last_row = (y_of(least).ceil() as i32)
+                        .min(plot_last)
+                        .min(i32::from(pen.area.bottom()) - 1);
+                    if last_row < first_row {
+                        continue;
+                    }
+                    for row in first_row as u16..=last_row as u16 {
                         grid.put_str(x + col as u16, row, glyph, style, x + col as u16 + 1);
                     }
                 }
@@ -4252,18 +4268,22 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
                 if !most.is_finite() {
                     continue;
                 }
+                // The strip in the plot's own space, at least a point's height so an
+                // interpolated column is still seen; then the part the page shows.
                 let plot_bottom = screen_top + height - 0.04;
-                let top_y = y_of(most).min(plot_bottom - 0.16).max(area_top - 0.2);
-                let bottom_y = y_of(least).min(plot_bottom).min(area_bottom);
-                if bottom_y <= top_y {
+                let top_y = y_of(most).min(plot_bottom - 0.16);
+                let bottom_y = y_of(least).max(top_y + 0.16).min(plot_bottom);
+                let seen_top = top_y.max(shown_top - 0.2);
+                let seen_bottom = bottom_y.min(shown_bottom);
+                if seen_bottom <= seen_top {
                     continue;
                 }
                 grid.panel(
                     Bounds::cells(
                         x as f32 + 0.5 + strip * col as f32,
-                        top_y,
+                        seen_top,
                         strip.max(0.1),
-                        bottom_y - top_y,
+                        seen_bottom - seen_top,
                     ),
                     0,
                     Some(colour),
@@ -4283,9 +4303,11 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
             if (points.len() as u16) <= (right - x) * 2 {
                 for (step, value) in points {
                     let (hx, hy) = (x_of(*step), y_of(*value));
-                    let hy = hy
-                        .clamp(screen_top + 0.08, baseline - 0.08)
-                        .clamp(area_top + 0.08, area_bottom - 0.08);
+                    // A mark outside the shown plot is left out, not pinned to its
+                    // edge.
+                    if hy < shown_top + 0.08 || hy > shown_bottom - 0.08 {
+                        continue;
+                    }
                     grid.panel(
                         Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
                         4,
@@ -4306,7 +4328,7 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
     // column too. Without either, the readout still says the last sample, but no cursor
     // stands.
     let pointed = pen.hover.and_then(|(hx, hy)| {
-        (f32::from(hy) >= area_top && f32::from(hy) <= area_bottom && hx >= x && hx <= right)
+        (f32::from(hy) >= shown_top && f32::from(hy) <= shown_bottom && hx >= x && hx <= right)
             .then(|| {
                 // The pointer's place maps back through the plot's own transform, so a
                 // press and a hover say the same sample.
@@ -4324,20 +4346,23 @@ fn chart(pen: &mut Pen, page: &Page, (x, top, right): (u16, u16, u16)) -> Option
         cursor.and_then(|h| series.points.get(h)),
     ) {
         let hx = x_of(*step);
-        grid.hairline(
-            Bounds::cells(hx, screen_top, 0.0, height),
-            crate::theme::mix(theme.accent, theme.sidebar.bg, 0.55),
-        );
-        // The read sample's mark stands on the line, so the cursor never hides it.
-        let hy = y_of(*value)
-            .clamp(screen_top + 0.08, baseline - 0.08)
-            .clamp(area_top + 0.08, area_bottom - 0.08);
-        grid.panel(
-            Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
-            4,
-            Some(theme.accent),
-            None,
-        );
+        if shown_bottom > shown_top {
+            grid.hairline(
+                Bounds::cells(hx, shown_top, 0.0, shown_bottom - shown_top),
+                crate::theme::mix(theme.accent, theme.sidebar.bg, 0.55),
+            );
+        }
+        // The read sample's mark stands on the line, so the cursor never hides it;
+        // outside the shown plot it isn't drawn.
+        let hy = y_of(*value);
+        if hy >= shown_top + 0.08 && hy <= shown_bottom - 0.08 {
+            grid.panel(
+                Bounds::cells(hx - 0.08, hy - 0.08, 0.16, 0.16),
+                4,
+                Some(theme.accent),
+                None,
+            );
+        }
     }
     // The axes: the least said at the baseline's end, the steps under it, each at its
     // own edge.

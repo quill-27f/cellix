@@ -5887,3 +5887,29 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   until a key holds a step, then staying; a page scrolled past the chart's top still
   drawing the foot; the table's detail opening the run's history (earlier). The catch-up
   prompt's test covers the new step's words.
+
+## The Runs tab, through Codex's third review (2026-12-04)
+
+- Codex's third review held the gate on the pixel tier's ramps and the chart's viewport
+  behaviour; this slice applies it:
+  - A strip keeps a point's height before it meets the viewport, so the pixel tier's
+    interior columns draw on a two-point ramp, not only the ends (the test switches the
+    app to the font measure and counts the accent strips across the plot).
+  - The plot's origin is signed and unclamped: the same sample moves exactly the rows the
+    page scrolled, the frame, gridlines, cursor and marks meet the shown plot only (marks
+    outside are skipped, never pinned to an edge), and the pointer counts only inside the
+    shown plot, so a legend or readout row beside it never overrides the held step.
+    A plot fully off the page draws nothing.
+  - The reorder test now uses a folder that sorts first, pins a second run too, and
+    asserts the rows moved and both the pick and the pin held; the held-step test asserts
+    the axis endpoint, proving the appended sample was read.
+  - The reader's seen times reconcile between windows sharing a settings file, each
+    project keeping the later look, so one window never writes another's newer timestamp
+    away; without the file, the window's own looks stand (the two-window regression test).
+  - The catch-up's date cutoff names the notes alone: the research files take their data
+    from wherever their runs' logs still hold it, however far back. The skill's step 5
+    says to match samples to runs by the folder and name, by the recorded step and
+    metric; results.json is rewritten whole as the snapshot; history.jsonl keeps what a
+    trainer wrote, appended only; a log gone or unreachable leaves the run final-only
+    with its real snapshot; a finished catch-up doesn't watch the cluster, later updates
+    come from a trainer or exporter or a later catch-up.

@@ -899,6 +899,14 @@ fn a_pick_holds_its_run_as_the_rows_reorder() {
             "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
         ),
     );
+    write(
+        "runs/b-text/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 2.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 1.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 1.6}}\n",
+        ),
+    );
     let mut app = App::new(dir.path().to_path_buf(), (170, 48));
     track_research(&mut app);
     let grid = open_research(&mut app);
@@ -906,14 +914,23 @@ fn a_pick_holds_its_run_as_the_rows_reorder() {
     until(&mut app, "the picked run", |t| {
         t.contains("Step 3 · loss 0.7")
     });
-    // A new run, alphabetically first, reshuffles the rows: the pick stays on the
-    // run it was, not on the row's new owner.
+    // The second run pinned: its row's Pin, on hover; both identities must hold
+    // through a reshuffle.
+    let (px, py) = place(&screen(&app), "Item text IDs", false);
+    point_at(&mut app, px + 2, py);
+    let (x, y) = place(&screen(&app), "Pin", false);
+    click(&mut app, (x + 1, y));
+    until(&mut app, "the pinned run", |t| {
+        t.contains("Item text IDs 1.6")
+    });
+    // A new run whose folder sorts first reshuffles the rows: the pick and the pin
+    // stay on their runs, not on the rows' new owners.
     write(
-        "runs/aa-new/results.json",
+        "runs/0-new/results.json",
         r#"{"method": "A brand new run", "status": "done", "metrics": {"loss": 0.2}}"#,
     );
     write(
-        "runs/aa-new/history.jsonl",
+        "runs/0-new/history.jsonl",
         "{\"step\": 1, \"metrics\": {\"loss\": 0.2}}\n",
     );
     // Committed, so the compass's reader sees the change and reads the rows again.
@@ -936,9 +953,27 @@ fn a_pick_holds_its_run_as_the_rows_reorder() {
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    until(&mut app, "the rows reordered", |t| {
+    let grid = until(&mut app, "the rows reordered", |t| {
         t.contains("A brand new run") && t.contains("Step 3 · loss 0.7")
     });
+    // The rows really moved: the new run stands above the picked run's list row
+    // (the legend says the full name too, so the rows are the ones with their state).
+    let list_row = |words: &str| -> u16 {
+        (0..grid.height())
+            .find(|y| grid.row_text(*y).contains(words) && grid.row_text(*y).contains("Done"))
+            .unwrap_or_else(|| panic!("{words:?}'s list row isn't drawn:\n{}", grid.text()))
+    };
+    assert!(
+        list_row("A brand new run") < list_row("TIGER, reproduced"),
+        "the new run sorts first:\n{}",
+        grid.text()
+    );
+    // And the pinned run is still beside the picked one, by name.
+    assert!(
+        grid.text().contains("TIGER, reproduced · Item text IDs"),
+        "the legend holds both runs:\n{}",
+        grid.text()
+    );
 }
 
 /// A chart follows its run's growing file until a key holds a step; then new samples
@@ -1034,6 +1069,152 @@ fn a_scrolled_page_keeps_drawing_the_charts_foot() {
     assert!(
         (0..grid.width()).any(|c| (0..grid.height()).any(|r| grid.cell(c, r).symbol == "█")),
         "the chart's visible rows still fill:\n{text}"
+    );
+}
+
+/// A page scrolled by N rows moves the same sample exactly N rows: the plot's geometry
+/// is its own, wherever the page put it. A plot fully off the page draws nothing, and a
+/// pointer beside the plot but outside it never overrides the held step.
+#[test]
+fn a_scrolled_page_moves_the_same_sample_by_the_scroll() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 0.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
+            "{\"step\": 4, \"metrics\": {\"loss\": 0.6}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 40));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the chart", |t| t.contains("Step 5 · loss 0.5"));
+    // The last sample's glyph, in the plot's last column: its row, before and after
+    // a scroll of 10, moves by exactly 10.
+    let last_glyph_row = |app: &App| -> u16 {
+        let grid = screen(app);
+        let column = (0..grid.width())
+            .rev()
+            .find(|c| (0..grid.height()).any(|r| grid.cell(*c, r).symbol == "█"))
+            .unwrap_or_else(|| panic!("the picked line isn't drawn:\n{}", grid.text()));
+        (0..grid.height())
+            .rev()
+            .find(|r| grid.cell(column, *r).symbol == "█")
+            .unwrap_or_else(|| panic!("the last sample's glyph isn't drawn:\n{}", grid.text()))
+    };
+    let before = last_glyph_row(&app);
+    if let Some(page) = &mut app.compass_page {
+        page.top = 10;
+    }
+    let after = last_glyph_row(&app);
+    assert_eq!(
+        before.saturating_sub(after),
+        10,
+        "the sample moves by the scroll, not to the page's top"
+    );
+    assert!(
+        screen(&app).text().contains("Step 5 · loss 0.5"),
+        "the readout stays while the plot's top is off"
+    );
+    // The plot fully off the page draws nothing; the pointer beside it changes nothing.
+    if let Some(page) = &mut app.compass_page {
+        page.top = 40;
+    }
+    let grid = screen(&app);
+    assert!(
+        !(0..grid.width()).any(|c| (0..grid.height()).any(|r| grid.cell(c, r).symbol == "█")),
+        "a plot fully off the page draws no glyphs:\n{}",
+        grid.text()
+    );
+    if let Some(page) = &mut app.compass_page {
+        page.top = 0;
+    }
+    // A key holds step 3; a pointer at the legend's row, beside the plot, doesn't move
+    // the readout off it.
+    app.run(cellix_input::Command::Move(
+        cellix_input::Direction::Top,
+        false,
+    ));
+    app.run(cellix_input::Command::Move(
+        cellix_input::Direction::Right,
+        false,
+    ));
+    app.run(cellix_input::Command::Move(
+        cellix_input::Direction::Right,
+        false,
+    ));
+    until(&mut app, "the held step", |t| {
+        t.contains("Step 3 · loss 0.7")
+    });
+    let (lx, ly) = place(&screen(&app), "TIGER, reproduced", false);
+    point_at(&mut app, lx + 30, ly);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Step 3 · loss 0.7"),
+        "a pointer outside the plot leaves the held step:\n{text}"
+    );
+}
+
+/// On the pixel tier a two-point ramp draws a strip in every interior column, not only
+/// at its ends.
+#[test]
+fn a_two_point_ramp_draws_interior_strips_on_the_pixel_tier() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 50)));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the ramp", |t| t.contains("Step 5 · loss 0.5"));
+    // The strips are the accent panels narrower than a cell: one in every column the
+    // ramp crosses, so the interior isn't empty.
+    // Paint bounds are in paint units, a cell being about 17: the strips are the
+    // accent panels narrower than half a cell.
+    let strips: Vec<i32> = screen(&app)
+        .paint
+        .iter()
+        .filter_map(|paint| match paint {
+            cellix_render::Paint::Panel {
+                bounds,
+                radius,
+                fill: Some(fill),
+                ..
+            } if *radius == 0 && bounds.w < 9 && *fill == app.theme().accent => Some(bounds.x),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        strips.len() >= 3,
+        "the ramp's interior strips are drawn:\n{}",
+        screen(&app).text()
+    );
+    let (least, most) = strips
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+    assert!(
+        most - least > 340,
+        "the strips span the plot, not only its ends: {least}..{most}"
     );
 }
 

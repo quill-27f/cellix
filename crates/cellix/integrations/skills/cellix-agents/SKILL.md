@@ -202,12 +202,18 @@ cellix compass note --kind change "Search waits until sync is done" --why "Sync 
    another box. A run on this machine may write these files itself; wherever the data
    lives, it's yours to bring into the project so the person sees the monitoring: read the
    run's logs or metrics however you can (its files, `kubectl logs`, `aws sagemaker`,
-   `aws logs`, `scp`, the trainer's own endpoint), and write what you found —
-   `results.json` for a run's state, `history.jsonl` appended with only the samples since
-   the last copy, never rewriting lines already there. A run that finished gets its files
-   written once, from whatever of its logs still exists; a run still going gets a fresh
-   copy each time you check in, at most every few hours. Numbers only from the files you
-   read, never invented.
+   `aws logs`, `scp`, the trainer's own endpoint), and write what you found. Match each
+   sample to its run by the run's folder and name — the identity `results.json` holds —
+   and to the step and metric the log recorded; a sample the log doesn't name is left
+   out. `results.json` is the run's snapshot: rewrite it whole with the latest state.
+   `history.jsonl` keeps what a trainer wrote: append only the samples since the last
+   copy, never rewriting lines already there. A run that finished gets its files written
+   once, from whatever of its logs still exists — where a log is gone or can't be
+   reached, the run stays final-only, its `results.json` holding the final numbers it
+   really has, no invented steps. A run still going gets a fresh copy each time you
+   check in, at most every few hours; a finished catch-up doesn't keep watching the
+   cluster, so later updates come from a trainer or exporter writing the files, or from
+   a later catch-up. Numbers only from the files you read, never invented.
 
 Your notes wait for the person's yes, and they review them together.
 
