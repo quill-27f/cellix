@@ -9284,7 +9284,7 @@
   {
     "id": "compass-catch-up-prompt",
     "milestone": 19,
-    "title": "A catch-up agent is told the skill's Catching up, and only what came after the last catch-up",
+    "title": "A catch-up agent is told the skill's Catching up — the notes, the plan file, and a research project's runs and paper — and only what came after the last catch-up",
     "test": "the_catch_up_prompt_is_the_skills_catching_up",
     "passes": true
   },

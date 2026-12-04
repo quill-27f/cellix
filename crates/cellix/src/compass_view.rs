@@ -2850,7 +2850,8 @@ fn plan(
         r += pen.para(
             (x, r),
             "There's no plan file to compare: Compass looks for docs/PLAN.md, PLAN.md, \
-             docs/ROADMAP.md, ROADMAP.md or docs/DESIGN.md.",
+             docs/ROADMAP.md, ROADMAP.md or docs/DESIGN.md. Catch up on the project's \
+             history, and one is written from it.",
             (quiet, 100),
             right,
         );

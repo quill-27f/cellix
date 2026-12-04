@@ -602,6 +602,11 @@ mod tests {
             "--from",
             "never in the sentence",
             "cellix compass note --kind dropped",
+            "The project's plan, which Compass's \"Plan then and now\" reads",
+            "docs/PRODUCT-PLAN.md",
+            "the approaches chosen and dropped",
+            "In a research project",
+            "runs/reference.json",
             "one paragraph on where the project stands now",
         ] {
             assert!(prompt.contains(words), "{words:?} not in:\n{prompt}");
