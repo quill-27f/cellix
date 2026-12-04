@@ -38,11 +38,28 @@ pub(crate) struct CatchUpRun {
     answer: std::sync::mpsc::Receiver<String>,
     /// Whether its start said its work went in.
     sent: bool,
+    /// When it said so: the agent's tab may still be joining this window, as where the
+    /// folder's broker starts it, and a start's word of success doesn't end the catch-up
+    /// until it has had a moment to.
+    sent_at: Option<Instant>,
     /// When its start said it was started but not given the work, as it never said it was
     /// ready: it's given it here once it is.
     told: Option<Instant>,
     /// Whether the work is on its way in after that, its answer to come on `answer`.
     sending: bool,
+    /// Whether its start has answered at all: until it has, nothing claims the agent is
+    /// reading, and one that never answers is given the work (or the button) after the
+    /// longest a start may take.
+    answered: bool,
+    /// Whether the work went in as the start's own last argument, so nothing is typed or
+    /// waited for: Claude Code takes its first prompt that way.
+    task_arg: bool,
+    /// When its start was asked: how long it has gone unanswered.
+    started_at: Instant,
+    /// The work is given only by the button, not by Cellix itself: where the window took the
+    /// catch-up on from an earlier one, whether the work reached it is unknown, and sending
+    /// the whole of it again on a guess would run it twice.
+    manual: bool,
     /// How many turns its agent had been heard to end when it started: one more is its turn
     /// on the work over. Counted by the team as its hooks' words come, so it doesn't matter
     /// whether its start's word is read before or after them.
@@ -88,6 +105,10 @@ const INPUT_QUIET: Duration = Duration::from_secs(2);
 /// How long the work given after its start may wait to go in, as while the person types in
 /// its tab, in seconds.
 const SEND_WAIT: u64 = 120;
+/// How long a catch-up's tab may take to join this window after its start said the work went
+/// in: the folder's broker starts the agent apart from the window, and the join comes a
+/// moment later. Only once it has had that long without joining does its absence end it.
+const JOIN_WAIT: Duration = Duration::from_secs(5);
 
 /// What went wrong, as a sentence the card shows.
 fn sentence_of(said: &str) -> String {
@@ -507,8 +528,13 @@ impl App {
             renamed: 0,
             answer,
             sent: false,
+            sent_at: None,
             told: None,
             sending: false,
+            answered: false,
+            task_arg: cli == crate::ask::Cli::Claude,
+            started_at: Instant::now(),
+            manual: false,
             turns: 0,
             adopted: None,
             shown: false,
@@ -519,6 +545,7 @@ impl App {
             agent: cli.name().to_string(),
             asking: false,
             waiting: Waiting::No,
+            task_arg: cli == crate::ask::Cli::Claude,
         });
         self.ask_catch_up_start();
         // In front, so the person sees it start and anything it asks them first.
@@ -554,6 +581,7 @@ impl App {
                 cwd: run.root.display().to_string(),
                 program: vec![run.program.clone()],
                 task: Some(crate::compass::catch_up_prompt(run.since.as_deref())),
+                task_arg: run.task_arg,
                 outlive_parent: false,
                 env: vec![named],
             },
@@ -640,71 +668,110 @@ impl App {
         use cellix_agent::team::code;
         let mut ended: Option<(model::CatchUpEnd, String)> = None;
         let mut changed = false;
-        if let Ok(line) = run.answer.try_recv() {
-            changed = true;
-            let answer: cellix_agent::team::Answer =
-                serde_json::from_str(&line).unwrap_or_else(|_| cellix_agent::team::Answer {
-                    code: code::FAILED,
-                    out: serde_json::Value::Null,
-                    error: "its start said nothing Cellix could read".to_string(),
-                });
-            let not_sent = answer.out["task_sent"] == serde_json::Value::Bool(false);
-            if run.sending {
-                // The work given after its start: in, or held while it asks the person.
-                run.sending = false;
-                if answer.code == code::OK {
+        match run.answer.try_recv() {
+            Ok(line) => {
+                changed = true;
+                run.answered = true;
+                let answer: cellix_agent::team::Answer = serde_json::from_str(&line)
+                    .unwrap_or_else(|_| cellix_agent::team::Answer {
+                        code: code::FAILED,
+                        out: serde_json::Value::Null,
+                        error: "its start said nothing Cellix could read".to_string(),
+                    });
+                let not_sent = answer.out["task_sent"] == serde_json::Value::Bool(false);
+                if run.sending {
+                    // The work given after its start: in, or held while it asks the person.
+                    run.sending = false;
+                    if answer.code == code::OK {
+                        run.sent = true;
+                        run.sent_at = Some(Instant::now());
+                        run.told = None;
+                        run.turns = self.team.turns.get(&run.member).copied().unwrap_or(0);
+                    } else if answer.code != code::ASKING {
+                        ended = Some((
+                            model::CatchUpEnd::Failed,
+                            start_failed(&answer.error, &run.agent),
+                        ));
+                    }
+                } else if answer.code == code::USAGE
+                    && answer.error.contains("already called")
+                    && run.renamed < RENAMES
+                {
+                    // The folder's broker has an agent of that name this window doesn't show, as
+                    // one left from an earlier catch-up: asked again under a free one.
+                    run.renamed += 1;
+                    let after = (run.member.strip_prefix("catch-up-"))
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .unwrap_or(1);
+                    let (sessions, gone) = (&self.dock.sessions, &self.team.gone);
+                    let free = |name: &String| {
+                        crate::team_core::member_index(sessions, name).is_none()
+                            && !gone.contains_key(name)
+                    };
+                    let member = (after + 1..)
+                        .map(|n| format!("catch-up-{n}"))
+                        .find(free)
+                        .expect("a free number");
+                    run.member = member.clone();
+                    if let Err(e) = model::rename_catch_up(&run.root, &run.id, &run.agent, &member)
+                    {
+                        self.say(format!("Compass couldn't keep the catch-up's name: {e}"));
+                    }
+                    self.ask_catch_up_start();
+                    return true;
+                } else if answer.code == code::OK && !not_sent {
                     run.sent = true;
-                    run.told = None;
-                    run.turns = self.team.turns.get(&run.member).copied().unwrap_or(0);
-                } else if answer.code != code::ASKING {
+                    run.sent_at = Some(Instant::now());
+                } else if answer.code == code::OK || answer.code == code::ASKING && not_sent {
+                    // Started, but it never said it was ready, or it asks the person something
+                    // first: it's given the work once it waits for input.
+                    run.told = Some(Instant::now());
+                } else {
                     ended = Some((
                         model::CatchUpEnd::Failed,
                         start_failed(&answer.error, &run.agent),
                     ));
                 }
-            } else if answer.code == code::USAGE
-                && answer.error.contains("already called")
-                && run.renamed < RENAMES
-            {
-                // The folder's broker has an agent of that name this window doesn't show, as
-                // one left from an earlier catch-up: asked again under a free one.
-                run.renamed += 1;
-                let after = (run.member.strip_prefix("catch-up-"))
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .unwrap_or(1);
-                let (sessions, gone) = (&self.dock.sessions, &self.team.gone);
-                let free = |name: &String| {
-                    crate::team_core::member_index(sessions, name).is_none()
-                        && !gone.contains_key(name)
-                };
-                let member = (after + 1..)
-                    .map(|n| format!("catch-up-{n}"))
-                    .find(free)
-                    .expect("a free number");
-                run.member = member.clone();
-                if let Err(e) = model::rename_catch_up(&run.root, &run.id, &run.agent, &member) {
-                    self.say(format!("Compass couldn't keep the catch-up's name: {e}"));
-                }
-                self.ask_catch_up_start();
-                return true;
-            } else if answer.code == code::OK && !not_sent {
-                run.sent = true;
-            } else if answer.code == code::OK || answer.code == code::ASKING && not_sent {
-                // Started, but it never said it was ready, or it asks the person something
-                // first: it's given the work once it waits for input.
-                run.told = Some(Instant::now());
-            } else {
-                ended = Some((
-                    model::CatchUpEnd::Failed,
-                    start_failed(&answer.error, &run.agent),
-                ));
             }
+            // Its start's answer will never come, as when the folder's broker went away: the
+            // work is given as it is when an answer says it wasn't, and the card's button
+            // stands in until then. Where the work went in with the start itself, it has it
+            // if the start happened; whether it did is unknown, so only the button sends it
+            // again.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                changed = true;
+                run.answered = true;
+                run.sending = false;
+                if !run.sent {
+                    run.told = Some(Instant::now());
+                    run.manual |= run.task_arg;
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
         let Some(run) = &mut self.catch_up else {
             return changed;
         };
+        // A start that never answers at all, as when its request went nowhere: once the
+        // longest a start may take has passed, the card offers the button, and the work is
+        // given on its own once the agent shows it's waiting for input. Where the work went
+        // in with the start itself, it has it if the start happened; whether it did is
+        // unknown, so only the button sends it again.
+        if !run.answered
+            && !run.sent
+            && run.told.is_none()
+            && self.clock.now().duration_since(run.started_at)
+                > std::time::Duration::from_secs(cellix_agent::team::READY_MOST)
+        {
+            run.told = Some(Instant::now());
+            run.manual |= run.task_arg;
+            changed = true;
+        }
         let (member, sent, agent) = (run.member.clone(), run.sent, run.agent.clone());
         let told = run.told;
+        let manual = run.manual;
+        let answered = run.answered;
+        let sent_at = run.sent_at;
         let (turns, adopted) = (run.turns, run.adopted);
         let index = self.member_index(&member);
         if index.is_some() && self.catch_up.as_ref().is_some_and(|r| !r.shown) {
@@ -724,7 +791,10 @@ impl App {
         let mut asking = false;
         if ended.is_none() {
             match index {
-                None if sent || self.team.gone.contains_key(&member) => {
+                // The folder's broker starts the agent apart from this window, and its tab
+                // joins a moment after its start said the work went in: until it has had that
+                // moment, no tab here doesn't mean it's gone.
+                None if self.team.gone.contains_key(&member) => {
                     let closed = self.team.gone.get(&member).is_some_and(|g| !g.exited);
                     ended = Some(if closed {
                         (model::CatchUpEnd::Stopped, String::new())
@@ -734,6 +804,12 @@ impl App {
                             format!("{agent} ended before it finished."),
                         )
                     });
+                }
+                None if sent && sent_at.is_some_and(|at| at.elapsed() > JOIN_WAIT) => {
+                    ended = Some((
+                        model::CatchUpEnd::Failed,
+                        format!("{agent} ended before it finished."),
+                    ));
                 }
                 None => {}
                 Some(index) => match self.doing(index) {
@@ -777,9 +853,12 @@ impl App {
             return self.end_catch_up(end, detail);
         }
         // Started but never said it was ready: given the work once it says so after all, or
-        // once its screen shows it waiting for input, and never while it asks something.
+        // once its screen shows it waiting for input, and never while it asks something. A
+        // run taken on from an earlier window is given it only by the button, since whether
+        // it has it is unknown and the whole of it twice is worse than asking.
         if let (Some(at), Some(index)) = (told, index)
             && !asking
+            && !manual
             && self.catch_up.as_ref().is_some_and(|run| !run.sending)
         {
             let said_ready = self.team.heard.get(&member).is_some_and(|(event, when)| {
@@ -793,7 +872,9 @@ impl App {
         }
         let waiting = match (sent, told, index) {
             (true, _, _) => Waiting::No,
+            (false, Some(_), _) if manual => Waiting::Lost,
             (false, Some(_), _) => Waiting::Told,
+            (false, None, _) if !answered => Waiting::Ready,
             (false, None, Some(index))
                 if self.doing(index) == Doing::Starting
                     && self.dock.sessions[index].born.elapsed() > READY_QUIET =>
@@ -869,7 +950,9 @@ impl App {
         let Some((root, id, member, agent)) = found else {
             return false;
         };
-        // Its start was answered in the window that started it.
+        // Its start was answered in the window that started it: whether the work reached it
+        // isn't known here, so nothing is typed on a guess (it could run the whole of it
+        // twice); the card offers the button instead.
         let (_, answer) = std::sync::mpsc::channel();
         self.catch_up = Some(CatchUpRun {
             root: root.clone(),
@@ -881,9 +964,14 @@ impl App {
             since: None,
             renamed: 0,
             answer,
-            sent: true,
-            told: None,
+            sent: false,
+            sent_at: None,
+            told: Some(Instant::now()),
             sending: false,
+            answered: true,
+            task_arg: false,
+            started_at: Instant::now(),
+            manual: true,
             adopted: Some(Instant::now()),
             shown: true,
         });
@@ -892,7 +980,8 @@ impl App {
             id,
             agent,
             asking: false,
-            waiting: Waiting::No,
+            waiting: Waiting::Lost,
+            task_arg: false,
         });
         true
     }

@@ -9298,7 +9298,7 @@
   {
     "id": "compass-catch-up-run",
     "milestone": 19,
-    "title": "Start runs the person's agent in the side pane with the catch-up's work, says it runs, and counts the notes it left",
+    "title": "Start runs the person's agent in the side pane with the catch-up's work as its first prompt, nothing typed in, says it runs, and counts the notes it left",
     "test": "a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes",
     "passes": true
   },
@@ -9608,6 +9608,20 @@
     "milestone": 20,
     "title": "A catch-up's notes alone: the project's page and the sidebar say what waits for the person where it stands, and the latest once they're recorded",
     "test": "where_a_project_of_notes_alone_stands_says_what_waits_for_you",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-card-starting",
+    "milestone": 20,
+    "title": "A catch-up's card says its agent is starting, not reading, until the start's answer comes, since an unanswered start may not have reached it",
+    "test": "a_card_says_starting_until_the_start_answers",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-start-unanswered",
+    "milestone": 20,
+    "title": "A catch-up whose start never answers offers Send instructions now once the longest a start takes has passed, and never sends the work on a guess where the start carried it",
+    "test": "a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_guess",
     "passes": true
   }
 ]

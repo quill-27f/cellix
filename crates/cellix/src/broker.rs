@@ -324,7 +324,7 @@ mod desk {
         /// watches it; the windows show it.
         fn launch(&mut self, start: &Start) -> std::io::Result<()> {
             let path = std::env::var_os("PATH").unwrap_or_default();
-            let (display, mut env, argv) = if start.agent() {
+            let (display, mut env, mut argv) = if start.agent() {
                 let (env, argv) = crate::app::launch_line(&start.kind, None, &path, None);
                 let display = crate::agents::display_name(&start.kind).to_string();
                 (display, env, argv)
@@ -338,6 +338,11 @@ mod desk {
                 }
                 (start.name.clone(), env, start.program.clone())
             };
+            // The work went in with the start itself, as its last argument: Claude Code
+            // takes its first prompt that way (`team_core::Start::task_arg`).
+            if start.task_arg {
+                argv.extend(start.task.clone());
+            }
             env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
             env.extend(start.env.iter().cloned());
             // The folder's window answers terminal-browser for the side pane it shows this in.

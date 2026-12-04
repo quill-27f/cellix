@@ -127,6 +127,9 @@ pub(crate) struct Start {
     pub(crate) program: Vec<String>,
     pub(crate) folder: PathBuf,
     pub(crate) task: Option<String>,
+    /// The task goes in as the program's last argument, so it's delivered with the start
+    /// itself and nothing is typed or waited for once the program is up.
+    pub(crate) task_arg: bool,
     pub(crate) parent: Option<String>,
     pub(crate) outlive: bool,
     /// Who asked, as the card's sentence names them: the agent, as "Claude Code", or "An
@@ -390,17 +393,25 @@ impl Team {
         };
         match result {
             Ok(()) => {
-                pending.step = Step::Ready {
-                    name: start.name.clone(),
-                    kind: start.kind.clone(),
-                    task: start.task.clone(),
-                };
                 let what = start.what();
                 let which = start.which();
                 self.say(format!(
                     "{} started {} ({what}){which}",
                     start.by, start.name
                 ));
+                // The work went in with the start itself, as its last argument: there's no
+                // being ready to wait for, and nothing to type.
+                if start.task_arg {
+                    let mut out = json!({"name": start.name, "kind": start.kind, "started": true});
+                    out["task_sent"] = json!(true);
+                    answer(&pending.reply, Answer::ok(out));
+                    return;
+                }
+                pending.step = Step::Ready {
+                    name: start.name.clone(),
+                    kind: start.kind.clone(),
+                    task: start.task.clone(),
+                };
                 if !self.progress(sessions, &mut pending) {
                     self.pending.push(pending);
                 }
@@ -909,6 +920,7 @@ impl Team {
                 cwd,
                 program,
                 task,
+                task_arg,
                 outlive_parent,
                 env,
             } => {
@@ -919,6 +931,7 @@ impl Team {
                     &cwd,
                     program,
                     task,
+                    task_arg,
                     outlive_parent,
                     &from,
                 );
@@ -1003,6 +1016,7 @@ impl Team {
         cwd: &str,
         program: Vec<String>,
         task: Option<String>,
+        task_arg: bool,
         outlive: bool,
         from: &Caller,
     ) -> Result<Start, Answer> {
@@ -1037,12 +1051,19 @@ impl Team {
             .map(|(shown, _)| shown)
             .filter(|shown| *shown != by);
         let place = place_of(root, &folder);
+        // A task that goes in as an argument is tagged as a typed one is when an agent asked
+        // for it, so the agent it starts knows it came as a report.
+        let task = task.map(|text| match caller.and_then(|i| sessions[i].called()) {
+            Some(sender) if task_arg => team::tagged(sender, &text),
+            _ => text,
+        });
         Ok(Start {
             name,
             kind,
             program,
             folder,
             task,
+            task_arg,
             by,
             tab,
             parent,
