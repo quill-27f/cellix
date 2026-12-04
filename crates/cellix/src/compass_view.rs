@@ -55,10 +55,18 @@ pub enum View {
     Plan,
     /// A research project's results, manuscript and figures.
     Research,
+    /// A research project's runs, charted step by step, as W&B's workspace charts them.
+    Runs,
 }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Map, View::Decisions, View::Plan, View::Research];
+    pub const ALL: [View; 5] = [
+        View::Map,
+        View::Decisions,
+        View::Plan,
+        View::Runs,
+        View::Research,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -66,10 +74,11 @@ impl View {
             View::Decisions => "Decisions",
             View::Plan => "Plan then and now",
             View::Research => "Research",
+            View::Runs => "Runs",
         }
     }
 
-    /// The views a project of this kind has: Research only for research.
+    /// The views a project of this kind has: Runs and Research only for research.
     pub fn of(kind: Kind) -> &'static [View] {
         match kind {
             Kind::Research => &Self::ALL,
@@ -107,6 +116,14 @@ pub enum Hit {
     /// The evidence under the detail, shown or put away.
     More,
     Since(Since),
+    /// A run row picked in the Runs view, by the table's row order; or its Pin, which
+    /// charts it beside the picked one on the same axes.
+    RunPick(usize),
+    RunPin(usize),
+    /// A metric picked to chart.
+    RunMetric(String),
+    /// The chart itself, under the pointer: the sample nearest the pointer is said.
+    RunChart,
     /// A row of the results table, picked for its detail: the published rows first, then
     /// the runs.
     Row(usize),
@@ -135,6 +152,25 @@ pub enum Hit {
     Unfilter,
 }
 
+/// What the Runs view has picked: the run charted (its place among the table's rows), the
+/// metric, a second run pinned on the same axes, and the sample under the pointer. The
+/// histories are read on demand and kept until their files change, as (modified, length).
+#[derive(Clone, Debug, Default)]
+pub struct RunsPick {
+    /// The row picked, as the results table orders them: the reference's first, then the
+    /// runs'.
+    pub row: usize,
+    pub metric: String,
+    pub pinned: Option<usize>,
+    /// The sample under the pointer, by its place in the series' points.
+    pub hover: Option<usize>,
+    /// The list's rows scrolled past.
+    pub top: u16,
+    /// Each picked row's history, by its place: the file's (modified, length) and the
+    /// series read from it.
+    pub history: std::collections::HashMap<usize, (u64, u64, cellix_review::compass::RunHistory)>,
+}
+
 /// A project's Compass page, in the main area as Settings is; with no project, the state All
 /// projects keeps in the layer above the workspaces.
 #[derive(Clone, Debug)]
@@ -160,6 +196,8 @@ pub struct Page {
     pub review: bool,
     /// Record all (true) or Dismiss all, asked about and waiting for the person's yes.
     pub asking: Option<bool>,
+    /// What the Runs view has picked.
+    pub runs: RunsPick,
 }
 
 impl Page {
@@ -176,6 +214,7 @@ impl Page {
             seen_before,
             review: false,
             asking: None,
+            runs: RunsPick::default(),
         }
     }
 
@@ -2198,6 +2237,7 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
         View::Decisions => decisions(pen, page, project, (x, r, right)),
         View::Plan => plan(pen, compass, page, project, (x, r, right)),
         View::Research => research(pen, compass, page, project, (x, r, right)),
+        View::Runs => runs(pen, page, project, (x, r, right)),
     }
 }
 
@@ -3551,6 +3591,401 @@ fn figures(
     }
     r
 }
+
+// Runs
+
+/// The rows the Runs view charts, as the results table orders them: the reference's first,
+/// then the runs'. A row's name and whether it has a history file of its own.
+fn run_rows(project: &Project) -> Vec<(&str, bool)> {
+    let Some(research) = &project.research else {
+        return Vec::new();
+    };
+    research
+        .reference
+        .iter()
+        .map(|r| (r.name.as_str(), false))
+        .chain(research.runs.iter().map(|r| (r.name.as_str(), true)))
+        .collect()
+}
+
+/// A picked row's history, as the app read it: None for the reference, whose published
+/// numbers have no steps.
+fn picked_history(page: &Page, row: usize) -> Option<&cellix_review::compass::RunHistory> {
+    page.runs.history.get(&row).map(|(_, _, history)| history)
+}
+
+/// The chart's two runs: the picked row's history and the pinned one's, when there is one.
+fn chart_histories(
+    page: &Page,
+) -> (
+    Option<&cellix_review::compass::RunHistory>,
+    Option<(usize, &cellix_review::compass::RunHistory)>,
+) {
+    let picked = picked_history(page, page.runs.row);
+    let pinned = page
+        .runs
+        .pinned
+        .and_then(|row| picked_history(page, row).map(|h| (row, h)));
+    (picked, pinned)
+}
+
+/// A run's view, as W&B's workspace charts a run: the rows on the left (or above, where the
+/// page is narrow), a metric's chips, and the chart of the picked run, step by step, with a
+/// second pinned on the same axes. The pointer on the chart says the exact sample it's over.
+fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, u16)) -> u16 {
+    let mut r = r;
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let rows = run_rows(project);
+    if rows.is_empty() {
+        r += pen.para(
+            (x, r),
+            "No results yet. Each run writes runs/<name>/results.json and, as it trains, \
+             runs/<name>/history.jsonl: a sample a line, {\"step\": 40, \"metrics\": \
+             {\"val/loss\": 0.31}}, whose charts stand here.",
+            (quiet, NOTE),
+            right,
+        );
+        return r;
+    }
+    let list = (x + LIST_WIDE).min(right.saturating_sub(CHART_LEAST));
+    let beside = list < right.saturating_sub(CHART_LEAST);
+    let chart_x = if beside { list + 2 } else { x };
+    // The list: each row's name, how it stands, and its Pin.
+    let top = r;
+    let mut at = r;
+    let reference_len = project.research.as_ref().map_or(0, |r| r.reference.len());
+    for (index, (name, _)) in rows.iter().enumerate() {
+        if index < page.runs.top as usize {
+            continue;
+        }
+        let lit = page.runs.row == index;
+        let pinned = page.runs.pinned == Some(index);
+        let on = pen.spot((x, at), (list - x, 1), Hit::RunPick(index));
+        let name_color = if on || lit { text } else { quiet };
+        // The pointer on the row puts its Pin at the end; the state stands before it, and
+        // the name keeps the rest.
+        let pin_room: u16 = if on || pinned { 7 } else { 0 };
+        let state = match &project.research {
+            Some(research) if index >= reference_len => research
+                .runs
+                .get(index - reference_len)
+                .map_or_else(String::new, |run| run_state(run).to_string()),
+            _ => "Published".to_string(),
+        };
+        let state_wide = measure_width(pen, &state, NOTE).ceil() as u16;
+        let state_x = list.saturating_sub(pin_room + state_wide + 1);
+        pen.words(
+            (state_x, at),
+            &state,
+            (quiet, false, NOTE),
+            list.saturating_sub(pin_room),
+        );
+        let name_end = state_x.saturating_sub(2);
+        pen.words((x, at), name, (name_color, lit, NOTE), name_end);
+        if on || pinned {
+            let pin = if pinned { "Unpin" } else { "Pin" };
+            let pin_cell = list.saturating_sub(6);
+            pen.spot((pin_cell, at), (list - pin_cell, 1), Hit::RunPin(index));
+            pen.words((pin_cell, at), pin, (text, false, NOTE), list);
+        }
+        at += 1;
+    }
+    // The metric chips: the picked run's series, and the pinned's own names too.
+    let (picked, pinned) = chart_histories(page);
+    let mut metrics: Vec<&String> = Vec::new();
+    for history in [picked, pinned.map(|(_, h)| h)].into_iter().flatten() {
+        for series in &history.series {
+            if !metrics.contains(&&series.metric) {
+                metrics.push(&series.metric);
+            }
+        }
+    }
+    let no_history = picked.is_none_or(|h| h.is_empty());
+    let chart_r = if beside { top } else { at + 1 };
+    if beside {
+        // The list fills the left; the chart the right, from the same top, the two apart
+        // by a faint line down their rows.
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            grid.hairline(
+                Bounds::cells(
+                    f32::from(chart_x - 2),
+                    f32::from(top),
+                    0.0,
+                    f32::from(CHART_TALL + 4),
+                ),
+                crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.7),
+            );
+        }
+    }
+    let mut chip_at = chart_x;
+    for metric in metrics {
+        let chosen = page.runs.metric == *metric;
+        let wide = measure_width(pen, metric, NOTE) + 2.0;
+        let on = pen.spot(
+            (chip_at, chart_r),
+            (wide.ceil() as u16, 1),
+            Hit::RunMetric(metric.clone()),
+        );
+        let fill = if chosen {
+            Some(theme.accent)
+        } else if on {
+            Some(theme.row_hover)
+        } else {
+            None
+        };
+        if let Some(fill) = fill
+            && let Some(grid) = pen.grid.as_deref_mut()
+        {
+            grid.panel(
+                Bounds::cells(chip_at as f32, chart_r as f32, wide, 1.0),
+                6,
+                Some(fill),
+                None,
+            );
+        }
+        let color = if chosen { theme.text.fg } else { text };
+        pen.words((chip_at, chart_r), metric, (color, chosen, NOTE), right);
+        chip_at += (wide + 1.0).ceil() as u16;
+    }
+    let chart_top = chart_r + 2;
+    if no_history {
+        let said = if picked.is_some() {
+            "No step history recorded: this row's numbers stand in results.json alone."
+        } else {
+            "Pick a run to chart its history."
+        };
+        pen.para((chart_x, chart_top), said, (quiet, NOTE), right);
+        return at.max(chart_top + 3);
+    }
+    let pointed = chart(pen, page, project, (chart_x, chart_top, right));
+    // The exact sample under the pointer, and the pinned run's value at the same step.
+    let sample = pointed.or_else(|| hovered_sample(page));
+    let readout = match (picked, sample) {
+        (Some(history), Some(step)) => history
+            .metric(&page.runs.metric)
+            .and_then(|series| series.points.get(step))
+            .map(|(step, value)| {
+                format!(
+                    "Step {} · {} {}",
+                    trim_number(*step),
+                    page.runs.metric,
+                    trim_number(*value)
+                )
+            }),
+        _ => None,
+    };
+    let mut said = String::new();
+    if let Some(readout) = readout {
+        said.push_str(&readout);
+    }
+    if let Some((pinned_row, history)) = pinned
+        && let Some(step) = sample
+    {
+        let here = history
+            .metric(&page.runs.metric)
+            .and_then(|series| series.points.get(step));
+        let name = rows.get(pinned_row).map_or("", |(n, _)| n);
+        let words = match here {
+            Some((step, value)) => format!(
+                "{} at step {}: {}",
+                name,
+                trim_number(*step),
+                trim_number(*value)
+            ),
+            None => format!("{name}: no value at this step"),
+        };
+        if !said.is_empty() {
+            said.push_str("  ·  ");
+        }
+        said.push_str(&words);
+    }
+    if !said.is_empty() {
+        pen.words(
+            (chart_x, chart_top + CHART_TALL + 2),
+            &said,
+            (quiet, false, NOTE),
+            right,
+        );
+    }
+    at.max(chart_top + CHART_TALL + 3)
+}
+
+/// How many columns the list takes, and the least the chart gets.
+const LIST_WIDE: u16 = 30;
+const CHART_LEAST: u16 = 44;
+/// The chart's rows, its frame's included.
+const CHART_TALL: u16 = 12;
+
+/// The sample the pointer is on, by its place in the picked run's series: the pointer's,
+/// or the last one, as W&B's chart reads the latest until the pointer says otherwise.
+fn hovered_sample(page: &Page) -> Option<usize> {
+    let history = picked_history(page, page.runs.row)?;
+    let series = history.metric(&page.runs.metric)?;
+    Some(
+        page.runs
+            .hover
+            .unwrap_or(series.points.len().saturating_sub(1)),
+    )
+}
+
+/// A number as a chart says it: no more places than it needs.
+fn trim_number(number: f64) -> String {
+    let said = format!("{number}");
+    said.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Draws the picked run's chart, step along the bottom, the metric up the side, and the
+/// pinned run's on the same axes in its own colour. The pointer's column stands under the
+/// nearest sample.
+fn chart(
+    pen: &mut Pen,
+    page: &Page,
+    _project: &Project,
+    (x, top, right): (u16, u16, u16),
+) -> Option<usize> {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let (picked, pinned) = chart_histories(page);
+    let history = picked?;
+    let series = history.metric(&page.runs.metric)?;
+    // Both runs' extents, so the pinned one stands on the picked one's axes.
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut first_step = f64::INFINITY;
+    let mut last_step = f64::NEG_INFINITY;
+    for history in [Some(history), pinned.map(|(_, h)| h)]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(s) = history.metric(&page.runs.metric) {
+            for (step, value) in &s.points {
+                lo = lo.min(*value);
+                hi = hi.max(*value);
+                first_step = first_step.min(*step);
+                last_step = last_step.max(*step);
+            }
+        }
+    }
+    if !lo.is_finite() {
+        return None;
+    }
+    let span = (hi - lo).max(hi.abs() * 1e-6);
+    let step_span = (last_step - first_step).max(1.0);
+    let height = f32::from(CHART_TALL);
+    let width = f32::from(right.saturating_sub(x).max(4));
+    // The frame's baseline and the grid's faint rows.
+    let baseline = top as f32 + height;
+    if let Some(grid) = pen.grid.as_deref_mut() {
+        grid.hairline(Bounds::cells(x as f32, baseline, width, 0.0), quiet);
+        for part in 1..4 {
+            let y = top as f32 + height * part as f32 / 4.0;
+            grid.hairline(
+                Bounds::cells(x as f32, y, width, 0.0),
+                crate::theme::mix(theme.sidebar.fg, theme.sidebar.bg, 0.5),
+            );
+        }
+    }
+    let y_of = |value: f64| -> f32 { top as f32 + height * (1.0 - ((value - lo) / span) as f32) };
+    let x_of = |step: f64| -> f32 { x as f32 + width * ((step - first_step) / step_span) as f32 };
+    // Each run's line, in its own colour; the picked one full, the pinned one faint.
+    let mut draw = |points: &[(f64, f64)], colour: cellix_render::Rgb, faint: bool| {
+        let mut last: Option<(f32, f32)> = None;
+        for (step, value) in points {
+            let here = (x_of(*step), y_of(*value));
+            if let (Some(grid), Some((lx, ly))) = (pen.grid.as_deref_mut(), last) {
+                let mix = if faint { 0.45 } else { 1.0 };
+                grid.hairline(
+                    Bounds::cells(lx, ly, here.0 - lx, here.1 - ly),
+                    crate::theme::mix(colour, theme.sidebar.bg, 1.0 - mix),
+                );
+            }
+            last = Some(here);
+        }
+    };
+    draw(&series.points, theme.accent, false);
+    if let Some((_, pinned_history)) = pinned
+        && let Some(pinned_series) = pinned_history.metric(&page.runs.metric)
+    {
+        draw(&pinned_series.points, theme.warning(), true);
+    }
+    // The pointer's column, on the sample nearest it; without the pointer, the sample the
+    // keys moved to, else the last one.
+    let hover = match pen.hover {
+        Some((hx, hy)) if hx >= x && hx <= right && hy >= top && hy <= top + CHART_TALL => {
+            let step = first_step + step_span * f64::from(hx.saturating_sub(x)) / f64::from(width);
+            nearest(series, step)
+        }
+        _ => page
+            .runs
+            .hover
+            .or_else(|| Some(series.points.len().saturating_sub(1))),
+    };
+    let hover = hover.filter(|h| *h < series.points.len());
+    if let (Some(grid), Some((step, value))) = (
+        pen.grid.as_deref_mut(),
+        hover.and_then(|h| series.points.get(h)),
+    ) {
+        let hx = x_of(*step);
+        grid.hairline(Bounds::cells(hx, top as f32, 0.0, height), theme.text.fg);
+        grid.panel(
+            Bounds::cells(hx - 0.08, y_of(*value) - 0.08, 0.16, 0.16),
+            4,
+            Some(theme.accent),
+            None,
+        );
+    }
+    // The axes' labels.
+    pen.words((x, top), &trim_number(hi), (quiet, false, NOTE), right);
+    pen.words(
+        (x, baseline as u16 + 1),
+        &format!("Step {}", trim_number(first_step)),
+        (quiet, false, NOTE),
+        right,
+    );
+    let last = format!("Step {}", trim_number(last_step));
+    let at = right.saturating_sub(1 + measure_width(pen, &last, NOTE).ceil() as u16);
+    pen.words(
+        (at, baseline as u16 + 1),
+        &last,
+        (quiet, false, NOTE),
+        right,
+    );
+    hover
+}
+
+/// The sample nearest `step`, by its step, among a series sorted by step.
+fn nearest(series: &cellix_review::compass::Series, step: f64) -> Option<usize> {
+    let at = series.points.partition_point(|(s, _)| *s < step);
+    match (
+        series.points.get(at),
+        at.checked_sub(1).and_then(|b| series.points.get(b)),
+    ) {
+        (Some(after), Some(before)) => {
+            if (after.0 - step).abs() <= (before.0 - step).abs() {
+                Some(at)
+            } else {
+                Some(at - 1)
+            }
+        }
+        (Some(_), None) => Some(at),
+        (None, Some(_)) => Some(at - 1),
+        (None, None) => None,
+    }
+}
+
+/// A words' painted width, as the pen measures it.
+fn measure_width(pen: &Pen, words: &str, size: u8) -> f32 {
+    pen.measure.width(
+        words,
+        cellix_render::Font {
+            size,
+            ..cellix_render::Font::default()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -393,14 +393,34 @@ impl App {
                     .as_deref()
                     .and_then(|r| self.compass.project(r))
                     .and_then(view::default_event);
+                // Opening the Runs view picks the first run, not a published row, whose
+                // numbers have no steps to chart.
+                let first_run = root
+                    .as_deref()
+                    .and_then(|r| self.compass.project(r))
+                    .and_then(|p| p.research.as_ref())
+                    .map_or(0, |research| research.reference.len());
+                let to_runs = self
+                    .compass_page
+                    .as_ref()
+                    .is_some_and(|page| page.view != which && which == view::View::Runs);
                 if let Some(page) = &mut self.compass_page {
                     if page.view != which && page.selected.is_none() {
                         page.selected = picked;
+                    }
+                    if to_runs {
+                        page.runs.row = first_run;
+                        page.runs.metric.clear();
+                        page.runs.hover = None;
+                        page.runs.pinned = None;
                     }
                     page.view = which;
                     page.top = 0;
                     page.review = false;
                     page.asking = None;
+                }
+                if to_runs {
+                    self.load_runs_histories();
                 }
             }
             CompassHit::Event(index) => {
@@ -409,6 +429,35 @@ impl App {
                     page.more = false;
                 }
                 self.reveal_compass_opened();
+            }
+            // The Runs view: a row picked to chart, its Pin, a metric, and the chart under
+            // the pointer.
+            CompassHit::RunPick(row) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.runs.row = row;
+                    page.runs.hover = None;
+                    page.runs
+                        .history
+                        .retain(|picked, _| *picked == row || page.runs.pinned == Some(*picked));
+                }
+                self.load_runs_histories();
+            }
+            CompassHit::RunPin(row) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.runs.pinned = (page.runs.pinned != Some(row)).then_some(row);
+                    page.runs.hover = None;
+                }
+                self.load_runs_histories();
+            }
+            CompassHit::RunMetric(metric) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.runs.metric = metric;
+                    page.runs.hover = None;
+                }
+            }
+            CompassHit::RunChart => {
+                // The nearest sample is said by the page's own hover, set as the pointer
+                // moves; the press itself changes nothing.
             }
             CompassHit::More => {
                 if let Some(page) = &mut self.compass_page {
@@ -1282,13 +1331,14 @@ impl App {
     }
 
     /// What's where on the page, as it was drawn, and how many rows it has.
-    fn compass_page_spots(&self) -> (Vec<(Rect, CompassHit)>, u16) {
+    pub(crate) fn compass_page_spots(&self) -> (Vec<(Rect, CompassHit)>, u16) {
         let Some(page) = &self.compass_page else {
             return (Vec::new(), 0);
         };
         let area = self.sheet_area();
         let state = (&self.compass, page, self.workspace.root());
-        view::page(None, area, state, (None, &self.theme, &*self.measure))
+        // The pointer puts a row's hover controls up, as the draw lays them out with it.
+        view::page(None, area, state, (self.hover, &self.theme, &*self.measure))
     }
 
     /// A press, the wheel or the pointer over the page or its tab. True when it was the
@@ -1506,6 +1556,79 @@ impl App {
                 ..bar
             };
             grid.label_at(x + 1.2, cell + 2, y, &needs, said, end, 90);
+        }
+    }
+}
+
+impl App {
+    /// Reads the Runs view's picked rows' histories, and only those: each run's
+    /// `runs/<name>/history.jsonl`, read afresh when it changed since the page kept it. The
+    /// reference's published numbers have no steps, so no history.
+    pub(super) fn load_runs_histories(&mut self) {
+        let Some(page) = &mut self.compass_page else {
+            return;
+        };
+        let Some(project) = page
+            .project
+            .as_deref()
+            .and_then(|root| self.compass.project(root))
+        else {
+            return;
+        };
+        let Some(research) = &project.research else {
+            return;
+        };
+        let rows = [page.runs.row]
+            .into_iter()
+            .chain(page.runs.pinned)
+            .collect::<Vec<_>>();
+        for row in rows {
+            // The row's place counts the published rows first, as the table orders them.
+            let Some(run) = research
+                .runs
+                .get(row.saturating_sub(research.reference.len()))
+            else {
+                continue;
+            };
+            let path = project
+                .root
+                .join("runs")
+                .join(&run.folder)
+                .join("history.jsonl");
+            let stamp = std::fs::metadata(&path)
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .map_or(0, |m| {
+                    m.duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs())
+                })
+                + std::fs::metadata(&path).map_or(0, |m| m.len());
+            let fresh = page
+                .runs
+                .history
+                .get(&row)
+                .is_some_and(|(kept, _, _)| *kept == stamp);
+            if fresh {
+                continue;
+            }
+            let history = cellix_review::compass::read_history(&path);
+            let by = page
+                .runs
+                .history
+                .entry(row)
+                .or_insert_with(|| (0, 0, cellix_review::compass::RunHistory::default()));
+            *by = (stamp, history.series.len() as u64, history);
+        }
+        // A metric picked once stays the chart's; none is picked yet, take the first.
+        if page.runs.metric.is_empty() {
+            let metric = page
+                .runs
+                .history
+                .get(&page.runs.row)
+                .and_then(|(_, _, h)| h.series.first().map(|s| s.metric.clone()));
+            if let Some(metric) = metric {
+                page.runs.metric = metric;
+            }
         }
     }
 }

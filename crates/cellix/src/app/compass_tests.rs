@@ -148,6 +148,18 @@ fn click(app: &mut App, (x, y): (u16, u16)) {
     }
 }
 
+/// Moves the pointer to (x, y), as the mouse does, which puts a row's hover controls up.
+fn point_at(app: &mut App, x: u16, y: u16) {
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Move,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+}
+
 /// Where `words` start on the row that also has `row`: a card's button beside another.
 fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
     let (_, y) = place(grid, row, false);
@@ -633,6 +645,93 @@ fn only_a_research_project_has_a_research_view() {
     let text = screen(&app).text();
     assert!(text.contains("Plan then and now"), "{text}");
     assert!(!text.contains("Research"), "{text}");
+}
+
+/// The Runs view charts a run's history step by step, as W&B's workspace does: a run picked
+/// from the rows, its metric from the chips, the exact sample under the pointer or the keys
+/// said under the chart, a second run pinned on the same axes, and a run with no history
+/// saying so.
+#[test]
+#[cfg(unix)]
+fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    // A falling loss, step 3 said twice with the later line winning; and a shorter one.
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 0.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.7}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 0.65}}\n",
+            "{\"step\": 4, \"metrics\": {\"loss\": 0.6}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    write(
+        "runs/b-text/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 2.0}}\n",
+            "{\"step\": 2, \"metrics\": {\"loss\": 1.8}}\n",
+            "{\"step\": 3, \"metrics\": {\"loss\": 1.6}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    // The Runs tab: the first run is charted, its metric picked, the last sample said.
+    click(&mut app, place(&grid, "Runs", false));
+    let text = until(&mut app, "the Runs view", |t| {
+        t.contains("Step 5 · loss 0.5")
+    })
+    .text();
+    assert!(text.contains("TIGER, reproduced"), "{text}");
+    // The keys move the sample, and the readout says each exact one.
+    for (key, said) in [
+        (
+            cellix_input::Command::Move(cellix_input::Direction::Top, false),
+            "Step 1 · loss 1",
+        ),
+        (
+            cellix_input::Command::Move(cellix_input::Direction::Right, false),
+            "Step 2 · loss 0.8",
+        ),
+        (
+            cellix_input::Command::Move(cellix_input::Direction::Bottom, false),
+            "Step 5 · loss 0.5",
+        ),
+    ] {
+        app.run(key);
+        let text = until(&mut app, said, |t| t.contains(said)).text();
+        let _ = text;
+    }
+    // A second run pinned: its line stands on the picked one's axes, and the readout says
+    // its value at the same step — the later line's, where a step was said twice.
+    let (x, y) = place(&screen(&app), "Item text IDs", false);
+    click(&mut app, (x + 2, y));
+    until(&mut app, "b-text charted", |t| {
+        t.contains("Step 3 · loss 1.6")
+    });
+    // The pointer on another row shows its Pin; a press pins it beside the picked run.
+    let (px, py) = place(&screen(&app), "TIGER, reproduced", false);
+    point_at(&mut app, px + 2, py);
+    let (x, y) = place(&screen(&app), "Pin", false);
+    click(&mut app, (x + 1, y));
+    let text = until(&mut app, "the pinned run's value", |t| {
+        t.contains("TIGER, reproduced at step 3: 0.65")
+    })
+    .text();
+    assert!(text.contains("Item text IDs"), "{text}");
+    // A run with no history says so, and its snapshot's numbers are what it has.
+    let (x, y) = place(&screen(&app), "Bigger IDs", false);
+    click(&mut app, (x + 2, y));
+    until(&mut app, "no history said", |t| {
+        t.contains("No step history recorded")
+    });
 }
 
 /// The results table: the published rows with their sources, then the runs; a column a

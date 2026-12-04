@@ -11060,6 +11060,96 @@ impl App {
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
             Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
+            // The Runs view's chart, by the keys: the pointer's place moves one sample, the
+            // ends jump to them.
+            Command::Move(cellix_input::Direction::Left, _)
+            | Command::Move(cellix_input::Direction::Right, _)
+                if self
+                    .compass_page
+                    .as_ref()
+                    .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
+            {
+                let Some(page) = &mut self.compass_page else {
+                    return;
+                };
+                let Some(project) = page
+                    .project
+                    .as_deref()
+                    .and_then(|root| self.compass.project(root))
+                else {
+                    return;
+                };
+                let Some(research) = &project.research else {
+                    return;
+                };
+                let Some(run) = research
+                    .runs
+                    .get(page.runs.row.saturating_sub(research.reference.len()))
+                else {
+                    return;
+                };
+                let path = project
+                    .root
+                    .join("runs")
+                    .join(&run.folder)
+                    .join("history.jsonl");
+                let history = cellix_review::compass::read_history(&path);
+                let Some(series) = history.metric(&page.runs.metric) else {
+                    return;
+                };
+                let at = page
+                    .runs
+                    .hover
+                    .unwrap_or(series.points.len().saturating_sub(1));
+                let step = if matches!(command, Command::Move(cellix_input::Direction::Left, _)) {
+                    at.saturating_sub(1)
+                } else {
+                    (at + 1).min(series.points.len().saturating_sub(1))
+                };
+                page.runs.hover = Some(step);
+            }
+            Command::Move(cellix_input::Direction::Top, _)
+            | Command::Move(cellix_input::Direction::Bottom, _)
+                if self
+                    .compass_page
+                    .as_ref()
+                    .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
+            {
+                let Some(page) = &mut self.compass_page else {
+                    return;
+                };
+                let Some(project) = page
+                    .project
+                    .as_deref()
+                    .and_then(|root| self.compass.project(root))
+                else {
+                    return;
+                };
+                let Some(research) = &project.research else {
+                    return;
+                };
+                let Some(run) = research
+                    .runs
+                    .get(page.runs.row.saturating_sub(research.reference.len()))
+                else {
+                    return;
+                };
+                let path = project
+                    .root
+                    .join("runs")
+                    .join(&run.folder)
+                    .join("history.jsonl");
+                let history = cellix_review::compass::read_history(&path);
+                let Some(series) = history.metric(&page.runs.metric) else {
+                    return;
+                };
+                let at = if matches!(command, Command::Move(cellix_input::Direction::Top, _)) {
+                    0
+                } else {
+                    series.points.len().saturating_sub(1)
+                };
+                page.runs.hover = Some(at);
+            }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
             Command::CloseTab
