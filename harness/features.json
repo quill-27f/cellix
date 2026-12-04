@@ -9511,5 +9511,12 @@
     "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
     "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
     "passes": true
+  },
+  {
+    "id": "held-wheel-after-rejoin-pty",
+    "milestone": 20,
+    "title": "The wheel over a full-screen program in a held terminal tab reaches the program after a hang-up and a new Cellix joins it, its modes long gone from what the host keeps (the real binary)",
+    "test": "the_wheel_over_a_rejoined_full_screen_program_still_reaches_it",
+    "passes": true
   }
 ]

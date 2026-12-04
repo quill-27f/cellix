@@ -2210,6 +2210,94 @@ fn the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches() {
     }
 }
 
+/// The wheel over a full-screen program in the side pane reaches the program, as its own
+/// wheel, in the Cellix that started it and in the next one, which joins it after a hang-up
+/// with the program's mode changes long gone from what its host keeps. The stand-in starts as
+/// Codex 0.174 does (seen in a PTY probe: bracketed paste, the Kitty keys, focus, the
+/// alternate screen, the wheel's arrows off, every mouse report in SGR), then prints more
+/// than the host keeps. From the user, on 0.25.3: "After resumes, I lost the codex scroll: it
+/// scrolls the window but not the codex inside messages." The whole path, through the real
+/// binary, the host and a terminal tab.
+#[test]
+#[cfg(unix)]
+fn the_wheel_over_a_rejoined_full_screen_program_still_reaches_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let heard = root.join("heard");
+    let program = root.join("stand-in-codex");
+    let script = format!(
+        "#!/bin/sh\nstty raw -echo\n\
+         printf '\\033[?2004h\\033[>7u\\033[?1004h\\033[?1049h\\033[?1007l'\n\
+         printf '\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1006h'\n\
+         head -c 5000000 /dev/zero | tr '\\0' x\n\
+         printf '\\033[H\\033[2Jstand-in ready\\r\\n'\n\
+         exec cat >> '{}'\n",
+        heard.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [
+        ("XDG_CACHE_HOME", cache.path()),
+        ("SHELL", Path::new("/bin/sh")),
+    ];
+    // A notch up over the program, and what the program hears of it.
+    let wheel_heard = |screen: &mut Screen| {
+        // The program holds the file open, so only what comes after is looked at.
+        let since = std::fs::read(&heard).map_or(0, |h| h.len());
+        let (column, row) = cell_of(screen, "stand-in ready").expect("the program on screen");
+        let deadline = Instant::now() + WAIT;
+        loop {
+            screen.send(format!("\x1b[<64;{column};{row}M").as_bytes());
+            std::thread::sleep(Duration::from_millis(200));
+            let got = std::fs::read(&heard).unwrap_or_default().split_off(since);
+            if got.windows(5).any(|w| w == b"\x1b[<64") {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the wheel never reached the program: it heard {:?}\n{}",
+                String::from_utf8_lossy(&got),
+                screen.contents()
+            );
+        }
+    };
+
+    let mut screen = Screen::start_with(&root, &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane
+    screen.send(format!("{}\r", program.display()).as_bytes());
+    screen.wait_for("stand-in ready");
+    wheel_heard(&mut screen);
+
+    // The connection drops; the next Cellix on the folder joins what kept running.
+    let pid = screen.child.process_id().unwrap() as i32;
+    // SAFETY: kill only sends a signal to the child this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.wait_exit();
+    drop(screen);
+    let mut next = Screen::start_with(&root, &["hello.txt"], &env);
+    next.wait_for("kept running while you were away");
+    next.wait_for("stand-in ready");
+    let before = cell_of(&next, "stand-in ready");
+    wheel_heard(&mut next);
+    // Nothing of Cellix's own moved under the wheel: the program's screen stands as it was.
+    assert_eq!(
+        cell_of(&next, "stand-in ready"),
+        before,
+        "{}",
+        next.contents()
+    );
+
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    next.close();
+    let _ = next.wait_end();
+}
+
 /// Everything Cellix has written, as text.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn written(screen: &Screen) -> String {
