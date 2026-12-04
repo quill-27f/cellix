@@ -386,6 +386,9 @@ struct Pen<'g> {
     /// Rows scrolled past.
     top: u16,
     spots: Vec<(Rect, Hit)>,
+    /// The rows of what a press opened, the detail of an event or a row, from its first to the
+    /// row after it: what's scrolled into view when it opens.
+    shown: Option<(u16, u16)>,
 }
 
 impl Pen<'_> {
@@ -895,6 +898,7 @@ pub fn side(
         crate::palette::sidebar_title(grid, area, "Compass", theme);
     }
     let body = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(1));
+    let from = grid.as_deref().map(Grid::painted_so_far);
     let mut pen = Pen {
         grid,
         theme,
@@ -904,7 +908,16 @@ pub fn side(
         area: body,
         top: state.top,
         spots: Vec::new(),
+        shown: None,
     };
+    side_body(&mut pen, area, (compass, root, state));
+    keep_in(pen.grid.as_deref_mut(), from, body);
+    pen.spots
+}
+
+/// The sidebar's view, laid out by `pen` under its title.
+fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path, &Side)) {
+    let (theme, measure) = (pen.theme, pen.measure);
     let x = area.x + 2;
     let right = area.right().saturating_sub(1);
     let text = theme.text.fg;
@@ -926,7 +939,7 @@ pub fn side(
             let hover = theme.row_hover;
             pen.band((x, r), (right - x, 1), hover);
         }
-        draw_box(&mut pen, (x, r), state.research);
+        draw_box(pen, (x, r), state.research);
         pen.words((x + 2, r), "It's research", (text, false, 100), right);
         r += 1;
         pen.para(
@@ -940,20 +953,15 @@ pub fn side(
         r += 2;
         if !compass.tracking.tracked.is_empty() {
             let tracked = count(compass.tracking.tracked.len(), "tracked", "tracked");
-            side_link(
-                &mut pen,
-                (x, r, right),
-                ("All projects", &tracked),
-                Hit::All,
-            );
+            side_link(pen, (x, r, right), ("All projects", &tracked), Hit::All);
         }
-        return pen.spots;
+        return;
     };
     let folder = tracked.folder.clone();
     let Some(project) = compass.project(&folder) else {
         pen.words((x, r), &folder_name(&folder), (text, true, 100), right);
         pen.words((x, r + 1), "Reading…", (quiet, false, NOTE), right);
-        return pen.spots;
+        return;
     };
     // The project, its status and where it stands.
     let end = pen.words((x, r), &project.name, (text, true, 100), right);
@@ -998,7 +1006,7 @@ pub fn side(
                 NeedKind::Review => {
                     r += u16::from(after_row);
                     r += card(
-                        &mut pen,
+                        pen,
                         (area.x + 1, r, area.right().saturating_sub(1)),
                         &review_card(project, &need.id, theme),
                     );
@@ -1009,7 +1017,7 @@ pub fn side(
                     if let Some(event) = event {
                         r += u16::from(after_row);
                         r += note_card(
-                            &mut pen,
+                            pen,
                             (area.x + 1, r, area.right().saturating_sub(1)),
                             &folder,
                             event,
@@ -1043,11 +1051,7 @@ pub fn side(
     // since an offer is only ever optional.
     let catch_up = catch_up_card(compass, project, theme);
     if let Some(shown) = &catch_up {
-        r += card(
-            &mut pen,
-            (area.x + 1, r, area.right().saturating_sub(1)),
-            shown,
-        );
+        r += card(pen, (area.x + 1, r, area.right().saturating_sub(1)), shown);
         r += 1;
     }
 
@@ -1069,7 +1073,7 @@ pub fn side(
             _ => String::new(),
         };
         side_link(
-            &mut pen,
+            pen,
             (x, r, right),
             (view.name(), &note),
             Hit::Open(folder.clone(), view, None),
@@ -1079,7 +1083,7 @@ pub fn side(
     // The row that starts one, except while a card just above says the same.
     if catch_up.is_none() {
         let (name, note, hit) = catch_up_link(compass, project);
-        side_link(&mut pen, (x, r, right), (&name, &note), hit);
+        side_link(pen, (x, r, right), (&name, &note), hit);
         r += 1;
     }
     r += 1;
@@ -1131,7 +1135,6 @@ pub fn side(
         pen.words_right((right, r), &when, (quiet, NOTE));
         r += 1;
     }
-    pen.spots
 }
 
 /// The same words, starting with a capital.
@@ -1605,13 +1608,51 @@ fn column(area: Rect) -> (u16, u16) {
 pub fn page(
     grid: Option<&mut Grid>,
     area: Rect,
+    state: (&Compass, &Page, &Path),
+    look: (Option<(u16, u16)>, &Theme, &dyn Measure),
+) -> (Vec<(Rect, Hit)>, u16) {
+    let (spots, rows, _) = lay_page(grid, area, state, look);
+    (spots, rows)
+}
+
+/// The rows of what the page has open, the detail of an event or a results row, from its
+/// first to the row after it, as it's laid out with the page scrolled as it is now.
+pub fn opened(
+    area: Rect,
+    state: (&Compass, &Page, &Path),
+    (theme, measure): (&Theme, &dyn Measure),
+) -> Option<(u16, u16)> {
+    lay_page(None, area, state, (None, theme, measure)).2
+}
+
+/// How far down a page whose first `top` rows are scrolled past, `visible` rows of it in view,
+/// goes for rows `from` up to `to` to be in view, moving no further than it has to: VS Code's
+/// reveal. What's taller than the view shows its top.
+pub fn reveal(top: u16, visible: u16, (from, to): (u16, u16)) -> u16 {
+    if to.saturating_sub(from) >= visible || from < top {
+        from
+    } else if to > top + visible {
+        to - visible
+    } else {
+        top
+    }
+}
+
+/// A page laid out: where its controls are, how many rows it has, and the rows of what it has
+/// open.
+type Laid = (Vec<(Rect, Hit)>, u16, Option<(u16, u16)>);
+
+fn lay_page(
+    grid: Option<&mut Grid>,
+    area: Rect,
     (compass, page, here): (&Compass, &Page, &Path),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
-) -> (Vec<(Rect, Hit)>, u16) {
+) -> Laid {
     let mut grid = grid;
     if let Some(grid) = grid.as_deref_mut() {
         grid.fill(area, theme.text);
     }
+    let from = grid.as_deref().map(Grid::painted_so_far);
     let mut pen = Pen {
         grid,
         theme,
@@ -1621,6 +1662,7 @@ pub fn page(
         area,
         top: page.top,
         spots: Vec::new(),
+        shown: None,
     };
     let rows = match page
         .project
@@ -1642,7 +1684,16 @@ pub fn page(
             3
         }
     };
-    (pen.spots, rows)
+    keep_in(pen.grid.as_deref_mut(), from, area);
+    (pen.spots, rows, pen.shown)
+}
+
+/// Keeps what a surface painted since `from` to its rows: a panel that runs on past its foot,
+/// as a card opened under a long list does, is cut there and not drawn over the bar under it.
+fn keep_in(grid: Option<&mut Grid>, from: Option<usize>, area: Rect) {
+    if let (Some(grid), Some(from)) = (grid, from) {
+        grid.keep_to_rows(from, area.y, area.bottom());
+    }
 }
 
 /// What All projects is told of the workspaces around it.
@@ -1664,6 +1715,7 @@ pub fn all(
     (compass, page, around): (&Compass, &Page, &Around),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> (Vec<(Rect, Hit)>, u16) {
+    let from = grid.as_deref().map(Grid::painted_so_far);
     let mut pen = Pen {
         grid,
         theme,
@@ -1673,8 +1725,10 @@ pub fn all(
         area,
         top: page.top,
         spots: Vec::new(),
+        shown: None,
     };
     let rows = all_projects(&mut pen, compass, page, around);
+    keep_in(pen.grid.as_deref_mut(), from, area);
     (pen.spots, rows)
 }
 
@@ -2178,10 +2232,7 @@ fn map(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16, 
     legend(pen, (x, r, lanes_right));
     r += 2;
     match beside(x, right) {
-        Some(_) => {
-            let end = detail(pen, page, project, (detail_x, top, right));
-            r.max(end)
-        }
+        Some(_) => r.max(detail_beside(pen, page, project, (detail_x, top, r, right))),
         None => detail(pen, page, project, (x, r, right)),
     }
 }
@@ -2242,6 +2293,8 @@ fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16,
         );
         r += 2;
     }
+    let under = beside(x, right).is_none();
+    let mut opened = false;
     for (name, keep) in groups {
         let rows: Vec<&(usize, &Event)> = all.iter().filter(|(_, e)| keep(e)).collect();
         if rows.is_empty() {
@@ -2274,13 +2327,32 @@ fn decisions(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16,
             );
             pen.words_right((list_right, r), &meta, (quiet, NOTE));
             r += 1;
+            if picked && under {
+                r = detail_under(pen, page, project, (x, r, right));
+                opened = true;
+            }
         }
         r += 1;
     }
     match beside(x, right) {
-        Some(_) => r.max(detail(pen, page, project, (detail_x, top, right))),
+        Some(_) => r.max(detail_beside(pen, page, project, (detail_x, top, r, right))),
+        None if opened => r,
         None => detail(pen, page, project, (x, r, right)),
     }
+}
+
+/// The detail opened in place under the row picked, `r` the row after it, where the page is
+/// too narrow for it beside the list: under the whole list it opened out of sight below a long
+/// one. What's shown when it opens is the row and its detail. Gives the row after it.
+fn detail_under(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let end = detail(pen, page, project, (x, r, right));
+    pen.shown = Some((r - 1, end));
+    end
 }
 
 /// The notes a catch-up left that still wait, oldest first, by their place in the events.
@@ -2395,6 +2467,8 @@ fn review_list(
     let now = crate::compass::now_ms();
     // Yes and No the same width, as a pair.
     let slot = pen.button_width("Yes").max(pen.button_width("No"));
+    let under = beside(x, right).is_none();
+    let mut opened = false;
     for index in waiting {
         let event = &project.events[index];
         let picked = page.selected == Some(index);
@@ -2462,10 +2536,15 @@ fn review_list(
             when_right.saturating_sub(wide + 2),
         );
         r += 1;
+        if picked && under {
+            r = detail_under(pen, page, project, (x, r, right));
+            opened = true;
+        }
     }
     r += 1;
     match beside(x, right) {
-        Some(_) => r.max(detail(pen, page, project, (detail_x, top, right))),
+        Some(_) => r.max(detail_beside(pen, page, project, (detail_x, top, r, right))),
+        None if opened => r,
         None => detail(pen, page, project, (x, r, right)),
     }
 }
@@ -2477,27 +2556,17 @@ fn detail(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u1
     let theme = pen.theme;
     let quiet = theme.secondary_words();
     let Some(event) = page.selected.and_then(|i| project.events.get(i)) else {
-        pen.words((x, r), "Nothing recorded yet.", (quiet, false, NOTE), right);
-        return r + 1;
+        // With events to pick, the list or the lanes beside it say to press one.
+        if project.events.is_empty() {
+            pen.words((x, r), "Nothing recorded yet.", (quiet, false, NOTE), right);
+            return r + 1;
+        }
+        return r;
     };
     let now = crate::compass::now_ms();
     let inset = if pen.cells() { 1 } else { 2 };
     let (left, inner) = (x + inset, right.saturating_sub(inset));
-    let mut at = r + 1;
-    // Laid out once without drawing, to size the panel behind it.
-    let rows = {
-        let mut ghost = Pen {
-            grid: None,
-            theme,
-            measure: pen.measure,
-            hover: None,
-            ground: pen.ground,
-            area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
-            top: 0,
-            spots: Vec::new(),
-        };
-        detail_body(&mut ghost, page, project, event, (left, 1, inner), now) + 1
-    };
+    let rows = detail_rows(pen, page, project, (x, right));
     if let Some(grid) = pen.grid.as_deref_mut() {
         let first = f32::from(pen.area.y) + f32::from(r) - f32::from(pen.top);
         // As much under its last words as over its first.
@@ -2511,9 +2580,56 @@ fn detail(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u1
     }
     let saved = pen.ground;
     pen.ground = theme.popup;
-    at = detail_body(pen, page, project, event, (left, at, inner), now);
+    let at = detail_body(pen, page, project, event, (left, r + 1, inner), now);
     pen.ground = saved;
+    pen.shown = Some((r, at + 1));
     at + 1
+}
+
+/// The rows the picked event's detail takes from `x` to `right`, none with nothing picked:
+/// laid out once without drawing, to size the panel behind it and to find it a place.
+fn detail_rows(pen: &Pen, page: &Page, project: &Project, (x, right): (u16, u16)) -> u16 {
+    let Some(event) = page.selected.and_then(|i| project.events.get(i)) else {
+        return 0;
+    };
+    let inset = if pen.cells() { 1 } else { 2 };
+    let mut ghost = Pen {
+        grid: None,
+        theme: pen.theme,
+        measure: pen.measure,
+        hover: None,
+        ground: pen.ground,
+        area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
+        top: 0,
+        spots: Vec::new(),
+        shown: None,
+    };
+    let now = crate::compass::now_ms();
+    let (left, inner) = (x + inset, right.saturating_sub(inset));
+    detail_body(&mut ghost, page, project, event, (left, 1, inner), now) + 1
+}
+
+/// Where the detail beside a list goes: level with the list's top, `top`, and while the list is
+/// scrolled past that, a row under the view's top, so it stays beside the rows in view; never
+/// past the list's foot, `end`. A detail taller than the view keeps to the list's top.
+fn beside_row(pen: &Pen, (top, end): (u16, u16), rows: u16) -> u16 {
+    if rows + 2 > pen.area.h {
+        return top;
+    }
+    (pen.top + 1).min(end.saturating_sub(rows)).max(top)
+}
+
+/// The detail beside a list from row `top` to `end`, from column `x` to `right`, where
+/// `beside_row` puts it. Gives the row after it.
+fn detail_beside(
+    pen: &mut Pen,
+    page: &Page,
+    project: &Project,
+    (x, top, end, right): (u16, u16, u16, u16),
+) -> u16 {
+    let rows = detail_rows(pen, page, project, (x, right));
+    let at = beside_row(pen, (top, end), rows);
+    detail(pen, page, project, (x, at, right))
 }
 
 fn detail_body(
@@ -2855,6 +2971,7 @@ fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
             area: Rect::new(pen.area.x, pen.area.y, pen.area.w, 1000),
             top: 0,
             spots: Vec::new(),
+            shown: None,
         };
         body(&mut ghost, (left, 1, inner)) - 1
     };
@@ -2872,6 +2989,7 @@ fn boxed(pen: &mut Pen, (x, r, right): (u16, u16, u16), body: Body) -> u16 {
     pen.ground = theme.popup;
     let end = body(pen, (left, r + 1, inner));
     pen.ground = saved;
+    pen.shown = Some((r, end + 1));
     end + 1
 }
 

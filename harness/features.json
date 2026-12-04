@@ -9511,5 +9511,19 @@
     "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
     "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
     "passes": true
+  },
+  {
+    "id": "compass-detail-in-view",
+    "milestone": 20,
+    "title": "A Compass detail opened near the sheet's foot opens under its row on a narrow page and is scrolled into view, and nothing of a Compass surface is drawn past its sheet onto the bar",
+    "test": "a_decision_opened_near_the_foot_is_scrolled_into_view_and_kept_on_the_sheet",
+    "passes": true
+  },
+  {
+    "id": "compass-detail-beside-follows",
+    "milestone": 20,
+    "title": "On a wide Compass page the detail beside a long list stays beside the rows in view as it scrolls",
+    "test": "a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view",
+    "passes": true
   }
 ]

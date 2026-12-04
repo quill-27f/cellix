@@ -1452,3 +1452,196 @@ fn an_untracked_workspace_is_tracked_from_all_projects() {
     let grid = window_screen(&spaces);
     assert!(!grid.text().contains(&said), "{}", grid.text());
 }
+
+/// A project with no history Compass reads (no commits, releases or progress) and `n`
+/// decisions a finished catch-up left waiting, a day apart: "Note 01" the oldest. Its titles
+/// are long, so a row cuts them short and the detail has them whole.
+fn many_decisions(n: usize) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"], now_secs());
+    let run = model::start_catch_up(root, "Claude Code", "catch-up").unwrap();
+    for i in 1..=n {
+        let days_ago = (n + 1 - i) as u64;
+        model::note(
+            root,
+            NoteKind::Decision,
+            NewNote {
+                title: format!(
+                    "Note {i:02} members will sign in through each brand's own Ory instance, \
+                     not one login shared by every brand"
+                ),
+                why: "Each brand keeps its own customers".into(),
+                by: "Claude Code".into(),
+                at: Some((now_secs() - days_ago * DAY_SECS) * 1000),
+                catch_up: Some(run.clone()),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+    }
+    model::end_catch_up(root, &run, model::CatchUpEnd::Finished, "").unwrap();
+    dir
+}
+
+/// The wheel turned down over `(x, y)` a notch at a time until `words` are on the page's
+/// sheet, as a person scrolls to a row: it's then at the sheet's foot.
+fn wheel_to(app: &mut App, (x, y): (u16, u16), words: &str) -> Grid {
+    for _ in 0..100 {
+        let grid = screen(app);
+        if in_the_sheet(app, &grid, words) {
+            return grid;
+        }
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::ScrollDown,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+    panic!(
+        "{words:?} never scrolled into view:\n{}",
+        screen(app).text()
+    );
+}
+
+/// The rows past the Compass page's sheet with a card's panel painted on them: the bar at the
+/// foot, which a card opened under a long list was drawn over.
+fn cards_past_the_sheet(app: &App, grid: &Grid) -> Vec<u16> {
+    let popup = app.theme.popup;
+    let card = |paint: &cellix_render::Paint| matches!(paint, cellix_render::Paint::Panel { fill: Some(fill), .. } if *fill == popup);
+    (app.sheet_area().bottom()..grid.height())
+        .filter(|y| grid.paint_on_row(*y).any(card))
+        .collect()
+}
+
+/// Whether `words` are on a row of the Compass page's sheet, not past its foot.
+fn in_the_sheet(app: &App, grid: &Grid, words: &str) -> bool {
+    let sheet = app.sheet_area();
+    (sheet.y..sheet.bottom()).any(|y| grid.row_text(y).contains(words))
+}
+
+/// The project's Decisions page, opened from the sidebar's This project once the catch-up's
+/// notes are read.
+fn decisions_page(app: &mut App) -> Grid {
+    app.run(Command::CompassTrack);
+    let grid = until(app, "read the notes", |t| t.contains("notes wait for"));
+    let (x, y) = place(&grid, "Decisions", true);
+    click(app, (x + 1, y));
+    until(app, "opened Decisions", |t| t.contains("NOT CONFIRMED"))
+}
+
+/// In a short, narrow window, the last of 21 decisions pressed opens its detail under its row,
+/// and the page scrolls to show it: the detail's words are on the sheet, and nothing of its
+/// panel is drawn past the sheet's foot onto the bar, where a detail opened under the whole
+/// list ran (the report on 0.25.3). The map's mark and its evidence do the same.
+#[test]
+fn a_decision_opened_near_the_foot_is_scrolled_into_view_and_kept_on_the_sheet() {
+    let dir = many_decisions(21);
+    let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+    decisions_page(&mut app);
+    let sheet = app.sheet_area();
+    let middle = (sheet.x + sheet.w / 2, sheet.y + sheet.h / 2);
+    let grid = wheel_to(&mut app, middle, "note 01");
+    let (x, y) = place(&grid, "note 01", true);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let text = grid.text();
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "a card's panel past the sheet:\n{text}"
+    );
+    // The row pressed and the whole of its detail are in view.
+    for words in [
+        "note 01",
+        "Each brand keeps its own customers.",
+        "Not on the record until you say yes.",
+        "More detail: where this comes from",
+    ] {
+        assert!(
+            in_the_sheet(&app, &grid, words),
+            "{words:?} not in view:\n{text}"
+        );
+    }
+    // Opened under its row: its line follows the row pressed.
+    let (_, row) = place(&grid, "note 01", false);
+    let (_, why) = place(&grid, "Each brand keeps its own customers.", false);
+    assert!(row < why && why - row <= 8, "{text}");
+
+    // The map: a mark pressed shows its detail, scrolled into view and kept on the sheet.
+    let (x, y) = place(&grid, "Map", false);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    // The page's own columns of a row, past the sidebar.
+    let page_row = |grid: &Grid, y: u16| -> String {
+        grid.row_text(y)
+            .chars()
+            .skip(usize::from(sheet.x))
+            .collect()
+    };
+    let lane = (sheet.y..sheet.bottom())
+        .find(|y| {
+            let row = page_row(&grid, *y);
+            row.trim_start().starts_with("Decisions") && row.contains(['○', '●'])
+        })
+        .unwrap_or_else(|| panic!("no decisions lane:\n{}", grid.text()));
+    let row = page_row(&grid, lane);
+    let at = row.find(['○', '●']).unwrap();
+    click(&mut app, (sheet.x + row[..at].chars().count() as u16, lane));
+    let grid = screen(&app);
+    let text = grid.text();
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "{text}"
+    );
+    assert!(
+        in_the_sheet(&app, &grid, "More detail: where this comes from"),
+        "{text}"
+    );
+    // Its evidence opened is scrolled into view too.
+    let (x, y) = place(&grid, "More detail: where this comes from", false);
+    click(&mut app, (x + 2, y));
+    let grid = screen(&app);
+    assert!(in_the_sheet(&app, &grid, "Written by"), "{}", grid.text());
+    assert_eq!(cards_past_the_sheet(&app, &grid), Vec::<u16>::new());
+}
+
+/// On a wide page the detail stands beside the list, and while the list is scrolled it stays
+/// beside the rows in view: the last of 40 pressed shows its detail at once, where it stood
+/// level with the list's top, scrolled out of sight.
+#[test]
+fn a_decisions_detail_beside_the_list_stays_beside_the_rows_in_view() {
+    let dir = many_decisions(40);
+    let mut app = App::new(dir.path().to_path_buf(), (190, 30));
+    decisions_page(&mut app);
+    let sheet = app.sheet_area();
+    let middle = (sheet.x + sheet.w / 3, sheet.y + sheet.h / 2);
+    let grid = wheel_to(&mut app, middle, "note 01");
+    let (x, y) = place(&grid, "note 01", true);
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let text = grid.text();
+    // The row stays where it was pressed, and its detail is beside it.
+    assert!(grid.row_text(y).contains("note 01"), "{text}");
+    for words in [
+        "Each brand keeps its own customers.",
+        "Not on the record until you say yes.",
+        "More detail: where this comes from",
+    ] {
+        assert!(
+            in_the_sheet(&app, &grid, words),
+            "{words:?} not in view:\n{text}"
+        );
+    }
+    let (detail_x, _) = place(&grid, "Each brand keeps its own customers.", false);
+    assert!(detail_x > x + 40, "{text}");
+    assert_eq!(
+        cards_past_the_sheet(&app, &grid),
+        Vec::<u16>::new(),
+        "{text}"
+    );
+}

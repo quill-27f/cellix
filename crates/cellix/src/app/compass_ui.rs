@@ -271,7 +271,12 @@ impl App {
             CompassHit::All => self.ask_above(crate::above::Tab::Projects),
             CompassHit::TrackFolder(folder) => self.track_folder(&folder),
             CompassHit::Open(root, which, selected) => {
+                let picked = selected.is_some();
                 self.open_compass_project(root, which, selected);
+                // A row pressed for one event, as the sidebar's Recent has: shown, as on the page.
+                if picked {
+                    self.reveal_compass_opened();
+                }
             }
             CompassHit::Confirm(root, id) => self.answer_note(&root, &id, true),
             CompassHit::Dismiss(root, id) => self.answer_note(&root, &id, false),
@@ -313,11 +318,13 @@ impl App {
                     page.selected = Some(index);
                     page.more = false;
                 }
+                self.reveal_compass_opened();
             }
             CompassHit::More => {
                 if let Some(page) = &mut self.compass_page {
                     page.more = !page.more;
                 }
+                self.reveal_compass_opened();
             }
             CompassHit::Since(since) => {
                 if let Some(page) = &mut self.compass_page {
@@ -328,6 +335,7 @@ impl App {
                 if let Some(page) = &mut self.compass_page {
                     page.row = (page.row != Some(index)).then_some(index);
                 }
+                self.reveal_compass_opened();
             }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
             CompassHit::Todo(words) => self.compass_todo(&words),
@@ -813,6 +821,7 @@ impl App {
         if page.review && !now.is_some_and(|i| waiting.contains(&i)) {
             page.selected = waiting.first().copied();
         }
+        self.reveal_compass_opened();
     }
 
     /// The project the page shows, else this workspace's.
@@ -1032,6 +1041,21 @@ impl App {
             _ => {}
         }
         true
+    }
+
+    /// Scrolls the page as little as brings what a press just opened into view, the detail of
+    /// an event or a results row: one opened under a long list stood below the sheet's foot.
+    fn reveal_compass_opened(&mut self) {
+        let Some(page) = &self.compass_page else {
+            return;
+        };
+        let area = self.sheet_area();
+        let state = (&self.compass, page, self.workspace.root());
+        let Some(shown) = view::opened(area, state, (&self.theme, &*self.measure)) else {
+            return;
+        };
+        let top = view::reveal(page.top, area.h, shown);
+        self.scroll_compass_page(top as isize - page.top as isize);
     }
 
     fn scroll_compass_page(&mut self, delta: isize) {

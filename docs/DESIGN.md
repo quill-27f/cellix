@@ -4027,7 +4027,15 @@ on its tab close it, as Settings'.
   the person, else the newest decision or change, else the newest of all.
 - Decisions: every decision and change, newest first, in groups: Waiting on you (open
   decisions), Changed back, Not confirmed (agents' notes), Recent. A row picks its event for the
-  same detail beside the list.
+  same detail beside the list; where the page is too narrow for that, the detail opens in place
+  under the row pressed (under the whole list it opened out of sight below a long one, 0.25.3).
+- The detail beside a list stays beside the rows in view while the page scrolls: level with
+  the list's top, then a row under the view's top, never past the list's foot; one taller than
+  the view keeps to the list's top. A press that opens something (an event, its evidence, a
+  results row, a Recent row in the sidebar) scrolls the page as little as shows it, VS Code's
+  reveal; one taller than the view shows its top. Nothing a Compass surface paints goes past its
+  sheet: what's painted is kept to its rows (`Grid::keep_to_rows`), so a card cut by the sheet's
+  foot is cut there and isn't drawn over the bar (0.25.3 drew it there).
 - Plan then and now: compared from the start, or from the last time the person looked (the time
   from before the page opened), with now. The summary line, the file and the day compared from,
   then Added, Gone and Kept with their headings, and beside them Changes in between, each with
