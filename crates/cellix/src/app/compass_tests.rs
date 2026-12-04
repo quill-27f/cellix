@@ -803,18 +803,27 @@ fn all_projects_gives_a_projects_counts_their_room() {
 
 /// A stand-in for the person's agent, started for a catch-up: it says it's up, and given its
 /// work it writes two notes as `cellix compass note --at … --from …` writes them, a day in
-/// March and a commit's, under the catch-up its environment names, and says so. It never
-/// reports through hooks: the tests say what its hooks would.
+/// March and a commit's, under the catch-up its environment names, and says so. The work
+/// reaches it as its first argument, as Claude Code takes its first prompt, or typed in as it
+/// comes. It never reports through hooks: the tests say what its hooks would.
 #[cfg(unix)]
 const CATCH_UP_AGENT: &str = r#"#!/bin/sh
 printf 'stand-in up as %s for %s\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP"
+note() {
+  mkdir -p .cellix
+  printf '{"kind":"dropped","at":1772452800000,"id":"n1aaaaaa","title":"Dropped syncing over SSH","why":"Most people had no keys set up","by":"%s","from":"3f2a91c","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
+  printf '{"kind":"change","at":1773489600000,"id":"n2bbbbbb","title":"Search waits until sync is done","why":"Sync bugs blocked the beta","by":"%s","from":"docs/PLAN.md:3","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
+  printf 'noted two\n'
+}
+for last do :; done
+case "$last" in
+  "Catch Compass up"*) note ;;
+  "") ;;
+  *) printf 'argv: %s\n' "$last" ;;
+esac
 while IFS= read -r line; do
   case "$line" in
-    "Catch Compass up"*)
-      mkdir -p .cellix
-      printf '{"kind":"dropped","at":1772452800000,"id":"n1aaaaaa","title":"Dropped syncing over SSH","why":"Most people had no keys set up","by":"%s","from":"3f2a91c","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
-      printf '{"kind":"change","at":1773489600000,"id":"n2bbbbbb","title":"Search waits until sync is done","why":"Sync bugs blocked the beta","by":"%s","from":"docs/PLAN.md:3","catch_up":"%s"}\n' "$CELLIX_AGENT" "$CELLIX_COMPASS_CATCH_UP" >> .cellix/compass.jsonl
-      printf 'noted two\n' ;;
+    "Catch Compass up"*) note ;;
     *) printf 'got: %s\n' "$line" ;;
   esac
 done
@@ -921,10 +930,11 @@ fn an_old_project_is_offered_a_catch_up_and_not_now_keeps_it_away() {
     assert!(grid.text().contains("Catch up with an agent"));
 }
 
-/// Start runs the person's agent in the side pane, in the workspace, and types its work in
-/// once it says it's ready: the skill's "Catching up", with the catch-up named in its
-/// environment. While it works the card says so, with its tab a press away; its notes carry
-/// the catch-up; finished, the card says how many it left, and the row reads "since".
+/// Start runs the person's agent in the side pane, in the workspace, with its work as its
+/// first argument, as Claude Code takes its first prompt: the skill's "Catching up", with
+/// the catch-up named in its environment. It needs no readiness, and nothing is typed in.
+/// While it works the card says so, with its tab a press away; its notes carry the catch-up;
+/// finished, the card says how many it left, and the row reads "since".
 #[test]
 #[cfg(unix)]
 fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
@@ -954,16 +964,17 @@ fn a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes() {
     }
     assert!(!text.contains("Catch up on this"), "{text}");
 
-    // Ready, it's given the work: the skill's steps, typed in.
-    agent_says(&mut app, AgentState::Idle, "Ready");
+    // The work went in with the start itself, as its last argument: the notes are written
+    // with no word of being ready and nothing typed into it.
     agent_shows(&mut app, "noted two");
-    // The stand-in echoes the lines after the first as they come, so each is waited for: read
-    // once right after "noted two", a loaded machine had not shown them yet.
-    agent_shows(&mut app, "got: 1. Read the history");
-    agent_shows(&mut app, "--from");
-    // Its start says the work went in on a thread of its own, and only what its hooks say after
-    // that ends the catch-up: a slow machine hears it after the agent's echo, so it's waited for
-    // before the agent's turn is played.
+    let screen = agent_screen(&app);
+    assert!(
+        !screen.contains("got:") && !screen.contains("argv:"),
+        "nothing is typed or mislaid:\n{screen}"
+    );
+    // Its start says the work went in as it started it, and only what its hooks say after
+    // that ends the catch-up: a slow machine hears it after the agent's first word, so it's
+    // waited for before the agent's turn is played.
     let deadline = Instant::now() + Duration::from_secs(30);
     while !app.catch_up.as_ref().is_some_and(|run| run.work_sent()) {
         assert!(
@@ -1452,6 +1463,134 @@ fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt()
         t.contains("Claude Code is reading") && !t.contains("Send instructions")
     });
     assert!(app.catch_up.as_ref().is_some_and(|r| r.work_sent()));
+}
+
+/// Until the start's answer comes, the card says the agent is starting, not reading: an
+/// unanswered start means the work may not have reached it, which reading would deny.
+#[test]
+#[cfg(unix)]
+fn a_card_says_starting_until_the_start_answers() {
+    let (_dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    // Its start's answer is held, as a folder's broker's comes on a thread of its own.
+    let (_held, keep) = app.catch_up.as_mut().expect("it runs").hold_start();
+    agent_shows(&mut app, "stand-in up");
+    let grid = until(&mut app, "said it's starting", |t| {
+        t.contains("Claude Code is starting")
+    });
+    assert!(!grid.text().contains("is reading"), "{}", grid.text());
+    drop(keep);
+}
+
+/// A catch-up whose start says the work went in, as a folder's broker answers for a start
+/// it made apart from the window: the agent's tab joins the window a moment later, and until
+/// it has had that moment, no tab here doesn't end it. Only once the moment has passed
+/// without the tab does the card say it ended before it finished.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_tab_is_still_joining_isnt_ended_by_its_starts_word() {
+    let (_dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    // The start's answer says the work went in, while its tab, which the folder's broker
+    // starts apart from the window, hasn't joined here yet.
+    let (_, give) = app.catch_up.as_mut().expect("it runs").hold_start();
+    let sent = cellix_agent::team::Answer::ok(serde_json::json!({
+        "name": "catch-up", "kind": "claude", "started": true, "task_sent": true
+    }));
+    give.send(sent.line()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.catch_up.as_ref().is_some_and(|run| run.work_sent()) {
+        assert!(
+            Instant::now() < deadline,
+            "its start never said the work went in"
+        );
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Its tab isn't in this window yet, as it's still joining: nothing ends it.
+    app.dock.sessions.clear();
+    let grid = until(&mut app, "said it runs", |t| {
+        t.contains("Go to Claude Code")
+    });
+    let text = grid.text();
+    assert!(text.contains("is reading"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    // Once the moment has passed without the tab joining, it ended before it finished, and
+    // the card says so with Try again.
+    std::thread::sleep(Duration::from_secs(6));
+    let grid = until(&mut app, "said it didn't finish", |t| {
+        t.contains("Try again")
+    });
+    let text = grid.text();
+    assert!(
+        text.contains("ended before") && text.contains("it finished"),
+        "the card says it ended before it finished:\n{text}"
+    );
+}
+
+/// A start whose answer never comes, as when its request went to a broker that went away,
+/// is given its work by the person, never on a guess: where the work went in with the start
+/// itself, the start may have happened and the agent may have it already, and sending the
+/// whole of it again on a guess would run it twice. The card says so with the button.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_guess() {
+    let (_dir, mut app) = catch_up_project((160, 50));
+    app.clock = crate::clock::Clock::stopped();
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    // The start is asked, and never answers: the sender is kept alive, so the answer isn't
+    // disconnected either.
+    let (_held, keep) = app.catch_up.as_mut().expect("it runs").hold_start();
+    agent_shows(&mut app, "stand-in up");
+    // The work went in with the start itself: the stand-in has written its notes from its
+    // first argument, with nothing typed in.
+    agent_shows(&mut app, "noted two");
+    let screen = agent_screen(&app);
+    assert!(!screen.contains("got:"), "nothing was typed:\n{screen}");
+    // Once the longest a start may take has passed, the card offers the button, and says the
+    // work may not have reached it.
+    app.clock.advance(std::time::Duration::from_secs(
+        cellix_agent::team::READY_MOST + 1,
+    ));
+    let grid = until(&mut app, "offered the button", |t| {
+        t.contains("Send instructions now")
+    });
+    let text = grid.text();
+    assert!(
+        text.contains("may not have") && text.contains("its instructions"),
+        "the card says the work may not have reached it:
+{text}"
+    );
+    // It isn't sent on a guess: the agent still has only what its start carried.
+    std::thread::sleep(Duration::from_millis(150));
+    app.poll();
+    assert!(!app.catch_up.as_ref().is_some_and(|r| r.work_sent()));
+    let screen = agent_screen(&app);
+    assert!(!screen.contains("got:"), "nothing was typed:\n{screen}");
+    // The person sends it: the whole prompt is typed in, and the stand-in notes it again.
+    let (x, y) = place(&grid, "[Send instructions now]", false);
+    click(&mut app, (x, y));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.catch_up.as_ref().is_some_and(|r| r.work_sent()) {
+        assert!(Instant::now() < deadline, "the button never sent it");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The whole prompt was typed in, and the stand-in wrote its notes again: the screen
+    // holds both its first word's echo and a second "noted two".
+    let screen = agent_screen(&app);
+    assert!(
+        screen.matches("noted two").count() >= 2,
+        "the work sent again wrote the notes again:
+{screen}"
+    );
+    drop(keep);
 }
 
 /// A company's `claude` can be a script that runs the agent as its child without handing it

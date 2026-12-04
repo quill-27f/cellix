@@ -1492,7 +1492,11 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
                         quiet,
                     )]
                 };
-                format!("{agent} is starting. It gets its instructions once it's ready.")
+                if running.task_arg {
+                    format!("{agent} is starting.")
+                } else {
+                    format!("{agent} is starting. It gets its instructions once it's ready.")
+                }
             }
             Waiting::Told => {
                 lead = "Starting catch-up".to_string();
@@ -1509,6 +1513,15 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
                 let at = usize::from(running.asking);
                 buttons.insert(at, ("Send instructions now".to_string(), Hit::CatchUpSend));
                 format!("{agent} isn't ready for its instructions after a minute.")
+            }
+            Waiting::Lost => {
+                lines = vec![(
+                    "Send them again here, or look in its tab and see.".to_string(),
+                    quiet,
+                )];
+                let at = usize::from(running.asking);
+                buttons.insert(at, ("Send instructions now".to_string(), Hit::CatchUpSend));
+                format!("{agent} may not have its instructions.")
             }
         };
         if running.asking {
@@ -2850,7 +2863,8 @@ fn plan(
         r += pen.para(
             (x, r),
             "There's no plan file to compare: Compass looks for docs/PLAN.md, PLAN.md, \
-             docs/ROADMAP.md, ROADMAP.md or docs/DESIGN.md.",
+             docs/ROADMAP.md, ROADMAP.md or docs/DESIGN.md. Catch up on the project's \
+             history, and one is written from it.",
             (quiet, 100),
             right,
         );

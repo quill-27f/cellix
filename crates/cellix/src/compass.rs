@@ -263,6 +263,9 @@ pub struct Running {
     /// What it waits on before it's given its work: for the agent to say it's ready, or, once
     /// it's been waited on that long, for the person or its screen to say it is.
     pub waiting: Waiting,
+    /// The work went in as the start's own last argument, so it never waits on being ready:
+    /// what's left to wait on is only the start's word.
+    pub task_arg: bool,
 }
 
 /// What a catch-up's agent waits on before it's given its work.
@@ -276,6 +279,10 @@ pub enum Waiting {
     /// It never said it was ready, as where its hooks don't reach Cellix: it's given the work
     /// once its screen shows it waiting for input, or the person says to.
     Told,
+    /// Whether the work reached it is unknown, as where a window took the catch-up on from an
+    /// earlier one, or its start never answered at all: the person sends it, and Cellix never
+    /// does on a guess.
+    Lost,
 }
 
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.
@@ -602,6 +609,11 @@ mod tests {
             "--from",
             "never in the sentence",
             "cellix compass note --kind dropped",
+            "The project's plan, which Compass's \"Plan then and now\" reads",
+            "docs/PRODUCT-PLAN.md",
+            "the approaches chosen and dropped",
+            "In a research project",
+            "runs/reference.json",
             "one paragraph on where the project stands now",
         ] {
             assert!(prompt.contains(words), "{words:?} not in:\n{prompt}");

@@ -247,7 +247,7 @@ impl App {
     /// Starts an agent or command in a session of its own, without taking the keyboard or the
     /// pane from what the person is doing.
     fn start_member(&mut self, start: &Start) -> io::Result<()> {
-        let (display, mut env, argv) = if start.agent() {
+        let (display, mut env, mut argv) = if start.agent() {
             let (env, launch) = self.agent_launch(&start.kind);
             let display = crate::agents::display_name(&start.kind).to_string();
             (display, env, launch)
@@ -258,6 +258,12 @@ impl App {
             }
             (start.name.clone(), env, start.program.clone())
         };
+        // Its work went in with the start itself, as its last argument: Claude Code takes
+        // its first prompt that way, and owns its startup, its trust question and submitting
+        // it (`team_core::Start::task_arg`).
+        if start.task_arg {
+            argv.extend(start.task.clone());
+        }
         env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
         // An agent catching a project up for Compass has its notes marked as the catch-up's.
         env.extend(start.env.iter().cloned());
@@ -702,6 +708,7 @@ mod tests {
             cwd: root.display().to_string(),
             program: vec![program.into()],
             task: task.map(str::to_string),
+            task_arg: false,
             outlive_parent: false,
             env: Vec::new(),
         }
@@ -1610,6 +1617,7 @@ mod tests {
                 cwd: dir.path().display().to_string(),
                 program: vec!["codex".into()],
                 task: None,
+                task_arg: false,
                 outlive_parent,
                 env: Vec::new(),
             };

@@ -103,6 +103,12 @@ pub enum Call {
         program: Vec<String>,
         #[serde(default)]
         task: Option<String>,
+        /// The task goes in as the program's last argument instead of being typed in once it
+        /// is ready: Claude Code takes its first prompt that way, so it owns its startup, its
+        /// trust question and submitting the work, with no hooks to wait on. Only the Compass
+        /// catch-up asks for it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        task_arg: bool,
         #[serde(default)]
         outlive_parent: bool,
         /// Variables to start it with besides Cellix's own, `NAME=value`: only those named in
@@ -370,6 +376,7 @@ pub fn parse(args: &[&str], cwd: &Path, stdin: impl FnOnce() -> String) -> Resul
                 cwd: folder.display().to_string(),
                 program,
                 task: task.filter(|t| !t.trim().is_empty()),
+                task_arg: false,
                 outlive_parent,
                 env: Vec::new(),
             })
@@ -482,6 +489,7 @@ mod tests {
                 cwd: "/work".into(),
                 program: vec!["codex".into()],
                 task: Some("Review src/x.rs".into()),
+                task_arg: false,
                 outlive_parent: false,
                 env: Vec::new(),
             }
@@ -494,6 +502,7 @@ mod tests {
                 cwd: "/work/app".into(),
                 program: vec!["cargo".into(), "test".into()],
                 task: Some("go".into()),
+                task_arg: false,
                 outlive_parent: false,
                 env: Vec::new(),
             }

@@ -175,7 +175,21 @@ cellix compass note --kind dropped "Dropped syncing over SSH" --why "Most people
 cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs blocked the beta" --at 2026-03-14 --from docs/PLAN.md:42
 ```
 
-4. Finish with one paragraph on where the project stands now.
+4. The project's plan, which Compass's "Plan then and now" reads and compares, in
+   `docs/PLAN.md`, `PLAN.md`, `docs/ROADMAP.md`, `ROADMAP.md` or `docs/DESIGN.md`. One of
+   those with substance stays as it is. A plan that lives elsewhere (`paper/PLAN.md`,
+   `docs/PRODUCT-PLAN.md`) is copied to `docs/PLAN.md` rather than written anew, so the same
+   plan doesn't stand in two places. Only where none exists, write `docs/PLAN.md` from what
+   the history shows, one heading per part: the goal, the approaches chosen and dropped, and
+   the plan now. Every line is tied to what the history shows, and nothing is invented.
+5. In a research project (`cellix compass --json` says its kind), the Research view reads
+   `runs/<name>/results.json` for each run's numbers, `runs/reference.json` for the
+   published ones, and `paper/` for the manuscript (`main.tex` first), as the skill's
+   "Record why" section describes. Set them up from what's there: the manuscript copied
+   into `paper/` where it lives elsewhere in the repo, reference rows only from the paper's
+   published numbers, each with its source, and run rows only from actual results — numbers
+   never from memory. What's already there stays.
+6. Finish with one paragraph on where the project stands now.
 
 Your notes wait for the person's yes, and they review them together.
 

@@ -3546,9 +3546,9 @@ fn cellix_todo_changes_the_list_a_running_cellix_shows() {
 }
 
 /// A stand-in for Claude Code, started for a catch-up: it says it's ready through Cellix's
-/// real hook, run through a shell as an agent runs its hooks, and once its work is entered
-/// (the empty line after the work's last words) it notes what it found with the real `cellix
-/// compass note --at … --from …`, and says its turn is over.
+/// real hook, run through a shell as an agent runs its hooks, and once its work is in (as
+/// its start's last argument, the way Claude Code takes its first prompt) it notes what it
+/// found with the real `cellix compass note --at … --from …`, and says its turn is over.
 #[cfg(unix)]
 const CATCH_UP_CLAUDE: &str = r#"#!/bin/sh
 hook() {
@@ -3557,16 +3557,23 @@ hook() {
 printf 'stand-in claude up\n'
 hook session-start
 given=
+note() {
+  hook prompt
+  cellix compass note --kind dropped "Dropped syncing over SSH" --why "Most people had no keys set up" --at HEAD > /dev/null
+  cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs blocked the beta" --at 2025-01-20 --from hello.txt:1 > /dev/null
+  printf 'noted two\n'
+  hook stop
+}
+for last do :; done
+case "$last" in
+  *"review them together"*) note ;;
+esac
 while IFS= read -r line; do
   case "$line" in
     *"review them together"*) given=1 ;;
     "")
       if [ -n "$given" ]; then
-        hook prompt
-        cellix compass note --kind dropped "Dropped syncing over SSH" --why "Most people had no keys set up" --at HEAD > /dev/null
-        cellix compass note --kind change "Search waits until sync is done" --why "Sync bugs blocked the beta" --at 2025-01-20 --from hello.txt:1 > /dev/null
-        printf 'noted two\n'
-        hook stop
+        note
         given=
       fi ;;
   esac
@@ -3575,9 +3582,10 @@ done
 
 /// The catch-up with the real binary end to end: the palette's Compass: Catch up with an
 /// agent tracks the workspace and starts the person's agent (a stand-in on PATH) in the side
-/// pane; its hooks say it's ready, its work is typed in, it notes with the real CLI, and
-/// once its turn is over the catch-up has finished, its two notes dated and sourced, marked
-/// as its own and waiting for the person's yes. Nothing reaches the person's own settings.
+/// pane with its work as its start's own argument, as Claude Code takes its first prompt; it
+/// notes with the real CLI, and once its turn is over the catch-up has finished, its two
+/// notes dated and sourced, marked as its own and waiting for the person's yes. Nothing
+/// reaches the person's own settings.
 #[test]
 #[cfg(unix)]
 fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
@@ -3636,7 +3644,7 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
 
-    // Its screen soon scrolls with its work typed in: the log says how it went.
+    // Its screen soon shows it working: the log says how it went.
     let log = root.join(".cellix/compass.jsonl");
     let lines = || -> Vec<serde_json::Value> {
         std::fs::read_to_string(&log)
