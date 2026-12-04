@@ -4166,6 +4166,7 @@ impl App {
             | self.poll_remote()
             | self.todos.poll(self.workspace.root())
             | self.poll_compass()
+            | self.poll_runs_histories()
             | self.poll_catch_up()
             | self.poll_checks();
         let mut events = Vec::new();
@@ -11069,6 +11070,9 @@ impl App {
                     .as_ref()
                     .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
             {
+                // The keys move within the same snapshot the chart draws, so the two
+                // never disagree; the poll re-reads the file as it grows.
+                self.load_runs_histories();
                 let Some(page) = &mut self.compass_page else {
                     return;
                 };
@@ -11082,18 +11086,17 @@ impl App {
                 let Some(research) = &project.research else {
                     return;
                 };
-                let Some(run) = research
+                let Some(run) = page
                     .runs
-                    .get(page.runs.row.saturating_sub(research.reference.len()))
+                    .row
+                    .checked_sub(research.reference.len())
+                    .and_then(|at| research.runs.get(at))
                 else {
                     return;
                 };
-                let path = project
-                    .root
-                    .join("runs")
-                    .join(&run.folder)
-                    .join("history.jsonl");
-                let history = cellix_review::compass::read_history(&path);
+                let Some((_, history)) = page.runs.history.get(&run.folder) else {
+                    return;
+                };
                 let Some(series) = history.metric(&page.runs.metric) else {
                     return;
                 };
@@ -11115,6 +11118,8 @@ impl App {
                     .as_ref()
                     .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
             {
+                // As Left and Right: within the chart's own snapshot.
+                self.load_runs_histories();
                 let Some(page) = &mut self.compass_page else {
                     return;
                 };
@@ -11128,18 +11133,17 @@ impl App {
                 let Some(research) = &project.research else {
                     return;
                 };
-                let Some(run) = research
+                let Some(run) = page
                     .runs
-                    .get(page.runs.row.saturating_sub(research.reference.len()))
+                    .row
+                    .checked_sub(research.reference.len())
+                    .and_then(|at| research.runs.get(at))
                 else {
                     return;
                 };
-                let path = project
-                    .root
-                    .join("runs")
-                    .join(&run.folder)
-                    .join("history.jsonl");
-                let history = cellix_review::compass::read_history(&path);
+                let Some((_, history)) = page.runs.history.get(&run.folder) else {
+                    return;
+                };
                 let Some(series) = history.metric(&page.runs.metric) else {
                     return;
                 };
@@ -11149,6 +11153,45 @@ impl App {
                     series.points.len().saturating_sub(1)
                 };
                 page.runs.hover = Some(at);
+            }
+            // Tab walks the pick down the runs, past the published rows, whose numbers
+            // have no steps; Shift+Tab walks it back.
+            Command::Indent | Command::Outdent
+                if self
+                    .compass_page
+                    .as_ref()
+                    .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
+            {
+                let Some(page) = &self.compass_page else {
+                    return;
+                };
+                let Some(project) = page
+                    .project
+                    .as_deref()
+                    .and_then(|root| self.compass.project(root))
+                else {
+                    return;
+                };
+                let Some(research) = &project.research else {
+                    return;
+                };
+                let runs_start = research.reference.len();
+                let Some(runs_end) = runs_start.checked_add(research.runs.len()) else {
+                    return;
+                };
+                if runs_end == runs_start {
+                    return;
+                }
+                let row = if matches!(command, Command::Indent) {
+                    page.runs
+                        .row
+                        .saturating_add(1)
+                        .max(runs_start)
+                        .min(runs_end - 1)
+                } else {
+                    page.runs.row.saturating_sub(1).max(runs_start)
+                };
+                self.pick_runs_row(row);
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),

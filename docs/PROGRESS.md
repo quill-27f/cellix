@@ -5777,3 +5777,36 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Where a step is observed twice, the later line's value stands — the test pins the two runs and reads the merged value. `the_runs_view_charts_a_run_step_by_step_and_pins_a_second` drives the whole of it: the tab, the keys, the pin, the merged sample, and the no-history row.
 - The page's hit map now lays out with the pointer (hover-only controls such as Pin had no spots before, so they couldn't be pressed).
 - Unverified: the pixel tier's picture (the App test draws cells); the cell-tier buckets keeping short spikes (the chart draws each sample for now); a run's detail linked from Table 1's rows; the catch-up backfill for existing projects.
+
+## The Runs tab, to Codex's gate review (2026-12-04)
+
+- Codex (astra) reviewed the Runs tab and held its gate on chart rendering and data
+  correctness. This slice applies the review:
+  - Histories are keyed by the run's folder, never by a row's place, and rows resolve
+    with a checked offset, so a published row can't alias a run, however the table
+    orders them.
+  - Each read stamps its file whole: modified to the nanosecond, and its length. The
+    poll re-reads on a change, so a chart follows a run as it trains, and the keys and
+    the chart read that one snapshot, so they never disagree. Tab and Shift+Tab walk
+    the pick through the runs, past the published rows.
+  - `read_history` seeks only the 4 MB tail and keeps the latest 20 000 complete
+    lines, where before it kept the first of the tail; a whole final line without a
+    trailing newline is taken, and the last sample of a long log is the newest step.
+  - The pixel tier drew each slope as a filled rect (a hairline bounds two corners);
+    both tiers now bucket the samples per column, each column keeping its least and
+    most: the cell tier fills █/▒ between them, the pixel tier draws a strip a column,
+    eight strips a cell, so a steep slope stays a line. Short series keep a mark at
+    each sample, so a single point is seen.
+  - Metric chips wrap onto rows of their own, the row under them names the chart's
+    lines in their colours, and the readout's row says the keys.
+  - A published row and the picked row are never offered as a second run, and picking
+    the pinned run swaps pick and pin, so a run never stands beside itself.
+- Tests: the Runs test grew a one-sample bucket fill, the no-history row, a history
+  that grows while its run is picked (no press), and the Tab walk; the history tests
+  now prove the latest lines and a whole final line without a newline.
+- Unverified: the pixel tier's picture (App tests draw cells); a narrow page and a
+  scrolled one; a published row pressed; the tour's scenes and the ui-expert's review
+  still to come.
+- Next: the tour scenes for the Runs tab, then the ui-expert; then "View history"
+  from Table 1's detail and the catch-up backfill; then the ArtCraft look at W&B's
+  workspace.

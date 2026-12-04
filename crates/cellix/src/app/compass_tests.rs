@@ -673,6 +673,14 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
         ),
     );
     write(
+        "runs/c-big/history.jsonl",
+        "{\"step\": 10, \"metrics\": {\"loss\": 0.9}}\n",
+    );
+    write(
+        "runs/d-plain/results.json",
+        r#"{"method": "Plain vanilla", "status": "done", "metrics": {"Recall@10": 0.0502, "loss": 2.2}}"#,
+    );
+    write(
         "runs/b-text/history.jsonl",
         concat!(
             "{\"step\": 1, \"metrics\": {\"loss\": 2.0}}\n",
@@ -717,6 +725,7 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
         t.contains("Step 3 · loss 1.6")
     });
     // The pointer on another row shows its Pin; a press pins it beside the picked run.
+    // The legend names only the picked run yet, so the row's full name is its own.
     let (px, py) = place(&screen(&app), "TIGER, reproduced", false);
     point_at(&mut app, px + 2, py);
     let (x, y) = place(&screen(&app), "Pin", false);
@@ -726,11 +735,57 @@ fn the_runs_view_charts_a_run_step_by_step_and_pins_a_second() {
     })
     .text();
     assert!(text.contains("Item text IDs"), "{text}");
-    // A run with no history says so, and its snapshot's numbers are what it has.
+    // Picked again, the five-sample run at step 4: the pinned three-sample run has no
+    // value there, and the readout says so rather than invent one.
+    let (px, py) = place(&screen(&app), "TIGER, reproduc…", false);
+    click(&mut app, (px + 2, py));
+    point_at(&mut app, 1, 1);
+    until(&mut app, "a-tiger picked again", |t| {
+        t.contains("Step 5 · loss 0.5")
+    });
+    app.run(cellix_input::Command::Move(
+        cellix_input::Direction::Left,
+        false,
+    ));
+    until(&mut app, "the missing value said", |t| {
+        t.contains("Item text IDs: no value at this step")
+    });
+    // A run with one sample charts that point alone: the cell tier fills its bucket
+    // column, and the readout says the step and value.
     let (x, y) = place(&screen(&app), "Bigger IDs", false);
+    click(&mut app, (x + 2, y));
+    let grid = until(&mut app, "the one-sample run", |t| {
+        t.contains("Step 10 · loss 0.9")
+    });
+    assert!(
+        (0..grid.width()).any(|gx| (0..grid.height()).any(|gy| grid.cell(gx, gy).symbol == "█")),
+        "the one sample fills a cell-tier bucket:\n{}",
+        grid.text()
+    );
+    // A run with no history says so rather than inventing a line.
+    let (x, y) = place(&screen(&app), "Plain vanilla", false);
     click(&mut app, (x + 2, y));
     until(&mut app, "no history said", |t| {
         t.contains("No step history recorded")
+    });
+    // A file that grows while its run is picked is followed: the poll reads the new
+    // line, and the chart takes it without another press.
+    write(
+        "runs/d-plain/history.jsonl",
+        "{\"step\": 1, \"metrics\": {\"loss\": 2.0}}\n",
+    );
+    until(&mut app, "the grown history", |t| {
+        t.contains("Step 1 · loss 2")
+    });
+    // Tab walks the pick through the runs, past the published rows; Shift+Tab walks it
+    // back, and the chart follows the keys.
+    app.run(cellix_input::Command::Outdent);
+    until(&mut app, "the keyed pick", |t| {
+        t.contains("Step 10 · loss 0.9")
+    });
+    app.run(cellix_input::Command::Indent);
+    until(&mut app, "Tab back to the last", |t| {
+        t.contains("Step 1 · loss 2")
     });
 }
 

@@ -4056,34 +4056,54 @@ impl RunHistory {
     }
 }
 
-/// Reads a run's whole history: every complete line of `runs/<id>/history.jsonl`, the last
-/// line a trainer is still writing left out, so the next read takes it whole once it's
-/// finished. Only the tail beyond `MOST_HISTORY_BYTES` is read, from a line's start, and at
-/// most `MOST_HISTORY_LINES` lines. A line that can't be read costs only itself. Where two
-/// lines observe one metric at one step, the later wins. A replaced or truncated file is
-/// read whole by the caller, which reads again whenever the file changed.
+/// Reads a run's history: the latest lines of `runs/<id>/history.jsonl`, since the file
+/// grows by append. Only the tail beyond `MOST_HISTORY_BYTES` is read, from a line's
+/// start, and at most the latest `MOST_HISTORY_LINES` complete lines; a final line without
+/// a trailing newline counts once it's whole. A line a trainer is still writing doesn't
+/// read yet, and a line that can't be read costs only itself. Where two lines observe one
+/// metric at one step, the later wins. A replaced or truncated file is read whole by the
+/// caller, which reads again whenever the file changed.
 pub fn read_history(path: &Path) -> RunHistory {
-    let Ok(bytes) = fs::read(path) else {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(file) = fs::File::open(path) else {
         return RunHistory::default();
     };
-    let bytes = if bytes.len() as u64 > MOST_HISTORY_BYTES {
-        let cut = bytes.len() - MOST_HISTORY_BYTES as usize;
-        let at = bytes[cut..]
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(cut, |n| cut + n + 1);
-        bytes[at..].to_vec()
-    } else {
-        bytes
+    let Ok(len) = file.metadata().map(|meta| meta.len()) else {
+        return RunHistory::default();
     };
+    let mut file = file;
+    if len > MOST_HISTORY_BYTES
+        && file
+            .seek(SeekFrom::Start(len - MOST_HISTORY_BYTES))
+            .is_err()
+    {
+        return RunHistory::default();
+    }
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).is_err() {
+        return RunHistory::default();
+    }
+    // The seek cut mid-line: the window's first line is partial, and dropped.
+    if len > MOST_HISTORY_BYTES {
+        match bytes.iter().position(|b| *b == b'\n') {
+            Some(n) => {
+                bytes.drain(..n + 1);
+            }
+            None => bytes.clear(),
+        }
+    }
     // Each metric keeps its first appearance's place, so the legend follows the file.
     let mut order: Vec<String> = Vec::new();
     // (step's bits, metric's name) -> value, the last line winning, folded in file order.
     let mut seen: std::collections::HashMap<(u64, String), f64> = std::collections::HashMap::new();
-    for line in String::from_utf8_lossy(&bytes)
-        .lines()
-        .take(MOST_HISTORY_LINES)
-    {
+    // The latest complete lines: the file grows by append, and a final line without a
+    // trailing newline counts once it's whole.
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.len() > MOST_HISTORY_LINES {
+        lines.drain(..lines.len() - MOST_HISTORY_LINES);
+    }
+    for line in lines {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
@@ -4166,6 +4186,18 @@ mod history_tests {
             history.series[0].points,
             vec![(40.0, 0.31), (41.0, 0.28), (42.0, 0.27)]
         );
+        // A whole final line without a trailing newline is taken too.
+        fs::write(
+            &file,
+            fs::read_to_string(&file).unwrap()
+                + "{\"step\": 43, \"metrics\": {\"val/loss\": 0.26}}",
+        )
+        .unwrap();
+        let history = read_history(&file);
+        assert_eq!(
+            history.series[0].points,
+            vec![(40.0, 0.31), (41.0, 0.28), (42.0, 0.27), (43.0, 0.26)]
+        );
     }
 
     /// A history beyond the byte cap is read from a line's start, whole lines only.
@@ -4199,5 +4231,8 @@ mod history_tests {
             (first.1 - as_written).abs() < 0.0001,
             "the value matches its step"
         );
+        // And the latest lines are what's kept, the file growing by append: the last
+        // sample is the newest step.
+        assert_eq!(loss.points.last().map(|(step, _)| *step), Some(199_999.0));
     }
 }

@@ -340,6 +340,8 @@ impl App {
             page.top = 0;
             page.review = false;
             page.asking = None;
+            // A fresh project, a fresh Runs view: nothing picked, nothing charted.
+            page.runs = Default::default();
         }
         if let Err(e) = self.compass.look(std::slice::from_ref(&root)) {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
@@ -432,19 +434,23 @@ impl App {
             }
             // The Runs view: a row picked to chart, its Pin, a metric, and the chart under
             // the pointer.
-            CompassHit::RunPick(row) => {
-                if let Some(page) = &mut self.compass_page {
-                    page.runs.row = row;
-                    page.runs.hover = None;
-                    page.runs
-                        .history
-                        .retain(|picked, _| *picked == row || page.runs.pinned == Some(*picked));
-                }
-                self.load_runs_histories();
-            }
+            CompassHit::RunPick(row) => self.pick_runs_row(row),
             CompassHit::RunPin(row) => {
                 if let Some(page) = &mut self.compass_page {
-                    page.runs.pinned = (page.runs.pinned != Some(row)).then_some(row);
+                    if page.runs.pinned == Some(row) {
+                        page.runs.pinned = None;
+                    } else {
+                        // Only a run pins: a published row has no steps to chart.
+                        let is_run = page
+                            .project
+                            .as_deref()
+                            .and_then(|root| self.compass.project(root))
+                            .and_then(|project| project.research.as_ref())
+                            .is_some_and(|research| row >= research.reference.len());
+                        if is_run {
+                            page.runs.pinned = Some(row);
+                        }
+                    }
                     page.runs.hover = None;
                 }
                 self.load_runs_histories();
@@ -701,6 +707,20 @@ impl App {
         self.dock.agents_tab = false;
         if let Some(run) = &mut self.catch_up {
             run.shown = true;
+        }
+    }
+
+    /// The Runs view's charts follow their files as they grow: the picked and pinned
+    /// histories re-read on their stamps, and the view repaints when one changed.
+    pub(super) fn poll_runs_histories(&mut self) -> bool {
+        if self
+            .compass_page
+            .as_ref()
+            .is_some_and(|page| page.view == crate::compass_view::View::Runs)
+        {
+            self.load_runs_histories()
+        } else {
+            false
         }
     }
 
@@ -1564,71 +1584,117 @@ impl App {
     /// Reads the Runs view's picked rows' histories, and only those: each run's
     /// `runs/<name>/history.jsonl`, read afresh when it changed since the page kept it. The
     /// reference's published numbers have no steps, so no history.
-    pub(super) fn load_runs_histories(&mut self) {
+    /// The Runs view's pick, moved to `row` by press or key: picking the pinned run swaps
+    /// pick and pin, so the two stay compared and a run never stands beside itself. The
+    /// histories keep only what the two still need, by their folders, never by a row's
+    /// place.
+    pub(super) fn pick_runs_row(&mut self, row: usize) {
         let Some(page) = &mut self.compass_page else {
             return;
+        };
+        if page.runs.pinned == Some(row) {
+            page.runs.pinned = Some(page.runs.row);
+        }
+        page.runs.row = row;
+        page.runs.hover = None;
+        let keep: Vec<String> = page
+            .project
+            .as_deref()
+            .and_then(|root| self.compass.project(root))
+            .and_then(|project| project.research.as_ref())
+            .map(|research| {
+                [Some(page.runs.row), page.runs.pinned]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|at| {
+                        research
+                            .runs
+                            .get(at.checked_sub(research.reference.len())?)
+                            .map(|run| run.folder.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        page.runs.history.retain(|folder, _| keep.contains(folder));
+        self.load_runs_histories();
+    }
+
+    /// The picked and pinned runs' histories, by their folders, re-read when a file's
+    /// whole stamp (modified to the nanosecond, and its length) changed. The chart and
+    /// the keys both read this one snapshot. True when something was re-read.
+    pub(super) fn load_runs_histories(&mut self) -> bool {
+        let Some(page) = &mut self.compass_page else {
+            return false;
         };
         let Some(project) = page
             .project
             .as_deref()
             .and_then(|root| self.compass.project(root))
         else {
-            return;
+            return false;
         };
         let Some(research) = &project.research else {
-            return;
+            return false;
         };
-        let rows = [page.runs.row]
+        let mut want: Vec<String> = Vec::new();
+        for row in [Some(page.runs.row), page.runs.pinned]
             .into_iter()
-            .chain(page.runs.pinned)
-            .collect::<Vec<_>>();
-        for row in rows {
-            // The row's place counts the published rows first, as the table orders them.
-            let Some(run) = research
-                .runs
-                .get(row.saturating_sub(research.reference.len()))
+            .flatten()
+        {
+            // A published row holds no steps: its numbers stand in the reference alone.
+            let Some(run) = row
+                .checked_sub(research.reference.len())
+                .and_then(|at| research.runs.get(at))
             else {
                 continue;
             };
-            let path = project
-                .root
-                .join("runs")
-                .join(&run.folder)
-                .join("history.jsonl");
+            want.push(run.folder.clone());
+        }
+        let mut changed = false;
+        for folder in &want {
+            let path = project.root.join("runs").join(folder).join("history.jsonl");
             let stamp = std::fs::metadata(&path)
                 .ok()
-                .and_then(|meta| meta.modified().ok())
-                .map_or(0, |m| {
-                    m.duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_secs())
+                .and_then(|meta| {
+                    meta.modified()
+                        .ok()
+                        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|since| (since.as_secs(), since.subsec_nanos(), meta.len()))
                 })
-                + std::fs::metadata(&path).map_or(0, |m| m.len());
-            let fresh = page
+                .unwrap_or((0, 0, 0));
+            if page
                 .runs
                 .history
-                .get(&row)
-                .is_some_and(|(kept, _, _)| *kept == stamp);
-            if fresh {
+                .get(folder)
+                .is_some_and(|(kept, _)| *kept == stamp)
+            {
                 continue;
             }
             let history = cellix_review::compass::read_history(&path);
-            let by = page
-                .runs
-                .history
-                .entry(row)
-                .or_insert_with(|| (0, 0, cellix_review::compass::RunHistory::default()));
-            *by = (stamp, history.series.len() as u64, history);
+            page.runs.history.insert(folder.clone(), (stamp, history));
+            changed = true;
         }
-        // A metric picked once stays the chart's; none is picked yet, take the first.
-        if page.runs.metric.is_empty() {
-            let metric = page
-                .runs
-                .history
-                .get(&page.runs.row)
-                .and_then(|(_, _, h)| h.series.first().map(|s| s.metric.clone()));
-            if let Some(metric) = metric {
-                page.runs.metric = metric;
-            }
+        // The picked run's own metrics are what the chips offer: one picked stays while
+        // the run has it, and none yet (or one the new run lacks) takes its first.
+        let picked = page
+            .runs
+            .row
+            .checked_sub(research.reference.len())
+            .and_then(|at| research.runs.get(at))
+            .and_then(|run| page.runs.history.get(&run.folder))
+            .map(|(_, history)| {
+                history
+                    .series
+                    .iter()
+                    .map(|series| series.metric.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if !picked.iter().any(|metric| *metric == page.runs.metric)
+            && let Some(metric) = picked.first()
+        {
+            page.runs.metric = (*metric).to_string();
         }
+        changed
     }
 }
