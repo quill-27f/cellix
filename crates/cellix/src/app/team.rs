@@ -558,7 +558,7 @@ fn cut_to(text: &str, room: f32, measure: &dyn Measure) -> String {
 
 /// PATH with the folder Cellix runs from in front, so what it starts finds `cellix`.
 fn cellix_on_path() -> Option<String> {
-    let folder = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let folder = crate::hold::own_program().ok()?.parent()?.to_path_buf();
     path_with(&folder, &std::env::var_os("PATH")?)
 }
 

@@ -67,6 +67,31 @@ pub fn front_group(_pid: u32) -> Option<u32> {
     None
 }
 
+/// The process that started `pid`, where the system says.
+#[cfg(target_os = "linux")]
+pub fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (name) state ppid ...`, and the name can hold brackets.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn parent_of(pid: u32) -> Option<u32> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: as `front_group`'s.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    (read == size).then_some(info.pbi_ppid)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn parent_of(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// Where a held program's output goes: a channel, or a session's feed, which wakes Cellix's
 /// loop as it comes (`wake.rs`).
 pub trait Sink: Send + 'static {
@@ -157,6 +182,47 @@ pub struct Member {
 /// The job kept beside a host's socket, which says what it runs and how it stands.
 pub fn job_beside(socket: &Path) -> Option<Job> {
     serde_json::from_slice(&std::fs::read(socket.with_extension("json")).ok()?).ok()
+}
+
+/// Cellix's own program, to start a session's host or a folder's broker with: the file this
+/// process runs from, while it's there. An upgrade can take that file away from a broker or a
+/// window that runs on, since a folder's broker lives as long as anything it started does:
+/// Homebrew removes the old version's folder, and an install over it replaces the file. Linux
+/// then names the file with " (deleted)" after its path, and macOS by the path it had, so a
+/// host started from it never starts. Then it's the file at that path now, or else `cellix`
+/// as PATH finds it.
+pub fn own_program() -> std::io::Result<PathBuf> {
+    let running = std::env::current_exe()?;
+    own_program_from(running, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// `own_program`, for the path this process runs from and the PATH it has.
+pub fn own_program_from(running: PathBuf, path: &std::ffi::OsStr) -> std::io::Result<PathBuf> {
+    if running.is_file() {
+        return Ok(running);
+    }
+    let text = running.to_string_lossy();
+    let named = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
+    if named.is_file() {
+        return Ok(named);
+    }
+    let name = named
+        .file_name()
+        .map_or_else(|| "cellix".into(), |name| name.to_os_string());
+    let found = std::env::split_paths(path)
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(|folder| folder.join(&name))
+        .find(|candidate| candidate.is_file());
+    found.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "Cellix's own program, {}, is gone, as after an upgrade, and no {} is on PATH",
+                named.display(),
+                name.to_string_lossy()
+            ),
+        )
+    })
 }
 
 /// When this machine last started.

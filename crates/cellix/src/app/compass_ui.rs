@@ -4,9 +4,10 @@
 //! tracked project and opens All projects, which is in the layer above every workspace
 //! (`crate::above`), not in any one of them.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
+use crate::compass::Waiting;
 use crate::compass_view::{
     self as view, Hit as CompassHit, Page as CompassPage, View as CompassView,
 };
@@ -26,10 +27,22 @@ pub(crate) struct CatchUpRun {
     member: String,
     /// The agent, as Cellix names it.
     agent: String,
+    /// The program it runs, as a start names it.
+    program: String,
+    /// The day of the last catch-up that finished, which this one reads on from.
+    since: Option<String>,
+    /// How many times its start was asked again under another name, the one asked for being
+    /// taken in the folder's broker.
+    renamed: u8,
     /// How its start went: started, and its work typed in, or why not.
     answer: std::sync::mpsc::Receiver<String>,
     /// Whether its start said its work went in.
     sent: bool,
+    /// When its start said it was started but not given the work, as it never said it was
+    /// ready: it's given it here once it is.
+    told: Option<Instant>,
+    /// Whether the work is on its way in after that, its answer to come on `answer`.
+    sending: bool,
     /// How many turns its agent had been heard to end when it started: one more is its turn
     /// on the work over. Counted by the team as its hooks' words come, so it doesn't matter
     /// whether its start's word is read before or after them.
@@ -63,6 +76,19 @@ impl CatchUpRun {
     }
 }
 
+/// How many times a catch-up's start is asked again under another name, where the folder's
+/// broker has one of the name it asked for.
+const RENAMES: u8 = 4;
+/// How long a catch-up's agent sits saying nothing before the card says it's waiting for it
+/// to say it's ready.
+const READY_QUIET: Duration = Duration::from_secs(5);
+/// How long an agent that never said it was ready shows the same screen, waiting for input,
+/// before it's given its work.
+const INPUT_QUIET: Duration = Duration::from_secs(2);
+/// How long the work given after its start may wait to go in, as while the person types in
+/// its tab, in seconds.
+const SEND_WAIT: u64 = 120;
+
 /// What went wrong, as a sentence the card shows.
 fn sentence_of(said: &str) -> String {
     let said = said.trim();
@@ -70,6 +96,49 @@ fn sentence_of(said: &str) -> String {
         return "It stopped on an error.".to_string();
     }
     cellix_review::compass::sentence(said)
+}
+
+/// Why a catch-up's start failed, as the card says it: the start's own words, in a person's.
+/// The agents' team says them to agents, which know `catch-up` by its name.
+fn start_failed(error: &str, agent: &str) -> String {
+    let error = error.trim();
+    // "(os error 2)" tells a person nothing.
+    let error = match error.rfind(" (os error ") {
+        Some(at) if error.ends_with(')') => &error[..at],
+        _ => error,
+    };
+    if let Some(why) = error.strip_prefix("the folder's broker didn't answer: ") {
+        return format!(
+            "Cellix's broker for this folder didn't answer ({why}). This window starts \
+             another: try again in a moment."
+        );
+    }
+    if let Some(rest) = error.strip_prefix("could not start ")
+        && let Some((_, why)) = rest.split_once(": ")
+    {
+        let why = why.trim_end_matches('.');
+        return format!("Cellix couldn't start {agent}: {why}.");
+    }
+    if let Some((_, rest)) = error.split_once(" ended as it started") {
+        let said = rest.trim_start_matches(':').trim();
+        return if said.is_empty() {
+            format!("{agent} ended as it started.")
+        } else {
+            format!("{agent} ended as it started, saying: {said}")
+        };
+    }
+    if error.contains(" closed as it started") {
+        return format!("{agent} ended as it started.");
+    }
+    sentence_of(error)
+}
+
+/// Whether an agent's screen shows it waiting at its input with nothing asked: Claude Code's
+/// hint under an empty prompt, which a question such as whether to trust a folder doesn't
+/// show. Only looked at where the agent never said it was ready.
+fn at_input(lines: &[String]) -> bool {
+    let shown = lines.iter().rev().filter(|line| !line.trim().is_empty());
+    shown.take(12).any(|line| line.contains("? for shortcuts"))
 }
 
 impl App {
@@ -341,6 +410,7 @@ impl App {
             },
             CompassHit::CatchUpTab => self.show_catch_up_tab(),
             CompassHit::CatchUpStop => self.stop_catch_up(),
+            CompassHit::CatchUpSend => self.give_catch_up_work(),
             CompassHit::Review(root) => {
                 let first = self
                     .compass
@@ -418,19 +488,20 @@ impl App {
                 return;
             }
         };
-        // A tab of that name closed before is the last one's, not this one's: where the
-        // folder's broker starts the agent, it joins this window only some time after, and
-        // till then the closed tab would read as this one stopped.
-        self.team.gone.remove(&member);
-        let (reply, answer) = std::sync::mpsc::channel();
+        let (_, answer) = std::sync::mpsc::channel();
         self.catch_up = Some(CatchUpRun {
             root: root.clone(),
             id: id.clone(),
             member: member.clone(),
             agent: cli.name().to_string(),
+            program: cli.program().to_string(),
+            since,
+            renamed: 0,
             answer,
             sent: false,
-            turns: self.team.turns.get(&member).copied().unwrap_or(0),
+            told: None,
+            sending: false,
+            turns: 0,
             adopted: None,
             shown: false,
         });
@@ -439,23 +510,52 @@ impl App {
             id,
             agent: cli.name().to_string(),
             asking: false,
+            waiting: Waiting::No,
         });
+        self.ask_catch_up_start();
+        // In front, so the person sees it start and anything it asks them first.
+        self.show_catch_up_tab();
+        self.compass.read();
+        self.say(format!(
+            "{} is catching up on {}'s history in the side pane",
+            cli.name(),
+            view::folder_name(&root)
+        ));
+    }
+
+    /// Asks for the running catch-up's agent to be started, under the name it has now, with
+    /// its work: by the folder's broker where it runs the team, else by this window's own.
+    fn ask_catch_up_start(&mut self) {
+        let Some(run) = &mut self.catch_up else {
+            return;
+        };
+        let member = run.member.clone();
+        // A tab of that name closed before is the last one's, not this one's: where the
+        // folder's broker starts the agent, it joins this window only some time after, and
+        // till then the closed tab would read as this one stopped.
+        self.team.gone.remove(&member);
+        run.turns = self.team.turns.get(&member).copied().unwrap_or(0);
+        let (reply, answer) = std::sync::mpsc::channel();
+        run.answer = answer;
         // Named in its environment, so each note it writes is the catch-up's.
-        let named = self
-            .catch_up
-            .as_ref()
-            .map(|run| format!("{}={}", model::CATCH_UP_VAR, run.id));
+        let named = format!("{}={}", model::CATCH_UP_VAR, run.id);
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
             call: cellix_agent::team::Call::Run {
                 name: Some(member),
-                cwd: root.display().to_string(),
-                program: vec![cli.program().to_string()],
-                task: Some(crate::compass::catch_up_prompt(since.as_deref())),
+                cwd: run.root.display().to_string(),
+                program: vec![run.program.clone()],
+                task: Some(crate::compass::catch_up_prompt(run.since.as_deref())),
                 outlive_parent: false,
-                env: named.into_iter().collect(),
+                env: vec![named],
             },
         };
+        self.catch_up_call(asked, reply);
+    }
+
+    /// Asks the agents' team for the catch-up, answered on `reply`: the folder's broker where
+    /// it runs the team, else this window's own.
+    fn catch_up_call(&mut self, asked: cellix_agent::team::Asked, reply: Sender<String>) {
         if self.team.remote {
             // The folder's broker runs its agents' team: asked as `cellix agent run` asks it,
             // off this thread, since the answer comes once the work is typed in. The agent
@@ -478,14 +578,6 @@ impl App {
         } else {
             self.team_call(asked, reply);
         }
-        // In front, so the person sees it start and anything it asks them first.
-        self.show_catch_up_tab();
-        self.compass.read();
-        self.say(format!(
-            "{} is catching up on {}'s history in the side pane",
-            cli.name(),
-            view::folder_name(&root)
-        ));
     }
 
     /// The palette's catch-up, for this workspace: tracked first where it isn't, and shown.
@@ -537,30 +629,74 @@ impl App {
         let Some(run) = &mut self.catch_up else {
             return false;
         };
+        use cellix_agent::team::code;
         let mut ended: Option<(model::CatchUpEnd, String)> = None;
+        let mut changed = false;
         if let Ok(line) = run.answer.try_recv() {
+            changed = true;
             let answer: cellix_agent::team::Answer =
                 serde_json::from_str(&line).unwrap_or_else(|_| cellix_agent::team::Answer {
-                    code: cellix_agent::team::code::FAILED,
+                    code: code::FAILED,
                     out: serde_json::Value::Null,
                     error: "its start said nothing Cellix could read".to_string(),
                 });
-            if answer.code != cellix_agent::team::code::OK {
-                ended = Some((model::CatchUpEnd::Failed, sentence_of(&answer.error)));
-            } else if answer.out["task_sent"] == serde_json::Value::Bool(true) {
+            let not_sent = answer.out["task_sent"] == serde_json::Value::Bool(false);
+            if run.sending {
+                // The work given after its start: in, or held while it asks the person.
+                run.sending = false;
+                if answer.code == code::OK {
+                    run.sent = true;
+                    run.told = None;
+                    run.turns = self.team.turns.get(&run.member).copied().unwrap_or(0);
+                } else if answer.code != code::ASKING {
+                    ended = Some((
+                        model::CatchUpEnd::Failed,
+                        start_failed(&answer.error, &run.agent),
+                    ));
+                }
+            } else if answer.code == code::USAGE
+                && answer.error.contains("already called")
+                && run.renamed < RENAMES
+            {
+                // The folder's broker has an agent of that name this window doesn't show, as
+                // one left from an earlier catch-up: asked again under a free one.
+                run.renamed += 1;
+                let after = (run.member.strip_prefix("catch-up-"))
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(1);
+                let (sessions, gone) = (&self.dock.sessions, &self.team.gone);
+                let free = |name: &String| {
+                    crate::team_core::member_index(sessions, name).is_none()
+                        && !gone.contains_key(name)
+                };
+                let member = (after + 1..)
+                    .map(|n| format!("catch-up-{n}"))
+                    .find(free)
+                    .expect("a free number");
+                run.member = member.clone();
+                if let Err(e) = model::rename_catch_up(&run.root, &run.id, &run.agent, &member) {
+                    self.say(format!("Compass couldn't keep the catch-up's name: {e}"));
+                }
+                self.ask_catch_up_start();
+                return true;
+            } else if answer.code == code::OK && !not_sent {
                 run.sent = true;
+            } else if answer.code == code::OK || answer.code == code::ASKING && not_sent {
+                // Started, but it never said it was ready, or it asks the person something
+                // first: it's given the work once it waits for input.
+                run.told = Some(Instant::now());
             } else {
                 ended = Some((
                     model::CatchUpEnd::Failed,
-                    format!(
-                        "{} didn't say it was ready, so it wasn't given the work. It may be \
-                         asking you something in its tab.",
-                        run.agent
-                    ),
+                    start_failed(&answer.error, &run.agent),
                 ));
             }
         }
+        let Some(run) = &mut self.catch_up else {
+            return changed;
+        };
         let (member, sent, agent) = (run.member.clone(), run.sent, run.agent.clone());
+        let told = run.told;
         let (turns, adopted) = (run.turns, run.adopted);
         let index = self.member_index(&member);
         if index.is_some() && self.catch_up.as_ref().is_some_and(|r| !r.shown) {
@@ -613,7 +749,13 @@ impl App {
         // Its tab closed by the person is a stop, whatever its start had got to; its program
         // gone on its own is said plainly, not as the start's own words for an agent.
         let closed = index.is_none() && self.team.gone.get(&member).is_some_and(|g| !g.exited);
-        let exited = index.is_none_or(|i| self.dock.sessions[i].exited);
+        // Only an agent whose tab came and whose program then ended "ended before it
+        // finished". Where its tab never came, the start's own answer says what went wrong:
+        // refused, or unable to start anything.
+        let exited = match index {
+            Some(index) => self.dock.sessions[index].exited,
+            None => self.team.gone.get(&member).is_some_and(|g| g.exited),
+        };
         let ended = ended.map(|(end, detail)| {
             if closed {
                 (model::CatchUpEnd::Stopped, String::new())
@@ -623,17 +765,70 @@ impl App {
                 (end, detail)
             }
         });
-        let Some((end, detail)) = ended else {
-            let running = self.compass.running.as_mut();
-            return match running {
-                Some(running) if running.asking != asking => {
-                    running.asking = asking;
-                    true
-                }
-                _ => false,
-            };
+        if let Some((end, detail)) = ended {
+            return self.end_catch_up(end, detail);
+        }
+        // Started but never said it was ready: given the work once it says so after all, or
+        // once its screen shows it waiting for input, and never while it asks something.
+        if let (Some(at), Some(index)) = (told, index)
+            && !asking
+            && self.catch_up.as_ref().is_some_and(|run| !run.sending)
+        {
+            let said_ready = self.team.heard.get(&member).is_some_and(|(event, when)| {
+                *when > at && event.state == cellix_agent::AgentState::Idle
+            });
+            let session = &self.dock.sessions[index];
+            if said_ready || session.settled(INPUT_QUIET) && at_input(&session.lines()) {
+                self.give_catch_up_work();
+                changed = true;
+            }
+        }
+        let waiting = match (sent, told, index) {
+            (true, _, _) => Waiting::No,
+            (false, Some(_), _) => Waiting::Told,
+            (false, None, Some(index))
+                if self.doing(index) == Doing::Starting
+                    && self.dock.sessions[index].born.elapsed() > READY_QUIET =>
+            {
+                Waiting::Ready
+            }
+            _ => Waiting::No,
         };
-        self.end_catch_up(end, detail)
+        if let Some(running) = self.compass.running.as_mut()
+            && (running.asking, running.waiting) != (asking, waiting)
+        {
+            running.asking = asking;
+            running.waiting = waiting;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Gives the running catch-up's agent its work, where its start didn't: it never said
+    /// it was ready. Typed in as a message from another agent is, and held while it asks the
+    /// person something.
+    fn give_catch_up_work(&mut self) {
+        let Some(run) = &mut self.catch_up else {
+            return;
+        };
+        // Only once its start has given up on it: till then the start gives it the work.
+        if run.sent || run.sending || run.told.is_none() {
+            return;
+        }
+        run.sending = true;
+        let (reply, answer) = std::sync::mpsc::channel();
+        run.answer = answer;
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Send {
+                name: run.member.clone(),
+                text: crate::compass::catch_up_prompt(run.since.as_deref()),
+                wait: false,
+                force: false,
+                timeout: SEND_WAIT,
+            },
+        };
+        self.catch_up_call(asked, reply);
     }
 
     /// Takes on a catch-up an earlier window of this workspace started, where its agent's tab
@@ -674,8 +869,13 @@ impl App {
             turns: self.team.turns.get(&member).copied().unwrap_or(0),
             member,
             agent: agent.clone(),
+            program: String::new(),
+            since: None,
+            renamed: 0,
             answer,
             sent: true,
+            told: None,
+            sending: false,
             adopted: Some(Instant::now()),
             shown: true,
         });
@@ -684,6 +884,7 @@ impl App {
             id,
             agent,
             asking: false,
+            waiting: Waiting::No,
         });
         true
     }

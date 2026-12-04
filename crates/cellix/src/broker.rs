@@ -330,7 +330,7 @@ mod desk {
                 (display, env, argv)
             } else {
                 let mut env = Vec::new();
-                let own = std::env::current_exe()?;
+                let own = crate::hold::own_program()?;
                 if let Some(folder) = own.parent()
                     && let Some(path) = crate::app::path_with(folder, &path)
                 {
@@ -362,7 +362,9 @@ mod desk {
                 pixels: (0, 0),
                 member: Some(member.clone()),
             };
-            let held = crate::hold::start(&std::env::current_exe()?, &self.folder, &job)?;
+            // Its own program as it is now: this broker may have run since before an upgrade
+            // took away the file it was started from.
+            let held = crate::hold::start(&crate::hold::own_program()?, &self.folder, &job)?;
             let socket = held.socket.clone();
             let mut session = Session::watch(&display, held)?;
             session.tabbed = member.parent.is_none();
@@ -380,7 +382,7 @@ mod desk {
 pub fn launch(root: &Path) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(crate::hold::own_program()?);
     command
         .arg("workspace-broker")
         .arg(root)

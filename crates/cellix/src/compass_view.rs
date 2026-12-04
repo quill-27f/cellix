@@ -17,7 +17,7 @@ use cellix_review::compass::{
     RunStatus, Section, SectionState, Since, SourceKind, Status, lower_is_better,
 };
 
-use crate::compass::Compass;
+use crate::compass::{Compass, Waiting};
 use crate::theme::{Theme, mix};
 
 /// Words that explain, smaller than a row's own.
@@ -122,6 +122,8 @@ pub enum Hit {
     CatchUpTab,
     /// The running catch-up stopped: its agent asked to stop as its tab's × asks.
     CatchUpStop,
+    /// The running catch-up's agent given its work now, the person saying it's ready.
+    CatchUpSend,
     /// The catch-up's notes, in Decisions, to say yes or no to.
     Review(PathBuf),
     /// Record all or Dismiss all, asked about once before it's done.
@@ -1463,27 +1465,64 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
             },
             quiet,
         )];
+        let agent = &running.agent;
+        let mut buttons = vec![
+            (format!("Go to {agent}"), Hit::CatchUpTab),
+            ("Stop catching up".to_string(), Hit::CatchUpStop),
+        ];
+        // Not yet given its instructions, the card keeps the running card's height, so the
+        // sidebar doesn't jump once it is, and its quiet line says what the person may need
+        // to do. While the agent asks something, the red line says so instead, and sending
+        // isn't the first button, since what's sent would land in its question.
+        let mut lead = "Catching up".to_string();
+        let title = match running.waiting {
+            Waiting::No => {
+                format!("{agent} is reading the project's history for the reasons behind it.")
+            }
+            Waiting::Ready => {
+                lead = "Starting catch-up".to_string();
+                lines = if running.asking {
+                    Vec::new()
+                } else {
+                    vec![(
+                        "If it asks you something first, answer it in its tab.".to_string(),
+                        quiet,
+                    )]
+                };
+                format!("{agent} is starting. It gets its instructions once it's ready.")
+            }
+            Waiting::Told => {
+                lead = "Starting catch-up".to_string();
+                lines = vec![(
+                    if running.asking {
+                        "It gets them once it waits for your input.".to_string()
+                    } else {
+                        "It gets them once it waits for your input. If it's asking you \
+                         something, answer it in its tab."
+                            .to_string()
+                    },
+                    quiet,
+                )];
+                let at = usize::from(running.asking);
+                buttons.insert(at, ("Send instructions now".to_string(), Hit::CatchUpSend));
+                format!("{agent} isn't ready for its instructions after a minute.")
+            }
+        };
         if running.asking {
             lines.insert(
                 0,
                 (
-                    format!("{} is asking you something in its tab.", running.agent),
+                    format!("{agent} is asking you something in its tab."),
                     theme.attention,
                 ),
             );
         }
         return Some(Card {
             mark: theme.accent,
-            lead: "Catching up".to_string(),
-            title: format!(
-                "{} is reading the project's history for the reasons behind it.",
-                running.agent
-            ),
+            lead,
+            title,
             lines,
-            buttons: vec![
-                (format!("Go to {}", running.agent), Hit::CatchUpTab),
-                ("Stop catching up".to_string(), Hit::CatchUpStop),
-            ],
+            buttons,
         });
     }
     let last = runs.last();

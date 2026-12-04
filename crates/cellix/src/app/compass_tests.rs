@@ -1235,6 +1235,293 @@ fn a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end()
     assert_eq!((starts, ends), (1, vec!["finished"]));
 }
 
+/// A stand-in for the folder's broker, which runs the window's agents' team: it takes one
+/// start for each of `answers`, says what it was asked on the receiver, and answers with that
+/// line, or holds the start, as one still starting its agent does, till the test says.
+#[cfg(unix)]
+fn stand_in_broker(
+    app: &mut App,
+    answers: Vec<Option<String>>,
+) -> (
+    std::sync::mpsc::Receiver<String>,
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    app.team.remote = true;
+    let socket = cellix_agent::socket_path(app.workspace.root());
+    let folder = socket.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (asked, heard) = std::sync::mpsc::channel();
+    let (done, finish) = std::sync::mpsc::channel::<()>();
+    let broker = std::thread::spawn(move || {
+        for answer in answers {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            asked.send(line).unwrap();
+            match answer {
+                Some(answer) => writeln!(stream, "{answer}").unwrap(),
+                None => {
+                    let _ = finish.recv();
+                }
+            }
+        }
+        let _ = fs::remove_file(&socket);
+    });
+    (heard, done, broker)
+}
+
+/// What the project's log says the catch-ups that ended ended with.
+fn ends_why(root: &Path) -> Vec<String> {
+    model::load(root)
+        .into_iter()
+        .filter(|l| l.kind == "catch_up_end")
+        .map(|l| l.why)
+        .collect()
+}
+
+/// A start that fails at once says why on the card, where it said "Claude Code ended before it
+/// finished" whatever the reason, since the agent's tab wasn't there yet: the user's catch-up
+/// ended 86 ms after it began, each time, the folder's broker unable to start anything (its
+/// program taken away by an upgrade). Try again asks again, and says what went wrong then.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_start_fails_says_why_and_not_that_it_ended() {
+    let (dir, mut app) = catch_up_project((160, 50));
+    let gone = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::FAILED,
+        "could not start Claude Code: No such file or directory (os error 2)",
+    );
+    let away = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::FAILED,
+        "the folder's broker didn't answer: Connection refused (os error 61)",
+    );
+    let (heard, _done, broker) =
+        stand_in_broker(&mut app, vec![Some(gone.line()), Some(away.line())]);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let grid = until(&mut app, "said it didn't finish", |t| {
+        t.contains("Try again")
+    });
+    let text = grid.text();
+    assert!(!text.contains("ended before"), "{text}");
+    assert!(text.contains("couldn't start"), "{text}");
+    assert_eq!(
+        ends_why(dir.path()),
+        ["Cellix couldn't start Claude Code: No such file or directory."]
+    );
+
+    click(&mut app, place(&grid, "Try again", false));
+    heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    let grid = until(&mut app, "said why again", |t| {
+        t.contains("Try again") && t.contains("didn't answer")
+    });
+    assert!(!grid.text().contains("ended before"), "{}", grid.text());
+    let why = ends_why(dir.path());
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(
+        why[1].starts_with("Cellix's broker for this folder didn't answer"),
+        "{why:?}"
+    );
+    broker.join().unwrap();
+}
+
+/// The folder's broker already has an agent called catch-up that this window doesn't show, so
+/// it refuses the start under that name ("already called"), at once and on every Try again.
+/// The catch-up asks again under a free name, and runs; the log knows it by that name, so a
+/// window opened later still finds it.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_name_the_broker_has_starts_under_another() {
+    let (dir, mut app) = catch_up_project((160, 50));
+    let taken = cellix_agent::team::Answer::fail(
+        cellix_agent::team::code::USAGE,
+        "an agent here is already called catch-up: give another --name",
+    );
+    let (heard, done, broker) = stand_in_broker(&mut app, vec![Some(taken.line()), None]);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    let first = heard.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(first.contains("\"name\":\"catch-up\""), "{first}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let second = loop {
+        app.poll();
+        if let Ok(line) = heard.try_recv() {
+            break line;
+        }
+        assert!(Instant::now() < deadline, "{}", screen(&app).text());
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(second.contains("\"name\":\"catch-up-2\""), "{second}");
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("Go to Claude Code"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    assert!(ends_why(dir.path()).is_empty());
+    let runs = model::catch_ups(&model::load(dir.path()), &[]).runs;
+    assert_eq!(runs.len(), 1, "one catch-up, asked twice: {runs:?}");
+    assert_eq!(runs[0].member, "catch-up-2");
+    done.send(()).unwrap();
+    broker.join().unwrap();
+}
+
+/// A company's own build of Claude Code, whose hooks never reach Cellix (its managed settings
+/// may turn plugins off): it says its version its own way, asks first whether to trust the
+/// folder, and once answered waits at its prompt with Claude Code's hint under it. It says
+/// when it's given the catch-up's work, and echoes anything else typed in.
+#[cfg(unix)]
+const SILENT_AGENT: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo 'claude 2.1.336.1884 (ASBX Claude Code, channel head)'
+  exit 0
+fi
+printf 'Do you trust the files in this folder?\n> 1. Yes, proceed\n  2. No, exit\n'
+IFS= read -r answer
+printf '\033[2J\033[H'
+printf 'Welcome to ASBX Claude Code\n\n> \n  ? for shortcuts\n'
+while IFS= read -r line; do
+  case "$line" in
+    "Catch Compass up"*) printf 'given the work\n' ;;
+    "") ;;
+    *) printf 'got: %s\n' "$line" ;;
+  esac
+done
+"#;
+
+/// An agent that never says it's ready, through hooks that don't reach Cellix, was never
+/// given the catch-up's work: its start waited a minute and answered that the work hadn't
+/// gone in, and the card said it didn't finish, while the agent sat at its prompt. Now the
+/// card says it's waiting to give it the work, with a button to give it now; nothing is typed
+/// while the agent asks whether to trust the folder, since that would answer it; and once the
+/// person has answered and the agent waits at its prompt, it's given the work.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, mut app) = catch_up_project((160, 50));
+    let agent = _dir.path().join("bin/claude");
+    fs::write(&agent, SILENT_AGENT).unwrap();
+    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    // Its start's answer, as the team gives it after waiting the longest it waits.
+    let (_, give) = app.catch_up.as_mut().expect("it runs").hold_start();
+    agent_shows(&mut app, "Do you trust the files");
+    let not_sent = cellix_agent::team::Answer::ok(serde_json::json!({
+        "name": "catch-up", "kind": "claude", "started": true, "task_sent": false
+    }));
+    give.send(not_sent.line()).unwrap();
+    let grid = until(&mut app, "said it waits", |t| {
+        t.contains("Send instructions now")
+    });
+    let text = grid.text();
+    assert!(text.contains("Claude Code isn't ready"), "{text}");
+    assert!(!text.contains("Try again"), "{text}");
+    // While it asks, nothing is typed: that would answer it.
+    // Longer than a screen that stays the same is waited on before it's taken as a prompt.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !agent_screen(&app).contains("got"),
+        "{}",
+        agent_screen(&app)
+    );
+    assert!(app.catch_up.as_ref().is_some_and(|r| !r.work_sent()));
+
+    // The person answers it in its tab; it waits at its prompt, and is given the work.
+    let index = app.member_index("catch-up").unwrap();
+    app.dock.sessions[index].send_line("1");
+    agent_shows(&mut app, "given the work");
+    until(&mut app, "said it's reading", |t| {
+        t.contains("Claude Code is reading") && !t.contains("Send instructions")
+    });
+    assert!(app.catch_up.as_ref().is_some_and(|r| r.work_sent()));
+}
+
+/// A company's `claude` can be a script that runs the agent as its child without handing it
+/// its own process: the agent's hooks then name the child, not the program Cellix started,
+/// and their word was taken for another agent's, so it was never heard to be ready. A word
+/// from the program's own child is its word; from one its child ran, with a shell between,
+/// it isn't.
+#[test]
+#[cfg(unix)]
+fn an_agent_run_by_a_wrapper_is_heard_through_its_hooks() {
+    use cellix_agent::AgentState;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut app) = catch_up_project((160, 50));
+    let bin = dir.path().join("bin");
+    fs::write(
+        bin.join("real-agent"),
+        "#!/bin/sh\nprintf 'agent pid %s\\n' $$\nexec cat\n",
+    )
+    .unwrap();
+    // Not `exec`: the wrapper waits on the agent, as a script that sets things up after.
+    let wrapper = bin.join("claude");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n{} \"$@\"\necho wrapper done\n",
+            bin.join("real-agent").display()
+        ),
+    )
+    .unwrap();
+    for file in [&wrapper, &bin.join("real-agent")] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "agent pid");
+    let screen_text = agent_screen(&app);
+    let child: u32 = screen_text
+        .split("agent pid ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|pid| pid.parse().ok())
+        .expect("its pid");
+    let index = app.member_index("catch-up").unwrap();
+    assert_ne!(app.dock.sessions[index].program_pid(), Some(child));
+    let says = |app: &mut App, pid: u32| {
+        app.serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+            session: "s-catch-up".into(),
+            agent: "Claude Code".into(),
+            state: AgentState::Idle,
+            detail: "Ready".into(),
+            folder: String::new(),
+            pid: Some(pid),
+            transcript: String::new(),
+            name: "catch-up".into(),
+            prompt: String::new(),
+            by: None,
+        }));
+    };
+    // A process the agent didn't start isn't it.
+    says(&mut app, 1);
+    assert_eq!(app.doing(index), crate::team_core::Doing::Starting);
+    says(&mut app, child);
+    assert!(
+        matches!(app.doing(index), crate::team_core::Doing::Done(_)),
+        "{:?}",
+        app.doing(index)
+    );
+}
+
 /// A catch-up whose tab the person closes says it was stopped, plainly, with what it kept and
 /// Try again; Try again starts another, and one whose agent ends early says so.
 #[test]

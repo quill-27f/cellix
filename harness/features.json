@@ -9511,5 +9511,54 @@
     "title": "A question that wraps in Ask's field stands a line a row, as the card's answer and a page's paragraph do",
     "test": "a_wrapped_question_is_spaced_as_the_cards_words_are",
     "passes": true
+  },
+  {
+    "id": "own-program-after-upgrade",
+    "milestone": 20,
+    "title": "Cellix finds its own program again once an upgrade took the file it runs from: the file now at that path, else cellix on PATH",
+    "test": "own_program_is_found_again_after_an_upgrade",
+    "passes": true
+  },
+  {
+    "id": "broker-survives-upgrade",
+    "milestone": 20,
+    "title": "A folder's broker started before an upgrade took its program still starts the agents it's asked to",
+    "test": "a_folders_broker_starts_agents_after_an_upgrade_took_its_program",
+    "passes": true
+  },
+  {
+    "id": "window-reattaches-broker",
+    "milestone": 20,
+    "title": "A window whose folder broker was ended attaches again, starting a new one, and what it asks is answered",
+    "test": "a_window_attaches_again_once_its_broker_is_ended",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-start-failed",
+    "milestone": 20,
+    "title": "A catch-up whose start fails at once says why on its card, not that its agent ended before it finished",
+    "test": "a_catch_up_whose_start_fails_says_why_and_not_that_it_ended",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-name-taken",
+    "milestone": 20,
+    "title": "A catch-up whose name the folder's broker already has starts under a free one, and the log knows it by that",
+    "test": "a_catch_up_whose_name_the_broker_has_starts_under_another",
+    "passes": true
+  },
+  {
+    "id": "compass-catch-up-given-work",
+    "milestone": 20,
+    "title": "A catch-up whose agent never says it's ready waits on its card, types nothing while the agent asks, and gives the work once it waits at its prompt",
+    "test": "a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt",
+    "passes": true
+  },
+  {
+    "id": "team-wrapper-hooks",
+    "milestone": 20,
+    "title": "An agent run as the child of a wrapper script is heard through its hooks, and a process it didn't start isn't",
+    "test": "an_agent_run_by_a_wrapper_is_heard_through_its_hooks",
+    "passes": true
   }
 ]

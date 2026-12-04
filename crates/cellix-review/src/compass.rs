@@ -619,6 +619,22 @@ pub fn start_catch_up(root: &Path, by: &str, member: &str) -> io::Result<String>
     Ok(id)
 }
 
+/// Notes the name catch-up `id`'s agent is reached by now, where its start asked again under
+/// another: the one it asked for was taken. Its line again, with the same id.
+pub fn rename_catch_up(root: &Path, id: &str, by: &str, member: &str) -> io::Result<()> {
+    record(
+        root,
+        &Line {
+            kind: "catch_up".to_string(),
+            at: todos::now(),
+            id: id.to_string(),
+            title: member.to_string(),
+            by: by.to_string(),
+            ..Line::default()
+        },
+    )
+}
+
 /// Notes how a catch-up ended, with what went wrong where it didn't finish.
 pub fn end_catch_up(root: &Path, id: &str, end: CatchUpEnd, detail: &str) -> io::Result<()> {
     record(
@@ -651,6 +667,12 @@ pub fn catch_ups(lines: &[Line], notes: &[Note]) -> CatchUps {
     let mut found = CatchUps::default();
     for line in lines {
         match line.kind.as_str() {
+            // Its line again: the name it's reached by, asked for again under another.
+            "catch_up" if found.runs.iter().any(|r| r.id == line.id) => {
+                if let Some(run) = found.runs.iter_mut().find(|r| r.id == line.id) {
+                    run.member = line.title.clone();
+                }
+            }
             "catch_up" => found.runs.push(CatchUp {
                 id: line.id.clone(),
                 at: line.at,

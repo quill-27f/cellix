@@ -11874,9 +11874,13 @@ impl App {
         let env = env.as_slice();
         let size = self.session_size().unwrap_or((80, 24));
         // A browser has nothing worth keeping, and nothing else should end with Cellix.
+        // The program as it is now, should an upgrade have taken away the file this window
+        // was started from.
+        let path = std::env::var_os("PATH").unwrap_or_default();
         let held = self
             .host_program
             .clone()
+            .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
             .filter(|_| name != BROWSER)
             .and_then(|program| {
                 let cell = self.cell_size();
@@ -26035,7 +26039,7 @@ pub(crate) fn launch_line(
     // Any agent can answer a comment with `cellix reply`, under its own name.
     let named = offered.map_or_else(|| crate::agents::display_name(agent), |o| o.name.as_str());
     let mut env = vec![format!("CELLIX_AGENT={named}")];
-    let own_folder = std::env::current_exe()
+    let own_folder = crate::hold::own_program()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
     if let (Some(folder), Some(path)) = (own_folder, std::env::var_os("PATH"))

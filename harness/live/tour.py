@@ -2207,7 +2207,7 @@ def compass_scenes(scratch):
              "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
-             "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow"]
+             "212-compass-catch-up-waiting", "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2289,6 +2289,19 @@ def catch_up_scenes(scratch, tracked, side):
           [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
            ["until", "stand-in"], ["wait", 0.8]],
           cwd=atlas, size="160x44", expect="Go to Claude Code", env=env)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    with open(log, "w") as f:
+        f.write(kept)
+    # The stand-in never says it's ready, as where an agent's hooks don't reach Cellix: after
+    # a few seconds the card says what it waits for. Sessions of its own, so the last scene's
+    # stopped tab isn't offered here.
+    cache = tempfile.mkdtemp(prefix="cxc", dir="/tmp")
+    env = {**env, "XDG_CACHE_HOME": cache}
+    compass_home(tracked)
+    shoot("212-compass-catch-up-waiting",
+          [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
+           ["until", "stand-in"], ["until", "Starting catch-up"], ["wait", 0.5]],
+          cwd=atlas, size="160x44", expect="Starting catch-up", env=env)
     subprocess.run(["pkill", "-9", "-f", cache])
     with open(log, "w") as f:
         f.write(kept)

@@ -671,9 +671,13 @@ impl Team {
         let Some(index) = member_index(sessions, &event.name) else {
             return;
         };
+        // Its own process, or one that process started itself: a wrapper such as a company's
+        // `claude` script runs the agent as its child, and the agent's hooks name that child.
+        // One started by an agent it ran, with a shell between, is another agent's news.
         let own = sessions[index].program_pid();
         if let (Some(said), Some(own)) = (event.pid, own)
             && said != own
+            && crate::hold::parent_of(said) != Some(own)
         {
             return;
         }

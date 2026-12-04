@@ -485,6 +485,9 @@ pub struct Server {
     /// holding the socket itself.
     #[cfg(unix)]
     _link: Option<route::Link>,
+    /// How to attach to the folder's broker again, should it go.
+    #[cfg(unix)]
+    rejoin: Option<Rejoin>,
 }
 
 /// What tells this server's socket file from one a later Cellix put in its place.
@@ -717,6 +720,8 @@ fn bind(
         requests,
         #[cfg(unix)]
         _link: None,
+        #[cfg(unix)]
+        rejoin: None,
     })
 }
 
@@ -734,14 +739,61 @@ pub fn attach(
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
-    let (link, took) = route::attach(root, comments, sender, modes, launch)?;
+    let (link, took) = route::attach(root, comments.clone(), sender, modes, launch)?;
     let server = Server {
         path: socket_path(root),
         owner: Owner::Broker(link.front.clone()),
         requests,
         _link: Some(link),
+        rejoin: Some(Rejoin {
+            root: root.to_path_buf(),
+            comments,
+            passive: modes.0,
+            pane: modes.2,
+        }),
     };
     Ok((server, took))
+}
+
+/// What a window attached to its folder's broker attaches with again.
+#[cfg(unix)]
+struct Rejoin {
+    root: PathBuf,
+    comments: SharedComments,
+    passive: bool,
+    pane: bool,
+}
+
+#[cfg(unix)]
+impl Server {
+    /// Whether this window's folder broker is gone, or runs on from a program an upgrade took
+    /// away, so the window needs another: nothing reaches it from agents till then, and what
+    /// it asks of their team goes nowhere.
+    pub fn broker_gone(&self) -> bool {
+        self._link.as_ref().is_some_and(route::Link::gone)
+    }
+
+    /// Attaches again to the folder's broker, as the window first did, starting one with
+    /// `launch` where none answers, and ending one whose program an upgrade took away;
+    /// `always` is whether agents here may always start others, as the window keeps it now.
+    /// What the window says to it goes through `words` from now on.
+    pub fn attach_again(
+        &mut self,
+        always: bool,
+        launch: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let Some(rejoin) = &self.rejoin else {
+            return Err(io::Error::other("not attached to a broker"));
+        };
+        let (sender, requests) = channel();
+        let modes = (rejoin.passive, always, rejoin.pane);
+        let comments = rejoin.comments.clone();
+        let (link, _) = route::attach(&rejoin.root, comments, sender, modes, launch)?;
+        self.owner = Owner::Broker(link.front.clone());
+        self.requests = requests;
+        self._link = Some(link);
+        Ok(())
+    }
 }
 
 /// Sends one request to the Cellix serving `root`.
