@@ -9825,6 +9825,6 @@
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
-    "passes": false
+    "passes": true
   }
 ]

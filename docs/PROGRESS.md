@@ -6095,3 +6095,15 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
   actual terminal renders of engineering, research and 100-column navigation in scenes
   235–237. Scientific values in those captures belong to synthetic fixtures.
+## Approved project harness revisions (2026-12-05)
+
+- Unix users can review and approve the saved contract and strategy, inspect earlier revisions, and pin a workspace To-do to its reviewed scope. The existing broker reads the local revision after restart. A changed or closed pinned task cannot produce a worker brief.
+- The real CLI/PTY test `active_work_keeps_its_approved_contract_when_a_proposal_is_edited` passed. It covers stale confirmation, repeat approval, separate workspaces, task edits, removal and recreation, journal rewrites, sequence overflow, symlink rejection, and persistent dispatch blockers after a broker restart. An independent review checked the store, broker and regression controls.
+- Corrected the late-terminal-reply PTY test's clean-tab assertion. It now checks the close mark on the actual file tab. Compass can legitimately display a pending-work dot elsewhere in the frame. The caret, saved content and terminal reply checks remain in the test.
+- The transfer PTY fixture uses its temporary account home so personal Compass notification counts cannot truncate its transfer status. The file-name, content and packet checks still exercise the real binary.
+- Worker isolation, provider account and billing attestation, native execution and Windows approval storage remain unverified. The broker denies every harness dispatch. Adoption and task binding confer no execution permission.
+
+Integration verification exposed a transient failure on a second Compass recommendation
+request. The workspace journal now explicitly unlocks at scope exit and allows a short
+wait for a concurrent writer. An inherited descriptor regression keeps a second copy
+open while acquiring the same journal for the next action.

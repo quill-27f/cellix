@@ -341,6 +341,14 @@ To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.
 
+On Unix, `cellix harness approve` reviews the saved proposal and records an immutable local
+revision. Copy its full revision ID to `cellix harness pin '#1' REVISION_ID`. That To-do's
+brief will keep the reviewed contract and strategy across subsequent edits. Inspect the
+history with `cellix harness revisions` or read a full snapshot with `cellix harness revision ID`.
+With the workspace broker running, `cellix harness preflight TODO_ID` reports the execution
+blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
+and provider account support.
+
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance
