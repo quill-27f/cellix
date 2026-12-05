@@ -2,7 +2,7 @@ use cellix::harness_revisions::scheduler::{self, Action, Constraints, Request};
 use serde::Serialize;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 
-fn confirm(label: &str, value: &impl Serialize) -> io::Result<()> {
+pub(super) fn confirm(label: &str, value: &impl Serialize) -> io::Result<()> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(io::Error::other(
             "confirm this native task binding in a local terminal",
@@ -50,10 +50,10 @@ pub(super) fn command(args: &[&str]) -> io::Result<String> {
             let pin = cellix::harness_revisions::History::read(&root)?;
             let reviewed = serde_json::json!({"workspace":root,"binding":grant,"pinned_work":pin.pins.get(*task),
                 "contract":pin.revision(&grant.revision)?.proposal.contract,
-                "capability_source":"local_operator","provider_source":"broker_job_kind","execution_boundary":"existing native session permissions",
+                "capability_source":"local_operator","provider_source":"broker_job_or_scoped_grant","execution_boundary":"existing native session permissions",
                 "additional_provider_turns":0});
             confirm(
-                "Allow this named leader to delegate this work for the selected worker to pull?",
+                "Allow this named leader to delegate the pinned work for the selected worker to pull? External participants receive the pinned contract, task context and scoped review findings.",
                 &reviewed,
             )?;
             let (leader, consumer) = scheduler::sessions(&root, lead, worker)?;
@@ -70,13 +70,36 @@ pub(super) fn command(args: &[&str]) -> io::Result<String> {
             scheduler::release(&root, &shown, reason)?;
             serde_json::to_value(scheduler::for_task(&root, task)?)?
         }
-        [operation, task, attempt] => {
+        [operation, task, attempt, options @ ..] => {
             let action = match *operation {
                 "delegate" => Action::Delegate,
                 "pull" => Action::Pull,
                 "ack" => Action::Acknowledge,
                 "finish" => Action::Finish,
                 _ => return Err(io::Error::other("unknown native delivery action")),
+            };
+            let report = match options {
+                [] => None,
+                ["--summary", summary, files @ ..] if action == Action::Finish => {
+                    let mut artifacts = vec![];
+                    for pair in files.chunks(2) {
+                        let ["--artifact", path] = pair else {
+                            return Err(io::Error::other(
+                                "give each worker artifact as --artifact PATH",
+                            ));
+                        };
+                        artifacts.push((*path).into());
+                    }
+                    Some(scheduler::WorkerReport {
+                        summary: (*summary).into(),
+                        artifacts,
+                    })
+                }
+                _ => {
+                    return Err(io::Error::other(
+                        "finish optionally accepts --summary TEXT and --artifact PATH",
+                    ));
+                }
             };
             let attempt = attempt
                 .parse()
@@ -87,6 +110,7 @@ pub(super) fn command(args: &[&str]) -> io::Result<String> {
                     action,
                     task: (*task).into(),
                     attempt,
+                    report,
                 },
             )?
         }

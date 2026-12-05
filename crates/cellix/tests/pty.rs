@@ -5894,6 +5894,7 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
           if [ "$action" = inbox ]; then set -- inbox; else set -- "$action" "$task" 1; fi
           if [ "$action" = finish ] && [ "$received" = "$task" ]; then
               awk '{hits += $1} END {printf "hits=%d total=%d rate=%.2f", hits, NR, hits/NR}' fixture-judgements.txt > "baseline-$task.txt"
+              set -- "$@" --summary "Measured held-out baseline" --artifact "baseline-$task.txt"
           fi
           "$CELLIX_FIXTURE_PROGRAM" harness native "$@" > "$tag.tmp" 2> "$tag.err"
           status=$?
@@ -6223,6 +6224,66 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
             "confirm",
         );
     }
+    // A configured stdio lead can delegate through precisely the same binding to
+    // the real held native worker process. The provider itself is a stand-in.
+    confirm(
+        &[
+            "external",
+            "authorize",
+            "stdio-lead",
+            "desktop",
+            "codex",
+            "lead",
+        ],
+        "confirm",
+    );
+    let credential = std::fs::read_dir(home.path().join(".config/cellix/harness-revisions"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|p| p.extension().is_some_and(|x| x == "key"))
+        .unwrap();
+    let mut desktop = AssignedClient::start(
+        &root,
+        home.path(),
+        &dunce::canonicalize(credential).unwrap(),
+    );
+    let mixed =
+        cellix_review::todos::add(&root, "Score the held-out baseline", "you", "you", None, "")
+            .unwrap();
+    json(&["pin", &mixed, rev]);
+    confirm(
+        &[
+            "assignment",
+            "bind",
+            &mixed,
+            "grant:stdio-lead",
+            "fake-claude",
+        ],
+        "confirm",
+    );
+    let next = desktop.call(serde_json::json!({"operation":"inbox"}));
+    assert_eq!(next["structuredContent"]["tasks"][0]["task"], mixed);
+    let delivered = desktop
+        .call(serde_json::json!({"operation":"step","action":"delegate","task":mixed,"attempt":1}));
+    assert_eq!(delivered["structuredContent"]["delivery"], "delegated");
+    assert_eq!(
+        action(&claude, "pull", &mixed, "mixed-pull", true)["handoff"]["task"],
+        mixed
+    );
+    action(&claude, "ack", &mixed, "mixed-ack", true);
+    action(&claude, "finish", &mixed, "mixed-finish", true);
+    let result = desktop.call(serde_json::json!({"operation":"status","task":mixed,"attempt":1}));
+    assert_eq!(
+        result["structuredContent"]["worker_report"]["artifacts"][0],
+        format!("baseline-{mixed}.txt")
+    );
+    assert_eq!(result["structuredContent"]["acceptance_revalidated"], false);
+    assert_eq!(
+        std::fs::read_to_string(root.join(format!("baseline-{mixed}.txt"))).unwrap(),
+        "hits=3 total=4 rate=0.75"
+    );
+    assert_eq!(json(&["native", "show", &mixed])["state"], "reported");
     let single = cellix_review::todos::add(
         &root,
         "Measure the held-out baseline",
@@ -6646,4 +6707,383 @@ fn requesting_compass_recommendations_pins_the_displayed_criteria_without_duplic
         let status = json(&["harness", "acceptance", "show", &id]);
         assert_eq!(status["status"], "unverified");
     }
+}
+
+#[cfg(unix)]
+struct AssignedClient {
+    process: std::process::Child,
+    input: std::process::ChildStdin,
+    output: std::io::BufReader<std::process::ChildStdout>,
+}
+
+#[cfg(unix)]
+impl AssignedClient {
+    fn start(root: &Path, home: &Path, key: &Path) -> Self {
+        use serde_json::json;
+        use std::process::{Command, Stdio};
+        let mut process = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home)
+            .args(["mcp", "serve", "--workspace"])
+            .arg(root)
+            .arg("--worker-grant-file")
+            .arg(key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = process.stdin.take().unwrap();
+        let output = std::io::BufReader::new(process.stdout.take().unwrap());
+        let mut client = Self {
+            process,
+            input,
+            output,
+        };
+        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}});
+        writeln!(client.input, "{init}").unwrap();
+        assert_eq!(client.reply()["id"], 1);
+        let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+        writeln!(client.input, "{ready}").unwrap();
+        client
+    }
+
+    fn reply(&mut self) -> serde_json::Value {
+        use std::io::BufRead;
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn call(&mut self, args: serde_json::Value) -> serde_json::Value {
+        let msg = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"assigned_work","arguments":args}});
+        writeln!(self.input, "{msg}").unwrap();
+        self.reply()["result"].clone()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for AssignedClient {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// Operator approvals use a real PTY. Each MCP call starts a fresh local stdio
+/// server to exercise restart, workspace selection and ambiguous delivery.
+#[cfg(unix)]
+#[test]
+fn external_participants_share_pinned_assignments_without_replay_or_privilege_escalation() {
+    use serde_json::{Value, json};
+    use std::os::unix::fs::MetadataExt;
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let env = [("HOME", home.path())];
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .envs(env)
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let get = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut screen = Screen::start_with(&root, args, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        screen.wait_exit();
+    };
+    let rpc = |key: &Path, args: Value| AssignedClient::start(&root, home.path(), key).call(args);
+    let proposal =
+        cellix::harness::preview("Measure the baseline", &[], &["Measured run"], None).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    confirm(&["harness", "approve"], "approve");
+    let h = get(&["harness", "revisions"]);
+    let rev = h["head"].as_str().unwrap();
+    confirm(
+        &[
+            "harness",
+            "transfer",
+            "0",
+            rev,
+            "set-lead",
+            "claude",
+            "Operator selected external lead",
+        ],
+        "confirm",
+    );
+    for (id, name, provider, role) in [
+        ("lead-1", "desktop", "claude", "lead"),
+        ("worker-1", "external", "codex", "worker"),
+        ("worker-2", "external", "codex", "worker"),
+    ] {
+        confirm(
+            &[
+                "harness",
+                "external",
+                "authorize",
+                id,
+                name,
+                provider,
+                role,
+                "--capability",
+                "coding",
+            ],
+            "confirm",
+        );
+    }
+    let dir = home.path().join(".config/cellix/harness-revisions");
+    let mut keys = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "key") {
+            let key: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+            keys.insert(
+                key["id"].as_str().unwrap().to_string(),
+                dunce::canonicalize(path).unwrap(),
+            );
+        }
+    }
+    let lead = &keys["lead-1"];
+    let worker = &keys["worker-1"];
+    let shadow = &keys["worker-2"];
+    let cfg = tempfile::tempdir().unwrap();
+    let client = cfg.path().join("desktop.json");
+    std::fs::write(&client, r#"{"mcpServers":{"other":{"command":"keep"}}}"#).unwrap();
+    let root_arg = root.to_str().unwrap();
+    let key_arg = worker.to_str().unwrap();
+    let manage = |verb: &str| {
+        cli(&[
+            "mcp",
+            verb,
+            "scoped",
+            "--client-config",
+            client.to_str().unwrap(),
+            "--workspace",
+            root_arg,
+            "--worker-grant-file",
+            key_arg,
+        ])
+    };
+    assert!(manage("install").status.success());
+    let config = std::fs::read_to_string(&client).unwrap();
+    let key: Value = serde_json::from_slice(&std::fs::read(worker).unwrap()).unwrap();
+    assert!(config.contains(key_arg));
+    assert!(!config.contains(key["secret"].as_str().unwrap()));
+    let mut scoped = AssignedClient::start(&root, home.path(), worker);
+    let list = json!({"jsonrpc":"2.0","id":3,"method":"tools/list"});
+    writeln!(scoped.input, "{list}").unwrap();
+    let listed = scoped.reply();
+    let exposed = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(exposed.len(), 1);
+    assert_eq!(exposed[0]["name"], "assigned_work");
+    drop(scoped);
+    let linked = cfg.path().join("credential-copy");
+    std::fs::hard_link(worker, &linked).unwrap();
+    assert!(
+        !cli(&[
+            "mcp",
+            "serve",
+            "--workspace",
+            root_arg,
+            "--worker-grant-file",
+            key_arg
+        ])
+        .status
+        .success()
+    );
+    std::fs::remove_file(linked).unwrap();
+    let foreign = tempfile::tempdir().unwrap();
+    assert!(
+        !cli(&[
+            "mcp",
+            "serve",
+            "--workspace",
+            foreign.path().to_str().unwrap(),
+            "--worker-grant-file",
+            key_arg
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !cli(&[
+            "mcp",
+            "serve",
+            "--workspace",
+            root_arg,
+            "--worker-grant-file",
+            key_arg,
+            "--allow-reviews",
+            "third-party"
+        ])
+        .status
+        .success()
+    );
+    let forged = rpc(worker, json!({"operation":"inbox","participant":"desktop"}));
+    assert_eq!(forged["isError"], true);
+    let bind = |outcome: &str| {
+        let task = cellix_review::todos::add(&root, outcome, "you", "you", None, "").unwrap();
+        get(&["harness", "pin", &task, rev]);
+        let common = [
+            "harness",
+            "assignment",
+            "bind",
+            &task,
+            "grant:lead-1",
+            "grant:worker-1",
+        ];
+        let mut denied = common.to_vec();
+        denied.extend(["--requires", "gpu", "--capable", "gpu"]);
+        assert!(String::from_utf8_lossy(&cli(&denied).stderr).contains("capability"));
+        let mut allowed = common.to_vec();
+        allowed.extend(["--requires", "coding"]);
+        confirm(&allowed, "confirm");
+        task
+    };
+    let step = |actor: &Path, task: &str, action: &str| {
+        rpc(
+            actor,
+            json!({"operation":"step","task":task,"action":action,"attempt":1}),
+        )
+    };
+    for round in [1, 2] {
+        let task = bind(&format!("Measure holdout {round}"));
+        assert_eq!(
+            rpc(lead, json!({"operation":"inbox"}))["structuredContent"]["tasks"][0]["task"],
+            task
+        );
+        assert_eq!(
+            rpc(shadow, json!({"operation":"inbox"}))["structuredContent"]["tasks"],
+            json!([])
+        );
+        assert_eq!(
+            step(shadow, &task, "pull"),
+            step(shadow, "other-unassigned", "pull")
+        );
+        assert_eq!(
+            step(lead, &task, "delegate")["structuredContent"]["delivery"],
+            "delegated"
+        );
+        let offered = step(worker, &task, "pull");
+        assert_eq!(offered["structuredContent"]["handoff"]["revision"], rev);
+        assert_eq!(offered["structuredContent"]["handoff"]["task"], task);
+        assert!(
+            step(worker, &task, "pull")["structuredContent"]
+                .get("handoff")
+                .is_none()
+        );
+        assert_eq!(
+            get(&["harness", "native", "show", &task])["state"],
+            "offered"
+        );
+        if round == 1 {
+            assert_eq!(
+                step(worker, &task, "acknowledge")["structuredContent"]["delivery"],
+                "acknowledged"
+            );
+            let submit = |summary: &str, path: &str| {
+                rpc(
+                    worker,
+                    json!({"operation":"step","task":task,"attempt":1,"action":"finish","report":{"summary":summary,"artifacts":[path]}}),
+                )
+            };
+            assert_eq!(submit("Scored baseline", "../outside")["isError"], true);
+            let report = submit("Scored baseline", "measurements.txt");
+            assert_eq!(
+                submit("Different account", "measurements.txt")["isError"],
+                true
+            );
+            let result = rpc(lead, json!({"operation":"status","task":task,"attempt":1}));
+            assert_eq!(
+                result["structuredContent"]["worker_report"]["summary"],
+                "Scored baseline"
+            );
+            assert_eq!(
+                result["structuredContent"]["worker_report"]["artifacts"][0],
+                "measurements.txt"
+            );
+            assert_eq!(
+                rpc(
+                    shadow,
+                    json!({"operation":"status","task":task,"attempt":1})
+                )["isError"],
+                true
+            );
+            assert_eq!(report["structuredContent"]["delivery"], "reported");
+            assert_eq!(
+                report["structuredContent"]["outcome_status"],
+                "not_evaluated"
+            );
+        } else {
+            let mut retained = AssignedClient::start(&root, home.path(), worker);
+            assert_eq!(
+                retained.call(json!({"operation":"inbox"}))["structuredContent"]["tasks"][0]["task"],
+                task
+            );
+            get(&["harness", "external", "revoke", "worker-1"]);
+            assert_eq!(
+                retained.call(
+                    json!({"operation":"step","task":task,"attempt":1,"action":"acknowledge"})
+                )["isError"],
+                true
+            );
+            assert!(
+                !cli(&[
+                    "mcp",
+                    "serve",
+                    "--workspace",
+                    root_arg,
+                    "--worker-grant-file",
+                    key_arg
+                ])
+                .status
+                .success()
+            );
+            assert_eq!(step(shadow, &task, "acknowledge")["isError"], true);
+            assert_eq!(
+                get(&["harness", "native", "show", &task])["state"],
+                "offered"
+            );
+        }
+    }
+    let mut changed = proposal;
+    changed.strategy.preferred_lead = Some("claude".into());
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&changed).unwrap(),
+    )
+    .unwrap();
+    confirm(&["harness", "approve"], "approve");
+    let new = get(&["harness", "revisions"]);
+    let next_rev = new["head"].as_str().unwrap();
+    assert_ne!(next_rev, rev);
+    let next_task =
+        cellix_review::todos::add(&root, "New revision", "you", "you", None, "").unwrap();
+    get(&["harness", "pin", &next_task, next_rev]);
+    let denied = cli(&[
+        "harness",
+        "assignment",
+        "bind",
+        &next_task,
+        "grant:lead-1",
+        "grant:worker-2",
+    ]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("pinned revision"));
+    assert!(manage("disconnect").status.success());
+    let config: Value = serde_json::from_slice(&std::fs::read(client).unwrap()).unwrap();
+    assert_eq!(config, json!({"mcpServers":{"other":{"command":"keep"}}}));
 }

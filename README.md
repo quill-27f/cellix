@@ -418,6 +418,35 @@ status. Inspect the checkout before `cellix harness native reconcile TODO_ID
 "reason"` and explicitly authorize any replacement attempt. The local broker
 supports peer-verified delivery on macOS and Linux.
 
+For a local stdio client that will participate as an external lead or worker,
+issue a private grant in the main workspace and bind a pinned To-do. Select the
+same logical provider as the active project lead when authorizing a lead.
+
+```text
+cellix harness external authorize design-lead desktop-designer claude lead --capability visual
+cellix harness assignment bind TODO_ID grant:design-lead codex-1
+cellix mcp config design --workspace /path/to/main --worker-grant-file /absolute/private/credential.key
+```
+
+Use the credential path printed by the first command. Existing MCP install,
+check and disconnect commands accept the same flag. A binding can use a native
+session name or `grant:ID` in either role. A client starts with the
+`assigned_work` tool and `{"operation":"inbox"}`. For an assigned row it sends
+`{"operation":"step","task":"TODO_ID","attempt":1,"action":"delegate"}` as lead,
+or `pull`, `acknowledge` and `finish` as worker. Finish optionally includes a
+`report` with a plain `summary` and up to three workspace-relative `artifacts`.
+Either bound participant can request `{"operation":"status","task":"TODO_ID","attempt":1}`
+to retrieve the worker's result and references. A native worker can submit the same
+report with `finish TODO_ID ATTEMPT --summary TEXT --artifact PATH`. Artifact
+references in these reports are worker declarations. Reopening the connection retains
+the delivery state. An offered task whose answer was lost needs operator
+reconciliation. `cellix harness external list` shows grants and declared roles.
+`cellix harness external revoke GRANT` also stops already-connected clients from
+using that grant. Issue a new ID when changing capabilities or approved revision.
+The client controls when it connects. The grant authenticates possession of a
+local credential. Its host supplies the browser, filesystem permissions, model
+and account.
+
 Use `cellix harness pause REQUEST_ID "reason"` to stop new delivery. Inspect
 `cellix harness control`, then use `cellix harness resume PAUSE_ID REQUEST_ID
 "reason"` from the local terminal to resume that specific pause. Already-delivered

@@ -6403,3 +6403,21 @@ A real terminal approved a combined UI and production project. Two selected reco
 ## Parallel work in separate checkouts
 
 A CLI and broker test bound two held processes to independent stages in distinct Git worktrees. It rejected the wrong role, missing capability, checkout contention and attempts beyond the approved limit. The sessions were deterministic fixtures. No hosted model turn was requested.
+
+## Scoped external workers and native result retrieval
+
+A local operator can grant a configured stdio client one role and checkout on a
+specific approved revision. External and native participants share the same
+pinned To-do, delivery attempt, checkout claim and pause control. The worker
+can report a short implementation result with workspace-relative artifact
+references. The lead can retrieve that result after a reconnect. The acceptance
+service still verifies the actual evidence.
+
+Two guarded PTY tests passed in the feature checkout. One used real stdio client
+connections to verify scope across workspaces, task IDs, roles, revisions and
+revoked generations. It kept a connection open through revocation, retried an
+uncertain pull, and checked that config disconnect preserved another server. The
+other delegated from stdio to a held native worker through the live broker and
+retrieved its result for a four-row scoring fixture. Provider programs were
+deterministic stand-ins. Authenticated Desktop chat, the Code tab and a real
+model executing assigned work still require their own validation.

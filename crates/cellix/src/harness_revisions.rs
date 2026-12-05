@@ -3,6 +3,7 @@
 pub mod evaluation;
 pub mod leadership;
 
+pub mod external;
 pub mod outcomes;
 pub mod reviews;
 pub mod run_control;
@@ -83,6 +84,8 @@ pub struct History {
     pub outcomes: BTreeMap<String, Vec<outcomes::Outcome>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     bindings: BTreeMap<String, Vec<scheduler::Binding>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    worker_grants: BTreeMap<String, external::Grant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     run_control: Vec<run_control::Change>,
 }
@@ -200,6 +203,7 @@ fn empty(workspace: Workspace) -> History {
         reviews: BTreeMap::new(),
         outcomes: BTreeMap::new(),
         bindings: BTreeMap::new(),
+        worker_grants: BTreeMap::new(),
         run_control: Vec::new(),
     }
 }
@@ -256,7 +260,8 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=7 | 9)
+        if !matches!(history.schema_version, 1..=7 | 9..=10)
+            || history.schema_version < 10 && !history.worker_grants.is_empty()
             || history.schema_version < 9 && !history.stage_links.is_empty()
             || (history.schema_version < 2 && !history.coordination.is_empty())
             || (history.schema_version < 3 && !history.reviews.is_empty())
@@ -308,6 +313,7 @@ impl History {
         reviews::validate(&history)?;
         outcomes::validate(&history)?;
         stages::validate(&history)?;
+        external::validate(&history)?;
         scheduler::validate(&history)?;
         run_control::validate(&history)?;
         Ok(history)
