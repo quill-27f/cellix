@@ -336,6 +336,20 @@ With the workspace broker running, `cellix harness preflight TODO_ID` reports th
 blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
 and provider account support.
 
+To name or transfer the project lead, read `cellix harness leadership`. Use the reported
+sequence and approved revision with
+`cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER "Reason"` and confirm
+in the terminal. Use a fresh request ID for each change. Repeating the exact command
+recovers its original receipt. The receipt names the previous lead and captures the
+pending work, blocked work and pinned revisions for the incoming lead.
+
+Report provider status independently with
+`cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER unavailable "Reason"`.
+The other supported states are `available` and `unknown`. Updating availability leaves
+leadership and task ownership in place. `cellix harness leadership REQUEST_ID` retrieves
+a saved handoff. `cellix harness leadership --broker` reads current state from the live
+workspace broker. Approved contracts can be inspected with `cellix harness revision ID`.
+
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance

@@ -9770,5 +9770,12 @@
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
     "passes": true
+  },
+  {
+    "id": "harness-manual-leadership",
+    "milestone": 24,
+    "title": "Transfer logical leadership with an approved handoff and independent provider status",
+    "test": "manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback",
+    "passes": true
   }
 ]

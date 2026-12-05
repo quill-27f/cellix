@@ -3944,6 +3944,25 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
     assert!(escaped.stdout.is_empty());
     std::fs::remove_file(&log).unwrap();
     std::fs::rename(&held, &log).unwrap();
+    std::fs::hard_link(&log, &held).unwrap();
+    let linked = cli(&["harness", "brief", &id]);
+    assert!(!linked.status.success());
+    assert!(linked.stdout.is_empty());
+    std::fs::remove_file(&held).unwrap();
+    assert!(cli(&["harness", "brief", &id]).status.success());
+    let original = std::fs::read(&log).unwrap();
+    let collision = serde_json::json!({"kind":"replace","at":1,"source":"other","owner":"other",
+        "items":[{"id":id,"text":"Measure recall","state":"todo"}]});
+    let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(file, "{collision}").unwrap();
+    assert!(
+        with_broker()["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_recreated")
+    );
+    std::fs::write(&log, original).unwrap();
     cellix_review::todos::remove(&root, &id).unwrap();
     let recovered = with_broker();
     assert_eq!(recovered["revision"], first);
@@ -3996,4 +4015,238 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
             .unwrap()
             .contains("numbers need local review")
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback() {
+    use serde_json::Value;
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = home.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        let o = Command::new(bin)
+            .arg("harness")
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let ready = |args: &[&str], prompt| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &[("HOME", home)]);
+        screen.wait_for(prompt);
+        screen
+    };
+    let confirm = |args: &[&str], ok| {
+        let mut screen = ready(args, "Type confirm");
+        screen.send(b"confirm\r");
+        assert_eq!(screen.wait_end().success(), ok, "{}", screen.contents());
+    };
+    let p = cellix::harness::preview(
+        "Check the measured baseline",
+        &[],
+        &["Held-out recall exceeds 0.8"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(&root, &p).unwrap();
+    let mut approve = ready(&["approve"], "Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let observed = cli(&["leadership"]);
+    let rev = observed["approved_revision"].as_str().unwrap();
+    assert!(observed["coordination"]["lead"].is_null());
+    let id = cellix_review::todos::add(&root, "Measure recall", "you", "you", None, "").unwrap();
+    cli(&["pin", &id, rev]);
+    let other =
+        cellix_review::todos::add(&root, "Ask for independent review", "you", "you", None, "")
+            .unwrap();
+    confirm(
+        &[
+            "transfer",
+            "0",
+            &"0".repeat(64),
+            "stale-approval",
+            "claude",
+            "Stale approval",
+        ],
+        false,
+    );
+    let lead = [
+        "transfer",
+        "0",
+        rev,
+        "lead-1",
+        "claude",
+        "Start project coordination",
+    ];
+    confirm(&lead, true);
+    let first = cli(&["leadership", "lead-1"]);
+    assert_eq!(first["previous_lead"], Value::Null);
+    assert_eq!(
+        first["approved_proposal"]["contract"]["objective"],
+        "Check the measured baseline"
+    );
+    assert_eq!(first["request"]["action"]["provider"], "claude");
+    assert_eq!(first["handoff"]["work"][0]["id"], id);
+    assert_eq!(first["handoff"]["work"][0]["pinned_revision"], rev);
+    assert_eq!(first["handoff"]["work"][1]["id"], other);
+    assert_eq!(first["handoff"]["work"][1]["situation"], "awaiting_pin");
+    let out = [
+        "availability",
+        "1",
+        rev,
+        "quota",
+        "claude",
+        "unavailable",
+        "Operator observed quota limit",
+    ];
+    confirm(&out, true);
+    assert_eq!(cli(&["leadership"])["coordination"]["lead"], "claude");
+    let takeover = [
+        "transfer",
+        "2",
+        rev,
+        "takeover",
+        "codex",
+        "Continue the same work",
+    ];
+    let mut left = ready(&takeover, "Type confirm");
+    let mut rival = ready(
+        &[
+            "transfer",
+            "2",
+            rev,
+            "rival",
+            "another",
+            "Concurrent change",
+        ],
+        "Type confirm",
+    );
+    left.send(b"confirm\r");
+    left.wait_exit();
+    rival.send(b"confirm\r");
+    assert!(!rival.wait_end().success());
+    confirm(&takeover, true);
+    confirm(
+        &[
+            "transfer",
+            "2",
+            rev,
+            "takeover",
+            "codex",
+            "Different reason",
+        ],
+        false,
+    );
+    confirm(
+        &[
+            "transfer",
+            "3",
+            rev,
+            "blocked",
+            "claude",
+            "Still unavailable",
+        ],
+        false,
+    );
+    confirm(
+        &[
+            "availability",
+            "3",
+            rev,
+            "reset",
+            "claude",
+            "available",
+            "Operator observed recovery",
+        ],
+        true,
+    );
+    let current = cli(&["leadership"]);
+    assert_eq!(current["coordination"]["sequence"], 4);
+    assert_eq!(current["coordination"]["lead"], "codex");
+    assert_eq!(current["dispatch_allowed"], false);
+    assert_eq!(current["worker_initialization"], "unverified");
+    // Editing the original proposal does not change the approved contract or this pin.
+    let draft = cellix::harness::preview("Different objective", &[], &[], None).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&draft).unwrap(),
+    )
+    .unwrap();
+    cellix_review::todos::edit(&root, &id, "A different assignment").unwrap();
+    confirm(
+        &[
+            "transfer",
+            "4",
+            rev,
+            "return",
+            "claude",
+            "Manual return after recovery",
+        ],
+        true,
+    );
+    let received = cli(&["leadership", "return"]);
+    assert_eq!(received["previous_lead"], "codex");
+    assert_eq!(received["request"]["approved_revision"], rev);
+    assert_eq!(received["handoff"]["work"][0]["situation"], "todo_changed");
+    assert_eq!(received["handoff"]["work"][0]["outcome"], "Measure recall");
+    confirm(&lead, true);
+    assert_eq!(cli(&["leadership", "lead-1"]), first);
+    let check = || {
+        let mut broker = Command::new(bin)
+            .arg("workspace-broker")
+            .arg(&root)
+            .env("HOME", home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + WAIT;
+        let result = loop {
+            let o = Command::new(bin)
+                .args(["harness", "leadership", "--broker"])
+                .current_dir(&root)
+                .env("HOME", home)
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .output()
+                .unwrap();
+            if o.status.success() {
+                break serde_json::from_slice::<Value>(&o.stdout).unwrap();
+            }
+            if Instant::now() >= deadline {
+                let _ = broker.kill();
+                let _ = broker.wait();
+                panic!(
+                    "broker did not return workspace leadership: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let _ = broker.kill();
+        let _ = broker.wait();
+        result
+    };
+    let before = check();
+    let after = check();
+    assert_eq!(before, after);
+    assert_eq!(after["coordination"]["lead"], "claude");
+    assert_eq!(after["coordination"]["sequence"], 5);
+    assert_eq!(
+        after["approved_proposal"]["contract"]["objective"],
+        "Check the measured baseline"
+    );
+    assert_eq!(after["dispatch_allowed"], false);
 }

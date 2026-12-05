@@ -1,5 +1,7 @@
 //! Machine-local approval records for one canonical workspace. These are reviewed
 //! inputs to the broker; they never authorize a process, payment or acceptance.
+pub mod leadership;
+
 use crate::harness::{self, Proposal};
 use cellix_review::todos::{self, Item};
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,8 @@ pub struct History {
     workspace: Workspace,
     pub revisions: Vec<Revision>,
     pub pins: BTreeMap<String, Pin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coordination: Vec<leadership::Receipt>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -156,6 +160,7 @@ fn empty(workspace: Workspace) -> History {
         workspace,
         revisions: Vec::new(),
         pins: BTreeMap::new(),
+        coordination: Vec::new(),
     }
 }
 
@@ -186,7 +191,10 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if history.schema_version != 1 || history.workspace != workspace {
+        if !matches!(history.schema_version, 1 | 2)
+            || (history.schema_version == 1 && !history.coordination.is_empty())
+            || history.workspace != workspace
+        {
             return Err(invalid(
                 "approval record does not match this workspace or schema",
             ));
@@ -209,6 +217,7 @@ impl History {
         {
             return Err(invalid("a work pin references an unknown revision"));
         }
+        leadership::validate(&history)?;
         Ok(history)
     }
 }
@@ -296,6 +305,11 @@ pub fn work_log(root: &Path) -> io::Result<WorkLog> {
     };
     let folder = open(&project, c".cellix", libc::O_DIRECTORY)?;
     let file = open(&folder, c"todos.jsonl", 0)?;
+    if file.metadata()?.nlink() != 1 {
+        return Err(invalid(
+            "expected a workspace-local To-do log with one link",
+        ));
+    }
     let bytes = bounded(file, MAX_RECORD)?;
     if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err(invalid("To-do history is incomplete"));
@@ -426,6 +440,7 @@ impl WorkLog {
             matches!(
                 e,
                 todos::Event::Remove { .. }
+                    | todos::Event::Number { .. }
                     | todos::Event::Clear { .. }
                     | todos::Event::Replace { .. }
             )
@@ -435,9 +450,24 @@ impl WorkLog {
             return true;
         }
         let (mut items, mut next) = todos::replay(&self.events[..since]);
+        let Some(original) = items.iter().find(|i| i.id == id) else {
+            return false;
+        };
+        let identity = (
+            original.number,
+            original.at,
+            original.source.clone(),
+            original.parent.clone(),
+        );
         for batch in later.split_inclusive(can_remove) {
             todos::apply_to(&mut items, &mut next, batch);
-            if !items.iter().any(|i| i.id == id) {
+            if !items.iter().any(|i| {
+                i.id == id
+                    && i.number == identity.0
+                    && i.at == identity.1
+                    && i.source == identity.2
+                    && i.parent == identity.3
+            }) {
                 return false;
             }
         }

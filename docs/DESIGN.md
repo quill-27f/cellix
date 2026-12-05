@@ -4201,3 +4201,27 @@ unavailable execution guarantees. Blocked preflight exits unsuccessfully. This r
 cannot attest an isolated worker or a subscription-backed account, so the broker grants
 no harness dispatch. The approval digest detects inconsistency. It cannot authenticate
 a person against another process running as the same local account.
+
+### Manual leadership and provider status
+
+The first manual coordination change promotes a version 1 local approval record to
+version 2 in the same atomic replacement, preserving its revision IDs and pins. Older
+binaries reject version 2. A workspace approval record owns its operator-reported
+coordination sequence. Each
+transition carries an idempotency key, the observed sequence and approved revision, the
+prior lead and target provider status, a reason and a timestamp. A retry of the original
+request returns its original receipt even after later changes. A different request with
+a stale sequence or revision fails. Recording a provider status leaves the current lead
+and work pins in place. A transfer to a provider reported unavailable is refused.
+
+A transfer captures local To-do and approval state at the recorded transition. The
+handoff includes up to 64 items, with live in-progress and pending work first. Counts
+identify any omitted items and observed closed or missing pins. Pinned
+items preserve their original outcomes, revisions and blockers. A missing or unreadable
+journal carries an explicit state. Doing items need an ownership check. No transfer
+starts a worker, changes a To-do, moves a worktree or asserts that an external client
+received the handoff. The current report includes the approved proposal. Reading a historical receipt resolves
+the contract and strategy from its exact approved revision.
+The CLI writes under the existing settings lock. Both it and the broker read the same
+atomically replaced record. Legacy mirrored tasks with read-time IDs use their To-do
+number in the handoff.

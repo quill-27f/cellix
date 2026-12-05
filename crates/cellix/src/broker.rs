@@ -36,6 +36,13 @@ pub fn run(root: &Path) -> io::Result<()> {
                 asked.send(Asked::Call(call, reply)).ok()?;
                 Some(Own::Answer(answered))
             }
+            Some(("harness-leadership", "read")) => {
+                let (reply, result) = std::sync::mpsc::channel();
+                let answer = crate::harness_revisions::leadership::inspect(&preflight_root, None)
+                    .unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
+                let _ = reply.send(answer.to_string());
+                Some(Own::Answer(result))
+            }
             Some(("harness-preflight", id)) => {
                 let (reply, result) = std::sync::mpsc::channel();
                 let answer = match crate::harness_revisions::preflight(&preflight_root, id) {

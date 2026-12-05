@@ -22,6 +22,9 @@ Unix approval records:
        cellix harness revision ID
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
+       cellix harness leadership [REQUEST_ID | --broker]
+       cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER REASON
+       cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER available|unavailable|unknown REASON
 
 Preview prints a portable JSON proposal. Omit --module to use engineering.
 Use both publication and production for a combined scientific project.";
@@ -41,6 +44,8 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 track_saved_harness(&root, None)?;
                 Ok(format!("Compass tracks {}.", root.display()))
             }
+            #[cfg(unix)]
+            ["leadership" | "transfer" | "availability", ..] => coordination_command(args),
             #[cfg(unix)]
             [
                 "approve" | "revisions" | "revision" | "pin" | "preflight",
@@ -276,6 +281,99 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
         _ => return Err(HARNESS_HELP.into()),
     };
     serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn coordination_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::leadership::{self, Action, Availability, Request};
+    use std::io::{BufRead, IsTerminal, Write};
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    match args {
+        ["leadership", "--broker"] => {
+            let response = cellix_agent::request(&root, "harness-leadership read")
+                .map_err(|e| format!("workspace broker unavailable: {e}"))?;
+            let report: serde_json::Value = serde_json::from_str(&response)
+                .map_err(|_| "broker does not support leadership inspection")?;
+            if !report["coordination"]["sequence"].is_u64()
+                || report["workspace"] != serde_json::json!(root)
+            {
+                return Err("unavailable leadership report for this workspace".into());
+            }
+            return serde_json::to_string_pretty(&report).map_err(|e| e.to_string());
+        }
+        ["leadership", tail @ ..] if tail.len() <= 1 => {
+            let report =
+                leadership::inspect(&root, tail.first().copied()).map_err(|e| e.to_string())?;
+            return serde_json::to_string_pretty(&report).map_err(|e| e.to_string());
+        }
+        _ => {}
+    }
+    let [
+        operation,
+        sequence,
+        revision,
+        request_id,
+        provider,
+        params @ ..,
+    ] = args
+    else {
+        return Err(HARNESS_HELP.into());
+    };
+    let (reason, action) = match (*operation, params) {
+        ("transfer", [reason]) => (
+            *reason,
+            Action::Transfer {
+                provider: (*provider).into(),
+            },
+        ),
+        ("availability", [status, reason]) => {
+            let status = match *status {
+                "available" => Availability::Available,
+                "unavailable" => Availability::Unavailable,
+                "unknown" => Availability::Unknown,
+                _ => return Err("availability must be available, unavailable, or unknown".into()),
+            };
+            (
+                *reason,
+                Action::Availability {
+                    provider: (*provider).into(),
+                    status,
+                },
+            )
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    };
+    let request = Request {
+        expected_sequence: sequence
+            .parse()
+            .map_err(|_| "give the observed coordination sequence")?,
+        approved_revision: (*revision).to_owned(),
+        request_id: (*request_id).to_owned(),
+        action,
+        reason: reason.to_owned(),
+    };
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err("confirm this manual coordination change in a terminal".into());
+    }
+    let current = leadership::summary(&root, provider).map_err(|e| e.to_string())?;
+    let reviewed = serde_json::to_string_pretty(&request).map_err(|e| e.to_string())?;
+    let mut err = std::io::stderr().lock();
+    writeln!(err, "Workspace {}", root.display()).map_err(|e| e.to_string())?;
+    writeln!(err, "Current coordination {current}\n{reviewed}").map_err(|e| e.to_string())?;
+    writeln!(err, "Type confirm to record this operator report. Worker execution requires separate authorization.")
+        .and_then(|_| err.flush()).map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .lock()
+        .take(32)
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if answer.trim_end_matches(['\r', '\n']) != "confirm" {
+        return Err("coordination change cancelled".into());
+    }
+    let receipt = leadership::record(&root, request)
+        .map_err(|e| format!("could not record change for {provider:?}: {e}"))?;
+    serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())
 }
 
 /// Compare the typed versions so formatting and omitted optional values have no
