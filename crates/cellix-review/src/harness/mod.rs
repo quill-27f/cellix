@@ -1,6 +1,7 @@
 //! Portable harness proposals. A proposal describes the requested work and carries no
 //! authority to run it. The catalog order is stable, including shared prerequisites.
 pub mod assessment;
+pub mod catalog;
 pub mod providers;
 
 use std::collections::BTreeSet;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Module {
     pub id: String,
@@ -41,6 +42,8 @@ pub struct Contract {
     pub acceptance_criteria: Vec<String>,
     pub modules: Vec<ModuleRef>,
     pub required_gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extensions: Vec<Module>,
     authorization: Authorization,
 }
 
@@ -85,6 +88,16 @@ pub fn preview(
     criteria: &[&str],
     lead: Option<&str>,
 ) -> Result<Proposal, String> {
+    preview_with_modules(objective, requested, criteria, lead, &[])
+}
+
+pub fn preview_with_modules(
+    objective: &str,
+    requested: &[&str],
+    criteria: &[&str],
+    lead: Option<&str>,
+    extensions: &[Module],
+) -> Result<Proposal, String> {
     check_text(objective, "objective")?;
     if let Some(name) = lead {
         check_text(name, "preferred lead")?;
@@ -95,7 +108,7 @@ pub fn preview(
     for criterion in criteria {
         check_text(criterion, "acceptance criterion")?;
     }
-    let catalog = modules();
+    let catalog = catalog::compose(extensions)?;
     let mut selected = BTreeSet::new();
     let mut pending = requested.to_vec();
     if pending.is_empty() {
@@ -118,7 +131,11 @@ pub fn preview(
                 id: module.id.clone(),
                 version: module.version,
             });
-            required_gates.extend_from_slice(&module.gates);
+            for gate in &module.gates {
+                if !required_gates.contains(gate) {
+                    required_gates.push(gate.clone());
+                }
+            }
         }
     }
     let proposal = Proposal {
@@ -126,6 +143,13 @@ pub fn preview(
         contract: Contract {
             objective: objective.to_owned(),
             acceptance_criteria: criteria.iter().map(|s| s.to_string()).collect(),
+            extensions: catalog
+                .iter()
+                .filter(|m| {
+                    selected.contains(m.id.as_str()) && extensions.iter().any(|e| e.id == m.id)
+                })
+                .cloned()
+                .collect(),
             modules,
             required_gates,
             authorization: Authorization::HumanApprovalSubscriptionOnly,
@@ -166,12 +190,16 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
         .iter()
         .map(String::as_str)
         .collect();
-    let expected = preview(
+    let expected = preview_with_modules(
         &contract.objective,
         &ids,
         &criteria,
         proposal.strategy.preferred_lead.as_deref(),
+        &contract.extensions,
     )?;
+    if expected.contract.extensions.len() != contract.extensions.len() {
+        return Err("unused module definitions in contract".into());
+    }
     let pins = |modules: &[ModuleRef]| -> BTreeSet<(String, u16)> {
         modules.iter().map(|m| (m.id.clone(), m.version)).collect()
     };
@@ -192,7 +220,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
         if proposal.strategy.preferred_lead.is_some() {
             return Err("select either a preferred lead or a registry model".into());
         }
-        pin.validate(&contract.modules)?;
+        pin.validate(contract)?;
     }
     for gate in &contract.required_gates {
         check_text(gate, "required gate")?;

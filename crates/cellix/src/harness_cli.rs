@@ -5,11 +5,11 @@ use std::process::ExitCode;
 
 const HARNESS_HELP: &str = "Usage: cellix harness setup
        cellix harness survey
-       cellix harness modules
+       cellix harness modules [--catalog FILE]
        cellix harness assess [WORKSPACE]
        cellix harness brief TODO [WORKSPACE]
        cellix harness providers FILE
-       cellix harness preview --objective TEXT [--module ID]… [--criterion TEXT]…
+       cellix harness preview --objective TEXT [--catalog FILE] [--module ID]… [--criterion TEXT]…
                               [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
        cellix harness diff CURRENT CANDIDATE
        cellix harness validate FILE
@@ -21,7 +21,7 @@ Use both publication and production for a combined scientific project.";
 
 pub(super) fn command(args: &[&str]) -> ExitCode {
     use cellix::harness::providers::Registry;
-    use cellix::harness::{FILE_NAME, MAX_BYTES, modules, preview, read_file, save};
+    use cellix::harness::{FILE_NAME, MAX_BYTES, modules, read_file, save};
     use std::path::Path;
     fn output(args: &[&str]) -> Result<String, String> {
         match args {
@@ -29,6 +29,10 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             ["survey"] => harness_survey(false),
             ["setup"] => harness_survey(true),
             ["modules"] => serde_json::to_string_pretty(&modules()).map_err(|e| e.to_string()),
+            ["modules", "--catalog", path] => {
+                let catalog = cellix::harness::catalog::list(Path::new(path))?;
+                serde_json::to_string_pretty(&catalog).map_err(|e| e.to_string())
+            }
             ["track", workspace @ ..] if workspace.len() <= 1 => {
                 let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
                 track_saved_harness(&root, None)?;
@@ -89,6 +93,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 let mut provider = None;
                 let mut model = None;
                 let mut effort = None;
+                let mut catalog = None;
                 let mut modules = Vec::new();
                 let mut criteria = Vec::new();
                 for pair in flags.chunks(2) {
@@ -99,16 +104,22 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                         ["--provider", id] if provider.is_none() => provider = Some(*id),
                         ["--model", id] if model.is_none() => model = Some(*id),
                         ["--effort", id] if effort.is_none() => effort = Some(*id),
+                        ["--catalog", path] if catalog.is_none() => catalog = Some(*path),
                         ["--module", id] => modules.push(*id),
                         ["--criterion", value] => criteria.push(*value),
                         _ => return Err(HARNESS_HELP.into()),
                     }
                 }
-                let mut proposal = preview(
+                let extensions = catalog
+                    .map(|path| cellix::harness::catalog::read(Path::new(path)))
+                    .transpose()?
+                    .unwrap_or_default();
+                let mut proposal = cellix::harness::preview_with_modules(
                     objective.ok_or("preview needs --objective TEXT")?,
                     &modules,
                     &criteria,
                     lead,
+                    &extensions,
                 )?;
                 match (registry, provider, model, effort) {
                     (None, None, None, None) => (),

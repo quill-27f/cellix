@@ -6095,3 +6095,13 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
   actual terminal renders of engineering, research and 100-column navigation in scenes
   235–237. Scientific values in those captures belong to synthetic fixtures.
+
+## User-defined methodological modules (2026-12-05)
+
+The CLI preview accepts a declarative methodology catalog. Selected definitions,
+versions, transitive prerequisites and quality gates travel with the project.
+The real CLI integration test passed for an acoustics project combining two
+imported modules with the scientific foundation. It checked save and validate
+after removing the catalog, imported module discovery, a separately opened workspace’s
+Compass projection, missing gates, insufficient model capabilities,
+duplicate IDs, cycles and unknown prerequisites. It did not launch a provider.

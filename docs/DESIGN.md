@@ -4194,3 +4194,13 @@ available. Compass enrollment uses its existing locked settings transaction.
 Plan then and now reads a validated proposal and presents its objective,
 criteria and required gates. `compass --json` exposes the same projection.
 The worker checks the proposal's stamp along with its other project inputs.
+
+### Portable methodology catalogs
+
+A catalog provides named, versioned module definitions, prerequisite IDs, native
+capability requirements, and plain-language gates. Preview resolves prerequisites
+and embeds just the selected extension definitions in the portable contract.
+Catalog inspection uses the same ordering and validation as preview. Opening a
+previously saved proposal requires no external catalog. Built-in IDs
+are reserved. Unknown dependencies, cycles, unsupported versions, or missing
+required gates prevent activation. Capability checks cover every selected module.

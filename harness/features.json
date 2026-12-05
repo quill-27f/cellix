@@ -9826,5 +9826,12 @@
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
     "passes": false
+  },
+  {
+    "id": "harness-portable-methodology-catalog",
+    "milestone": 24,
+    "title": "Import a reusable methodology with pinned gates and capabilities",
+    "test": "an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces",
+    "passes": true
   }
 ]

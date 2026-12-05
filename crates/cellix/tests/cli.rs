@@ -2305,3 +2305,151 @@ fn compass_brief_reuses_a_valid_synthesis_and_rejects_stale_or_altered_claims() 
     assert!(!submit(&selection));
     assert_eq!(newer["last_synthesis"]["revision"], first["revision"]);
 }
+
+#[test]
+fn an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+    };
+    let module = |id, requires, gates| {
+        json!({"id":id,"version":2,
+        "requires":requires,"gates":gates,"required_capabilities":["signal-analysis"]})
+    };
+    let catalog = project.path().join("extensions.json");
+    let base = module(
+        "acoustics",
+        vec!["science"],
+        vec!["Record the calibrated reference."],
+    );
+    let selected = module(
+        "field-study",
+        vec!["acoustics"],
+        vec!["Measure the room response."],
+    );
+    let unrelated = module("unused", vec![], vec!["Check a separate outcome."]);
+    let write = |modules: Value| {
+        std::fs::write(
+            &catalog,
+            json!({"schema_version":1,"modules":modules}).to_string(),
+        )
+        .unwrap()
+    };
+    write(json!([selected, unrelated, base]));
+    let listed = run(&["modules", "--catalog", "extensions.json"]);
+    assert!(listed.status.success());
+    let defs: Vec<Value> = serde_json::from_slice(&listed.stdout).unwrap();
+    let position = |id| defs.iter().position(|m| m["id"] == id).unwrap();
+    assert!(position("science") < position("acoustics"));
+    assert!(position("acoustics") < position("field-study"));
+    assert_eq!(defs[position("field-study")], selected);
+    assert_eq!(defs[position("unused")], unrelated);
+    let preview = || {
+        run(&[
+            "preview",
+            "--objective",
+            "Characterize room response",
+            "--catalog",
+            "extensions.json",
+            "--module",
+            "field-study",
+        ])
+    };
+    let result = preview();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let proposal: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let contract = &proposal["contract"];
+    assert_eq!(
+        contract["modules"],
+        json!([{"id":"science","version":1},{"id":"acoustics","version":2},{"id":"field-study","version":2}])
+    );
+    assert_eq!(contract["extensions"], json!([base, selected]));
+    let gates = contract["required_gates"].as_array().unwrap();
+    assert!(
+        gates
+            .iter()
+            .any(|g| g == "Record the calibrated reference.")
+    );
+    assert!(gates.iter().any(|g| g == "Measure the room response."));
+    assert!(
+        gates
+            .iter()
+            .any(|g| g.as_str().unwrap().contains("reproducibility"))
+    );
+    for bad in [
+        json!([base, base]),
+        json!([module("science", vec![], vec!["Override."])]),
+        json!([
+            module("a", vec!["b"], vec!["A."]),
+            module("b", vec!["a"], vec!["B."])
+        ]),
+        json!([module("field-study", vec!["missing"], vec!["Missing."])]),
+    ] {
+        write(bad);
+        assert!(!preview().status.success());
+    }
+    std::fs::remove_file(catalog).unwrap();
+    let file = project.path().join("reviewed.json");
+    std::fs::write(&file, result.stdout).unwrap();
+    assert!(run(&["validate", "reviewed.json"]).status.success());
+    assert!(run(&["save", "reviewed.json", "."]).status.success());
+    let copied = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let name = cellix::harness::FILE_NAME;
+    std::fs::copy(project.path().join(name), copied.path().join(name)).unwrap();
+    let compass = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("compass")
+            .args(args)
+            .current_dir(copied.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    compass(&["track"]);
+    let report: Vec<Value> = serde_json::from_slice(&compass(&["--json"])).unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(
+        report[0]["harness"]["modules"],
+        json!(["science", "acoustics", "field-study"])
+    );
+    assert_eq!(
+        report[0]["harness"]["required_gates"],
+        contract["required_gates"]
+    );
+
+    let mut weakened = proposal.clone();
+    weakened["contract"]["required_gates"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "Measure the room response.");
+    std::fs::write(&file, weakened.to_string()).unwrap();
+    assert!(!run(&["validate", "reviewed.json"]).status.success());
+    let model = |caps| json!({"provider":"custom","runner":"native","model":{"id":"local-model","capabilities":caps,"reasoning_efforts":[],"source":"user-configured","reference":"Calibration fixture"},"reasoning_effort":null});
+    let mut pinned = proposal;
+    pinned["strategy"]["recommended_model"] = model(vec!["scientific-methodology"]);
+    std::fs::write(&file, pinned.to_string()).unwrap();
+    assert!(!run(&["validate", "reviewed.json"]).status.success());
+    pinned["strategy"]["recommended_model"] =
+        model(vec!["scientific-methodology", "signal-analysis"]);
+    std::fs::write(file, pinned.to_string()).unwrap();
+    assert!(run(&["validate", "reviewed.json"]).status.success());
+}

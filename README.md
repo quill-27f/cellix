@@ -344,7 +344,24 @@ and the To-do with its stable ID and current state.
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance
-criteria with `--criterion`. `cellix harness modules` prints the catalog.
+criteria with `--criterion`. `cellix harness modules` prints the built-ins.
+Use `cellix harness modules --catalog methods.json` to inspect imported definitions
+and their prerequisites before selecting modules for a project.
+
+To reuse a project methodology, pass `--catalog methods.json --module field-study`
+to `cellix harness preview`. For example, this catalog extends the scientific gates.
+
+```json
+{"schema_version":1,"modules":[{
+  "id":"field-study","version":1,"requires":["science"],
+  "required_capabilities":["signal-analysis"],
+  "gates":["Compare the recorded room response to the calibrated reference."]
+}]}
+```
+
+Saving the proposal includes the selected definition and its dependencies. The
+proposal can move to another workspace without the original catalog.
+
 
 To pin a preferred model, supply a version 1 registry such as the following.
 Use the runner and model IDs supported by your installation and record the
