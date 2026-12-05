@@ -1751,6 +1751,83 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
     });
 }
 
+/// Keep the data and its source under the same labels when inspecting a deep result.
+/// The pinned label band has no row action, and it leaves with the results table.
+#[test]
+fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    use cellix_input::{Key, KeyEvent};
+    let dir = research_project();
+    let refs: Vec<_> = (0..48)
+        .map(|n| {
+            serde_json::json!({
+                "name": format!("Hybrid retrieval study evaluated against archived split {n:02}"),
+                "source": format!("Proceedings {n:02}"),
+                "metrics": {"Recall": 0.125},
+            })
+        })
+        .collect();
+    fs::write(
+        dir.path().join("runs/reference.json"),
+        serde_json::to_vec(&refs).unwrap(),
+    )
+    .unwrap();
+    let sections = (0..35)
+        .map(|n| format!("\\section{{Section {n:02}}}\nText.\n"))
+        .collect::<String>();
+    fs::write(dir.path().join("paper/main.tex"), sections).unwrap();
+    for width in [100, 170] {
+        let mut app = App::new(dir.path().to_path_buf(), (width, 32));
+        let sidebar = track_research(&mut app);
+        click(&mut app, place(&sidebar, "Research", true));
+        let mut grid = screen(&app);
+        for _ in 0..55 {
+            if grid.text().contains("Proceedings 28") {
+                break;
+            }
+            app.handle(Event::Key(KeyEvent::plain(Key::Down)));
+            grid = screen(&app);
+        }
+        let (source, row) = place(&grid, "Proceedings 28", false);
+        let (col, header) = place(&grid, "Model", false);
+        assert!(
+            header < row && grid.row_text(header).contains("Where from"),
+            "{}",
+            grid.text()
+        );
+        assert!(
+            !grid.text().contains("Table 1 · Results"),
+            "the original header should have scrolled away"
+        );
+        let text = grid.row_text(row);
+        assert!(text.contains("›") && text.contains("split 28"), "{text}");
+        click(&mut app, (col, header));
+        assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        click(&mut app, (source, row));
+        let grid = screen(&app);
+        for words in [
+            "Proceedings 28",
+            "Recall 0.125",
+            "Where from",
+            "Open reference.json",
+        ] {
+            assert!(
+                grid.text().contains(words),
+                "{words} missing:\n{}",
+                grid.text()
+            );
+        }
+        // The labels stay with the data, not above the manuscript.
+        for _ in 0..5 {
+            app.handle(Event::Key(KeyEvent::plain(Key::PageDown)));
+        }
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Section 34") && !text.contains("Where from"),
+            "{text}"
+        );
+    }
+}
+
 /// The manuscript: every section with how far it has got, one an agent said is behind; a
 /// press opens a section's file at its heading, and a draft or one not started offers a
 /// to-do naming it.

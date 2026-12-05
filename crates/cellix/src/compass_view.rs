@@ -3437,7 +3437,10 @@ fn results_table(
         })
         .max()
         .unwrap_or(0) as u16;
-    let names = (longest + 2).clamp(14, 32);
+    let available = right.saturating_sub(x);
+    let names = (longest + 4)
+        .clamp(14, 32)
+        .min(available.saturating_sub(19).max(5));
     let mut columns: Vec<(&String, u16)> = Vec::new();
     let mut at = x + names;
     // Every metric's column as wide as the widest needs, so they stand evenly apart.
@@ -3458,23 +3461,18 @@ fn results_table(
     }
     let from = at + 3;
     let hidden = research.columns.len() - columns.len();
-    // The header, and a line under it.
-    pen.words((x, r), "Model", (quiet, true, 85), x + names);
-    for (metric, end) in &columns {
-        let label = if lower_is_better(metric) {
-            format!("{metric} ↓")
-        } else {
-            (*metric).clone()
-        };
-        pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+    let header = r;
+    let area = pen.area;
+    let top = pen.top;
+    let pin = top > header && area.h > 1;
+    let paint = pen.grid.as_deref().map(Grid::painted_so_far);
+    if pin {
+        // Reserve the first visible row for the column labels. Moving the clip and
+        // scroll origin together leaves every other row, including its hit, in place.
+        pen.area.y += 1;
+        pen.area.h -= 1;
+        pen.top += 1;
     }
-    let where_from = if hidden > 0 {
-        format!("Where from · {hidden} more in the detail")
-    } else {
-        "Where from".to_string()
-    };
-    pen.words((from, r), &where_from, (quiet, true, 85), right);
-    pen.rule((x, r), right, 1.0);
     r += 1;
     let published = research.reference.len();
     for (index, row) in rows.iter().enumerate() {
@@ -3491,6 +3489,12 @@ fn results_table(
             pen.words((x, r), "YOUR RUNS", (theme.accent, true, 75), right);
             r += 1;
         }
+        // A collapsed offscreen result takes exactly one row. Skip measuring its
+        // shortened name and comparing its metrics when only the position matters.
+        if page.row != Some(index) && pen.y(r).is_none() {
+            r += 1;
+            continue;
+        }
         let on = pen.spot((x, r), (right - x, 1), Hit::Row(index));
         if page.row == Some(index) {
             pen.band((x, r), (right - x, 1), theme.tint);
@@ -3501,7 +3505,14 @@ fn results_table(
             Row::Published(p) => (&p.name, &p.metrics, true),
             Row::Run(run) => (&run.name, &run.metrics, run.completed()),
         };
-        pen.words((x, r), name, (text, false, 100), x + names - 1);
+        let fold = if page.row == Some(index) {
+            "⌄"
+        } else {
+            "›"
+        };
+        pen.words((x, r), fold, (quiet, true, 100), x + 2);
+        let label = run_label(name, names.saturating_sub(3), Font::default(), pen.measure);
+        pen.words((x + 2, r), &label, (text, false, 100), x + names - 1);
         for (metric, end) in &columns {
             match metrics.get(*metric) {
                 Some(value) => {
@@ -3547,15 +3558,39 @@ fn results_table(
             });
         }
     }
+    if pin {
+        keep_in(pen.grid.as_deref_mut(), paint, pen.area);
+        pen.area = area;
+        pen.top = top;
+    }
+    if header >= top || (pin && top < r) {
+        let r = header.max(top);
+        pen.words((x, r), "Model", (quiet, true, 85), x + names);
+        for (metric, end) in &columns {
+            let label = if lower_is_better(metric) {
+                format!("{metric} ↓")
+            } else {
+                (*metric).clone()
+            };
+            pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+        }
+        let where_from = if hidden > 0 {
+            format!("Where from · +{hidden}")
+        } else {
+            "Where from".to_string()
+        };
+        pen.words((from, r), &where_from, (quiet, true, 85), right);
+        pen.rule((x, r), right, 1.0);
+    }
     r += 1;
-    // A line of reading width, as a page keeps.
-    r += pen.para(
-        (x, r),
+    let mut note = String::from(
         "Published rows come from the reference file. Each run supplies its own results file. \
          Bold marks the best value among published rows and completed runs.",
-        (quiet, 85),
-        right.min(x + 100),
     );
+    if hidden > 0 {
+        note.push_str(" Open a row to see all its metrics.");
+    }
+    r += pen.para((x, r), &note, (quiet, 85), right.min(x + 100));
     r
 }
 
@@ -3576,8 +3611,20 @@ fn row_detail(
         Row::Published(p) => (&p.name, &p.metrics),
         Row::Run(run) => (&run.name, &run.metrics),
     };
-    pen.words((x, r), name, (text, true, 105), right);
-    r += 1;
+    let title_font = Font {
+        bold: true,
+        size: 105,
+        ..Font::default()
+    };
+    for line in crate::threads::wrap_in(
+        name,
+        f32::from(right.saturating_sub(x).max(1)),
+        title_font,
+        pen.measure,
+    ) {
+        pen.words((x, r), &line, (text, true, 105), right);
+        r += 1;
+    }
     let said = match row {
         Row::Published(p) => {
             let mut said = "Published numbers".to_string();
@@ -3738,7 +3785,8 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
         if on {
             pen.band((x, r), (right - x, 1), theme.page_hover);
         }
-        pen.words((x, r), &section.title, (text, false, 100), x + titles);
+        pen.words((x, r), "›", (quiet, true, 100), x + titles.min(2));
+        pen.words((x + 2, r), &section.title, (text, false, 100), x + titles);
         let end = pen.chip((f32::from(x + titles + 1), r), state, color);
         let words = match section.words {
             0 if section.todo => "a TODO, no words yet".to_string(),

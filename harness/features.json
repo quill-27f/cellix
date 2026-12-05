@@ -9849,6 +9849,13 @@
     "passes": true
   },
   {
+    "id": "compass-research-sticky-header",
+    "milestone": 22,
+    "title": "Keep metric and source labels in view when inspecting a deep Research result",
+    "test": "compass_research_keeps_column_labels_while_opening_a_deep_result",
+    "passes": true
+  },
+  {
     "id": "harness-approve-revision",
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",

@@ -4058,7 +4058,9 @@ on its tab close it, as Settings'.
   papers", with their source, then "Your runs", with their state: "Done 29 Nov", or a chip,
   "Running · 40%", in the accent. The best number of each column over the final rows is bold;
   a running row's numbers are quiet and never bold; a missing one is "—". A sentence under it
-  says where the numbers come from. A row pressed shows its detail on a panel under the table:
+  says where the numbers come from. Column labels stay at the top as the table scrolls.
+  A disclosure marker identifies each result. Opening it reveals the full model name and
+  source in a panel immediately below the chosen row. The panel includes
   what it is and its state in plain words, its dataset, when it started and finished, its note,
   every number it has, the file it's read from, Open the File, and for a run still going Add a
   To-do. Then the manuscript: Open manuscript opens the source from its beginning, followed by its file and how many sections are written, and a row each with

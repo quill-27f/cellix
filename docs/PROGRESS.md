@@ -6116,3 +6116,20 @@ The preview reads local evidence once, supports manual refresh and opens referen
 files in the editor. Tracking remains an explicit action. The App regression checks
 that opening and refreshing the preview leaves the portfolio, journal and To-dos
 untouched. Real terminal scenes 200 and 240 exercise the sidebar and expanded evidence.
+
+## Compass Research table on long projects (2026-12-05)
+
+Metric and source labels stay visible inside the results table as it scrolls. A
+disclosure marker opens the full model name, recorded values and source. Manuscript
+sections have their own open marker. The header leaves when the manuscript comes
+into view. Narrow tables give the number of hidden metrics and explain how to
+open them.
+
+The App regression scrolled to the 29th of 48 synthetic references at 100 and
+170 columns, opened its evidence, checked header hits and scrolled beyond the
+table. Real-terminal scenes 207–210, 229 and 241 exercised the research views in
+pixels. Scene 242 selected the same deep reference on the cell tier and checked
+the actual rendered text. The headless terminal now follows negotiated SGR mouse
+coordinates when switching between cells and pixels. Independent visual review
+checked the chart, paper, narrow table and expanded deep selection. The generated
+architecture figure remains open pending an explicit model topology source.

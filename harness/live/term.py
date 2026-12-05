@@ -106,9 +106,17 @@ class Screen:
         self.replies = []
         self.buffer = b""
         self.frames = 0
+        self.pixel_mouse = False
         self.shift = False  # whether Shift with the mouse goes to the program (XTSHIFTESCAPE)
         self.files = 0  # pictures taken from files, and their bytes
         self.filed = 0
+
+    def mouse(self, button, col, row, press=True):
+        if self.pixel_mouse:
+            x, y = int((col + 0.5) * CW) + 1, middle(row) + 1
+        else:
+            x, y = int(col) + 1, int(row) + 1
+        return f"\x1b[<{button};{x};{y}{'M' if press else 'm'}".encode()
 
     def feed(self, data):
         self.buffer += data
@@ -156,7 +164,9 @@ class Screen:
         elif final == b"c" and not private:
             self.replies.append("\x1b[?62;22c")
         elif final == b"p" and middle == b"$" and args == b"1016":
-            self.replies.append("\x1b[?1016;2$y")
+            self.replies.append(f"\x1b[?1016;{1 if self.pixel_mouse else 2}$y")
+        elif private == b"?" and b"1016" in args.split(b";") and final in (b"h", b"l"):
+            self.pixel_mouse = final == b"h"
         elif final == b"l" and args == b"2026":
             self.frames += 1
         elif final == b"s" and private == b">":
@@ -291,12 +301,6 @@ def middle(row):
     return int((whole + 0.5) * ROW) + past
 
 
-def mouse(button, col, row, press=True):
-    # Mode 1016: pixels, in the middle of the cell.
-    x, y = int((col + 0.5) * CW) + 1, middle(row) + 1
-    return f"\x1b[<{button};{x};{y}{'M' if press else 'm'}".encode()
-
-
 def close_inherited():
     """Closes what whatever started this left open, so neither this nor the program holds it.
     A test that opens a terminal of its own with forkpty leaves it open to anything started
@@ -325,6 +329,7 @@ def main():
 
     set_size(COLS, ROWS)
     screen = Screen()
+    mouse = screen.mouse
     alive = [True]
     received = [0]
     missed = []

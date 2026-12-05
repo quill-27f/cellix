@@ -2366,7 +2366,8 @@ def science_brief_scene(scratch, brief):
 
 
 MANY_RUNS_SCENES = ["232-compass-runs-many-light", "233-compass-runs-many-narrow",
-                    "234-compass-runs-published-light"]
+                    "234-compass-runs-published-light", "241-compass-research-deep-row",
+                    "242-compass-research-deep-cells"]
 
 
 def many_runs_scenes(scratch, side):
@@ -2416,6 +2417,17 @@ def many_runs_scenes(scratch, side):
            ["until", "evaluation on held-out users"]],
           cwd=project, size="170x44", background="eff1f5",
           expect="Pick a run to chart its history.")
+
+    # The table keeps its own column labels through a deep scroll and an expanded row.
+    detail = [*side, ["click", *ON("Research")], ["until", "FROM THE PAPERS"],
+              ["wheel", *ON("FROM THE PAPERS"), 6], ["until", "Hybrid ranker"],
+              ["click", *ON("Hybrid ranker")], ["until", "Open reference.json"],
+              ["until", "Where from"]]
+    for name, background, tier in [(MANY_RUNS_SCENES[3], "eff1f5", {}),
+                                   (MANY_RUNS_SCENES[4], DARK, {"CELLIX_TIER": "cells"})]:
+        compass_home([project])
+        shoot(name, detail, cwd=project, size="140x35", background=background,
+              env=tier, expect="Tour reference fixture")
 
 
 MANY_SCENES = ["216-compass-decisions-many", "217-compass-decisions-many-wide",

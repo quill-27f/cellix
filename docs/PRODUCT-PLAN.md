@@ -215,9 +215,11 @@ measurements. It supplies no successful-execution evidence.
 
 ### Compass design follow-through
 
-Board 6 calls for a manuscript-level open action, discoverable pressable rows,
-a results header that remains visible during scrolling and an architecture figure
-derived from the project's configuration. Verify these against rendered scenes.
+Board 6’s manuscript opens from its heading. Research keeps metric and source labels
+visible while the results table scrolls. Result and manuscript section rows show where
+a press opens detail or source. Its architecture figure is still open. The research
+reader currently exposes recorded run metrics and manuscript figure references. A
+generated diagram requires a project source that declares the model’s actual topology.
 The Runs charts now complement the comparison table. Comparisons across datasets,
 protocols or budgets need explicit comparability before they can support scientific
 claims. Retain the original observations when a comparison is unavailable.
