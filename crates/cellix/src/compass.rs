@@ -879,9 +879,10 @@ mod tests {
         );
         // The same sibling remains, and its lock is free at once: the child's died
         // with it, and nothing removed the file.
+        // Opened without creating: the sibling must still be there, and its lock
+        // must be free at once — a missing file can't be silently recreated into a
+        // pass.
         let sibling = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
             .write(true)
             .open(file.with_extension("lock"))
             .unwrap();
