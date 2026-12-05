@@ -3,14 +3,17 @@ use super::workspace_root;
 use std::io::Read;
 use std::process::ExitCode;
 
-const HARNESS_HELP: &str = "Usage: cellix harness setup
-       cellix harness survey
+const HARNESS_HELP: &str = "Usage: cellix harness setup [--choose-strategy]
+       cellix harness survey [--choose-strategy]
+       cellix harness strategies
+       cellix harness architect context [WORKSPACE]
+       cellix harness architect propose DRAFT [WORKSPACE]
        cellix harness modules [--catalog FILE]
        cellix harness assess [WORKSPACE]
        cellix harness brief TODO [WORKSPACE]
        cellix harness providers FILE
        cellix harness preview --objective TEXT [--catalog FILE] [--module ID]… [--criterion TEXT]…
-                              [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
+                              [--strategy NAME] [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
        cellix harness diff CURRENT CANDIDATE
        cellix harness validate FILE
        cellix harness save FILE [WORKSPACE]
@@ -26,8 +29,30 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
     fn output(args: &[&str]) -> Result<String, String> {
         match args {
             [] | ["help" | "--help" | "-h"] => Ok(HARNESS_HELP.to_string()),
-            ["survey"] => harness_survey(false),
-            ["setup"] => harness_survey(true),
+            [mode @ ("survey" | "setup"), options @ ..]
+                if matches!(options, [] | ["--choose-strategy"]) =>
+            {
+                harness_survey(*mode == "setup", !options.is_empty())
+            }
+            ["strategies"] => {
+                let mut options = vec![serde_json::json!({"id":"single-lead","workflow":null})];
+                options.extend(
+                    cellix::harness::workflow::templates()
+                        .into_iter()
+                        .map(|w| serde_json::json!({"id":w.id,"workflow":w})),
+                );
+                serde_json::to_string_pretty(&options).map_err(|e| e.to_string())
+            }
+            ["architect", "context", workspace @ ..] if workspace.len() <= 1 => {
+                let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
+                let draft = cellix::harness::workflow::context(&root)?;
+                serde_json::to_string_pretty(&draft).map_err(|e| e.to_string())
+            }
+            ["architect", "propose", draft, workspace @ ..] if workspace.len() <= 1 => {
+                let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
+                let proposal = cellix::harness::workflow::propose(&root, Path::new(draft))?;
+                serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())
+            }
             ["modules"] => serde_json::to_string_pretty(&modules()).map_err(|e| e.to_string()),
             ["modules", "--catalog", path] => {
                 let catalog = cellix::harness::catalog::list(Path::new(path))?;
@@ -94,6 +119,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 let mut model = None;
                 let mut effort = None;
                 let mut catalog = None;
+                let mut strategy = None;
                 let mut modules = Vec::new();
                 let mut criteria = Vec::new();
                 for pair in flags.chunks(2) {
@@ -105,6 +131,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                         ["--model", id] if model.is_none() => model = Some(*id),
                         ["--effort", id] if effort.is_none() => effort = Some(*id),
                         ["--catalog", path] if catalog.is_none() => catalog = Some(*path),
+                        ["--strategy", id] if strategy.is_none() => strategy = Some(*id),
                         ["--module", id] => modules.push(*id),
                         ["--criterion", value] => criteria.push(*value),
                         _ => return Err(HARNESS_HELP.into()),
@@ -121,6 +148,9 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                     lead,
                     &extensions,
                 )?;
+                if let Some(id) = strategy {
+                    cellix::harness::workflow::select(&mut proposal, id)?;
+                }
                 match (registry, provider, model, effort) {
                     (None, None, None, None) => (),
                     (Some(path), Some(provider), Some(model), effort) => {
@@ -247,7 +277,7 @@ fn offer_harness_tracking(
 }
 
 /// Interactive discovery prints its questions on stderr so stdout can be saved as JSON.
-fn harness_survey(setup: bool) -> Result<String, String> {
+fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> {
     use cellix::harness::{FILE_NAME, assessment, read_file, save};
     use std::io::{BufRead, Write};
     use std::path::Path;
@@ -360,7 +390,20 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     let criterion =
         ask("What measurable result would satisfy you? Press Enter to refine this later.")?;
     let criteria = (!criterion.is_empty()).then_some(criterion.as_str());
-    let proposal = cellix::harness::preview(&objective, &modules, criteria.as_slice(), None)?;
+    let mut proposal = cellix::harness::preview(&objective, &modules, criteria.as_slice(), None)?;
+    if choose_strategy {
+        let names = cellix::harness::workflow::templates()
+            .into_iter()
+            .map(|w| w.id)
+            .collect::<Vec<_>>();
+        let answer = ask(&format!(
+            "Choose a strategy: single-lead, {}. Press Enter for single-lead.",
+            names.join(", ")
+        ))?;
+        if !answer.is_empty() {
+            cellix::harness::workflow::select(&mut proposal, &answer)?;
+        }
+    }
     let json = serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?;
     if !setup {
         return Ok(json);

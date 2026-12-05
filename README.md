@@ -365,6 +365,26 @@ Use optional `independent_gates` and `executed_run_gates` arrays to identify
 gates that require an independent review or evidence from an executed experiment.
 Each entry must match a gate declared by the same module.
 
+Run `cellix harness survey --choose-strategy` to choose a single lead, a lead
+with native design delegation, or a lead with a separate reviewer. Use
+`cellix harness strategies` to inspect the role and stage definitions.
+
+For an existing project, a native agent acting as Harness Architect can run
+`cellix harness architect context` and save the output as `draft.json`. The
+`base` field identifies the complete proposal the agent saw. Edit the
+`workflow` field to specify roles, required capabilities, preferred providers,
+stage outcomes, dependencies, attempt limits and conditional stages. A null
+workflow selects the single-lead default. The following commands show how the
+candidate differs from the saved project.
+
+```sh
+cellix harness architect propose draft.json > candidate.json
+cellix harness diff cellix-harness.json candidate.json
+```
+
+These commands produce a proposal for human review. The submitting agent uses
+its normal native environment and authentication.
+
 
 To pin a preferred model, supply a version 1 registry such as the following.
 Use the runner and model IDs supported by your installation and record the

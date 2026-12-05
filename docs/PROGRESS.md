@@ -6113,3 +6113,15 @@ The experimental evidence gate requires an executed run. Imported modules can
 declare either or both evidence types. The domain regression exercises reopened
 mixed projects, invalid declarations and byte compatibility for older modules.
 Recording and verifying outcomes remain separate runtime operations.
+
+## Declarative Architect strategies (2026-12-05)
+
+The project survey can select named strategies. A native Architect can read a
+project-scoped draft, submit an edited set of roles and stages, and compare the
+result with the saved proposal. The CLI regression covers a custom future
+provider, a scientific review condition, separate and native-delegated sessions,
+changed project state, malformed graphs and preservation of the reviewed
+contract. It uses synthetic data. Executing these proposed stages requires
+broker integration with the approved revision and work assignments.
+Activating a candidate for an existing project is pending integration with the
+revision store's human confirmation and compare-and-swap operation.

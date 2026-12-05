@@ -9840,5 +9840,12 @@
     "title": "Identify independent-review and executed-experiment evidence for each selected gate",
     "test": "selected_methodologies_declare_the_evidence_each_gate_requires",
     "passes": true
+  },
+  {
+    "id": "harness-architect-workflows",
+    "milestone": 24,
+    "title": "Preview an Architect's bounded roles and conditional stages against the saved contract",
+    "test": "an_architect_proposes_a_bounded_workflow_against_the_current_project_contract",
+    "passes": true
   }
 ]

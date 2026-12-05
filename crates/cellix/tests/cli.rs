@@ -1764,6 +1764,122 @@ fn harness_survey_asks_about_scientific_deliverables_only_when_relevant() {
 }
 
 #[test]
+fn an_architect_proposes_a_bounded_workflow_against_the_current_project_contract() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::process::Stdio;
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(path)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| {
+        let out = invoke(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let mut survey = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "survey", "--choose-strategy"])
+        .current_dir(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    survey
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Inspect the dashboard\nui\nEvery view fits\nnative-design\n")
+        .unwrap();
+    let surveyed = survey.wait_with_output().unwrap();
+    assert!(surveyed.status.success());
+    let named: Value = serde_json::from_slice(&surveyed.stdout).unwrap();
+    assert_eq!(
+        named["strategy"]["workflow"]["roles"][1]["execution"],
+        "native-delegate"
+    );
+
+    let base = read(&[
+        "preview",
+        "--objective",
+        "Test a model",
+        "--module",
+        "publication",
+    ]);
+    assert_eq!(
+        base["strategy"],
+        json!({"preferred_lead":null,"topology":"single-lead"})
+    );
+    let saved = path.join(cellix::harness::FILE_NAME);
+    std::fs::write(&saved, base.to_string()).unwrap();
+    let draft = read(&["architect", "context"]);
+    assert_eq!(draft["base"], base);
+    assert_eq!(draft["workflow"]["id"], "independent-review");
+    let submit = |request: &Value| {
+        std::fs::write(path.join("draft.json"), request.to_string()).unwrap();
+        invoke(&["architect", "propose", "draft.json"])
+    };
+    let mut tailored = draft.clone();
+    tailored["workflow"]["id"] = json!("local-review");
+    tailored["workflow"]["version"] = json!(2);
+    tailored["workflow"]["roles"][1]["preferred_providers"] = json!(["future-runner", "codex"]);
+    let result = submit(&tailored);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let candidate: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(candidate["contract"], base["contract"]);
+    assert_eq!(candidate["strategy"]["workflow"], tailored["workflow"]);
+    std::fs::write(path.join("candidate.json"), result.stdout).unwrap();
+    let diff = read(&["diff", cellix::harness::FILE_NAME, "candidate.json"]);
+    assert_eq!(diff["contract"], json!([]));
+    assert!(
+        diff["strategy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["field"] == "workflow")
+    );
+    let mut missing = tailored.clone();
+    missing.as_object_mut().unwrap().remove("workflow");
+    assert!(!submit(&missing).status.success());
+    for (pointer, value) in [
+        ("/base/contract/required_gates", json!([])),
+        ("/workflow/max_parallel", json!(255)),
+        ("/workflow/stages/1/after", json!(["review"])),
+        ("/workflow/stages/1/role", json!("unknown")),
+        ("/workflow/stages/1/max_attempts", json!(99)),
+        ("/workflow/stages/2/when/stage", json!("implement")),
+    ] {
+        let mut bad = tailored.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        let result = submit(&bad);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{pointer}"
+        );
+    }
+    let mut bad = tailored.clone();
+    bad["workflow"]["stages"][0]["command"] = json!("arbitrary executable");
+    assert!(!submit(&bad).status.success());
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), base.to_string());
+    std::fs::write(saved, named.to_string()).unwrap();
+    assert!(!submit(&tailored).status.success());
+}
+
+#[test]
 fn harness_registry_pins_a_new_model_with_capability_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {

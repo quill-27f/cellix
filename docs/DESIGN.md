@@ -4210,3 +4210,21 @@ experiment. Both lists refer to exact entries in that module's gates. A gate can
 require both kinds of evidence. A project inherits these requirements from its
 selected module versions and prerequisites. Empty lists are omitted when saved
 so existing proposals keep their serialized identities.
+
+### Architect strategy proposals
+
+A workflow names roles and stages within an approved proposal. Each role declares
+its capabilities, optional provider preferences, and whether it works as the
+lead, a native delegate or a separate session. The stage graph admits parallel branches.
+Conditions can inspect a named predecessor's completed, changes-requested or
+blocked result. The contract still owns the required evidence and human decisions.
+Stage outcomes are plain text. Parsing rejects commands, scripts, environment
+overrides, permissions and budget expressions.
+
+The Architect starts with the saved proposal and an editable workflow. The
+deterministic recommendation uses the pinned modules' independent review gates
+and visual capabilities. A submitted draft must match the complete base observed
+in the workspace. Its result is a validated candidate that can be inspected with
+the normal proposal diff. A changed project requires a refreshed draft. Existing
+single-lead proposals keep their representation. Role names identify requested
+responsibilities. The broker binds actual workers and controls execution.

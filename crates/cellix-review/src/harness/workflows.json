@@ -1,0 +1,27 @@
+[
+  {
+    "id": "independent-review", "version": 1, "max_parallel": 1,
+    "roles": [
+      {"id":"lead","execution":"lead","required_capabilities":[]},
+      {"id":"reviewer","execution":"separate-session","required_capabilities":[]}
+    ],
+    "stages": [
+      {"id":"implement","role":"lead","outcome":"Prepare the agreed deliverable and attach its validation evidence.","after":[],"max_attempts":1},
+      {"id":"review","role":"reviewer","outcome":"Inspect the deliverable and record findings against the pinned criteria.","after":["implement"],"max_attempts":1},
+      {"id":"remediate","role":"lead","outcome":"Address the recorded findings and return the revised evidence for validation.","after":["review"],"when":{"stage":"review","outcome":"changes-requested"},"max_attempts":2}
+    ]
+  },
+  {
+    "id": "native-design", "version": 1, "max_parallel": 2,
+    "roles": [
+      {"id":"lead","execution":"lead","required_capabilities":["native-subagents"]},
+      {"id":"designer","execution":"native-delegate","required_capabilities":["visual-reasoning"]}
+    ],
+    "stages": [
+      {"id":"scope","role":"lead","outcome":"Identify the user journey, affected layouts and evidence needed.","after":[],"max_attempts":1},
+      {"id":"prototype","role":"designer","outcome":"Produce the working prototype for the selected journey.","after":["scope"],"max_attempts":1},
+      {"id":"prepare-checks","role":"lead","outcome":"Prepare interaction and accessibility checks for that journey.","after":["scope"],"max_attempts":1},
+      {"id":"validate-journey","role":"lead","outcome":"Exercise the rendered prototype and attach observed results.","after":["prototype","prepare-checks"],"max_attempts":2}
+    ]
+  }
+]

@@ -3,6 +3,7 @@
 pub mod assessment;
 pub mod catalog;
 pub mod providers;
+pub mod workflow;
 
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
@@ -61,15 +62,19 @@ pub struct ModuleRef {
 impl Contract {
     /// Gates that require findings from an independent review.
     pub fn independent_gates(&self) -> BTreeSet<String> {
-        self.evidence_gates(|module| &module.independent_gates)
+        self.module_values(|module| &module.independent_gates)
     }
 
     /// Gates that require evidence from an executed experiment.
     pub fn executed_run_gates(&self) -> BTreeSet<String> {
-        self.evidence_gates(|module| &module.executed_run_gates)
+        self.module_values(|module| &module.executed_run_gates)
     }
 
-    fn evidence_gates(&self, select: fn(&Module) -> &[String]) -> BTreeSet<String> {
+    pub fn required_capabilities(&self) -> BTreeSet<String> {
+        self.module_values(|module| &module.required_capabilities)
+    }
+
+    fn module_values(&self, select: fn(&Module) -> &[String]) -> BTreeSet<String> {
         modules()
             .iter()
             .chain(&self.extensions)
@@ -96,12 +101,15 @@ pub struct Strategy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recommended_model: Option<providers::Pin>,
     topology: Topology,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<workflow::Workflow>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Topology {
     SingleLead,
+    LeadWithSpecialists,
 }
 
 fn check_text(value: &str, name: &str) -> Result<(), String> {
@@ -186,6 +194,7 @@ pub fn preview_with_modules(
         strategy: Strategy {
             preferred_lead: lead.map(str::to_owned),
             topology: Topology::SingleLead,
+            workflow: None,
             recommended_model: None,
         },
     };
@@ -212,6 +221,7 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
             proposal.schema_version
         ));
     }
+    workflow::check(&proposal)?;
     let contract = &proposal.contract;
     let ids: Vec<_> = contract.modules.iter().map(|m| m.id.as_str()).collect();
     let criteria: Vec<_> = contract
@@ -294,13 +304,17 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
 }
 
 fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    read_limited(path, MAX_BYTES)
+}
+
+fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let file = open_regular(path)?;
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BYTES {
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "file exceeds 64 KiB",
+            format!("file exceeds {} KiB", limit / 1024),
         ));
     }
     Ok(bytes)
