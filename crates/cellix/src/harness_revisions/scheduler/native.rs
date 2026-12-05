@@ -43,17 +43,18 @@ impl Session {
             worktree,
             worktree_device: folder.dev(),
             worktree_inode: folder.ino(),
-            socket_device: identity.dev(),
-            socket_inode: identity.ino(),
-            pid,
-            start,
+            socket_device: Some(identity.dev()),
+            socket_inode: Some(identity.ino()),
+            pid: Some(pid),
+            start: Some(start),
+            external_grant: None,
         })
     }
 
     pub(crate) fn includes(&self, mut caller: u32) -> bool {
         for _ in 0..96 {
-            if caller == self.pid {
-                return process_start(caller).as_deref() == Some(&self.start);
+            if Some(caller) == self.pid {
+                return process_start(caller) == self.start;
             }
             let Some(parent) = crate::hold::parent_of(caller) else {
                 break;
@@ -111,6 +112,8 @@ pub enum Request {
         action: Action,
         task: String,
         attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<super::WorkerReport>,
     },
 }
 
@@ -209,8 +212,9 @@ pub(crate) fn serve(
                             action,
                             task,
                             attempt,
+                            report,
                         } => check_task_id(&task)
-                            .and_then(|_| act(&root, &task, attempt, &actor, action)),
+                            .and_then(|_| act(&root, &task, attempt, &actor, action, report)),
                         Request::Sessions { .. } => {
                             unreachable!("session lookup was served by the desk")
                         }

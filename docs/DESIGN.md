@@ -4516,3 +4516,32 @@ A recommendation request verifies the displayed revision, rechecks the recommend
 ### Parallel work in separate checkouts
 
 The scheduler checks every live worker’s pinned limit, the current contract and the incoming strategy inside the approval lock. It enforces unique checkout ownership, stage prerequisites, required capabilities and bounded attempts. The owning lead retains responsibility for any provider-managed helpers.
+
+
+
+### External worker participation over local stdio
+
+On Unix an operator can grant one participant a lead, worker or combined role for
+one canonical workspace, approved revision and registered checkout. Declared
+capabilities constrain assignment. The local approval history stores the scope,
+grant generation and revocation time. A private, single-link credential file in
+the protected user settings directory carries the bearer. Setup points the
+client launcher to this file. The setup command and client configuration show
+only its path. Issuance installs and syncs the private file before publishing its
+digest. Repeating the same issued scope recovers its path. Revocation is durable,
+and a new grant with the same participant name has a different identity.
+
+The shared task binding accepts either a native broker process generation or an
+external grant generation in either role. Every action checks its caller against
+the bound role and generation. Mutations check revocation under the same lock as
+delivery. Both use the same pinned To-do, checkout claim, dependencies, pause
+control and delivery history. The first successful pull records the offered
+state before returning the scoped handoff. Reconnection cannot replay it.
+The worker can finish with an immutable short result and up to three
+workspace-relative artifact references. Either bound participant can read its
+attempt's result after reconnecting. The response identifies the worker as the
+source. Only the acceptance service verifies evidence and records approval. The external client initiates its own calls. A local grant conveys
+no control of its host process, billing or filesystem sandbox. Workspace files
+and MCP input cannot issue a grant. A process with unrestricted access to the
+operator's Unix account can still read its credential files and change local
+settings. Isolate that process with separate OS permissions when needed.

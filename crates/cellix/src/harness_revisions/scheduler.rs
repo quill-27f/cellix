@@ -3,7 +3,7 @@
 //! reported completion stay distinct from the project's evidence-based acceptance.
 mod native;
 pub(crate) use native::serve;
-pub use native::{Request, request, sessions};
+pub use native::{Request, request};
 
 use super::{History, check_task_id, invalid, leadership, outcomes, stages, update, work_log};
 use cellix_review::harness::providers::check_id;
@@ -23,10 +23,36 @@ pub struct Session {
     pub worktree: PathBuf,
     worktree_device: u64,
     worktree_inode: u64,
-    socket_device: u64,
-    socket_inode: u64,
-    pid: u32,
-    start: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    socket_device: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    socket_inode: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_grant: Option<super::external::Reference>,
+}
+
+impl Session {
+    pub(super) fn granted(grant: &super::external::Grant, device: u64, inode: u64) -> Self {
+        Self {
+            name: grant.scope.participant.clone(),
+            provider: grant.scope.provider.clone(),
+            worktree: grant.scope.worktree.clone(),
+            worktree_device: device,
+            worktree_inode: inode,
+            socket_device: None,
+            socket_inode: None,
+            pid: None,
+            start: None,
+            external_grant: Some(super::external::Reference {
+                id: grant.scope.id.clone(),
+                generation: grant.generation.clone(),
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +86,36 @@ pub struct Transition {
     pub at: u64,
 }
 
+/// A worker's account of implementation, kept distinct from verified evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerReport {
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
+}
+
+impl WorkerReport {
+    fn check(&self) -> io::Result<()> {
+        if self.summary.trim().is_empty()
+            || self.summary.len() > 512
+            || self.summary.chars().any(char::is_control)
+            || self.artifacts.len() > 3
+        {
+            return Err(invalid(
+                "give a plain worker summary up to 512 bytes and up to three artifact references",
+            ));
+        }
+        for path in &self.artifacts {
+            super::reviews::check_path(path)?;
+            if path.len() > 256 {
+                return Err(invalid("artifact references are limited to 256 bytes"));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -73,6 +129,8 @@ pub struct Binding {
     pub events: Vec<Transition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconciliation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_report: Option<WorkerReport>,
 }
 
 impl Binding {
@@ -113,6 +171,32 @@ pub fn inspect(root: &Path, task: &str) -> io::Result<Value> {
     result["session_liveness"] = json!("not_probed");
     result["capability_source"] = json!("local_operator_declaration");
     Ok(result)
+}
+
+/// Resolve native names from the live broker and explicit grant:ID names
+/// from the approved local participant registry. Mixing the two still yields
+/// one assignment in the same workspace history.
+pub fn sessions(root: &Path, leader: &str, worker: &str) -> io::Result<(Session, Session)> {
+    let a = leader.strip_prefix("grant:");
+    let b = worker.strip_prefix("grant:");
+    if a.is_none() && b.is_none() {
+        return native::sessions(root, leader, worker);
+    }
+    let history = History::read(root)?;
+    let issued = |id: &str| {
+        history
+            .worker_grants
+            .get(id)
+            .filter(|g| g.revoked_at.is_none())
+            .map(|g| g.session())
+            .ok_or_else(|| invalid("unknown or revoked external grant"))
+    };
+    match (a, b) {
+        (Some(id), Some(other)) => Ok((issued(id)?, issued(other)?)),
+        (Some(id), None) => Ok((issued(id)?, native::sessions(root, worker, worker)?.0)),
+        (None, Some(id)) => Ok((native::sessions(root, leader, leader)?.0, issued(id)?)),
+        (None, None) => unreachable!(),
+    }
 }
 
 fn check_bounds(task: &str, constraints: &Constraints) -> io::Result<()> {
@@ -200,6 +284,32 @@ pub(super) fn validate(record: &History) -> io::Result<()> {
             {
                 return Err(invalid("inconsistent native delivery events"));
             }
+            if let Some(report) = &binding.worker_report {
+                report.check()?;
+                if record.schema_version < 10
+                    || !binding.events.iter().any(|e| e.state == State::Reported)
+                {
+                    return Err(invalid("worker result without an implementation report"));
+                }
+            }
+            for (participant, role) in [
+                (&binding.leader, super::external::Role::Lead),
+                (&binding.worker, super::external::Role::Worker),
+            ] {
+                match &participant.external_grant {
+                    Some(reference) => {
+                        let grant = record.worker_grants.get(&reference.id).ok_or_else(|| {
+                            invalid("binding references an unknown external grant")
+                        })?;
+                        check_scope(grant, participant, role, binding)?;
+                    }
+                    None if participant.socket_device.is_some()
+                        && participant.socket_inode.is_some()
+                        && participant.pid.is_some()
+                        && participant.start.is_some() => {}
+                    None => return Err(invalid("incomplete native generation")),
+                }
+            }
             check_bounds(task, &binding.constraints)?;
             if binding.state.active()
                 && !owners.insert((
@@ -226,6 +336,10 @@ fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
             ));
         }
     }
+    check_registered(root, &[&binding.leader.worktree, &binding.worker.worktree])
+}
+
+pub(super) fn check_registered(root: &Path, selected: &[&Path]) -> io::Result<()> {
     // All Cellix binders for linked checkouts use the same OS lock and history.
     // Requiring the canonical main checkout here prevents a second workspace
     // record for a linked checkout from separately claiming its directory.
@@ -233,7 +347,7 @@ fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
         .ancestors()
         .any(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok());
     if !metadata {
-        if binding.leader.worktree == root && binding.worker.worktree == root {
+        if selected.iter().all(|path| *path == root) {
             return Ok(());
         }
         return Err(invalid(
@@ -256,7 +370,7 @@ fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
         .iter()
         .filter_map(|path| dunce::canonicalize(path).ok())
         .collect();
-    if !paths.contains(&binding.leader.worktree) || !paths.contains(&binding.worker.worktree) {
+    if selected.iter().any(|path| !paths.contains(*path)) {
         return Err(invalid(
             "session checkout is outside the registered worktrees",
         ));
@@ -264,7 +378,46 @@ fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
     Ok(())
 }
 
+fn check_scope(
+    grant: &super::external::Grant,
+    session: &Session,
+    role: super::external::Role,
+    binding: &Binding,
+) -> io::Result<()> {
+    if grant.scope.approved_revision != binding.revision {
+        return Err(invalid(
+            "external grant does not cover this pinned revision",
+        ));
+    }
+    if grant.session() != *session
+        || !(grant.scope.role == role || grant.scope.role == super::external::Role::Both)
+    {
+        return Err(invalid(
+            "external grant does not authorize the selected role",
+        ));
+    }
+    if role == super::external::Role::Worker
+        && binding
+            .constraints
+            .operator_declared_capabilities
+            .iter()
+            .any(|cap| !grant.scope.capabilities.contains(cap))
+    {
+        return Err(invalid("worker capability exceeds the external grant"));
+    }
+    Ok(())
+}
+
 fn check_work(root: &Path, history: &History, binding: &Binding) -> io::Result<()> {
+    for (session, role) in [
+        (&binding.leader, super::external::Role::Lead),
+        (&binding.worker, super::external::Role::Worker),
+    ] {
+        if let Some(reference) = &session.external_grant {
+            let grant = reference.current(history)?;
+            check_scope(grant, session, role, binding)?;
+        }
+    }
     history.ensure_running()?;
     let task = &binding.task;
     let pin = history
@@ -346,10 +499,16 @@ pub fn prepare(
     task: &str,
     leader: Session,
     worker: Session,
-    constraints: Constraints,
+    mut constraints: Constraints,
 ) -> io::Result<Binding> {
-    check_bounds(task, &constraints)?;
     let history = History::read(root)?;
+    if let Some(reference) = &worker.external_grant
+        && constraints.operator_declared_capabilities.is_empty()
+    {
+        constraints.operator_declared_capabilities =
+            reference.current(&history)?.scope.capabilities.clone();
+    }
+    check_bounds(task, &constraints)?;
     let pin = history
         .pins
         .get(task)
@@ -371,6 +530,7 @@ pub fn prepare(
         state: State::Bound,
         events: Vec::new(),
         reconciliation: None,
+        worker_report: None,
     };
     check_work(root, &history, &binding)?;
     Ok(binding)
@@ -489,9 +649,22 @@ pub(crate) fn act(
     attempt: u32,
     actor: &Session,
     action: Action,
+    report: Option<WorkerReport>,
+) -> io::Result<Value> {
+    act_as(root, task, attempt, action, report, |_| Ok(actor.clone()))
+}
+
+pub(super) fn act_as(
+    root: &Path,
+    task: &str,
+    attempt: u32,
+    action: Action,
+    report: Option<WorkerReport>,
+    actor_for: impl FnOnce(&History) -> io::Result<Session>,
 ) -> io::Result<Value> {
     let mut output = Value::Null;
     update(root, |history| {
+        let actor = actor_for(history)?;
         let binding = history
             .bindings
             .get(task)
@@ -502,8 +675,19 @@ pub(crate) fn act(
         } else {
             &binding.worker
         };
-        if allowed != actor || binding.attempt != attempt {
+        if allowed != &actor || binding.attempt != attempt {
             return Err(invalid("stale attempt or native session identity"));
+        }
+        if let Some(submitted) = &report {
+            submitted.check()?;
+            if action != Action::Finish
+                || (binding.state == State::Reported
+                    && binding.worker_report.as_ref() != Some(submitted))
+            {
+                return Err(invalid(
+                    "a worker result may only accompany its original finish",
+                ));
+            }
         }
         let before = binding.state;
         let after = match (action, before) {
@@ -561,6 +745,12 @@ pub(crate) fn act(
             .and_then(|entries| entries.last_mut())
             .ok_or_else(|| invalid("binding disappeared"))?;
         current.transition(after);
+        if after == State::Reported {
+            current.worker_report = report;
+            if current.worker_report.is_some() {
+                history.schema_version = history.schema_version.max(10);
+            }
+        }
         Ok(true)
     })?;
     Ok(output)
@@ -588,7 +778,10 @@ pub fn release(root: &Path, shown: &Binding, reason: &str) -> io::Result<()> {
 }
 
 fn inbox(root: &Path, actor: &Session) -> io::Result<Value> {
-    let history = History::read(root)?;
+    inbox_from(&History::read(root)?, actor)
+}
+
+pub(super) fn inbox_from(history: &History, actor: &Session) -> io::Result<Value> {
     let paused = history.pause_record().is_some();
     let mut tasks = Vec::new();
     for entries in history.bindings.values() {
@@ -669,10 +862,11 @@ mod tests {
                 worktree: dir,
                 worktree_device: folder.dev(),
                 worktree_inode: folder.ino(),
-                socket_device: 1,
-                socket_inode: 3,
-                pid: 1,
-                start: "fixture".into(),
+                socket_device: Some(1),
+                socket_inode: Some(3),
+                pid: Some(1),
+                start: Some("fixture".into()),
+                external_grant: None,
             }
         };
         let mut binding = Binding {
@@ -685,6 +879,7 @@ mod tests {
             state: State::Bound,
             events: vec![],
             reconciliation: None,
+            worker_report: None,
         };
         check_checkouts(&main, &binding).unwrap();
         assert!(check_checkouts(&linked, &binding).is_err());

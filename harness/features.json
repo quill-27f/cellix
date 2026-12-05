@@ -10071,5 +10071,12 @@
     "title": "Limit parallel workers to the approved contract, stage role and distinct registered checkouts",
     "test": "parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkouts",
     "passes": true
+  },
+  {
+    "id": "harness-external-worker-grants",
+    "milestone": 24,
+    "title": "Scope external stdio workers to approved assignments and share delivery ownership with native sessions",
+    "test": "external_participants_share_pinned_assignments_without_replay_or_privilege_escalation",
+    "passes": true
   }
 ]

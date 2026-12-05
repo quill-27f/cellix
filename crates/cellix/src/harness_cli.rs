@@ -1,5 +1,7 @@
 //! Commands for reviewing and saving a portable project harness.
 #[cfg(unix)]
+mod external;
+#[cfg(unix)]
 mod native;
 use super::workspace_root;
 use std::io::Read;
@@ -37,6 +39,10 @@ Unix approval records:
        cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
        cellix harness native inbox [--workspace DIR]
        cellix harness native show TODO_ID
+       cellix harness external authorize GRANT PARTICIPANT PROVIDER lead|worker|both [--capability ID]... [--worktree DIR]
+       cellix harness external list
+       cellix harness external revoke GRANT
+       cellix harness assignment bind TODO_ID LEAD WORKER [OPTIONS]
        cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]
        cellix harness native reconcile TODO_ID REASON
        cellix harness control
@@ -119,7 +125,11 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 serde_json::to_string_pretty(&messages).map_err(|e| e.to_string())
             }
             #[cfg(unix)]
-            ["native", rest @ ..] => native::command(rest).map_err(|e| e.to_string()),
+            ["native" | "assignment", rest @ ..] => {
+                native::command(rest).map_err(|e| e.to_string())
+            }
+            #[cfg(unix)]
+            ["external", rest @ ..] => external::command(rest).map_err(|e| e.to_string()),
             #[cfg(unix)]
             ["leadership" | "transfer" | "availability" | "incident", ..] => {
                 coordination_command(args)
