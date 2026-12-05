@@ -246,6 +246,8 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     let mut default_work = Vec::new();
     let mut default_deliverable = "experiments";
     if setup {
+        let root = workspace_root(None).map_err(|e| e.to_string())?;
+        writeln!(err, "Workspace folder: {root:?}").map_err(|e| e.to_string())?;
         let report = assessment::assess(Path::new("."));
         match report.existing_proposal {
             "valid" => {

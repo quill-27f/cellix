@@ -6095,3 +6095,16 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
   actual terminal renders of engineering, research and 100-column navigation in scenes
   235–237. Scientific values in those captures belong to synthetic fixtures.
+
+## New workspace setup and existing workspace adoption (2026-12-05)
+
+A new folder can start the project survey from the existing folder finder. Standard
+creation and Git initialization remain available. **Adopt harness** opens the same
+survey for the active workspace from Compass or the command palette. The survey
+names its working directory, previews the proposal and asks separately about saving
+and tracking. Reopening an existing proposal preserves it and the workspace's files.
+
+Verified with guarded picker and Compass App tests, real PTY tests for cancellation and
+existing proposals, and real terminal tour scenes 107, 200–201 and 238–239. Independent
+visual review checked the default selection, workspace scope and cancellation prompt.
+Lead initialization and approved worker dispatch remain separate features.

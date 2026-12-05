@@ -3762,3 +3762,82 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
         .args(["-f", &cache.path().display().to_string()])
         .status();
 }
+
+#[test]
+#[cfg(unix)]
+fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
+    let origin = project();
+    let home = tempfile::tempdir().unwrap();
+    let mut screen = Screen::start_with(origin.path(), &["hello.txt"], &[("HOME", home.path())]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Open Folder as a Workspace");
+    screen.wait_for("Workspace: Open Folder");
+    screen.send(b"\r");
+    screen.wait_for("Folder or path");
+    screen.send(b"~/new-study");
+    screen.wait_for("set up a project harness");
+    screen.send(b"\x1b[B\x1b[B\r");
+    screen.wait_for("What outcome");
+    screen.send(b"Measure signal quality\r");
+    screen.wait_for("Which kinds");
+    screen.send(b"engineering\r");
+    screen.wait_for("What measurable");
+    screen.send(b"Compare two recordings\r");
+    screen.wait_for("Save this proposal");
+    screen.send(b"\r");
+    screen.wait_for("Setup cancelled");
+    assert!(home.path().join("new-study").is_dir());
+    assert!(
+        !home
+            .path()
+            .join("new-study")
+            .join(cellix::harness::FILE_NAME)
+            .exists()
+    );
+    assert!(!origin.path().join(cellix::harness::FILE_NAME).exists());
+    assert_eq!(
+        std::fs::read_to_string(origin.path().join("hello.txt"))
+            .unwrap()
+            .trim(),
+        "hello from a file"
+    );
+    screen.close();
+    screen.wait_exit();
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work() {
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let instructions = b"Keep the existing calibration protocol.\n";
+    std::fs::write(dir.path().join("AGENTS.md"), instructions).unwrap();
+    let proposal = cellix::harness::preview(
+        "Check the existing calibration",
+        &["engineering"],
+        &["A passing check"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(dir.path(), &proposal).unwrap();
+    let stored = dir.path().join(cellix::harness::FILE_NAME);
+    let original = std::fs::read(&stored).unwrap();
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &[("HOME", home.path())]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Adopt harness");
+    screen.wait_for("Workspace: Adopt harness");
+    screen.send(b"\r");
+    screen.wait_for("Track this workspace");
+    screen.send(b"\r");
+    assert_eq!(std::fs::read(stored).unwrap(), original);
+    assert_eq!(
+        std::fs::read(dir.path().join("AGENTS.md")).unwrap(),
+        instructions
+    );
+    screen.close();
+    screen.wait_exit();
+}

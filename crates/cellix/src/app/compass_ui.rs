@@ -361,6 +361,9 @@ impl App {
             | CompassHit::BriefIgnoreSelected
             | CompassHit::BriefShowAll
             | CompassHit::BriefExpand(_) => self.brief_hit(hit),
+            CompassHit::AdoptHarness(root) => {
+                self.workspace_request = Some(WorkspaceRequest::SetupHarness(root));
+            }
             CompassHit::Track => {
                 let kind = if self.compass_side.research {
                     ProjectKind::Research

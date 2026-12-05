@@ -9821,6 +9821,27 @@
     "passes": true
   },
   {
+    "id": "harness-new-workspace",
+    "milestone": 22,
+    "title": "Create a workspace and preview or cancel its proposed harness",
+    "test": "pty_new_workspace_harness_previews_in_its_folder_and_can_cancel",
+    "passes": true
+  },
+  {
+    "id": "harness-adopt",
+    "milestone": 22,
+    "title": "Adopt an existing project while preserving its files and previous proposal",
+    "test": "pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work",
+    "passes": true
+  },
+  {
+    "id": "harness-adopt-compass",
+    "milestone": 22,
+    "title": "Start adoption from the selected local workspace in Compass",
+    "test": "compass_adopt_harness_targets_the_selected_workspace_before_and_after_tracking",
+    "passes": true
+  },
+  {
     "id": "harness-approve-revision",
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",

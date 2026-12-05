@@ -3369,3 +3369,29 @@ fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
     assert_eq!(form.opened_title, rec.title);
     assert_eq!(todos::list(&root).len(), 1);
 }
+
+#[test]
+fn compass_adopt_harness_targets_the_selected_workspace_before_and_after_tracking() {
+    let dir = project();
+    let nested = dir.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    let nested = dunce::canonicalize(nested).unwrap();
+    let mut app = App::new(nested.clone(), (110, 50));
+    app.run(Command::ShowCompass);
+    let adopt = |app: &mut App, grid: &Grid| {
+        click(app, place(grid, "Adopt harness", false));
+        assert_eq!(
+            app.workspace_request.take(),
+            Some(super::WorkspaceRequest::SetupHarness(nested.clone()))
+        );
+    };
+    let grid = screen(&app);
+    adopt(&mut app, &grid);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "tracked the repository", |text| {
+        text.contains("THIS PROJECT")
+    });
+    adopt(&mut app, &grid);
+    assert!(!dir.path().join(crate::harness::FILE_NAME).exists());
+    assert!(!nested.join(crate::harness::FILE_NAME).exists());
+}
