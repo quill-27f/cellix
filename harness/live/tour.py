@@ -791,7 +791,12 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         try:
             done = subprocess.run(run, cwd=cwd or ROOT, env=env, timeout=timeout, capture_output=True, text=True)
-            why = done.stdout.strip().splitlines()[-1:] if done.returncode else None
+            missing = not setup and not os.path.exists(f"{shots}/{name}.png")
+            if done.returncode or missing:
+                output = (done.stderr.strip() or done.stdout.strip()).splitlines()
+                why = output[-3:] or [f"terminal driver exited {done.returncode} without a picture"]
+            else:
+                why = None
         except subprocess.TimeoutExpired:
             why = [f"took more than {timeout} seconds"]
         if setup:
@@ -3812,6 +3817,27 @@ with tempfile.TemporaryDirectory() as made:
 
     shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", "What outcome"]],
           CODE_FILE, cwd=ROOT, size="150x44", expect="What outcome")
+    shoot("238-workspace-harness-choice",
+          [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
+           ["keys", "./new-harness-project"], ["until", "set up a project harness"]],
+          CODE_FILE, cwd=ROOT, size="100x36", expect="set up a project harness")
+    adopt = os.path.join(scratch, "adoption-example")
+    os.makedirs(adopt, exist_ok=True)
+    with open(os.path.join(adopt, "AGENTS.md"), "w") as instructions:
+        instructions.write("# Project instructions\nKeep the existing calibration protocol.\n")
+    shoot("239-compass-adopt-harness",
+          [*command("Show Compass"), ["until", "Adopt harness"], ["click", ["Adopt harness"]],
+           ["until", "What outcome"]],
+          "AGENTS.md", cwd=adopt, size="150x44", expect="What outcome")
+    if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
+        with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
+                            "--module", "engineering"], stdout=proposal, check=True)
+        shoot("240-compass-untracked-brief",
+              [*command("Show Compass"), ["until", "Preview project brief"],
+               ["click", ["Preview project brief"]], ["until", "Review samples offline"],
+               ["click", ["View evidence"]], ["until", "Acceptance criteria"]],
+              "AGENTS.md", cwd=adopt, size="150x44", expect="Read-only workspace preview")
     compass_scenes(scratch)
 
 if FAILED:

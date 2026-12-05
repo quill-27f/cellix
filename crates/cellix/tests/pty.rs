@@ -4520,6 +4520,13 @@ fn accepting_pinned_work_rechecks_each_criterion_and_detects_changed_evidence() 
             .len(),
         64
     );
+    let report = read(&["harness", "evaluate"]);
+    assert_eq!(report["workloads_with_recorded_acceptance"], 1);
+    assert_eq!(report["outcomes"][0]["task"], id);
+    assert_eq!(
+        report["outcomes"][0]["artifacts"],
+        serde_json::json!(["validation.txt"])
+    );
     assert_eq!(confirm(), receipt);
     let unrelated = cellix_review::todos::add(root, "Other work", "you", "you", None, "").unwrap();
     cellix_review::todos::set(root, &unrelated, cellix_review::todos::State::Done).unwrap();
@@ -4824,4 +4831,163 @@ fn scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_o
     assert_eq!(read(&show)["status"], "needs_revalidation");
     recorded("failed");
     assert_eq!(read(&show)["status"], "needs_revalidation");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
+    let origin = project();
+    let home = tempfile::tempdir().unwrap();
+    let mut screen = Screen::start_with(origin.path(), &["hello.txt"], &[("HOME", home.path())]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Open Folder as a Workspace");
+    screen.wait_for("Workspace: Open Folder");
+    screen.send(b"\r");
+    screen.wait_for("Folder or path");
+    screen.send(b"~/new-study");
+    screen.wait_for("set up a project harness");
+    screen.send(b"\x1b[B\x1b[B\r");
+    screen.wait_for("What outcome");
+    screen.send(b"Measure signal quality\r");
+    screen.wait_for("Which kinds");
+    screen.send(b"engineering\r");
+    screen.wait_for("What measurable");
+    screen.send(b"Compare two recordings\r");
+    screen.wait_for("Save this proposal");
+    screen.send(b"\r");
+    screen.wait_for("Setup cancelled");
+    assert!(home.path().join("new-study").is_dir());
+    assert!(
+        !home
+            .path()
+            .join("new-study")
+            .join(cellix::harness::FILE_NAME)
+            .exists()
+    );
+    assert!(!origin.path().join(cellix::harness::FILE_NAME).exists());
+    assert_eq!(
+        std::fs::read_to_string(origin.path().join("hello.txt"))
+            .unwrap()
+            .trim(),
+        "hello from a file"
+    );
+    screen.close();
+    screen.wait_exit();
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work() {
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let instructions = b"Keep the existing calibration protocol.\n";
+    std::fs::write(dir.path().join("AGENTS.md"), instructions).unwrap();
+    let proposal = cellix::harness::preview(
+        "Check the existing calibration",
+        &["engineering"],
+        &["A passing check"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(dir.path(), &proposal).unwrap();
+    let stored = dir.path().join(cellix::harness::FILE_NAME);
+    let original = std::fs::read(&stored).unwrap();
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &[("HOME", home.path())]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Adopt harness");
+    screen.wait_for("Workspace: Adopt harness");
+    screen.send(b"\r");
+    screen.wait_for("Track this workspace");
+    screen.send(b"\r");
+    assert_eq!(std::fs::read(stored).unwrap(), original);
+    assert_eq!(
+        std::fs::read(dir.path().join("AGENTS.md")).unwrap(),
+        instructions
+    );
+    screen.close();
+    screen.wait_exit();
+}
+
+#[test]
+#[cfg(unix)]
+fn revision_evaluation_links_repeated_review_findings_without_counting_task_activity_as_acceptance()
+{
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let cli = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let gate = "Keyboard selection preserves focus";
+    let approve = |lead: &str| {
+        let p = cellix::harness::preview("Correct keyboard navigation", &[], &[gate], Some(lead))
+            .unwrap();
+        std::fs::write(
+            root.join(cellix::harness::FILE_NAME),
+            serde_json::to_vec(&p).unwrap(),
+        )
+        .unwrap();
+        let mut screen =
+            Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        screen.wait_exit();
+        cli(&["harness", "revisions"])["head"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let revision = approve("codex");
+    let file = "focus.txt";
+    std::fs::write(root.join(file), "Focus left the list after selection.").unwrap();
+    for (index, key) in ["first", "second"].into_iter().enumerate() {
+        let task =
+            cellix_review::todos::add(root, key, "implementer", "implementer", None, "").unwrap();
+        cli(&["harness", "pin", &task, &revision]);
+        cellix_review::todos::set(root, &task, cellix_review::todos::State::Done).unwrap();
+        cli(&[
+            "harness", "review", "assign", key, &task, "qa", file, "--gate", gate,
+        ]);
+        let invoke = |args: Value| assigned_review_rpc(root, home.path(), "qa", args);
+        let claim = invoke(json!({"action":"claim","key":key,"claim":"local"}));
+        let hash = claim["structuredContent"]["evidence"]["sha256"].clone();
+        assert!(hash.is_string());
+        assert_eq!(
+            invoke(
+                json!({"action":"report","key":key,"claim":"local","verdict":"changes_requested","finding":"Focus did not return to the selected item.","evidence_sha256":hash})
+            )["structuredContent"]["status"],
+            "reported"
+        );
+        let report = cli(&["harness", "evaluate"]);
+        assert_eq!(report["pinned_tasks"], index + 1);
+        assert_eq!(report["reviews"]["changes_requested"], index + 1);
+        assert_eq!(report["workloads_with_recorded_acceptance"], 0);
+        assert_eq!(report["recommendations"].as_array().unwrap().len(), index);
+        assert!(report["paid_cost_per_accepted_outcome"].is_null());
+    }
+    let report = cli(&["harness", "evaluate", &revision]);
+    assert_eq!(report["recommendations"][0]["gate"], gate);
+    assert_eq!(
+        report["recommendations"][0]["reviews"],
+        json!(["first", "second"])
+    );
+    assert_ne!(approve("claude"), revision);
+    assert_eq!(cli(&["harness", "evaluate"])["pinned_tasks"], 0);
+    assert_eq!(cli(&["harness", "evaluate", &revision]), report);
 }

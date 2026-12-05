@@ -27,6 +27,7 @@ Unix approval records:
        cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER available|unavailable|unknown REASON
        cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT [--share-artifact] [--gate CRITERION]... [--resolves PRIOR_REVIEW]
        cellix harness review show|cancel KEY
+       cellix harness evaluate [REVISION]
        cellix harness acceptance checklist|show TODO_ID
        cellix harness accept TODO_ID --evidence FILE
 
@@ -56,7 +57,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             ["leadership" | "transfer" | "availability", ..] => coordination_command(args),
             #[cfg(unix)]
             [
-                "acceptance" | "accept" | "approve" | "revisions" | "revision" | "pin"
+                "evaluate" | "acceptance" | "accept" | "approve" | "revisions" | "revision" | "pin"
                 | "preflight" | "review",
                 ..,
             ] => revision_command(args),
@@ -299,6 +300,18 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             revisions::reviews::assign(&root, key, task, reviewer, path, options)
                 .map_err(|e| e.to_string())?;
             serde_json::json!({"review":key,"task":task,"reviewer":reviewer})
+        }
+        ["evaluate", args @ ..] if args.len() <= 1 => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let id = args
+                .first()
+                .copied()
+                .or_else(|| history.head())
+                .ok_or("no approved project revision")?;
+            serde_json::to_value(
+                revisions::evaluation::evaluate(&history, id).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?
         }
         ["acceptance", "checklist", task] => {
             let history = History::read(&root).map_err(|e| e.to_string())?;
@@ -560,6 +573,8 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     let mut default_work = Vec::new();
     let mut default_deliverable = "experiments";
     if setup {
+        let root = workspace_root(None).map_err(|e| e.to_string())?;
+        writeln!(err, "Workspace folder: {root:?}").map_err(|e| e.to_string())?;
         let report = assessment::assess(Path::new("."));
         match report.existing_proposal {
             "valid" => {

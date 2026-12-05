@@ -389,6 +389,16 @@ pub fn accept(root: &Path, shown: Assessment) -> io::Result<()> {
     })
 }
 
+/// Used by dependency checks while holding an already validated history. An
+/// unreadable or disputed proof blocks work with the underlying reason.
+pub fn currently_accepted(root: &Path, record: &History, task: &str) -> io::Result<bool> {
+    let Some(last) = record.outcomes.get(task).and_then(|rows| rows.last()) else {
+        return Ok(false);
+    };
+    let checked = inspect(root, record, last.evidence.checklist.clone())?;
+    Ok(checked == last.evidence)
+}
+
 pub fn status(root: &Path, task: &str) -> io::Result<serde_json::Value> {
     let record = History::read(root)?;
     let Some(last) = record.outcomes.get(task).and_then(|records| records.last()) else {

@@ -307,8 +307,9 @@ which git ignores.
 
 ## Preview a project harness
 
-Open the command palette and choose **Harness: Set up project**, or run
-`cellix harness setup` from the project directory. Review the proposed configuration
+In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
+For an existing workspace, choose **Adopt harness** in Compass or the command palette.
+You can also run `cellix harness setup` from the project directory. Review the proposed configuration
 and type `yes` to save it. A separate prompt offers to track the project in Compass.
 
 For a JSON preview, run `cellix harness survey` to describe an outcome and choose engineering, UI
@@ -1113,3 +1114,9 @@ receipts for confirmation. `cellix harness acceptance show TODO_ID` checks the
 current files against the recorded decision. For an independent gate, use
 `cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT --gate "exact gate text"`.
 A follow-up review can identify the finding it resolves with `--resolves KEY`.
+
+### Inspections of harness effectiveness
+
+Run `cellix harness evaluate` to see acceptance receipts and independent
+review findings for the current revision. Supply a revision ID to inspect
+earlier work. Recommendations include their affected gates and review keys.

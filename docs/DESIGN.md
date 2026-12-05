@@ -4150,7 +4150,7 @@ comments. `harness/guard.sh -- cargo run --release -p cellix --example wheel <pr
 Opening a tracked project lands on its Brief. Project-specific findings, comparable
 results and proposed actions are projections of the Compass worker's current snapshot.
 The Map, Decisions, Plan, Runs and Research views retain their direct navigation.
-The same projection is available to an untracked local project through the CLI.
+An untracked local workspace can open the same projection from the Compass sidebar or CLI. Opening the preview makes one background read. Refresh requests a new read. Tracking remains an explicit choice, and only tracked projects contribute to portfolio updates and recommendation actions.
 
 Findings carry their evidence, provenance and source identities where available. Scientific
 comparisons require an explicit candidate, completed observations, a primary metric and a
@@ -4295,3 +4295,13 @@ configuration and execution trace are also hashed. The defaults are
 A training history must contain a step with a measured series. These records
 are reported execution evidence. The decision also requires the scientific
 reviews declared by the methodology.
+
+### Inspections of harness effectiveness
+
+The evaluator reads pins, decisions and review receipts for one approved
+strategy. It counts separate tasks with acceptance, groups repeated changes at
+the same reviewed gate and links each observation to a task or review. Time
+from the first assigned review to first acceptance is available when both
+timestamps exist. Billing attribution remains unavailable without charge
+records. Evaluations use historical decisions. Current evidence validity can
+be inspected separately for each task.

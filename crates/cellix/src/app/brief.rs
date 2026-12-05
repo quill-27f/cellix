@@ -39,11 +39,35 @@ impl App {
         let Some(root) = page.project.clone() else {
             return;
         };
-        let Some(brief) = self.compass.briefs.get(&root) else {
-            return;
-        };
-        let Some(project) = self.compass.project(&root) else {
-            return;
+        let (project, brief) = if page.brief.preview {
+            let Some(preview) = self.compass.preview_for(&root) else {
+                return;
+            };
+            if hit == Hit::BriefRefresh {
+                let scope = preview.scope.clone();
+                if let Err(error) = self.compass.preview_brief(scope) {
+                    self.say(format!("Couldn't read this workspace: {error}"));
+                }
+                return;
+            }
+            if !matches!(
+                hit,
+                Hit::BriefEvidence(_) | Hit::BriefExpand(_) | Hit::BriefShowAll
+            ) {
+                return;
+            }
+            let Some(report) = &preview.report else {
+                return;
+            };
+            (&report.project, &report.brief)
+        } else {
+            let Some(brief) = self.compass.briefs.get(&root) else {
+                return;
+            };
+            let Some(project) = self.compass.project(&root) else {
+                return;
+            };
+            (project, brief)
         };
         if matches!(
             hit,

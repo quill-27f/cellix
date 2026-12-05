@@ -1,5 +1,6 @@
 //! Machine-local approval records for one canonical workspace. These are reviewed
 //! inputs to the broker; they never authorize a process, payment or acceptance.
+pub mod evaluation;
 pub mod leadership;
 
 pub mod outcomes;

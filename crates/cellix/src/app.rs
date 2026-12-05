@@ -1871,6 +1871,8 @@ pub struct App {
     discarded: bool,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
+    /// The survey running in this workspace, if it is still open.
+    harness_survey_session: Option<u64>,
     /// The home folder, where the folder finder looks and `~` leads. Tests set their own.
     pub home: Option<PathBuf>,
     /// Whether this machine ends programs at logout, once something is running to lose.
@@ -2173,6 +2175,7 @@ impl App {
             keep_running: false,
             discarded: false,
             workspace_request: None,
+            harness_survey_session: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
             linger: Linger::Unasked,
             linger_command: vec!["loginctl".to_string(), "enable-linger".to_string()],
@@ -10333,21 +10336,27 @@ impl App {
                     editor.insert_text(&format!("\\cite{{{key}}}"));
                 }
             }
-            Some(Item::NewFolder(path, written, making)) => match making {
-                crate::folders::Making::Make(git) => match crate::folders::make(&path, git) {
+            Some(Item::NewFolder(path, written, making)) => {
+                use crate::folders::Making;
+                if let Making::Cant(why) = making {
+                    self.say(format!("Can't create {written}: {why}"));
+                    return;
+                }
+                match crate::folders::make(&path, making == Making::Make(true)) {
                     Ok(note) => {
                         let path = dunce::canonicalize(&path).unwrap_or(path);
-                        self.workspace_request = Some(WorkspaceRequest::Open(path));
+                        self.workspace_request = Some(if making == Making::SetupHarness {
+                            WorkspaceRequest::SetupHarness(path)
+                        } else {
+                            WorkspaceRequest::Open(path)
+                        });
                         if let Some(note) = note {
                             self.say(note);
                         }
                     }
                     Err(why) => self.say(why),
-                },
-                crate::folders::Making::Cant(why) => {
-                    self.say(format!("Can't create {written}: {why}"));
                 }
-            },
+            }
             Some(Item::Folder(path, _, _)) => {
                 // As the workspace will know itself, so it isn't opened twice.
                 let path = dunce::canonicalize(&path).unwrap_or(path);
@@ -11576,7 +11585,9 @@ impl App {
             }
             Command::CompassUntrack => self.untrack_workspace(),
             Command::CompassCatchUp => self.catch_up_workspace(),
-            Command::SetupProjectHarness => self.setup_project_harness(),
+            Command::SetupProjectHarness | Command::AdoptProjectHarness => {
+                self.setup_project_harness()
+            }
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }
@@ -11952,6 +11963,13 @@ impl App {
     /// after exit, like a project command, and the survey has no agent identity.
     fn setup_project_harness(&mut self) {
         let name = "Harness setup";
+        if let Some(index) = self.dock.sessions.iter().position(|session| {
+            !session.exited && Some(session.serial()) == self.harness_survey_session
+        }) {
+            self.dock.open = true;
+            self.show_started_session(name, index);
+            return;
+        }
         let result = crate::hold::own_program().and_then(|program| {
             let program = program.into_os_string().into_string().map_err(|_| {
                 io::Error::new(
@@ -11966,6 +11984,7 @@ impl App {
         });
         match result {
             Ok(index) => {
+                self.harness_survey_session = Some(self.dock.sessions[index].serial());
                 self.dock.sessions[index].printed = Some(Vec::new());
                 self.show_started_session(name, index);
             }
@@ -26265,6 +26284,8 @@ fn test_summary(run: &TestRun) -> (String, String) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceRequest {
     Open(PathBuf),
+    /// Bring the folder to the front before starting its survey.
+    SetupHarness(PathBuf),
     /// Open the folder and start this agent in its side pane, by its command.
     OpenAndStart(PathBuf, String),
     Next,
