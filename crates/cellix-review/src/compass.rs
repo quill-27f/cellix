@@ -8,6 +8,8 @@
 //! `read` is a plain function, for a background thread; `Cache` keeps a read until the
 //! project's HEAD, its refs or one of the files read changes.
 
+pub mod brief;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -1058,6 +1060,17 @@ impl RunStatus {
     }
 }
 
+/// A run author's reported interval for the primary metric. The Brief can present
+/// these bounds, but they do not establish an interval for a difference between runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricInterval {
+    pub metric: String,
+    pub level: f64,
+    pub lower: f64,
+    pub upper: f64,
+}
+
 /// A run, from `runs/<folder>/results.json`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Run {
@@ -1067,6 +1080,17 @@ pub struct Run {
     /// The results file, from the project's folder.
     pub file: String,
     pub dataset: Option<String>,
+    /// Optional explicit comparison metadata from this run's result record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evaluation_protocol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_metric: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_metric_ci: Option<MetricInterval>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub status_inferred: bool,
     pub status: Option<RunStatus>,
     /// 0 to 1.
     pub progress: Option<f64>,
@@ -1100,6 +1124,9 @@ pub struct Reference {
     pub source: String,
     #[serde(default)]
     pub dataset: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evaluation_protocol: Option<String>,
     #[serde(default)]
     pub metrics: BTreeMap<String, f64>,
 }
@@ -1229,6 +1256,7 @@ pub enum HarnessReport {
     Proposed {
         objective: String,
         acceptance_criteria: Vec<String>,
+        modules: Vec<String>,
         required_gates: Vec<String>,
     },
     Unavailable,
@@ -1238,6 +1266,12 @@ fn harness_report(root: &Path) -> Option<HarnessReport> {
     match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
         Ok(proposal) => Some(HarnessReport::Proposed {
             objective: proposal.contract.objective,
+            modules: proposal
+                .contract
+                .modules
+                .into_iter()
+                .map(|m| m.id)
+                .collect(),
             acceptance_criteria: proposal.contract.acceptance_criteria,
             required_gates: proposal.contract.required_gates,
         }),
@@ -1276,10 +1310,16 @@ pub struct Project {
     pub activity_by_day: Vec<Day>,
     pub side_paths: Vec<SidePath>,
     pub todos: TodoCount,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub brief_states: BTreeMap<String, crate::brief_actions::State>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief_synthesis: Option<crate::brief_synthesis::Saved>,
     pub flags: Vec<Flag>,
     pub research: Option<Research>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessReport>,
+    #[serde(skip)]
+    pub engineering: brief::Engineering,
     /// Agents' readings of its history, and whether one is worth offering.
     pub catch_ups: CatchUps,
     /// Every commit's time, newest first, for `since`.
@@ -1717,14 +1757,18 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         activity_by_day,
         side_paths,
         todos: count,
+        brief_states: crate::brief_actions::project_states(&lines, &items),
+        brief_synthesis: None,
         flags,
         harness: harness_report(root),
+        engineering: brief::engineering(root),
         research,
         catch_ups,
         commit_times: history.commits.iter().map(|c| c.at).collect(),
     };
     recount_catch_ups(&mut project);
     project.status = status_of(tracked.finished, &project.needs_you, last_commit, now);
+    project.brief_synthesis = crate::brief_synthesis::latest(&lines, &project);
     project
 }
 
@@ -2227,6 +2271,11 @@ fn parse_run(
     use serde_json::Value;
     let mut run = Run {
         name: folder.clone(),
+        evaluation_protocol: None,
+        role: None,
+        primary_metric: None,
+        primary_metric_ci: None,
+        status_inferred: false,
         folder,
         file,
         dataset: None,
@@ -2245,6 +2294,12 @@ fn parse_run(
             ("method", Value::String(name)) => method = Some(name),
             ("name", Value::String(name)) => run.name = name,
             ("dataset", Value::String(name)) => run.dataset = Some(name),
+            ("evaluation_protocol", Value::String(value)) => run.evaluation_protocol = Some(value),
+            ("role", Value::String(value)) => run.role = Some(value),
+            ("primary_metric", Value::String(value)) => run.primary_metric = Some(value),
+            ("primary_metric_ci", value) => {
+                run.primary_metric_ci = serde_json::from_value(value).ok()
+            }
             ("status" | "state", value) => {
                 has_status |= !value.is_null();
                 if let Some(word) = value.as_str() {
@@ -2278,6 +2333,7 @@ fn parse_run(
         run.name = method;
     }
     if !has_status {
+        run.status_inferred = run.finished.is_some() || run.progress.is_some();
         run.status = if run.finished.is_some() {
             Some(RunStatus::Finished)
         } else if run.progress.is_some() {
@@ -2336,6 +2392,7 @@ fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
         let mut reference = Reference {
             name: String::new(),
             source: String::new(),
+            evaluation_protocol: None,
             dataset: None,
             metrics: BTreeMap::new(),
         };
@@ -2346,6 +2403,9 @@ fn parse_reference(value: serde_json::Value) -> Vec<Reference> {
                     reference.source = words;
                 }
                 ("dataset", Value::String(name)) => reference.dataset = Some(name),
+                ("evaluation_protocol", Value::String(value)) => {
+                    reference.evaluation_protocol = Some(value)
+                }
                 ("metrics" | "results", Value::Object(metrics)) => {
                     for (name, value) in metrics {
                         if let Some(n) = value.as_f64() {
@@ -2932,6 +2992,7 @@ impl Stamp {
         }
         paths.push(log_file(root));
         paths.push(root.join(".cellix/todos.jsonl"));
+        paths.push(root.join(brief::TASK_LOG));
         if tracked.kind == Kind::Research {
             paths.push(root.join(REFERENCE));
             paths.push(root.join(RUNS));

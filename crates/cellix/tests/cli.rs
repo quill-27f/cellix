@@ -2129,6 +2129,7 @@ fn compass_json_reports_only_validated_harness_requirements() {
         serde_json::json!({
             "state": "proposed",
             "objective": proposal.contract.objective,
+            "modules": ["engineering", "ui"],
             "acceptance_criteria": proposal.contract.acceptance_criteria,
             "required_gates": proposal.contract.required_gates,
         })
@@ -2209,4 +2210,98 @@ fn harness_diff_separates_contract_gates_from_model_and_effort_changes() {
     let invalid = run();
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
+}
+
+#[test]
+fn compass_brief_reuses_a_valid_synthesis_and_rejects_stale_or_altered_claims() {
+    use serde_json::{Value, json};
+    use std::{fs, io::Write, process::Stdio};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("study");
+    fs::create_dir_all(root.join("runs/prototype")).unwrap();
+    let result_file = root.join("runs/prototype/results.json");
+    fs::write(
+        &result_file,
+        r#"{"method":"Prototype","status":"failed","metrics":{"loss":1.5}}"#,
+    )
+    .unwrap();
+    let command = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        cmd.args(args)
+            .current_dir(&root)
+            .env("HOME", temp.path())
+            .env_remove("CELLIX_AGENT");
+        cmd
+    };
+    let run = |args: &[&str]| {
+        let output = command(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    run(&["compass", "track", "--research"]);
+    let snapshot =
+        || -> Value { serde_json::from_slice(&run(&["compass", "brief", "--json"])).unwrap() };
+    let first = snapshot();
+    let findings = first["brief"]["findings"].as_array().unwrap();
+    let index = findings
+        .iter()
+        .position(|f| f["evidence"].as_array().is_some_and(|s| !s.is_empty()))
+        .unwrap();
+    let selection = json!({"version":1,"revision":first["revision"],"findings":[index]});
+    let submit = |v: &Value| {
+        let mut child = command(&["compass", "brief", "synthesize"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(v.to_string().as_bytes())
+            .unwrap();
+        child.wait().unwrap().success()
+    };
+    assert!(submit(&selection));
+    assert!(submit(&selection));
+    let saved = snapshot()["last_synthesis"].clone();
+    assert!(
+        saved["narrative"][0]
+            .as_str()
+            .unwrap()
+            .contains(findings[index]["detail"].as_str().unwrap())
+    );
+    let log = root.join(".cellix/compass.jsonl");
+    let lines = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        lines
+            .lines()
+            .filter(|l| l.contains("brief_synthesis"))
+            .count(),
+        1
+    );
+    let mut altered = saved.clone();
+    altered["narrative"][0] = json!("Independent trials validated production readiness.");
+    let mut bogus: Value = serde_json::from_str(lines.lines().last().unwrap()).unwrap();
+    bogus["why"] = json!(altered.to_string());
+    writeln!(
+        fs::OpenOptions::new().append(true).open(log).unwrap(),
+        "{bogus}"
+    )
+    .unwrap();
+    assert_eq!(snapshot()["last_synthesis"], saved);
+    fs::write(
+        &result_file,
+        r#"{"method":"Prototype","status":"done","metrics":{"loss":0.5}}"#,
+    )
+    .unwrap();
+    let newer = snapshot();
+    assert_ne!(newer["revision"], first["revision"]);
+    assert!(!submit(&selection));
+    assert_eq!(newer["last_synthesis"]["revision"], first["revision"]);
 }

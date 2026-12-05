@@ -1,0 +1,292 @@
+use super::*;
+use crate::compass_view::{BriefAction, Hit};
+use cellix_review::brief_actions::Action;
+
+/// Resolve a file named by project evidence inside the attached workspace. A source
+/// can include a one-based line after its final colon.
+fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf, Option<usize>)> {
+    let (path, line) = link
+        .rsplit_once(':')
+        .and_then(|(file, line)| {
+            line.parse()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(|n| (file, Some(n)))
+        })
+        .unwrap_or((link, None));
+    let path = Path::new(path);
+    let invalid = || std::io::Error::other("This evidence is unavailable in the workspace.");
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(invalid());
+    }
+    let root = dunce::canonicalize(root)?;
+    let file = dunce::canonicalize(root.join(path))?;
+    if !file.starts_with(root) || !file.is_file() {
+        return Err(invalid());
+    }
+    Ok((file, line))
+}
+
+impl App {
+    pub(super) fn brief_hit(&mut self, hit: Hit) {
+        let Some(page) = &mut self.compass_page else {
+            return;
+        };
+        let Some(root) = page.project.clone() else {
+            return;
+        };
+        let Some(brief) = self.compass.briefs.get(&root) else {
+            return;
+        };
+        let Some(project) = self.compass.project(&root) else {
+            return;
+        };
+        if matches!(
+            hit,
+            Hit::BriefTodo(_) | Hit::BriefAction(_, BriefAction::Discuss)
+        ) && self.workspace.root() != root
+            && !dunce::canonicalize(self.workspace.root()).is_ok_and(|workspace| {
+                dunce::canonicalize(&root).is_ok_and(|project| workspace == project)
+            })
+        {
+            self.say(format!(
+                "Open {} as a workspace to use its To-dos and comments.",
+                root.display()
+            ));
+            return;
+        }
+        let items = &brief.recommendations;
+        match hit {
+            Hit::BriefRefresh => self.compass.read(),
+            Hit::BriefSelect(id) => {
+                if let Some(rec) = items.iter().find(|r| r.id == id)
+                    && !project.brief_states.contains_key(&id)
+                    && page.brief.selected.remove(&id).as_ref() != Some(rec)
+                {
+                    page.brief.selected.insert(id, rec.clone());
+                }
+            }
+            Hit::BriefSelectAll => {
+                let all: std::collections::BTreeMap<_, _> = items
+                    .iter()
+                    .filter(|rec| !project.brief_states.contains_key(&rec.id))
+                    .map(|rec| (rec.id.clone(), rec.clone()))
+                    .collect();
+                if all == page.brief.selected {
+                    page.brief.selected.clear();
+                } else {
+                    page.brief.selected = all;
+                    page.brief.show_all = true;
+                }
+            }
+            Hit::BriefShowAll => page.brief.show_all = !page.brief.show_all,
+            Hit::BriefExpand(id) => {
+                page.brief.expanded = (page.brief.expanded.as_ref() != Some(&id)).then_some(id);
+                self.reveal_compass_opened();
+            }
+            Hit::BriefTodo(id) => {
+                if project.brief_states.contains_key(&id) {
+                    self.todos.show(self.workspace.root());
+                    self.open_todo_form_id(&format!("brief-{id}"));
+                }
+            }
+            Hit::BriefEvidence(link) => {
+                let listed = brief
+                    .findings
+                    .iter()
+                    .flat_map(|f| &f.evidence)
+                    .chain(items.iter().flat_map(|r| &r.evidence))
+                    .any(|p| p == &link)
+                    || brief.comparisons.iter().any(|row| row.evidence == link)
+                    || (project.brief_synthesis.is_some() && link == cellix_review::compass::LOG);
+                if listed {
+                    match evidence_file(&root, &link) {
+                        Ok((file, line)) => {
+                            if let Err(error) = self.open(&file) {
+                                self.say(format!("Couldn't open evidence: {error}"));
+                            } else if let Some(line) = line {
+                                self.go_to(crate::palette::Place { line, column: None });
+                            }
+                        }
+                        Err(error) => self.say(format!("Couldn't open evidence: {error}")),
+                    }
+                }
+            }
+            Hit::BriefAction(id, BriefAction::Discuss) => {
+                let Some(rec) = items.iter().find(|r| r.id == id) else {
+                    return;
+                };
+                let source = rec
+                    .evidence
+                    .iter()
+                    .find_map(|file| evidence_file(&root, file).ok());
+                let (file, line) = source.map_or_else(
+                    || (String::new(), 1),
+                    |(path, line)| (self.relative(&path), line.unwrap_or(1)),
+                );
+                let context = format!("Compass recommendation {}\n{}", rec.id, rec.title);
+                let thread = self
+                    .threads
+                    .iter()
+                    .find(|t| t.selection == context && !t.resolved)
+                    .map(|t| t.id);
+                self.write_comment(Draft {
+                    thread,
+                    file,
+                    line,
+                    quote: rec.title.clone(),
+                    selection: context,
+                    text: TextBox::default(),
+                    copy: (0, 0),
+                    basis: None,
+                    ask: false,
+                    code: false,
+                    about: None,
+                    editing: false,
+                    reply: None,
+                    kind: String::new(),
+                });
+            }
+            Hit::BriefAction(_, _) | Hit::BriefRequestSelected | Hit::BriefIgnoreSelected => {
+                let (recs, action) = match hit {
+                    Hit::BriefAction(id, op) => {
+                        let Some(rec) = items.iter().find(|r| r.id == id) else {
+                            return;
+                        };
+                        let action = match op {
+                            BriefAction::Request => Action::Request,
+                            BriefAction::Defer => Action::Defer,
+                            BriefAction::Ignore => Action::Ignore,
+                            BriefAction::Restore => Action::Restore,
+                            BriefAction::Discuss => return,
+                        };
+                        (vec![rec.clone()], action)
+                    }
+                    _ => {
+                        let selected: Vec<_> = items
+                            .iter()
+                            .filter(|r| {
+                                page.brief.selected.get(&r.id) == Some(*r)
+                                    && !project.brief_states.contains_key(&r.id)
+                            })
+                            .cloned()
+                            .collect();
+                        if selected.is_empty() || selected.len() != page.brief.selected.len() {
+                            self.say(
+                                "The selection changed. Select the current recommendations again.",
+                            );
+                            return;
+                        }
+                        let action = if hit == Hit::BriefIgnoreSelected {
+                            Action::Ignore
+                        } else {
+                            Action::Request
+                        };
+                        (selected, action)
+                    }
+                };
+                if let Err(error) = self.compass.apply_brief(root, recs, action) {
+                    self.say(error.to_string());
+                }
+            }
+            _ => (),
+        }
+    }
+
+    pub(super) fn brief_key(&mut self, key: KeyEvent) -> bool {
+        if self
+            .compass_page
+            .as_ref()
+            .is_none_or(|p| p.view != crate::compass_view::View::Brief)
+        {
+            return false;
+        }
+        match key.key {
+            Key::Char('r') => self.brief_hit(Hit::BriefRefresh),
+            Key::Tab | Key::BackTab => {
+                let reverse = key.key == Key::BackTab || key.mods.shift;
+                let mut available = Vec::new();
+                for hit in self
+                    .compass_page_spots()
+                    .0
+                    .into_iter()
+                    .map(|(_, hit)| hit)
+                    .filter(|hit| {
+                        matches!(
+                            hit,
+                            Hit::View(_)
+                                | Hit::BriefRefresh
+                                | Hit::BriefEvidence(_)
+                                | Hit::BriefTodo(_)
+                                | Hit::BriefAction(..)
+                                | Hit::BriefSelect(_)
+                                | Hit::BriefExpand(_)
+                                | Hit::BriefSelectAll
+                                | Hit::BriefRequestSelected
+                                | Hit::BriefIgnoreSelected
+                                | Hit::BriefShowAll
+                        )
+                    })
+                {
+                    if !available.contains(&hit) {
+                        available.push(hit);
+                    }
+                }
+                if !available.is_empty() {
+                    let page = self.compass_page.as_mut().unwrap();
+                    let current = available
+                        .iter()
+                        .position(|hit| Some(hit) == page.brief.focus.as_ref());
+                    let next = if reverse {
+                        current
+                            .unwrap_or(0)
+                            .checked_sub(1)
+                            .unwrap_or(available.len() - 1)
+                    } else {
+                        current.map_or(0, |i| (i + 1) % available.len())
+                    };
+                    page.brief.focus = Some(available[next].clone());
+                }
+            }
+            Key::Enter | Key::Char(' ') => {
+                if let Some(hit) = self
+                    .compass_page
+                    .as_ref()
+                    .and_then(|p| p.brief.focus.clone())
+                    && self.compass_page_spots().0.iter().any(|(_, h)| *h == hit)
+                {
+                    self.use_compass_hit(hit);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::evidence_file;
+    use std::fs;
+
+    #[test]
+    fn compass_brief_evidence_stays_in_its_workspace() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("project");
+        fs::create_dir(&root).unwrap();
+        fs::write(home.path().join("private.md"), "private").unwrap();
+        fs::write(root.join("plan.md"), "plan").unwrap();
+        assert_eq!(evidence_file(&root, "plan.md:2").unwrap().1, Some(2));
+        assert!(evidence_file(&root, "../private.md").is_err());
+        assert!(evidence_file(&root, home.path().join("private.md").to_str().unwrap()).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.path(), root.join("elsewhere")).unwrap();
+            assert!(evidence_file(&root, "elsewhere/private.md").is_err());
+        }
+    }
+}

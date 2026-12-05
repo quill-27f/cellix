@@ -249,6 +249,19 @@ needs you. It reads what a project already keeps (its commits, releases, changel
 progress files, to-dos and side branches), so nobody keeps it up by hand. Agents add only the
 reason behind a change that can't be read anywhere else, and what they add waits for your yes.
 
+Open a tracked project to read its **Brief**. It shows the evidence behind the
+project's progress, decisions, open questions, and recommended next actions.
+For scientific projects it compares measured candidates, reproduced baselines,
+and published values when their datasets and evaluation protocols match.
+Select a recommendation to see its acceptance criteria, discuss it, defer it,
+or request work. You can request several at once. Each request links one
+shared To-do that you can open directly from the Brief.
+
+Run `cellix compass brief [folder] --json` to read the same evidence from a
+terminal. An attached agent can choose which sourced findings to emphasize
+through `cellix compass brief synthesize`. The built-in reading is available
+offline. Refresh updates the facts without invoking a model.
+
 - Track a workspace from the compass in the views row (**Track this workspace**, or tick
   **It's research** first), or with **Compass: Track this workspace**. The view then shows the
   project's status, where it stands in one sentence, what needs you, and its latest decisions.

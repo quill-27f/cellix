@@ -9765,6 +9765,62 @@
     "passes": true
   },
   {
+    "id": "brief-engineering",
+    "milestone": 22,
+    "title": "Read requirements, decisions and their provenance in the project Brief",
+    "test": "engineering_brief_keeps_agent_claims_and_confirmed_decisions_distinct",
+    "passes": true
+  },
+  {
+    "id": "brief-experiments",
+    "milestone": 22,
+    "title": "Compare compatible scientific observations and differentiate deliverables",
+    "test": "scientific_brief_uses_only_compatible_results_and_separates_deliverables",
+    "passes": true
+  },
+  {
+    "id": "brief-actions",
+    "milestone": 22,
+    "title": "Persist human dispositions and request one shared To-do per recommendation",
+    "test": "brief_decisions_survive_rereads_and_requests_link_one_reviewable_todo",
+    "passes": true
+  },
+  {
+    "id": "brief-project-view",
+    "milestone": 22,
+    "title": "Read the default Brief and act on its evidence",
+    "test": "compass_brief_links_evidence_and_selects_reviewable_work",
+    "passes": true
+  },
+  {
+    "id": "brief-local-refresh",
+    "milestone": 22,
+    "title": "Refresh the Brief on a narrow project page",
+    "test": "compass_brief_refreshes_narrow_project_without_launching_an_agent",
+    "passes": true
+  },
+  {
+    "id": "brief-linked-work",
+    "milestone": 22,
+    "title": "Open the linked To-do in its native editor",
+    "test": "compass_brief_opens_requested_work_in_the_native_todo_editor",
+    "passes": true
+  },
+  {
+    "id": "brief-evidence-bounds",
+    "milestone": 22,
+    "title": "Open evidence within the project boundary",
+    "test": "compass_brief_evidence_stays_in_its_workspace",
+    "passes": true
+  },
+  {
+    "id": "brief-synthesis",
+    "milestone": 22,
+    "title": "Validate the current evidence before presenting curated findings",
+    "test": "compass_brief_reuses_a_valid_synthesis_and_rejects_stale_or_altered_claims",
+    "passes": true
+  },
+  {
     "id": "harness-approve-revision",
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",

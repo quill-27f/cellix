@@ -8,6 +8,9 @@
 //! plan (`▲`) and what waits on the person (`○`). Where there are pictures the line is a
 //! rule and the marks are painted shapes in the same places.
 
+mod brief;
+use brief::project_brief;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +53,7 @@ const RECENT: usize = 4;
 /// What a project's page shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum View {
+    Brief,
     Map,
     Decisions,
     Plan,
@@ -60,7 +64,8 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 5] = [
+    pub const ALL: [View; 6] = [
+        View::Brief,
         View::Map,
         View::Decisions,
         View::Plan,
@@ -70,6 +75,7 @@ impl View {
 
     pub fn name(self) -> &'static str {
         match self {
+            View::Brief => "Brief",
             View::Map => "Map",
             View::Decisions => "Decisions",
             View::Plan => "Plan then and now",
@@ -82,7 +88,7 @@ impl View {
     pub fn of(kind: Kind) -> &'static [View] {
         match kind {
             Kind::Research => &Self::ALL,
-            Kind::Product => &Self::ALL[..3],
+            Kind::Product => &Self::ALL[..4],
         }
     }
 }
@@ -112,6 +118,17 @@ pub enum Hit {
     /// All projects, from a project's page.
     Back,
     View(View),
+    BriefRefresh,
+    BriefSelect(String),
+    BriefSelectAll,
+    BriefRequestSelected,
+    BriefIgnoreSelected,
+    BriefExpand(String),
+    BriefShowAll,
+    BriefEvidence(String),
+    BriefTodo(String),
+    BriefAction(String, BriefAction),
+
     Event(usize),
     /// The evidence under the detail, shown or put away.
     More,
@@ -158,6 +175,23 @@ pub enum Hit {
     CancelAll,
     /// Every decision again, after the catch-up's alone.
     Unfilter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BriefAction {
+    Request,
+    Defer,
+    Ignore,
+    Restore,
+    Discuss,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BriefPage {
+    pub selected: std::collections::BTreeMap<String, cellix_review::compass::brief::Recommendation>,
+    pub expanded: Option<String>,
+    pub show_all: bool,
+    pub focus: Option<Hit>,
 }
 
 /// What the Runs view has picked: the run charted (its place among the table's rows), the
@@ -212,13 +246,14 @@ pub struct Page {
     pub asking: Option<bool>,
     /// What the Runs view has picked.
     pub runs: RunsPick,
+    pub brief: BriefPage,
 }
 
 impl Page {
     pub fn all(seen_before: HashMap<PathBuf, Option<u64>>) -> Self {
         Self {
             project: None,
-            view: View::Map,
+            view: View::Brief,
             selected: None,
             more: false,
             since: Since::Start,
@@ -229,6 +264,7 @@ impl Page {
             review: false,
             asking: None,
             runs: RunsPick::default(),
+            brief: BriefPage::default(),
         }
     }
 
@@ -2101,7 +2137,7 @@ fn project_row(
     let text = theme.text.fg;
     let quiet = theme.secondary_words();
     let rows = if next > 0 { 3 } else { 4 };
-    let hit = Hit::Open(project.root.clone(), View::Map, None);
+    let hit = Hit::Open(project.root.clone(), View::Brief, None);
     let on = pen.spot((x, r), (right - x, rows), hit);
     if on {
         pen.band((x, r), (right - x, rows), theme.page_hover);
@@ -2298,7 +2334,9 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
         pen.button((right - wide, r), &label, false, hit);
     }
     r += 1;
-    r += pen.para((x, r), &project.where_it_stands, (text, 100), right);
+    if page.view != View::Brief {
+        r += pen.para((x, r), &project.where_it_stands, (text, 100), right);
+    }
     pen.words((x, r), &counts(project), (quiet, false, NOTE), right);
     r += 2;
     // The views, as tabs along a line.
@@ -2306,9 +2344,20 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
     for view in View::of(project.kind).iter().copied() {
         let name = view.name();
         let wide = pen.measure.width(name, Font::default()).ceil() as u16 + 1;
+        if at > x && at + wide > right {
+            r += 1;
+            at = x;
+        }
         let on = pen.spot((at, r), (wide + 1, 1), Hit::View(view));
         let chosen = page.view == view;
-        let color = if chosen || on { text } else { quiet };
+        let focused = page.view == View::Brief && page.brief.focus == Some(Hit::View(view));
+        let color = if focused {
+            theme.accent
+        } else if chosen || on {
+            text
+        } else {
+            quiet
+        };
         pen.words((at, r), name, (color, chosen, 100), at + wide + 1);
         if chosen
             && let Some(y) = pen.y(r)
@@ -2327,6 +2376,7 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
     pen.rule((x, r), right, 1.0);
     r += 2;
     match page.view {
+        View::Brief => project_brief(pen, compass, page, project, (x, r, right)),
         View::Map => map(pen, page, project, (x, r, right)),
         View::Decisions => decisions(pen, page, project, (x, r, right)),
         View::Plan => plan(pen, compass, page, project, (x, r, right)),
@@ -2980,6 +3030,7 @@ fn plan(
                 objective,
                 acceptance_criteria,
                 required_gates,
+                ..
             } => {
                 r += pen.para((x, r), objective, (text, 100), right.min(x + READING));
                 for (title, items) in [

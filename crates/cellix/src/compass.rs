@@ -218,6 +218,11 @@ fn edit_file(file: &Path, edit: impl FnOnce(&mut Tracking)) -> io::Result<()> {
 
 /// What a window asks of its thread.
 enum Ask {
+    BriefAction(
+        PathBuf,
+        Vec<model::brief::Recommendation>,
+        cellix_review::brief_actions::Action,
+    ),
     /// Read what's tracked now, at once.
     Read(Tracking),
     /// Compare a project's plan as it was with now.
@@ -229,6 +234,7 @@ enum Ask {
 
 /// What the thread hands back.
 enum Answer {
+    BriefAction(PathBuf, Result<Vec<String>, String>),
     /// What's tracked, and each project in that order.
     Read(Tracking, Vec<Project>),
     Drift(PathBuf, Since, Option<Drift>),
@@ -282,6 +288,7 @@ fn sign_of(tracking: &Tracking) -> Sign {
         sign.push(stamp(&git.join("HEAD")));
         sign.push(stamp(&git.join("logs/HEAD")));
         sign.push(stamp(&tracked.folder.join(".cellix/todos.jsonl")));
+        sign.push(stamp(&tracked.folder.join(".cellix/tasks.jsonl")));
     }
     sign
 }
@@ -304,6 +311,15 @@ fn work(
             match asked.recv_timeout(LOOK_EVERY) {
                 Ok(Ask::Read(asked)) => {
                     tracking = asked;
+                    force = true;
+                }
+                Ok(Ask::BriefAction(root, recommendations, action)) => {
+                    let result =
+                        cellix_review::brief_actions::apply_many(&root, &recommendations, action)
+                            .map_err(|error| error.to_string());
+                    if tell.send(Answer::BriefAction(root, result)).is_err() {
+                        return;
+                    }
                     force = true;
                 }
                 Ok(Ask::Drift(tracked, since)) => {
@@ -403,6 +419,12 @@ pub struct Compass {
     pub projects: Vec<Project>,
     /// Whether the projects are a read of what's tracked now.
     pub fresh: bool,
+    /// When the latest worker read reached the window, including manual refreshes.
+    pub last_read: Option<u64>,
+    pub brief_busy: Option<PathBuf>,
+    pub brief_reply: Option<(PathBuf, Result<Vec<String>, String>)>,
+    pub briefs: HashMap<PathBuf, model::brief::Brief>,
+    pub current_syntheses: HashSet<PathBuf>,
     /// Plans compared, by project and point, as they come.
     pub drifts: HashMap<(PathBuf, Since), Option<Drift>>,
     asked: HashSet<(PathBuf, Since)>,
@@ -457,6 +479,27 @@ impl Compass {
         }
     }
 
+    pub fn apply_brief(
+        &mut self,
+        root: PathBuf,
+        recs: Vec<model::brief::Recommendation>,
+        action: cellix_review::brief_actions::Action,
+    ) -> io::Result<()> {
+        if self.brief_busy.is_some() {
+            return Err(io::Error::other("Compass is updating a recommendation."));
+        }
+        let worker = self
+            .worker
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Compass is still loading."))?;
+        worker
+            .asks
+            .send(Ask::BriefAction(root.clone(), recs, action))
+            .map_err(|_| io::Error::other("The Compass reader has stopped."))?;
+        self.brief_busy = Some(root);
+        Ok(())
+    }
+
     /// Takes in what the thread has read. True when something changed.
     pub fn poll(&mut self) -> bool {
         // The first read waits for the loop: what the thread hands back before the loop can
@@ -494,7 +537,26 @@ impl Compass {
                         // A plan compared before is compared again when next shown.
                         self.asked.clear();
                         self.keep_answers();
+                        self.last_read = Some(now_ms());
+                        self.current_syntheses.clear();
+                        self.briefs = self
+                            .projects
+                            .iter()
+                            .map(|p| {
+                                let brief = model::brief::read(p);
+                                if p.brief_synthesis.as_ref().is_some_and(|s| {
+                                    cellix_review::brief_synthesis::current(&brief, s)
+                                }) {
+                                    self.current_syntheses.insert(p.root.clone());
+                                }
+                                (p.root.clone(), brief)
+                            })
+                            .collect();
                     }
+                }
+                Answer::BriefAction(root, result) => {
+                    self.brief_busy = None;
+                    self.brief_reply = Some((root, result));
                 }
                 Answer::Drift(root, since, drift) => {
                     self.drifts.insert((root, since), drift);

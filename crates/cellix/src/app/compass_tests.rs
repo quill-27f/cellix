@@ -407,6 +407,9 @@ fn a_project_row_opens_its_map_and_a_mark_shows_its_detail() {
     let grid = until(&mut app, "opened the project", |t| {
         t.contains("← All projects")
     });
+    assert!(grid.text().contains("Project brief"), "{}", grid.text());
+    click(&mut app, place(&grid, "Map", true));
+    let grid = screen(&app);
     let text = grid.text();
     for words in [
         "Map",
@@ -3195,4 +3198,174 @@ fn where_a_project_of_notes_alone_stands_says_what_waits_for_you() {
     );
     assert!(!text.contains("wait for your yes"), "{text}");
     assert!(!text.contains("Nothing recorded yet."), "{text}");
+}
+
+#[test]
+fn compass_brief_links_evidence_and_selects_reviewable_work() {
+    use crate::compass_view::{BriefAction, Hit};
+    use cellix_input::{Key, KeyEvent};
+    let dir = project();
+    agent_note(dir.path(), "Review the proposed sync policy");
+    let proposal =
+        crate::harness::preview("Ship offline sync", &["engineering"], &[], None).unwrap();
+    crate::harness::save(dir.path(), &proposal).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (180, 70));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Select all")
+    });
+    for words in [
+        "Project brief",
+        "Ship offline sync",
+        "Findings",
+        "Recommendations",
+        "Checked",
+        "Request work",
+    ] {
+        assert!(grid.text().contains(words), "{words:?}:\n{}", grid.text());
+    }
+    click(&mut app, place(&grid, "Select all", true));
+    let grid = screen(&app);
+    let selected = app.compass_page.as_ref().unwrap().brief.selected.len();
+    assert!(selected >= 2, "{}", grid.text());
+    assert!(
+        grid.text()
+            .contains(&format!("Request selected ({selected})"))
+    );
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+
+    let contract_action = app
+        .compass_page
+        .as_ref()
+        .unwrap()
+        .brief
+        .selected
+        .values()
+        .find(|rec| rec.title == "Define a measurable outcome")
+        .unwrap();
+    let (rect, _) = app
+        .compass_page_spots()
+        .0
+        .into_iter()
+        .find(|(_, hit)| hit == &Hit::BriefExpand(contract_action.id.clone()))
+        .unwrap();
+    assert!(grid.row_text(rect.y).contains("View evidence"));
+    click(&mut app, (rect.x + 1, rect.y));
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Acceptance criteria"),
+        "{}",
+        grid.text()
+    );
+    // An expanded contract cites the same file as a finding. Duplicate file links
+    // must not trap Tab before later actions.
+    let hits = app.compass_page_spots().0;
+    let contract = Hit::BriefEvidence("cellix-harness.json".to_string());
+    assert!(
+        hits.iter().filter(|(_, h)| h == &contract).count() >= 2,
+        "{hits:?}"
+    );
+    let target = hits
+        .iter()
+        .rev()
+        .find_map(|(_, h)| match h {
+            Hit::BriefAction(_, BriefAction::Discuss) => Some(h.clone()),
+            _ => None,
+        })
+        .unwrap();
+    for _ in 0..=hits.len() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        if app.compass_page.as_ref().unwrap().brief.focus.as_ref() == Some(&target) {
+            break;
+        }
+    }
+    assert_eq!(
+        app.compass_page.as_ref().unwrap().brief.focus.as_ref(),
+        Some(&target)
+    );
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    let draft = app
+        .dock
+        .draft
+        .as_ref()
+        .expect("Discuss opened a comment draft");
+    assert!(draft.selection.starts_with("Compass recommendation "));
+    assert!(!draft.ask);
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+
+    app.dock.draft = None;
+    app.dock.open = false;
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "cellix-harness.json", true));
+    assert!(
+        app.editors[app.active()]
+            .buffer
+            .path()
+            .unwrap()
+            .ends_with("cellix-harness.json")
+    );
+}
+
+#[test]
+fn compass_brief_refreshes_narrow_project_without_launching_an_agent() {
+    use cellix_input::{Key, KeyEvent};
+    let dir = project();
+    let mut app = App::new(dir.path().to_path_buf(), (92, 40));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "read the brief", |t| {
+        t.contains("Checked") && t.contains("Findings")
+    });
+    assert!(grid.text().contains("Refresh"));
+    agent_note(dir.path(), "Use a bounded retry delay");
+    app.handle(Event::Key(KeyEvent::plain(Key::Char('r'))));
+    assert!(!app.compass.fresh);
+    until(&mut app, "refreshed the recorded evidence", |t| {
+        t.to_lowercase().contains("bounded retry delay")
+    });
+    assert!(app.compass.running.is_none());
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
+    use cellix_review::todos;
+    let dir = project();
+    agent_note(dir.path(), "Review the proposed sync policy");
+    let mut app = App::new(dir.path().to_path_buf(), (170, 54));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Request work")
+    });
+    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let rec = app.compass.briefs[&root].recommendations[0].clone();
+    let id = format!("brief-{}", rec.id);
+    // A work request made in another client is already in the authoritative To-do
+    // log when the person refreshes. Opening it reuses that ID and existing editor.
+    todos::add_as(
+        &root,
+        &id,
+        todos::New {
+            text: &rec.title,
+            source: "compass-brief",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    click(&mut app, place(&grid, "Refresh", true));
+    let grid = until(&mut app, "showed the linked work", |t| {
+        t.contains("Awaiting approval") && t.contains("Open To-do")
+    });
+    click(&mut app, place(&grid, "Open To-do", true));
+    let super::Overlay::TodoForm(form) = &app.overlay else {
+        panic!("no native To-do editor:\n{}", screen(&app).text());
+    };
+    assert_eq!(form.id.as_deref(), Some(id.as_str()));
+    assert_eq!(form.opened_title, rec.title);
+    assert_eq!(todos::list(&root).len(), 1);
 }

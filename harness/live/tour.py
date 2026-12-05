@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 436
+SCENES_IN_ALL = 439
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2198,7 +2198,8 @@ def compass_home(projects, seen_days=6, track=True):
         kept = {}
     if track:
         then = (int(time.time()) - seen_days * 86_400) * 1000
-        kinds = {"lumen": "research", "calibration": "research", "retrieval-study": "research"}
+        kinds = {"lumen": "research", "calibration": "research", "retrieval-study": "research",
+                 "encoder-study": "research"}
         kept["compass"] = {
             "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
             "seen": {p: then for p in projects if not p.endswith("lumen")},
@@ -2221,6 +2222,7 @@ def compass_scenes(scratch):
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              "229-compass-research-completion", "231-compass-project-harness",
+             "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
@@ -2316,9 +2318,46 @@ def compass_scenes(scratch):
               cwd=fieldwork, size="140x44", expect="Open a saved sample in airplane mode.")
     if not only or any(name in only.split(",") for name in MANY_RUNS_SCENES):
         many_runs_scenes(scratch, side)
+    # One project has a released feature and an unresolved engineering decision.
+    # The other has published comparison rows, local runs and an unfinished paper.
+    brief = [*side, ["click", *ON("Brief")], ["until", "Project brief"]]
+    compass_home(tracked)
+    shoot("235-compass-brief-engineering",
+          [*command("Show All Projects"), ["until", "WHERE EACH ONE IS"],
+           ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
+           ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
+           ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
+    if not only or "236-compass-brief-science" in only.split(","):
+        science_brief_scene(scratch, brief)
+    compass_home(tracked)
+    shoot("237-compass-brief-narrow",
+          [*brief, ["until", "Findings"], ["wheel", *ON("Findings"), 30],
+           ["click", *ON("View evidence")], ["until", "Acceptance criteria"],
+           ["until", "docs/DECISIONS.md"]], cwd=atlas, size="100x40", expect="Hide details")
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+def science_brief_scene(scratch, brief):
+    """A synthetic publication study with a matched reference, baseline and candidate."""
+    project = f"{scratch}/encoder-study"
+    shared = {"dataset": "Catalog sample", "evaluation_protocol": "Held-out users v1"}
+    for folder, name, role, value in [("baseline", "Frozen encoder", "reproduced_baseline", 0.41),
+                                      ("candidate", "Tuned encoder", "candidate", 0.43)]:
+        os.makedirs(f"{project}/runs/{folder}")
+        with open(f"{project}/runs/{folder}/results.json", "w") as f:
+            json.dump({**shared, "method": name, "role": role, "status": "done",
+                       "primary_metric": "recall", "metrics": {"recall": value}}, f)
+    with open(f"{project}/runs/reference.json", "w") as f:
+        json.dump([{**shared, "name": "Reference encoder", "source": "Tour reference table",
+                    "metrics": {"recall": 0.42}}], f)
+    os.makedirs(f"{project}/paper")
+    with open(f"{project}/paper/main.tex", "w") as f:
+        f.write("\\begin{document}\n\\section{Results}\n% TODO: repeat across seeds\n\\end{document}\n")
+    compass_home([project])
+    shoot("236-compass-brief-science", [*brief, ["until", "Tuned encoder"]],
+          cwd=project, size="160x50", background="eff1f5", expect="Reproduced baseline")
 
 
 MANY_RUNS_SCENES = ["232-compass-runs-many-light", "233-compass-runs-many-narrow",

@@ -208,7 +208,7 @@ pub fn read_file(path: &Path) -> io::Result<Proposal> {
     parse(&read_bytes(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -227,12 +227,17 @@ fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     {
         use std::os::windows::fs::MetadataExt;
         if metadata.file_attributes() & 0x400 != 0 {
-            return Err(io::Error::other("preview is a reparse point"));
+            return Err(io::Error::other("file is a reparse point"));
         }
     }
     if !metadata.is_file() {
-        return Err(io::Error::other("preview must be a regular file"));
+        return Err(io::Error::other("expected a regular file"));
     }
+    Ok(file)
+}
+
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    let file = open_regular(path)?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_BYTES {

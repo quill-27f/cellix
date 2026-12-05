@@ -1,0 +1,287 @@
+//! Human decisions on Compass recommendations use the same project journal and To-dos
+//! as the rest of Compass. Creating a work request grants no execution permissions.
+use crate::compass::{self, Line, Tracked, Tracking, brief::Recommendation};
+use crate::todos::{self, Item};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Request,
+    Defer,
+    Ignore,
+    Restore,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Deferred,
+    Ignored,
+    AwaitingApproval,
+    InProgress,
+    AwaitingValidation,
+    Blocked,
+}
+
+const SOURCE: &str = "compass-brief";
+
+pub(crate) fn project_states(lines: &[Line], items: &[Item]) -> BTreeMap<String, State> {
+    let mut states = BTreeMap::new();
+    for line in lines {
+        let state = match line.kind.as_str() {
+            "brief_defer" => State::Deferred,
+            "brief_ignore" => State::Ignored,
+            "brief_request" => State::Blocked, // Resolves to its To-do state below.
+            "brief_restore" => {
+                states.remove(&line.id);
+                continue;
+            }
+            _ => continue,
+        };
+        states.insert(line.id.clone(), state);
+    }
+    for item in items.iter().filter(|item| item.source == SOURCE) {
+        if let Some(id) = item.id.strip_prefix("brief-") {
+            let state = match item.effective {
+                todos::State::Todo => State::AwaitingApproval,
+                todos::State::Doing => State::InProgress,
+                todos::State::Done => State::AwaitingValidation,
+            };
+            states.insert(id.to_owned(), state);
+        }
+    }
+    states
+}
+
+pub fn apply(root: &Path, rec: &Recommendation, action: Action) -> io::Result<String> {
+    let mut result = apply_many(root, std::slice::from_ref(rec), action)?;
+    Ok(result.remove(0))
+}
+
+pub fn apply_many(root: &Path, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    let tracking = Tracking::load();
+    let tracked = tracking
+        .tracked
+        .iter()
+        .find(|t| t.folder == root)
+        .ok_or_else(|| io::Error::other("This workspace is no longer tracked by Compass."))?;
+    apply_in(tracked, recs, action)
+}
+
+fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    if recs.is_empty() || recs.len() > 5 {
+        return Err(io::Error::other(
+            "Select one to five current recommendations.",
+        ));
+    }
+    let root = &tracked.folder;
+    let folder = root.join(".cellix");
+    if let Err(e) = fs::create_dir(&folder)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    if !fs::symlink_metadata(&folder)?.is_dir() {
+        return Err(io::Error::other(
+            "The workspace metadata directory must be a local directory.",
+        ));
+    }
+    for name in [".gitignore", "compass.jsonl", "todos.jsonl"] {
+        match fs::symlink_metadata(folder.join(name)) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(io::Error::other(
+                    "Workspace metadata must be regular files.",
+                ));
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    // Serialize only Brief writers, across processes. An abrupt exit releases the lock.
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let guard = options.open(compass::log_file(root))?;
+    guard.try_lock().map_err(|e| {
+        io::Error::other(format!(
+            "Compass is updating this workspace. Try again ({e})."
+        ))
+    })?;
+    let project = compass::read(tracked, todos::now());
+    let fresh = compass::brief::read(&project);
+    let mut unique = std::collections::BTreeSet::new();
+    for rec in recs {
+        if !unique.insert(&rec.id) || !fresh.recommendations.contains(rec) {
+            return Err(io::Error::other(
+                "The recommendation has changed. Refresh the Brief before acting.",
+            ));
+        }
+        let current = project.brief_states.get(&rec.id);
+        match (action, current) {
+            (Action::Request, Some(State::Ignored | State::Deferred)) => {
+                return Err(io::Error::other(
+                    "Restore the recommendation before requesting work.",
+                ));
+            }
+            (Action::Request, Some(State::Blocked)) => {
+                return Err(io::Error::other(
+                    "The linked work item was removed. Review its history before requesting further work.",
+                ));
+            }
+            (
+                Action::Defer | Action::Ignore | Action::Restore,
+                Some(
+                    State::AwaitingApproval
+                    | State::AwaitingValidation
+                    | State::InProgress
+                    | State::Blocked,
+                ),
+            ) => return Err(io::Error::other("Manage the linked work item in To-dos.")),
+            _ => {}
+        }
+    }
+    let items = todos::list(root);
+    let lines = compass::load(root);
+    let mut results = Vec::new();
+    for rec in recs {
+        match write_one(root, rec, action, &items, &lines) {
+            Ok(message) => results.push(message),
+            Err(error) => {
+                return Err(io::Error::other(format!(
+                    "{} of {} recommendations recorded. Could not finish {}: {error}. Refresh to inspect linked work before retrying.",
+                    results.len(),
+                    recs.len(),
+                    rec.title
+                )));
+            }
+        }
+    }
+    Ok(results)
+}
+
+fn write_one(
+    root: &Path,
+    rec: &Recommendation,
+    action: Action,
+    items: &[Item],
+    lines: &[Line],
+) -> io::Result<String> {
+    let (kind, message) = match action {
+        Action::Defer => ("brief_defer", "Deferred".into()),
+        Action::Ignore => ("brief_ignore", "Ignored".into()),
+        Action::Restore => ("brief_restore", "Restored".into()),
+        Action::Request => {
+            let id = format!("brief-{}", rec.id);
+            if let Some(item) = items.iter().find(|item| item.id == id) {
+                if item.source != SOURCE {
+                    return Err(io::Error::other(
+                        "A different work item already has this identifier.",
+                    ));
+                }
+            } else {
+                let mut description = format!(
+                    "{}\n\nExpected benefit\n{}\n\nAcceptance criteria\n{}\n\nEvidence\n{}",
+                    rec.reason,
+                    rec.benefit,
+                    rec.acceptance.join("\n"),
+                    rec.evidence.join("\n")
+                );
+                if !rec.dependencies.is_empty() {
+                    description.push_str(&format!(
+                        "\n\nDependencies\n{}",
+                        rec.dependencies.join("\n")
+                    ));
+                }
+                todos::add_as(
+                    root,
+                    &id,
+                    todos::New {
+                        text: &rec.title,
+                        description: &description,
+                        owner: compass::YOU,
+                        source: SOURCE,
+                        priority: todos::Priority::parse(&rec.priority)
+                            .unwrap_or(todos::Priority::Medium),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            ("brief_request", format!("Linked To-do {id}"))
+        }
+    };
+    // A crash between To-do creation and journaling is repaired on retry by its stable ID.
+    if lines
+        .iter()
+        .rev()
+        .find(|l| l.id == rec.id && l.kind.starts_with("brief_"))
+        .is_none_or(|last| last.kind != kind)
+    {
+        compass::record(
+            root,
+            &Line {
+                kind: kind.into(),
+                id: rec.id.clone(),
+                by: compass::YOU.into(),
+                at: todos::now(),
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compass::{Kind, NewNote, NoteKind};
+
+    #[test]
+    fn brief_decisions_survive_rereads_and_requests_link_one_reviewable_todo() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let project = Tracked::new(root, Kind::Product);
+        let id = compass::note(
+            root,
+            NoteKind::Decision,
+            NewNote {
+                title: "Switch the export format".into(),
+                by: "reviewer".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let read = || compass::read(&project, todos::now());
+        let rec = compass::brief::read(&read()).recommendations.remove(0);
+        let act = |action| apply_in(&project, std::slice::from_ref(&rec), action);
+        act(Action::Defer).unwrap();
+        assert_eq!(read().brief_states[&rec.id], State::Deferred);
+        act(Action::Ignore).unwrap();
+        assert_eq!(read().brief_states[&rec.id], State::Ignored);
+        assert!(act(Action::Request).is_err());
+        assert!(todos::list(root).is_empty());
+        act(Action::Restore).unwrap();
+        assert!(!read().brief_states.contains_key(&rec.id));
+        act(Action::Request).unwrap();
+        act(Action::Request).unwrap();
+        let items = todos::list(root);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].description.contains(&rec.acceptance[0]));
+        assert_eq!(read().brief_states[&rec.id], State::AwaitingApproval);
+        todos::set(root, &items[0].id, todos::State::Done).unwrap();
+        assert_eq!(read().brief_states[&rec.id], State::AwaitingValidation);
+        todos::remove(root, &items[0].id).unwrap();
+        assert_eq!(read().brief_states[&rec.id], State::Blocked);
+        assert!(act(Action::Request).is_err());
+        compass::confirm(root, &id).unwrap();
+        assert!(act(Action::Ignore).is_err());
+        assert!(todos::list(root).is_empty());
+    }
+}

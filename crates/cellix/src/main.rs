@@ -750,6 +750,8 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
 
 const COMPASS_USAGE: &str = "\
 Usage: cellix compass [--json]
+       cellix compass brief [<folder>] [--research] [--json]
+       cellix compass brief synthesize [<tracked-folder>] < selection.json
        cellix compass track [<folder>] [--research] [--finished]
        cellix compass untrack [<folder>]
        cellix compass note --kind <kind> <one plain sentence> [--why <reason>]
@@ -891,6 +893,99 @@ fn compass(args: &[&str]) -> ExitCode {
                     .collect();
                 if let Err(e) = cellix::compass::look_cli(&roots) {
                     eprintln!("cellix compass: couldn't keep when you looked: {e}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        ["brief", "synthesize", folder @ ..] if folder.len() <= 1 => {
+            use cellix_review::brief_synthesis;
+            use std::io::Read;
+            let root = match compass_folder(folder.first().copied()) {
+                Ok(root) => root,
+                Err(e) => return fail(&e.to_string()),
+            };
+            let tracking = cellix::compass::load();
+            let Some(tracked) = tracking.tracked.iter().find(|t| t.folder == root) else {
+                return fail("Track this workspace before saving a synthesis.");
+            };
+            let mut data = Vec::new();
+            if let Err(e) = std::io::stdin()
+                .take(brief_synthesis::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut data)
+            {
+                return fail(&e.to_string());
+            }
+            if data.len() > brief_synthesis::MAX_BYTES {
+                return fail("Selection exceeds 32 KiB.");
+            }
+            let selection = match serde_json::from_slice(&data) {
+                Ok(s) => s,
+                Err(e) => return fail(&e.to_string()),
+            };
+            match brief_synthesis::save(
+                tracked,
+                agent.as_deref().unwrap_or(compass::YOU),
+                selection,
+            ) {
+                Ok(saved) => {
+                    println!("{}", saved.revision);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e.to_string()),
+            }
+        }
+        ["brief", folder @ ..] if folder.len() <= 1 => {
+            let root = match compass_folder(folder.first().copied()) {
+                Ok(root) if root.is_dir() => root,
+                Ok(_) => return fail("The workspace folder does not exist."),
+                Err(e) => return fail(&e.to_string()),
+            };
+            let tracking = cellix::compass::load();
+            let tracked = tracking
+                .tracked
+                .into_iter()
+                .find(|t| t.folder == root)
+                .unwrap_or_else(|| {
+                    compass::Tracked::new(
+                        root,
+                        if research {
+                            Kind::Research
+                        } else {
+                            Kind::Product
+                        },
+                    )
+                });
+            let project = compass::read(&tracked, cellix_review::todos::now());
+            let brief = compass::brief::read(&project);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"project":project.name, "revision":cellix_review::brief_synthesis::revision(&brief),
+                    "last_synthesis":project.brief_synthesis, "brief":brief,
+                    "recommendation_states":project.brief_states})
+                );
+            } else {
+                println!("{}\n{}", project.name, brief.summary);
+                for finding in brief.findings {
+                    println!(
+                        "\n{} · {}\n{}",
+                        finding.title, finding.provenance, finding.detail
+                    );
+                    if !finding.evidence.is_empty() {
+                        println!("{}", finding.evidence.join(", "));
+                    }
+                }
+                println!("\nRecommended next actions");
+                let mut shown = false;
+                for action in brief.recommendations {
+                    if project.brief_states.contains_key(&action.id) {
+                        continue;
+                    }
+                    println!("• {} — {}", action.title, action.reason);
+                    shown = true;
+                }
+                if !shown {
+                    println!("No new evidence-backed recommendations.");
                 }
             }
             ExitCode::SUCCESS

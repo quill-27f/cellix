@@ -71,6 +71,7 @@ use crate::source::{Hit as SourceHit, Source as SourceControl};
 
 mod available;
 mod blink;
+mod brief;
 mod checks;
 mod compass_ui;
 mod focus;

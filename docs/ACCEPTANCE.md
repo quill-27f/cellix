@@ -228,8 +228,14 @@ binary as a local stdio server in an isolated temporary project and client
 configuration. `claude mcp get cellix-test` reported Connected. The separate
 Cellix stdio integration test exchanges initialization, list and read requests,
 checks the selected workspace and rejects an unlisted URI and a tool invocation.
-These cover connection and resource scope. Desktop chat, the Desktop Code tab,
+These cover CLI connection and resource scope. Desktop chat, the Desktop Code tab,
 SSH attachment, external writes and paid execution require separate evidence.
+
+A separate real Claude Desktop 18.35363.2 process launched the local server from a
+disposable Electron profile on December 5. The stdio trace recorded an initialize request,
+a successful initialize response and the client's initialized notification. It did not issue
+a resource read during that session. Desktop chat retrieval, Code-tab participation and
+agent delegation require separate evidence.
 
 For a Desktop smoke test, add a uniquely named entry to the client's existing
 `mcpServers` object using the absolute Cellix binary as the command and

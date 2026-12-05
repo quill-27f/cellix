@@ -6075,3 +6075,23 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - Long result titles preserve both ends beside their status. The list pages independently and the selected chart or published evidence is revealed on click or keyboard selection.
 - The 47 guarded Compass App tests passed. Headless scenes 221–223 and 232–234 exercised chart selection, pinned series, a late row in a 34-row project and published evidence, on wide/light and narrow/dark screens. The fixtures are synthetic. The original Ghostty session was not exercised.
+
+## Compass Brief and evidence-linked work requests (2026-12-05)
+
+- The default project view reads its engineering or scientific evidence, decision rationale,
+  validation gaps and suggested actions. Scientific comparison requires matching protocols
+  and datasets. The CLI exposes the same reading and accepts a bounded selection of existing
+  findings from an attached agent. The journal keeps the latest verified selection.
+- Human decisions survive reopening, recommendation requests link idempotently to ordinary
+  To-dos, and bulk requests recheck the selected recommendations before writing. Opening a
+  request goes to its native editor. Defer, ignore, restore and discuss work in the project.
+  A completed To-do still needs acceptance evidence. Automatic worker dispatch, independent
+  acceptance, and automatically invoking an authenticated project lead remain open.
+- Corrected the late-terminal-reply regression to check the file tab’s own clean marker. A Compass notification uses the same dot elsewhere on the screen. The test still checks typed bytes, caret position and saved contents.
+- Isolated the two idle-window PTY measurements from the user’s live Compass settings and tracked repositories after extra poll wakes exceeded their budgets. The measured wake limits and time windows are unchanged.
+- The transfer PTY uses its fixture's home and configuration directories. A live Compass notification previously clipped the transfer message in its 100-column terminal. The test still checks the full message and the file bytes received over the simulated terminal protocol.
+- Updated the exact JSON contract assertion to include the validated engineering and UI module IDs shown in the Brief. Invalid proposals still produce only the unavailable state.
+- Verified with guarded domain, CLI and App tests, including fabricated cached claims,
+  incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
+  actual terminal renders of engineering, research and 100-column navigation in scenes
+  235–237. Scientific values in those captures belong to synthetic fixtures.

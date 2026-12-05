@@ -4145,6 +4145,29 @@ laid out from changes (`threads::Laid`, by a hash of the comments, the one being
 and the width, so nothing has to remember to say a comment changed). A notch is 0.4 ms at 300
 comments. `harness/guard.sh -- cargo run --release -p cellix --example wheel <project> <file>` times it on any project, and `harness/many_comments.py` makes one with as many comments as asked for.
 
+## Compass Brief
+
+Opening a tracked project lands on its Brief. Project-specific findings, comparable
+results and proposed actions are projections of the Compass worker's current snapshot.
+The Map, Decisions, Plan, Runs and Research views retain their direct navigation.
+The same projection is available to an untracked local project through the CLI.
+
+Findings carry their evidence, provenance and source identities where available. Scientific
+comparisons require an explicit candidate, completed observations, a primary metric and a
+matching dataset and evaluation protocol. A reported confidence interval describes the
+quantity in its source. Relative differences require a meaningful denominator and a known
+metric direction. Claims of acceptance, causal attribution or production readiness require
+independent evidence.
+
+The workspace Compass journal records recommendation decisions and the last editorial
+selection. Recommendations have stable identities tied to their supporting evidence.
+Requests recheck the current snapshot before adding work. One stable identifier links a
+request to its shared To-do. Retrying preserves that link. Closing the To-do changes the
+recommendation to awaiting validation. Launch, expenditure and deployment remain separate
+authorization decisions. The local selection interface can reorder sourced findings. It
+binds each selection to a material evidence revision, preserves its provenance, and renders
+current facts when the selected material becomes stale.
+
 ## Project harness proposals and external readers
 
 A project may keep a portable, versioned proposal in `cellix-harness.json` at

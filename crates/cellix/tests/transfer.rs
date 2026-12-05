@@ -90,6 +90,8 @@ fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
     command.cwd(remote);
     command.env("TERM", "xterm-kitty");
     command.env("SHELL", "/bin/sh");
+    command.env("HOME", local);
+    command.env("XDG_CONFIG_HOME", local.join("config"));
     command.env("XDG_CACHE_HOME", local.join("cache"));
     let child = pty.slave.spawn_command(command).unwrap();
     let mut reader = pty.master.try_clone_reader().unwrap();

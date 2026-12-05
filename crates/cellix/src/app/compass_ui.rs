@@ -300,10 +300,10 @@ impl App {
     }
 
     /// A project pressed in All projects, in its own workspace: Compass in the sidebar, and
-    /// the project's map in front.
+    /// the project's brief in front.
     pub(crate) fn open_project_compass(&mut self, root: PathBuf) {
         self.show_compass();
-        self.open_compass_project(root, CompassView::Map, None);
+        self.open_compass_project(root, CompassView::Brief, None);
     }
 
     /// Tracks a workspace other than this one, offered at the foot of All projects.
@@ -342,6 +342,7 @@ impl App {
             page.asking = None;
             // A fresh project, a fresh Runs view: nothing picked, nothing charted.
             page.runs = Default::default();
+            page.brief = Default::default();
         }
         if let Err(e) = self.compass.look(std::slice::from_ref(&root)) {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
@@ -350,6 +351,16 @@ impl App {
 
     pub(crate) fn use_compass_hit(&mut self, hit: CompassHit) {
         match hit {
+            CompassHit::BriefAction(..)
+            | CompassHit::BriefRefresh
+            | CompassHit::BriefEvidence(_)
+            | CompassHit::BriefTodo(_)
+            | CompassHit::BriefSelect(_)
+            | CompassHit::BriefSelectAll
+            | CompassHit::BriefRequestSelected
+            | CompassHit::BriefIgnoreSelected
+            | CompassHit::BriefShowAll
+            | CompassHit::BriefExpand(_) => self.brief_hit(hit),
             CompassHit::Track => {
                 let kind = if self.compass_side.research {
                     ProjectKind::Research
@@ -1439,7 +1450,7 @@ impl App {
 
     /// Scrolls the page as little as brings what a press just opened into view, the detail of
     /// an event or a results row: one opened under a long list stood below the sheet's foot.
-    fn reveal_compass_opened(&mut self) {
+    pub(super) fn reveal_compass_opened(&mut self) {
         let Some(page) = &self.compass_page else {
             return;
         };
@@ -1472,6 +1483,9 @@ impl App {
         if self.compass_page.is_none() {
             return false;
         }
+        if self.brief_key(key) {
+            return true;
+        }
         match key.key {
             Key::Esc => self.compass_page = None,
             Key::Down => self.scroll_compass_page(1),
@@ -1487,6 +1501,21 @@ impl App {
     /// picks the event a project's page opens on once the project has been read.
     pub(super) fn poll_compass(&mut self) -> bool {
         let changed = self.compass.poll();
+        if let Some((root, reply)) = self.compass.brief_reply.take() {
+            match reply {
+                Ok(messages) => {
+                    if let Some(page) = self
+                        .compass_page
+                        .as_mut()
+                        .filter(|page| page.project.as_ref() == Some(&root))
+                    {
+                        page.brief.selected.clear();
+                    }
+                    self.say(messages.join(" · "));
+                }
+                Err(error) => self.say(format!("Couldn't update recommendations: {error}")),
+            }
+        }
         let shown = self.compass_page.as_ref().and_then(|p| {
             p.project
                 .clone()

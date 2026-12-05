@@ -1358,7 +1358,16 @@ fn an_idle_window_wakes_only_when_something_is_due() {
     let dir = project();
     let told = tempfile::tempdir().unwrap();
     let file = told.path().join("prof.log");
-    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &[("CELLIX_PROF", &file)]);
+    // This idle workspace must not follow the real user's other projects or settings writes.
+    let mut screen = Screen::start_with(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("CELLIX_PROF", &file),
+            ("HOME", told.path()),
+            ("XDG_CONFIG_HOME", told.path()),
+        ],
+    );
     screen.wait_for("hello from a file");
     let lines = || -> Vec<String> {
         let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -1999,7 +2008,17 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
     let mut screen = Screen::start_with_answers(dir.path(), &["hello.txt"], vec![started]);
     screen.wait_for("hello from a file");
     screen.wait_for("Ln 1, Col 1");
-    assert!(!screen.contents().contains('●'), "{}", screen.contents());
+    // A clean file tab shows its close mark. Compass may show an unrelated
+    // pending-work dot elsewhere in the same frame.
+    let assert_clean_tab = |contents: &str| {
+        assert!(
+            contents.lines().any(|row| row
+                .split_once("hello.txt")
+                .is_some_and(|(_, tail)| tail.trim_start().starts_with('×'))),
+            "expected the clean hello.txt tab:\n{contents}"
+        );
+    };
+    assert_clean_tab(&screen.contents());
     // The rest of that answer, and of the others asked with it.
     screen.send(b"10/1111/1414\x1b\\\x1b[6;37;17t\x1b[?1016;2$y\x1b[?62;22c");
     // Answers in full, as to questions asked again, ended both ways an OSC can end.
@@ -2013,10 +2032,7 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
     let contents = screen.contents();
     assert_eq!(column, 18, "the line is as it was:\n{contents}");
     assert!(!contents.contains("rgb"), "{contents}");
-    assert!(
-        !contents.contains('●'),
-        "the tab shows no change:\n{contents}"
-    );
+    assert_clean_tab(&contents);
 
     // Back in focus, Cellix asks the colour again, and the answer starts and ends late again.
     let asked = |screen: &Screen| {
@@ -3332,6 +3348,8 @@ fn a_blinking_caret_costs_a_placement_and_no_wake_of_its_own() {
         at(4),
     ];
     let env = [
+        ("HOME", scratch.path()),
+        ("XDG_CONFIG_HOME", scratch.path()),
         ("CELLIX_CURSOR_BLINK", Path::new("1")),
         ("CELLIX_PROF", prof.as_path()),
         ("XDG_CACHE_HOME", cache.as_path()),
