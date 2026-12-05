@@ -18,6 +18,8 @@ pub use diff::{
     FileDiff, Hunk, LineChange, LineUndo, Row, RowKind, Side, hunk_patch, line_changes,
     rank_changes, reject_hunk, reject_line,
 };
+#[cfg(unix)]
+pub use git::registered_checkouts;
 pub use git::{
     Branch, Change, Entry, Worktree, add_worktree, ahead_behind, blame_line, branches,
     changed_files, commit, create_branch, current_branch, discard, has_remote, head, head_text,

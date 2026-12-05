@@ -363,6 +363,32 @@ leadership and task ownership in place. `cellix harness leadership REQUEST_ID` r
 a saved handoff. `cellix harness leadership --broker` reads current state from the live
 workspace broker. Approved contracts can be inspected with `cellix harness revision ID`.
 
+For a local native handoff, first pin the To-do, select the project lead with
+`harness transfer`, and start the desired native sessions in Cellix. Inspect
+their actual names with `cellix agent ls`. Run the following in the workspace
+that owns the broker (the main checkout for a Git worktree family).
+
+```text
+cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION --requires coding --capable coding
+cellix harness native show TODO_ID
+```
+
+Include `--depends ACCEPTED_TODO_ID` for each dependency. Confirm the printed
+task, contract, session names and checkout. `--capable` records your declaration.
+Within their existing turns, each participant runs `cellix harness native inbox`
+to obtain its assigned To-do ID, attempt and next action. The bound lead runs `cellix harness native delegate
+TODO_ID ATTEMPT` and the worker runs `pull`, then `ack` and `finish` using the
+same arguments after `cellix harness native`. Use `--workspace /path/to/main` if
+the current turn is in a linked worktree. A second pull returns the delivery
+status. Inspect the checkout before `cellix harness native reconcile TODO_ID
+"reason"` and explicitly authorize any replacement attempt. The local broker
+supports peer-verified delivery on macOS and Linux.
+
+Use `cellix harness pause REQUEST_ID "reason"` to stop new delivery. Inspect
+`cellix harness control`, then use `cellix harness resume PAUSE_ID REQUEST_ID
+"reason"` from the local terminal to resume that specific pause. Already-delivered
+work can still be acknowledged, reported or reconciled while paused.
+
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance

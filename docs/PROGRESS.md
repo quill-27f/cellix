@@ -6143,3 +6143,23 @@ real local CLI and stdio processes. Scientific inputs were deterministic fixture
 The scenarios covered changed files during confirmation, missing independent
 review, review by the implementer, wrong gate, pending and adverse findings,
 and idempotent approval. The larger integration still requires its release gate.
+
+## Pinned native handoffs and durable run control (2026-12-05)
+
+A local operator can bind a pinned To-do, its dependencies and checkout to
+existing named sessions. Each session discovers its own assignments through the
+broker. The lead delegates, the worker pulls once, acknowledges and reports.
+Reconciliation retains previous attempt events. The shared run control pauses
+new delivery and permits the outstanding session to report or relinquish work.
+Independent review found a rework dead end and a broker-frame/resource issue.
+The revised implementation preserves reported attempts, supports reopened
+tasks and performs bounded native handoff work outside the PTY desk loop.
+
+Two guarded PTY tests passed using the real CLI, broker, held PTYs and operator
+terminals with deterministic provider stand-ins. Each stand-in calculated
+3 hits in 4 fixture cases after pulling its task. The tests covered both provider
+directions, a single-session topology, Compass and external-request task IDs,
+accepted dependencies, invalidated evidence, concurrent ownership, paused and
+resumed delivery, rework, same-name process replacement, and an ambiguous offer
+across a broker restart. An actual provider turn, paid execution and an external
+MCP worker grant were outside this test.

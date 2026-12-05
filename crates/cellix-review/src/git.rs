@@ -328,6 +328,65 @@ pub struct Worktree {
     pub changes: usize,
 }
 
+/// Paths reported by Git, with the primary checkout first. This query is
+/// used in an ownership check, so a repository-local executable or inherited
+/// GIT_DIR must not substitute a different worktree family.
+#[cfg(unix)]
+pub fn registered_checkouts(root: &Path) -> Option<Vec<PathBuf>> {
+    use std::io::Read;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    let program = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| {
+            let path = std::fs::canonicalize(dir.join("git")).ok()?;
+            let file = std::fs::metadata(&path).ok()?;
+            (file.is_file()
+                && file.permissions().mode() & 0o111 != 0
+                && !path
+                    .ancestors()
+                    .any(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok()))
+            .then_some(path)
+        })?;
+    let mut command = Command::new(program);
+    for (key, _) in std::env::vars_os() {
+        if key.as_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let mut child = command
+        .arg("-C")
+        .arg(root)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    const MAX: u64 = 512 * 1024;
+    let mut output = Vec::new();
+    let read = child.stdout.take()?.take(MAX + 1).read_to_end(&mut output);
+    if read.is_err() || output.len() as u64 > MAX {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    if !child.wait().ok()?.success() {
+        return None;
+    }
+    let paths: Vec<_> = output
+        .split(|b| *b == 0)
+        .filter_map(|field| {
+            field
+                .strip_prefix(b"worktree ")
+                .map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p)))
+        })
+        .collect();
+    (!paths.is_empty()).then_some(paths)
+}
+
 /// Every worktree, each with how many files differ from its HEAD.
 pub fn worktrees(root: &Path) -> Vec<Worktree> {
     let Some(output) = git(root, &["worktree", "list", "--porcelain"]) else {

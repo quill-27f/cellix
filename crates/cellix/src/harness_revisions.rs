@@ -4,6 +4,8 @@ pub mod leadership;
 
 pub mod outcomes;
 pub mod reviews;
+pub mod run_control;
+pub mod scheduler;
 use crate::harness::{self, Proposal};
 use cellix_review::todos::{self, Item};
 use serde::{Deserialize, Serialize};
@@ -69,10 +71,23 @@ pub struct History {
     pub reviews: BTreeMap<String, reviews::Review>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub outcomes: BTreeMap<String, Vec<outcomes::Outcome>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bindings: BTreeMap<String, Vec<scheduler::Binding>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    run_control: Vec<run_control::Change>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+/// Stable native and externally assigned To-do IDs share the existing CLI
+/// boundary. Provider registry identifiers have a separate, shorter grammar.
+pub fn check_task_id(id: &str) -> io::Result<()> {
+    if id.is_empty() || id.len() > 256 || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid("give the full stable To-do ID"));
+    }
+    Ok(())
 }
 
 fn revision_id(
@@ -169,6 +184,8 @@ fn empty(workspace: Workspace) -> History {
         coordination: Vec::new(),
         reviews: BTreeMap::new(),
         outcomes: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        run_control: Vec::new(),
     }
 }
 
@@ -215,10 +232,12 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=4)
+        if !matches!(history.schema_version, 1..=4 | 6)
             || (history.schema_version < 2 && !history.coordination.is_empty())
             || (history.schema_version < 3 && !history.reviews.is_empty())
             || history.schema_version < 4 && !history.outcomes.is_empty()
+            || history.schema_version < 6
+                && (!history.bindings.is_empty() || !history.run_control.is_empty())
             || history.workspace != workspace
         {
             return Err(invalid(
@@ -246,6 +265,8 @@ impl History {
         leadership::validate(&history)?;
         reviews::validate(&history)?;
         outcomes::validate(&history)?;
+        scheduler::validate(&history)?;
+        run_control::validate(&history)?;
         Ok(history)
     }
 }

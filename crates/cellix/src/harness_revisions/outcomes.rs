@@ -321,7 +321,17 @@ fn inspect(root: &Path, record: &History, input: Checklist) -> io::Result<Assess
         }
         Some(reason) => return Err(invalid(reason)),
     }
-    let (work_history, excluded_actors) = work_identity(&log, &input.task)?;
+    let (work_history, mut excluded_actors) = work_identity(&log, &input.task)?;
+    if !excluded_actors.is_empty() {
+        for item in log.items.iter().filter(|item| {
+            item.id == input.task || item.parent.as_deref() == Some(input.task.as_str())
+        }) {
+            for binding in record.bindings.get(&item.id).into_iter().flatten() {
+                excluded_actors.insert(binding.worker.name.to_ascii_lowercase());
+                excluded_actors.insert(binding.leader.name.to_ascii_lowercase());
+            }
+        }
+    }
     let contract = &record.revision(&input.revision)?.proposal.contract;
     let independent = contract.independent_gates();
     let scientific = contract.executed_run_gates();
@@ -387,6 +397,16 @@ pub fn accept(root: &Path, shown: Assessment) -> io::Result<()> {
         record.schema_version = record.schema_version.max(4);
         Ok(true)
     })
+}
+
+/// Used by dependency checks while holding an already validated history. An
+/// unreadable or disputed proof blocks work with the underlying reason.
+pub fn currently_accepted(root: &Path, record: &History, task: &str) -> io::Result<bool> {
+    let Some(last) = record.outcomes.get(task).and_then(|rows| rows.last()) else {
+        return Ok(false);
+    };
+    let checked = inspect(root, record, last.evidence.checklist.clone())?;
+    Ok(checked == last.evidence)
 }
 
 pub fn status(root: &Path, task: &str) -> io::Result<serde_json::Value> {

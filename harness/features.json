@@ -9868,5 +9868,19 @@
     "title": "Require recorded experiment provenance and independent scoped scientific findings",
     "test": "scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_of_its_gates",
     "passes": true
+  },
+  {
+    "id": "harness-native-session-binding",
+    "milestone": 24,
+    "title": "Bind pinned work to live native participants and fence uncertain delivery across broker restart",
+    "test": "native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_offer",
+    "passes": true
+  },
+  {
+    "id": "harness-pause-and-resume",
+    "milestone": 24,
+    "title": "Stop new harness delivery and resume only the intended durable pause",
+    "test": "durable_pause_survives_restart_and_a_stale_resume_cannot_clear_a_new_pause",
+    "passes": true
   }
 ]

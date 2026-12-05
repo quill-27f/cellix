@@ -1,4 +1,6 @@
 //! Commands for reviewing and saving a portable project harness.
+#[cfg(unix)]
+mod native;
 use super::workspace_root;
 use std::io::Read;
 use std::process::ExitCode;
@@ -22,6 +24,14 @@ Unix approval records:
        cellix harness revision ID
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
+       cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
+       cellix harness native inbox [--workspace DIR]
+       cellix harness native show TODO_ID
+       cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]
+       cellix harness native reconcile TODO_ID REASON
+       cellix harness control
+       cellix harness pause REQUEST_ID REASON
+       cellix harness resume PAUSE_ID REQUEST_ID REASON
        cellix harness leadership [REQUEST_ID | --broker]
        cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER REASON
        cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER available|unavailable|unknown REASON
@@ -52,6 +62,10 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 track_saved_harness(&root, None)?;
                 Ok(format!("Compass tracks {}.", root.display()))
             }
+            #[cfg(unix)]
+            ["control" | "pause" | "resume", ..] => control_command(args),
+            #[cfg(unix)]
+            ["native", rest @ ..] => native::command(rest).map_err(|e| e.to_string()),
             #[cfg(unix)]
             ["leadership" | "transfer" | "availability", ..] => coordination_command(args),
             #[cfg(unix)]
@@ -345,12 +359,7 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
                 .map_err(|e| e.to_string())?
         }
         ["preflight", id] => {
-            if id.is_empty()
-                || id.len() > 256
-                || id.chars().any(|c| c.is_whitespace() || c.is_control())
-            {
-                return Err("give the full stable To-do ID".into());
-            }
+            revisions::check_task_id(id).map_err(|e| e.to_string())?;
             // Ask the broker for this exact workspace, with no parent-directory fallback.
             let reply = cellix_agent::request(&root, &format!("harness-preflight {id}"))
                 .map_err(|e| format!("workspace broker unavailable: {e}"))?;
@@ -364,6 +373,28 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
         _ => return Err(HARNESS_HELP.into()),
     };
     serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn control_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::run_control;
+    use std::io::IsTerminal;
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    match args {
+        ["control"] => {}
+        ["pause", id, reason] => {
+            run_control::record(&root, id, reason, None).map_err(|e| e.to_string())?
+        }
+        ["resume", pause, id, reason] => {
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("resume the identified pause from the local operator terminal".into());
+            }
+            run_control::record(&root, id, reason, Some(pause)).map_err(|e| e.to_string())?;
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    }
+    serde_json::to_string_pretty(&run_control::inspect(&root).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(unix)]

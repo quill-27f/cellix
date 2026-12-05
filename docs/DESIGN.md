@@ -4295,3 +4295,41 @@ configuration and execution trace are also hashed. The defaults are
 A training history must contain a step with a measured series. These records
 are reported execution evidence. The decision also requires the scientific
 reviews declared by the methodology.
+
+### Native task delivery in an existing turn
+
+An operator binds a pinned native To-do to two named, already-running Cellix
+sessions belonging to its workspace. The session that leads follows the last
+explicit provider choice. The broker identifies the caller by the operating
+system's Unix socket peer PID and the held process ancestry on macOS and Linux.
+The provider label comes from the broker job record. The recorded generation
+includes kernel process start time, socket device/inode,
+and canonical checkout device/inode. A descendant running inside the chosen
+native session acts with that session's authorization. Repository content and
+caller-supplied names cannot choose a different participant.
+
+The approval history owns each task attempt. The operator reviews the exact
+pinned scope and declares worker capabilities, which remain separate from host
+sandbox permissions. Dependencies refer to native To-do IDs and require current
+outcome evidence. The first implementation allows one outstanding assignment
+per workspace. Git-linked workers use the main checkout's coordination history
+to prevent conflicting ownership across checked-out branches. Both participants
+may be the same session for single-agent work.
+
+Each authenticated participant can read its task IDs, attempt numbers and
+next actions from a scoped inbox. The lead delegates through the workspace broker. The worker pulls, acknowledges
+receipt, and reports implementation from its current native turn. The runtime
+persists the offer before returning context. Retrying an uncertain pull returns
+the recorded state without handing the task out again. The operator can inspect
+the session and checkout and explicitly reconcile an uncertain or reported
+attempt before authorizing rework. Prior transitions remain attached to their
+attempt. A durable pause stops new bindings, delegations and first offers.
+Acknowledgements, reports and reconciliation continue during a pause. A
+resume names the exact pause it clears. A report leaves the native evidence-based acceptance policy in force.
+
+A binding authorizes a local handoff under the existing host's permissions.
+Source checks do not attest provider authentication, subscription billing or
+sandbox containment. No automatic provider invocation, terminal paste or paid
+overflow is needed for pull. An externally hosted client requires its own
+workspace-scoped worker grant. The existing external reviewer grant retains
+its reviewed artifact scope.

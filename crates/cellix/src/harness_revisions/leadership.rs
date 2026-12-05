@@ -129,6 +129,24 @@ fn status(events: &[Receipt]) -> Status<'_> {
     snapshot
 }
 
+/// A session binding follows the latest explicit operator choice. A registered
+/// availability report alone never elects a provider.
+pub(super) fn permits_binding(history: &History, lead: &str, worker: &str) -> io::Result<()> {
+    let current = status(&history.coordination);
+    if current.lead != Some(lead) {
+        return Err(invalid(
+            "the named session must match the current project lead",
+        ));
+    }
+    if [lead, worker]
+        .iter()
+        .any(|name| current.availability(name) == Availability::Unavailable)
+    {
+        return Err(invalid("a selected provider is marked unavailable"));
+    }
+    Ok(())
+}
+
 pub fn summary(root: &Path, provider: &str) -> io::Result<serde_json::Value> {
     let history = History::read(root)?;
     let current = status(&history.coordination);
