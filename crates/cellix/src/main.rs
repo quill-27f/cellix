@@ -382,6 +382,12 @@ fn hook(agent: &str, kind: &str) -> ExitCode {
         input = cellix_agent::hook::with_prompt(&input, prompt.as_deref());
     }
     if let Some(output) = cellix_agent::hook::handle_for(agent, kind, &input) {
+        #[cfg(unix)]
+        let output = if kind == "session-start" {
+            harness_cli::native_context(&input, output)
+        } else {
+            output
+        };
         println!("{output}");
     }
     ExitCode::SUCCESS
@@ -855,7 +861,7 @@ fn compass(args: &[&str]) -> ExitCode {
                 let reads: Vec<_> = tracking
                     .tracked
                     .iter()
-                    .map(|tracked| scope.spawn(move || compass::read(tracked, now)))
+                    .map(|tracked| scope.spawn(move || cellix::compass::read_project(tracked, now)))
                     .collect();
                 // A read that failed costs only its own project.
                 reads
@@ -922,8 +928,9 @@ fn compass(args: &[&str]) -> ExitCode {
                 Ok(s) => s,
                 Err(e) => return fail(&e.to_string()),
             };
-            match brief_synthesis::save(
-                tracked,
+            let project = cellix::compass::read_project(tracked, cellix_review::todos::now());
+            match brief_synthesis::save_project(
+                &project,
                 agent.as_deref().unwrap_or(compass::YOU),
                 selection,
             ) {
@@ -955,7 +962,7 @@ fn compass(args: &[&str]) -> ExitCode {
                         },
                     )
                 });
-            let project = compass::read(&tracked, cellix_review::todos::now());
+            let project = cellix::compass::read_project(&tracked, cellix_review::todos::now());
             let brief = compass::brief::read(&project);
             if json {
                 println!(
@@ -1138,6 +1145,29 @@ fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
     use cellix_review::compass::NeedKind;
     println!("{} · {}", project.name, project.status.words());
     println!("  {}", project.where_it_stands);
+    match &project.harness {
+        Some(cellix_review::compass::HarnessReport::Approved { runtime, .. }) => {
+            println!(
+                "  Approved harness {}. {}",
+                runtime.revision,
+                runtime.draft.detail()
+            );
+            if let Some(event) = runtime.recent_coordination.last() {
+                println!("  {}. {}", event.change, event.reason);
+            }
+            if let Some(outcome) = runtime.recent_outcomes.first() {
+                println!(
+                    "  Accepted outcome (historical): {}. Evidence: {}",
+                    outcome.title,
+                    outcome.paths().join(", ")
+                );
+            }
+        }
+        Some(cellix_review::compass::HarnessReport::ApprovalUnavailable) => {
+            println!("  The workspace approval record could not be verified.");
+        }
+        _ => {}
+    }
     if !project.needs_you.is_empty() {
         println!("  Needs you:");
         for need in &project.needs_you {

@@ -342,6 +342,35 @@ workspace identity and the explicitly shared preview. A new resource read picks 
 the integration. The commands in this section configure a proposal and start
 no agent sessions.
 
+To install one project in a client's JSON settings, close that client first and use
+its configuration path. Cellix keeps other entries and refuses conflicting names
+or grants. Use the same arguments with `check` to verify the configured entry and
+perform a local stdio handshake. Use `disconnect` to remove that entry. Reload
+the client after install or disconnect.
+
+```sh
+cellix mcp install research --client-config /path/to/client.json --workspace /path/to/project
+cellix mcp check research --client-config /path/to/client.json --workspace /path/to/project
+cellix mcp disconnect research --client-config /path/to/client.json --workspace /path/to/project
+```
+
+Add `--share-harness` on macOS or Linux to share the currently approved
+contract, strategy and revision as `cellix://workspace/harness`. Use
+`--share-preview` only when you also want to share edits in the portable draft.
+For a participant handling work requests and assigned reviews, pass both
+`--allow-work-requests NAME` and `--allow-reviews NAME` for the same identity.
+
+On macOS and Linux, the launcher can also grant a named participant the ability
+to request work. Add `--allow-work-requests desktop-designer` to the server
+arguments or the configuration command. `request_work` takes a stable request
+key, an outcome, and acceptance criteria. The item appears in the workspace’s
+To-dos for review. The same key recovers the original item on retry.
+`work_status` reads that participant’s item by key. Each participant can have
+up to five open requests. A changed outcome or acceptance criterion returns
+`scope_changed`. A deleted task returns `removed`, even if its ID is reused.
+When the shared journal reaches 8 MiB, new external writes require local review.
+Worker launch and spending have separate permissions.
+
 To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.
@@ -354,10 +383,95 @@ With the workspace broker running, `cellix harness preflight TODO_ID` reports th
 blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
 and provider account support.
 
+To name or transfer the project lead, read `cellix harness leadership`. Use the reported
+sequence and approved revision with
+`cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER "Reason"` and confirm
+in the terminal. Use a fresh request ID for each change. Repeating the exact command
+recovers its original receipt. The receipt names the previous lead and captures the
+pending work, blocked work and pinned revisions for the incoming lead.
+
+Report provider status independently with
+`cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER unavailable "Reason"`.
+The other supported states are `available` and `unknown`. Updating availability leaves
+leadership and task ownership in place. `cellix harness leadership REQUEST_ID` retrieves
+a saved handoff. `cellix harness leadership --broker` reads current state from the live
+workspace broker. Approved contracts can be inspected with `cellix harness revision ID`.
+
+For a local native handoff, first pin the To-do, select the project lead with
+`harness transfer`, and start the desired native sessions in Cellix. Inspect
+their actual names with `cellix agent ls`. Run the following in the workspace
+that owns the broker (the main checkout for a Git worktree family).
+
+```text
+cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION --requires coding --capable coding
+cellix harness native show TODO_ID
+```
+
+Include `--depends ACCEPTED_TODO_ID` for each dependency. Confirm the printed
+task, contract, session names and checkout. `--capable` records your declaration.
+Within their existing turns, each participant runs `cellix harness native inbox`
+to obtain its assigned To-do ID, attempt and next action. The bound lead runs `cellix harness native delegate
+TODO_ID ATTEMPT` and the worker runs `pull`, then `ack` and `finish` using the
+same arguments after `cellix harness native`. Use `--workspace /path/to/main` if
+the current turn is in a linked worktree. A second pull returns the delivery
+status. Inspect the checkout before `cellix harness native reconcile TODO_ID
+"reason"` and explicitly authorize any replacement attempt. The local broker
+supports peer-verified delivery on macOS and Linux.
+
+Use `cellix harness pause REQUEST_ID "reason"` to stop new delivery. Inspect
+`cellix harness control`, then use `cellix harness resume PAUSE_ID REQUEST_ID
+"reason"` from the local terminal to resume that specific pause. Already-delivered
+work can still be acknowledged, reported or reconciled while paused.
+
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance
-criteria with `--criterion`. `cellix harness modules` prints the catalog.
+criteria with `--criterion`. `cellix harness modules` prints the built-ins.
+Use `cellix harness modules --catalog methods.json` to inspect imported definitions
+and their prerequisites before selecting modules for a project.
+
+To reuse a project methodology, pass `--catalog methods.json --module field-study`
+to `cellix harness preview`. For example, this catalog extends the scientific gates.
+
+```json
+{"schema_version":1,"modules":[{
+  "id":"field-study","version":1,"requires":["science"],
+  "required_capabilities":["signal-analysis"],
+  "gates":["Compare the recorded room response to the calibrated reference."]
+}]}
+```
+
+Saving the proposal includes the selected definition and its dependencies. The
+proposal can move to another workspace without the original catalog.
+
+Run `cellix harness survey --choose-strategy` to choose a single lead, a lead
+with native design delegation, or a lead with a separate reviewer. Use
+`cellix harness strategies` to inspect the role and stage definitions.
+
+For an existing project, a native agent acting as Harness Architect can run
+`cellix harness architect context` and save the output as `draft.json`. The
+`base` field identifies the complete proposal the agent saw. Edit the
+`workflow` field to specify roles, required capabilities, preferred providers,
+stage outcomes, dependencies, attempt limits and conditional stages. A null
+workflow selects the single-lead default. The following commands show how the
+candidate differs from the saved project.
+
+```sh
+cellix harness architect propose draft.json > candidate.json
+cellix harness diff cellix-harness.json candidate.json
+```
+
+These commands produce a proposal for human review. The submitting agent uses
+its normal native environment and authentication.
+
+
+Run `cellix harness discover` to print a timestamped JSON snapshot of the installed
+Codex and Claude clients. Select one with `discover codex` or `discover claude`.
+Codex returns its current account mode and the model IDs and reasoning efforts in its
+picker. Add `--limits` to request the reported primary and secondary ChatGPT usage
+windows. Claude reports its local authentication status. Unavailable fields carry a
+status and source. These observations can inform the provider preferences in a proposal.
+Discovery leaves project settings, leadership and task assignments in place.
 
 To pin a preferred model, supply a version 1 registry such as the following.
 Use the runner and model IDs supported by your installation and record the
@@ -1063,3 +1177,95 @@ Open Font License, and [Twemoji](crates/cellix-render/fonts/LICENSE-Twemoji.txt)
 Mozilla ([twemoji-colr](https://github.com/mozilla/twemoji-colr) 0.7.0, unchanged): the emoji are
 by Twitter and other contributors, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 and the font's build is under the Apache 2.0 license.
+
+### Review a pinned task from an external client
+
+After a task has an approved revision, assign a review from that workspace using
+`cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT`. The assignment
+records the artifact's path and SHA-256. Add `--share-artifact` to share that
+specific file's bytes through MCP (24 KiB maximum). Otherwise the reviewer needs
+its own access to the named workspace file.
+
+Start the local stdio server with `--allow-reviews REVIEWER`. The
+`review_assignment` tool can list that reviewer's pending assignments, claim
+one with a reusable claim key, read the explicitly shared evidence, and submit
+a finding about the original digest. The local operator can inspect or cancel it
+with `cellix harness review show KEY` or `cellix harness review cancel KEY`.
+A report keeps its attribution and verdict. Acceptance is a separate decision.
+
+To validate completed harness work, run `cellix harness acceptance checklist TODO_ID`
+and save the JSON. For each criterion, record the observed result, its
+workspace-relative evidence file and any required review key. With a completed
+To-do, `cellix harness accept TODO_ID --evidence checklist.json` displays the
+receipts for confirmation. `cellix harness acceptance show TODO_ID` checks the
+current files against the recorded decision. For an independent gate, use
+`cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT --gate "exact gate text"`.
+A follow-up review can identify the finding it resolves with `--resolves KEY`.
+
+Use `cellix harness rollback REVISION --preview` to see how an earlier strategy
+would apply to the current contract. Running the command without `--preview`
+lets you confirm it for new work. The revision list records its source.
+
+### Activate a candidate execution strategy
+
+Use `cellix harness activate-strategy FILE --preview` to inspect a proposed
+strategy against the approved contract. To activate it, omit `--preview` and
+confirm in the terminal. Add `--base REVISION` to require the exact head used
+during review. Previously pinned work retains its assigned revision.
+
+### Approved context in native sessions
+
+A named native Cellix session whose provider supports the SessionStart context
+hook receives the approved project objective, revision and commands for
+reading its assigned work. A project can keep a newer draft in its repository
+while agents use the approved revision.
+
+### Conditional workflow stages
+
+Run `cellix harness workflow show PARENT_TASK` for the stages, roles and current evidence. An operator can assign an existing pinned To-do with `cellix harness workflow link PARENT_TASK STAGE TASK`.
+
+### Inspections of harness effectiveness
+
+Run `cellix harness evaluate` to see acceptance receipts and independent
+review findings for the current revision. Supply a revision ID to inspect
+earlier work. Recommendations include their affected gates and review keys.
+
+### Share recorded outcomes with an external client
+
+Add `--share-progress` to an MCP server entry to expose
+`cellix://workspace/progress`. It reports pinned work, review findings and
+the most recent acceptance receipts for the approved revision. Each recent
+receipt includes its To-do ID and up to four recorded artifact paths and hashes.
+The report identifies historical decisions. The local acceptance command can
+revalidate the files on disk.
+
+### Grant access to a project document
+
+Add `--share-document NAME=path.md` to the local MCP server arguments to grant access to one named workspace document. Clients can follow the returned continuation to read further pages.
+
+### Evidence for rendered journeys
+
+A visual acceptance gate requires a workspace screenshot. Reviewers can identify the file and digest from the acceptance receipt.
+
+### Task-specific methods
+
+Use `cellix harness guide MODULE` for built-in guidance or add `--from PROJECT_PROPOSAL` to read an approved selection from a portable proposal.
+
+### Provider incidents and leadership fallback
+
+Set `strategy.fallback_leads` in the portable proposal to an ordered array of
+provider IDs, then review and activate it. Providers become eligible when
+reported available. Record a failure with `cellix harness incident SEQUENCE
+REVISION REQUEST PROVIDER FAILURE REASON`. Use `subscription-exhausted`,
+`provider-outage`, or `authentication-failure` for a confirmed provider-wide
+failure. The other accepted classes are `rate-limit`, `model-limit`,
+`network-failure`, `agent-crash` and `unknown-execution`. Inspect the receipt
+with `cellix harness leadership REQUEST`.
+
+### Assign Compass recommendations to an approved revision
+
+Request work for one recommendation or select several in Compass. In an approved workspace the resulting To-dos carry the displayed criteria into acceptance review. From its project directory, `cellix harness request REVISION_ID RECOMMENDATION_ID…` requests the same work. Use the existing native worker controls to assign it.
+
+### Parallel work in separate checkouts
+
+Use `harness preview --max-workers 2` with a strategy permitting parallel work. Bind named workers from different registered Git worktrees. A stage can require its lead, a separate session, or provider-managed delegation. The default worker limit is one.

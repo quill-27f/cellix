@@ -9,6 +9,7 @@
 //! project's HEAD, its refs or one of the files read changes.
 
 pub mod brief;
+pub mod runtime;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
@@ -1259,11 +1260,25 @@ pub enum HarnessReport {
         modules: Vec<String>,
         required_gates: Vec<String>,
     },
+    Approved {
+        objective: String,
+        acceptance_criteria: Vec<String>,
+        modules: Vec<String>,
+        required_gates: Vec<String>,
+        runtime: Box<runtime::Approved>,
+    },
+    ApprovalUnavailable,
     Unavailable,
 }
 
-fn harness_report(root: &Path) -> Option<HarnessReport> {
-    match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
+pub type RuntimeReader = fn(&Path, &io::Result<crate::harness::Proposal>) -> Option<HarnessReport>;
+
+fn harness_report(root: &Path, runtime: RuntimeReader) -> Option<HarnessReport> {
+    let draft = crate::harness::read_file(&root.join(crate::harness::FILE_NAME));
+    if let Some(report) = runtime(root, &draft) {
+        return Some(report);
+    }
+    match draft {
         Ok(proposal) => Some(HarnessReport::Proposed {
             objective: proposal.contract.objective,
             modules: proposal
@@ -1457,10 +1472,14 @@ fn is_open(status: &str) -> bool {
 
 /// Reads one project. Everything optional; nothing written anywhere.
 pub fn read(tracked: &Tracked, now: u64) -> Project {
+    read_with_runtime(tracked, now, |_, _| None)
+}
+
+pub fn read_with_runtime(tracked: &Tracked, now: u64, runtime: RuntimeReader) -> Project {
     let head = head(&tracked.folder);
     let decisions_file = first_file(&tracked.folder, &DECISIONS);
     let history = History::read(&tracked.folder, head, decisions_file);
-    build(tracked, now, &history)
+    build(tracked, now, &history, runtime)
 }
 
 fn head(root: &Path) -> Option<String> {
@@ -1482,7 +1501,7 @@ fn modified(path: &Path) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
-fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
+fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader) -> Project {
     let root = &tracked.folder;
     let name = root.file_name().map_or_else(
         || root.display().to_string(),
@@ -1742,6 +1761,22 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
 
     events.sort_by_key(|event| event.at);
     let read_stands = where_it_stands(&releases, latest_progress, last);
+    let harness = harness_report(root, runtime);
+    let mut brief_states = crate::brief_actions::project_states(&lines, &items);
+    if let Some(HarnessReport::Approved { runtime, .. }) = &harness {
+        for (id, state) in &runtime.recommendation_states {
+            if let Some(current) = brief_states.get_mut(id) {
+                // A receipt on reopened or removed work is historical. Keep the
+                // current work state until validation closes the task again.
+                if *current != crate::brief_actions::State::Blocked
+                    && (*state != crate::brief_actions::State::Accepted
+                        || *current == crate::brief_actions::State::AwaitingValidation)
+                {
+                    *current = *state;
+                }
+            }
+        }
+    }
     let mut project = Project {
         root: root.clone(),
         name,
@@ -1757,10 +1792,10 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         activity_by_day,
         side_paths,
         todos: count,
-        brief_states: crate::brief_actions::project_states(&lines, &items),
+        brief_states,
         brief_synthesis: None,
         flags,
-        harness: harness_report(root),
+        harness,
         engineering: brief::engineering(root),
         research,
         catch_ups,
@@ -1859,10 +1894,25 @@ fn recorded_summary(project: &Project) -> String {
         let done = research.runs.iter().filter(|run| run.completed()).count();
         return format!("{n} {runs} recorded, {done} completed.");
     }
-    if matches!(project.harness, Some(HarnessReport::Proposed { .. })) {
-        return "Proposal saved. No progress recorded yet.".to_string();
+    match &project.harness {
+        Some(HarnessReport::Approved { runtime, .. }) => {
+            if let Some(outcome) = runtime.recent_outcomes.first() {
+                format!(
+                    "Recorded acceptance for “{}”.",
+                    outcome.title.trim_end_matches('.')
+                )
+            } else if let Some(event) = runtime.recent_coordination.last() {
+                format!("{}.", event.change)
+            } else {
+                "Harness approved. No outcome accepted yet.".into()
+            }
+        }
+        Some(HarnessReport::ApprovalUnavailable) => {
+            "Harness approval could not be verified.".into()
+        }
+        Some(HarnessReport::Proposed { .. }) => "Proposal saved. No progress recorded yet.".into(),
+        _ => "Nothing recorded yet.".into(),
     }
-    "Nothing recorded yet.".to_string()
 }
 
 /// A commit's subject without the identifiers it ends with, which belong to the evidence:
@@ -2168,7 +2218,7 @@ fn side_paths(root: &Path, repository: bool) -> Vec<SidePath> {
 
 /// The most runs read, and the largest results file: enough for a study, a bound on a sweep.
 const MOST_RUNS: usize = 200;
-const MOST_RESULTS_BYTES: u64 = 1_000_000;
+pub const MOST_RESULTS_BYTES: u64 = 1_000_000;
 /// Numbers in a results file that say where a run is, not how it did.
 const NOT_METRICS: [&str; 10] = [
     "progress", "started", "finished", "start", "end", "epoch", "epochs", "step", "steps", "seed",
@@ -2258,6 +2308,67 @@ fn research(root: &Path) -> Research {
         paper,
         out_of_date: Vec::new(),
     }
+}
+
+/// Files underlying an operator-reviewed experiment. The result uses the same
+/// reader as Compass charts. Filenames are relative to its run directory.
+pub struct RunEvidence {
+    pub config: String,
+    pub trace: String,
+}
+
+pub fn executed_run_record(path: &str, bytes: &[u8]) -> Option<RunEvidence> {
+    let parts: Vec<_> = path.split('/').collect();
+    let ["runs", folder, "results.json"] = parts.as_slice() else {
+        return None;
+    };
+    if folder.is_empty() || folder.starts_with('.') || bytes.len() as u64 > MOST_RESULTS_BYTES {
+        return None;
+    }
+    let fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    // Relative filenames keep references with their experiment when moved.
+    let reference = |key: &str, fallback: &str| {
+        let name = match fields.get(key) {
+            Some(v) => v.as_str()?,
+            None => fallback,
+        };
+        (!name.is_empty()
+            && name.len() <= 256
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control)
+            && name != "results.json")
+            .then(|| format!("runs/{folder}/{name}"))
+    };
+    let config = reference("config_file", "config.json")?;
+    let trace = reference("execution_log", "history.jsonl")?;
+    if config == trace {
+        return None;
+    }
+    let run = parse_run(fields, (*folder).into(), path.into(), 0);
+    let known = |text: &Option<String>| text.as_ref().is_some_and(|s| !s.trim().is_empty());
+    (run.completed()
+        && !run.status_inferred
+        && known(&run.dataset)
+        && known(&run.evaluation_protocol)
+        && (!run.metrics.is_empty() || !run.note.trim().is_empty()))
+    .then_some(RunEvidence { config, trace })
+}
+
+/// Apply the chart reader's history semantics to bytes already opened within the
+/// workspace. Other explicitly linked execution logs are read by the operator.
+pub fn recorded_trace(path: &str, bytes: &[u8]) -> bool {
+    if path.ends_with("/history.jsonl") {
+        return String::from_utf8_lossy(bytes).lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .is_some_and(|value| {
+                    history_step(&value)
+                        .is_some_and(|(_, metrics)| metrics.values().any(|n| n.as_f64().is_some()))
+                })
+        });
+    }
+    !bytes.is_empty() && bytes.iter().any(|b| !b.is_ascii_whitespace())
 }
 
 /// A run from its results file, taking what's there in the shapes people write: its metrics
@@ -2957,6 +3068,7 @@ fn heading_key(heading: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     harness: Option<(SystemTime, u64)>,
+    runtime: Option<(SystemTime, u64)>,
     head: Option<String>,
     times: Vec<Option<(SystemTime, u64)>>,
     hour: u64,
@@ -3009,6 +3121,7 @@ impl Stamp {
         }
         Self {
             harness: harness_stamp(root),
+            runtime: None,
             head,
             times: paths.iter().map(|p| stamp_of(p)).collect(),
             hour: now / 3_600_000,
@@ -3031,7 +3144,18 @@ impl Cache {
     /// A project as `read` gives it: the last read while nothing it came from has changed,
     /// and git's history kept while HEAD is the same.
     pub fn read(&mut self, tracked: &Tracked, now: u64) -> Project {
-        let stamp = Stamp::of(tracked, now);
+        self.read_with_runtime(tracked, now, None, |_, _| None)
+    }
+
+    pub fn read_with_runtime(
+        &mut self,
+        tracked: &Tracked,
+        now: u64,
+        signature: Option<(SystemTime, u64)>,
+        runtime: RuntimeReader,
+    ) -> Project {
+        let mut stamp = Stamp::of(tracked, now);
+        stamp.runtime = signature;
         if let Some((kept, _, project)) = self.kept.get(&tracked.folder)
             && *kept == stamp
         {
@@ -3047,7 +3171,7 @@ impl Cache {
             }
             _ => History::read(&tracked.folder, stamp.head.clone(), decisions_file),
         };
-        let project = build(tracked, now, &history);
+        let project = build(tracked, now, &history, runtime);
         self.kept
             .insert(tracked.folder.clone(), (stamp, history, project.clone()));
         project
@@ -4244,13 +4368,23 @@ pub fn read_history(path: &Path) -> RunHistory {
             None => bytes.clear(),
         }
     }
+    history_series(&bytes)
+}
+
+fn history_step(
+    value: &serde_json::Value,
+) -> Option<(f64, &serde_json::Map<String, serde_json::Value>)> {
+    Some((value["step"].as_f64()?, value["metrics"].as_object()?))
+}
+
+fn history_series(bytes: &[u8]) -> RunHistory {
     // Each metric keeps its first appearance's place, so the legend follows the file.
     let mut order: Vec<String> = Vec::new();
     // (step's bits, metric's name) -> value, the last line winning, folded in file order.
     let mut seen: std::collections::HashMap<(u64, String), f64> = std::collections::HashMap::new();
     // The latest complete lines: the file grows by append, and a final line without a
     // trailing newline counts once it's whole.
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(bytes);
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.len() > MOST_HISTORY_LINES {
         lines.drain(..lines.len() - MOST_HISTORY_LINES);
@@ -4259,10 +4393,7 @@ pub fn read_history(path: &Path) -> RunHistory {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        let Some(step) = value["step"].as_f64() else {
-            continue;
-        };
-        let Some(metrics) = value["metrics"].as_object() else {
+        let Some((step, metrics)) = history_step(&value) else {
             continue;
         };
         for (name, number) in metrics {

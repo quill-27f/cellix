@@ -62,7 +62,7 @@ pub enum Own {
 }
 
 /// What a broker does with a request, or None to pass it on.
-pub type Owns = Box<dyn Fn(&str) -> Option<Own> + Send + Sync>;
+pub type Owns = Box<dyn Fn(&str, Option<u32>) -> Option<Own> + Send + Sync>;
 
 /// What a broker answers or takes in itself, and where it hears from windows.
 pub struct Desk {
@@ -289,7 +289,8 @@ pub fn serve(
                 let (state, desk) = (state.clone(), desk.clone());
                 thread::spawn(move || {
                     let reader = BufReader::new(stream.try_clone()?);
-                    connection(reader, Box::new(stream), &state, &desk)
+                    let peer = peer_pid(&stream).and_then(|pid| u32::try_from(pid).ok());
+                    connection(reader, Box::new(stream), &state, &desk, peer)
                 });
             }
         });
@@ -328,13 +329,33 @@ fn connection(
     out: Box<dyn Write + Send>,
     state: &Arc<Mutex<State>>,
     desk: &Option<Desk>,
+    peer: Option<u32>,
 ) -> io::Result<()> {
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
+    // Match the protected route before collecting its body. Existing window
+    // protocols keep their own message formats and payload lengths.
+    use std::io::Read;
+    const NATIVE: &[u8] = b"harness-session ";
+    let mut bytes = Vec::new();
+    (&mut reader)
+        .take(NATIVE.len() as u64)
+        .read_until(b'\n', &mut bytes)?;
+    if bytes == NATIVE {
+        let count = (&mut reader).take(2050).read_until(b'\n', &mut bytes)?;
+        if count == 0 || count > 2049 || bytes.last() != Some(&b'\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "oversize native session request",
+            ));
+        }
+    } else if bytes.last() != Some(&b'\n') {
+        reader.read_until(b'\n', &mut bytes)?;
+    }
+    let line =
+        String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let line = line.trim_end().to_string();
     match line.split_once(' ') {
         Some((ATTACH, said)) => attached(reader, out, state, desk, said),
-        _ => request(out, state, desk, &line),
+        _ => request(out, state, desk, &line, peer),
     }
 }
 
@@ -345,8 +366,9 @@ fn request(
     state: &Arc<Mutex<State>>,
     desk: &Option<Desk>,
     line: &str,
+    peer: Option<u32>,
 ) -> io::Result<()> {
-    match desk.as_ref().and_then(|desk| (desk.own)(line)) {
+    match desk.as_ref().and_then(|desk| (desk.own)(line, peer)) {
         Some(Own::Answer(answered)) => {
             if let Ok(mut state) = state.lock() {
                 state.busy += 1;
@@ -580,7 +602,26 @@ fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
     (done == 0 && cred.pid > 0).then_some(cred.pid)
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let size = std::mem::size_of_val(&pid) as libc::socklen_t;
+    let mut count = size;
+    // SAFETY: getsockopt receives a live socket and a pid-sized output buffer.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &mut count,
+        )
+    };
+    (result == 0 && count == size && pid > 0).then_some(pid)
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<i32> {
     None
 }

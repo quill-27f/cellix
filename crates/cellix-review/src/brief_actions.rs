@@ -22,6 +22,8 @@ pub enum State {
     Deferred,
     Ignored,
     AwaitingApproval,
+    Scheduled,
+    Accepted,
     InProgress,
     AwaitingValidation,
     Blocked,
@@ -63,13 +65,22 @@ pub fn apply(root: &Path, rec: &Recommendation, action: Action) -> io::Result<St
 }
 
 pub fn apply_many(root: &Path, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    apply_many_with(root, recs, action, compass::read)
+}
+
+pub fn apply_many_with(
+    root: &Path,
+    recs: &[Recommendation],
+    action: Action,
+    read: fn(&Tracked, u64) -> compass::Project,
+) -> io::Result<Vec<String>> {
     let tracking = Tracking::load();
     let tracked = tracking
         .tracked
         .iter()
         .find(|t| t.folder == root)
         .ok_or_else(|| io::Error::other("This workspace is no longer tracked by Compass."))?;
-    apply_in(tracked, recs, action)
+    apply_snapshot(tracked, recs, action, read)
 }
 
 /// Explicitly unlock on scope exit. A concurrently forked process can keep an
@@ -102,7 +113,17 @@ impl Drop for JournalLock {
     }
 }
 
+#[cfg(test)]
 fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    apply_snapshot(tracked, recs, action, compass::read)
+}
+
+fn apply_snapshot(
+    tracked: &Tracked,
+    recs: &[Recommendation],
+    action: Action,
+    read: fn(&Tracked, u64) -> compass::Project,
+) -> io::Result<Vec<String>> {
     if recs.is_empty() || recs.len() > 5 {
         return Err(io::Error::other(
             "Select one to five current recommendations.",
@@ -140,7 +161,7 @@ fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::R
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let _guard = JournalLock::acquire(options.open(compass::log_file(root))?)?;
-    let project = compass::read(tracked, todos::now());
+    let project = read(tracked, todos::now());
     let fresh = compass::brief::read(&project);
     let mut unique = std::collections::BTreeSet::new();
     for rec in recs {
@@ -165,6 +186,8 @@ fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::R
                 Action::Defer | Action::Ignore | Action::Restore,
                 Some(
                     State::AwaitingApproval
+                    | State::Scheduled
+                    | State::Accepted
                     | State::AwaitingValidation
                     | State::InProgress
                     | State::Blocked,
@@ -192,6 +215,25 @@ fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::R
     Ok(results)
 }
 
+impl Recommendation {
+    pub fn work_description(&self) -> String {
+        let mut description = format!(
+            "{}\n\nExpected benefit\n{}\n\nAcceptance criteria\n{}\n\nEvidence\n{}",
+            self.reason,
+            self.benefit,
+            self.acceptance.join("\n"),
+            self.evidence.join("\n")
+        );
+        if !self.dependencies.is_empty() {
+            description.push_str(&format!(
+                "\n\nDependencies\n{}",
+                self.dependencies.join("\n")
+            ));
+        }
+        description
+    }
+}
+
 fn write_one(
     root: &Path,
     rec: &Recommendation,
@@ -212,19 +254,7 @@ fn write_one(
                     ));
                 }
             } else {
-                let mut description = format!(
-                    "{}\n\nExpected benefit\n{}\n\nAcceptance criteria\n{}\n\nEvidence\n{}",
-                    rec.reason,
-                    rec.benefit,
-                    rec.acceptance.join("\n"),
-                    rec.evidence.join("\n")
-                );
-                if !rec.dependencies.is_empty() {
-                    description.push_str(&format!(
-                        "\n\nDependencies\n{}",
-                        rec.dependencies.join("\n")
-                    ));
-                }
+                let description = rec.work_description();
                 todos::add_as(
                     root,
                     &id,

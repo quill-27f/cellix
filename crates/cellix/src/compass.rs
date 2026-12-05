@@ -7,6 +7,8 @@
 //! tracked project's notes or HEAD change (looked at every few seconds), and once a minute
 //! for the rest, which `Cache` makes cheap while nothing changed.
 
+mod runtime;
+
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,15 @@ use cellix_review::compass::{
 };
 
 use crate::settings::Settings;
+
+/// The same workspace evidence and approval snapshot used by the native view and CLI.
+pub fn read_project(tracked: &Tracked, now: u64) -> Project {
+    model::read_with_runtime(tracked, now, runtime::read)
+}
+
+fn cached_project(cache: &mut Cache, tracked: &Tracked, now: u64) -> Project {
+    cache.read_with_runtime(tracked, now, runtime::stamp(&tracked.folder), runtime::read)
+}
 
 /// What the person tracks, from their settings file.
 pub fn load() -> Tracking {
@@ -222,6 +233,7 @@ enum Ask {
         PathBuf,
         Vec<model::brief::Recommendation>,
         cellix_review::brief_actions::Action,
+        Option<String>,
     ),
     /// Read what's tracked now, at once.
     Read(Tracking),
@@ -284,6 +296,7 @@ fn sign_of(tracking: &Tracking) -> Sign {
     for tracked in &tracking.tracked {
         let git = git_dir(&tracked.folder);
         sign.push(model::harness_stamp(&tracked.folder));
+        sign.push(runtime::stamp(&tracked.folder));
         sign.push(stamp(&model::log_file(&tracked.folder)));
         sign.push(stamp(&git.join("HEAD")));
         sign.push(stamp(&git.join("logs/HEAD")));
@@ -291,6 +304,76 @@ fn sign_of(tracking: &Tracking) -> Sign {
         sign.push(stamp(&tracked.folder.join(".cellix/tasks.jsonl")));
     }
     sign
+}
+
+/// Request the displayed recommendations against one exact approved revision.
+/// The admission step continues to require a separately authorized worker.
+#[cfg(unix)]
+pub fn request_recommendations(
+    root: &Path,
+    revision: &str,
+    ids: &[&str],
+) -> io::Result<Vec<String>> {
+    if ids.is_empty() || ids.len() > 5 {
+        return Err(io::Error::other("Choose one to five recommendation IDs."));
+    }
+    let tracking = load();
+    let tracked = tracking
+        .tracked
+        .iter()
+        .find(|t| t.folder == root)
+        .ok_or_else(|| io::Error::other("Open this workspace in Compass first."))?;
+    let report = model::brief::read(&read_project(tracked, cellix_review::todos::now()));
+    let recommendations = ids
+        .iter()
+        .map(|id| {
+            report
+                .recommendations
+                .iter()
+                .find(|rec| rec.id == *id)
+                .cloned()
+                .ok_or_else(|| io::Error::other("Recommendation changed. Refresh the Brief."))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    apply_recommendations(
+        root,
+        &recommendations,
+        cellix_review::brief_actions::Action::Request,
+        Some(revision),
+    )
+}
+
+fn apply_recommendations(
+    root: &Path,
+    recommendations: &[model::brief::Recommendation],
+    action: cellix_review::brief_actions::Action,
+    revision: Option<&str>,
+) -> io::Result<Vec<String>> {
+    #[cfg(unix)]
+    if let (cellix_review::brief_actions::Action::Request, Some(selected)) = (action, revision) {
+        let history = crate::harness_revisions::History::read(root)?;
+        if history.head() != Some(selected) {
+            return Err(io::Error::other(
+                "The approved revision changed. Refresh the Brief before requesting work.",
+            ));
+        }
+    }
+    let result =
+        cellix_review::brief_actions::apply_many_with(root, recommendations, action, read_project)?;
+    #[cfg(unix)]
+    if let (cellix_review::brief_actions::Action::Request, Some(selected)) = (action, revision) {
+        for rec in recommendations {
+            crate::harness_revisions::pin_recommendation(root, selected, rec).map_err(|error| {
+                io::Error::other(format!(
+                    "Linked To-do brief-{}. Assignment awaits review: {error}",
+                    rec.id
+                ))
+            })?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = revision;
+    Ok(result)
 }
 
 fn work(
@@ -313,9 +396,9 @@ fn work(
                     tracking = asked;
                     force = true;
                 }
-                Ok(Ask::BriefAction(root, recommendations, action)) => {
+                Ok(Ask::BriefAction(root, recommendations, action, revision)) => {
                     let result =
-                        cellix_review::brief_actions::apply_many(&root, &recommendations, action)
+                        apply_recommendations(&root, &recommendations, action, revision.as_deref())
                             .map_err(|error| error.to_string());
                     if tell.send(Answer::BriefAction(root, result)).is_err() {
                         return;
@@ -324,7 +407,8 @@ fn work(
                 }
                 Ok(Ask::Drift(tracked, since)) => {
                     let known = projects.iter().find(|p| p.root == tracked.folder).cloned();
-                    let project = known.unwrap_or_else(|| cache.read(&tracked, now_ms()));
+                    let project =
+                        known.unwrap_or_else(|| cached_project(&mut cache, &tracked, now_ms()));
                     let drift = model::drift(&project, since);
                     if tell
                         .send(Answer::Drift(tracked.folder, since, drift))
@@ -366,7 +450,7 @@ fn work(
         let read: Vec<Project> = tracking
             .tracked
             .iter()
-            .map(|t| cache.read(t, now))
+            .map(|t| cached_project(&mut cache, t, now))
             .collect();
         if force || read != projects {
             projects = read.clone();
@@ -411,10 +495,49 @@ pub enum Waiting {
     Lost,
 }
 
+/// A preview is an explicit, one-time local read. It never joins the tracked projects
+/// or starts the periodic reader used by the status bar and All projects.
+pub struct LocalBrief {
+    pub project: Project,
+    pub brief: model::brief::Brief,
+    pub checked: u64,
+    pub current_synthesis: bool,
+}
+
+pub struct Preview {
+    pub scope: Tracked,
+    pub report: Option<LocalBrief>,
+    pub error: Option<String>,
+    pending: Option<Receiver<Result<LocalBrief, String>>>,
+}
+
+impl Preview {
+    pub fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        match pending.try_recv() {
+            Ok(Ok(report)) => self.report = Some(report),
+            Ok(Err(message)) => self.error = Some(message),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.error = Some("The workspace reader stopped.".into())
+            }
+            Err(mpsc::TryRecvError::Empty) => return false,
+        }
+        self.pending = None;
+        true
+    }
+}
+
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.
 #[derive(Default)]
 pub struct Compass {
     pub tracking: Tracking,
+    pub preview: Option<Preview>,
     /// In the order they're tracked; empty until the thread's first read comes.
     pub projects: Vec<Project>,
     /// Whether the projects are a read of what's tracked now.
@@ -466,6 +589,58 @@ impl Compass {
         }
     }
 
+    pub fn preview_brief(&mut self, scope: Tracked) -> io::Result<()> {
+        if let Some(active) = self.preview.as_ref().filter(|p| p.loading()) {
+            return if active.scope == scope {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "Compass is reading the previous preview. Try again when it finishes.",
+                ))
+            };
+        }
+        let (send, receive) = crate::wake::channel();
+        let wanted = scope.clone();
+        std::thread::Builder::new()
+            .name("compass-preview".into())
+            .spawn(move || {
+                let result = if wanted.folder.is_dir() {
+                    let checked = now_ms();
+                    let project = model::read(&wanted, checked);
+                    let brief = model::brief::read(&project);
+                    let current_synthesis = project
+                        .brief_synthesis
+                        .as_ref()
+                        .is_some_and(|s| cellix_review::brief_synthesis::current(&brief, s));
+                    Ok(LocalBrief {
+                        project,
+                        brief,
+                        checked,
+                        current_synthesis,
+                    })
+                } else {
+                    Err("The workspace folder is unavailable.".to_string())
+                };
+                let _ = send.send(result);
+            })?;
+        let report = self
+            .preview
+            .take()
+            .filter(|p| p.scope == scope)
+            .and_then(|p| p.report);
+        self.preview = Some(Preview {
+            scope,
+            report,
+            error: None,
+            pending: Some(receive),
+        });
+        Ok(())
+    }
+
+    pub fn preview_for(&self, root: &Path) -> Option<&Preview> {
+        self.preview.as_ref().filter(|p| p.scope.folder == root)
+    }
+
     /// Reads again, at once, starting the thread if there isn't one.
     pub fn read(&mut self) {
         self.fresh = false;
@@ -488,13 +663,21 @@ impl Compass {
         if self.brief_busy.is_some() {
             return Err(io::Error::other("Compass is updating a recommendation."));
         }
+        let revision = self
+            .project(&root)
+            .and_then(|project| match project.harness.as_ref() {
+                Some(model::HarnessReport::Approved { runtime, .. }) => {
+                    Some(runtime.revision.clone())
+                }
+                _ => None,
+            });
         let worker = self
             .worker
             .as_ref()
             .ok_or_else(|| io::Error::other("Compass is still loading."))?;
         worker
             .asks
-            .send(Ask::BriefAction(root.clone(), recs, action))
+            .send(Ask::BriefAction(root.clone(), recs, action, revision))
             .map_err(|_| io::Error::other("The Compass reader has stopped."))?;
         self.brief_busy = Some(root);
         Ok(())
@@ -502,6 +685,7 @@ impl Compass {
 
     /// Takes in what the thread has read. True when something changed.
     pub fn poll(&mut self) -> bool {
+        let preview_changed = self.preview.as_mut().is_some_and(Preview::poll);
         // The first read waits for the loop: what the thread hands back before the loop can
         // be woken would wait for its next look.
         if self.pending {
@@ -509,10 +693,10 @@ impl Compass {
             self.read();
         }
         let Some(worker) = &self.worker else {
-            return false;
+            return preview_changed;
         };
         let answers: Vec<Answer> = worker.answers.try_iter().collect();
-        let mut changed = false;
+        let mut changed = preview_changed;
         for answer in answers {
             match answer {
                 Answer::Read(tracking, projects) => {

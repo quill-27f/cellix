@@ -97,6 +97,8 @@ pub struct Brief {
     pub comparisons: Vec<Comparison>,
     pub comparison_finding: Option<usize>,
     pub recommendations: Vec<Recommendation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_record_digest: Option<String>,
     pub latest_evidence_at: Option<u64>,
 }
 
@@ -248,22 +250,63 @@ pub fn read(project: &Project) -> Brief {
     let mut production = false;
     let mut ui = false;
     let mut criterion = None;
-    if let Some(HarnessReport::Proposed {
-        objective,
-        acceptance_criteria,
-        required_gates,
-        modules,
-    }) = &project.harness
+    let mut authority = "Proposed";
+    let approved = match &project.harness {
+        Some(HarnessReport::Approved { runtime, .. }) => Some(runtime.as_ref()),
+        _ => None,
+    };
+    if let Some(
+        HarnessReport::Proposed {
+            objective,
+            acceptance_criteria,
+            required_gates,
+            modules,
+        }
+        | HarnessReport::Approved {
+            objective,
+            acceptance_criteria,
+            required_gates,
+            modules,
+            ..
+        },
+    ) = &project.harness
     {
+        if approved.is_some() {
+            authority = "Approved";
+        }
         let path = vec![crate::harness::FILE_NAME.into()];
-        brief.summary = format!("Proposed objective: {objective}");
+        brief.summary = format!("{authority} objective: {objective}");
         criterion = acceptance_criteria.first();
         ui = modules.iter().any(|m| m == "ui");
         let criteria = acceptance_criteria.first().map_or_else(
-            || "The proposal has no project-specific acceptance criterion.".into(),
-            |criterion| format!("The first project-specific criterion is “{criterion}”."),
+            || "No project-specific acceptance criterion was specified.".into(),
+            |criterion| {
+                let stop = if criterion.ends_with(['.', '?', '!']) {
+                    ""
+                } else {
+                    "."
+                };
+                format!("The first project-specific criterion is “{criterion}”{stop}")
+            },
         );
-        brief.finding("Project contract", format!("{criteria} The proposal lists {} required gates. Their acceptance remains unverified.", required_gates.len()), "recorded", path.clone());
+        let gates = match required_gates.len() {
+            1 => "one required gate".to_owned(),
+            n => format!("{n} required gates"),
+        };
+        let details = if let Some(record) = approved {
+            format!(
+                "{} {criteria} The approved revision has {gates}.",
+                record.draft.detail()
+            )
+        } else {
+            format!("{criteria} The proposal lists {gates}. Acceptance remains unverified.")
+        };
+        brief.finding("Project contract", details, "recorded", path.clone());
+        if let Some(record) = approved {
+            brief.findings.last_mut().unwrap().source_id =
+                Some(format!("Approved revision {}", record.revision));
+            describe_runtime(&mut brief, record);
+        }
         if acceptance_criteria.is_empty() {
             brief.recommend(
                 "specify-criteria",
@@ -276,6 +319,13 @@ pub fn read(project: &Project) -> Brief {
         }
         publication = modules.iter().any(|m| m == "publication");
         production = modules.iter().any(|m| m == "production");
+    } else if matches!(project.harness, Some(HarnessReport::ApprovalUnavailable)) {
+        brief.finding(
+            "Harness approval",
+            "The local operator record could not be verified.".into(),
+            "unavailable",
+            Vec::new(),
+        );
     } else if matches!(project.harness, Some(HarnessReport::Unavailable)) {
         brief.finding(
             "Project contract",
@@ -484,14 +534,92 @@ pub fn read(project: &Project) -> Brief {
         );
     }
     if brief.comparison_finding.is_some()
-        && let Some(HarnessReport::Proposed { objective, .. }) = &project.harness
+        && let Some(
+            HarnessReport::Proposed { objective, .. } | HarnessReport::Approved { objective, .. },
+        ) = &project.harness
         && let Some(contract) = brief.findings.first_mut()
     {
-        contract.detail = format!("Proposed objective: {objective}. {}", contract.detail);
+        contract.detail = format!("{authority} objective: {objective}. {}", contract.detail);
+    }
+    if let Some(record) = approved
+        && record.draft != super::runtime::Draft::Matches
+    {
+        // A modified or missing portable file cannot substantiate the approved terms.
+        for finding in &mut brief.findings {
+            if finding
+                .evidence
+                .iter()
+                .any(|e| e == crate::harness::FILE_NAME)
+            {
+                finding.evidence.retain(|e| e != crate::harness::FILE_NAME);
+                finding
+                    .source_id
+                    .get_or_insert_with(|| record.revision.clone());
+            }
+        }
+        brief
+            .recommendations
+            .retain(|r| !r.evidence.iter().any(|e| e == crate::harness::FILE_NAME));
     }
     brief.recommendations.sort_by_key(|r| r.priority != "high");
     brief.recommendations.truncate(5);
     brief
+}
+
+fn describe_runtime(brief: &mut Brief, record: &super::runtime::Approved) {
+    brief.approval_record_digest = Some(record.record_digest.clone());
+    if let Some(event) = record.recent_coordination.last() {
+        let lead = record.lead.as_deref().map_or_else(
+            || "No transfer of leadership has been recorded.".to_string(),
+            |p| format!("Recorded lead: {p}."),
+        );
+        let available: Vec<_> = record
+            .provider_availability
+            .iter()
+            .map(|(p, state)| format!("{p} {state}"))
+            .collect();
+        let providers = if available.is_empty() {
+            String::new()
+        } else {
+            format!(" Operator-reported availability: {}.", available.join(", "))
+        };
+        let detail = match &event.change {
+            super::runtime::CoordinationChange::Transfer { .. } => format!(
+                "{lead}{providers} Transfer reason: {}",
+                super::sentence(&event.reason)
+            ),
+            _ => format!(
+                "{lead}{providers} Latest report: {}. {}",
+                event.change,
+                super::sentence(&event.reason)
+            ),
+        };
+        brief.finding(
+            "Leadership and providers",
+            detail,
+            "operator recorded",
+            Vec::new(),
+        );
+        brief.findings.last_mut().unwrap().source_id = Some(format!("Receipt {}", event.request));
+        brief.latest_evidence_at = brief.latest_evidence_at.max(Some(event.recorded_at));
+    }
+    for outcome in record.recent_outcomes.iter().take(2) {
+        let detail = format!(
+            "The operator accepted “{}” for its pinned revision. This receipt records the evidence at acceptance. Current artifact contents require revalidation.",
+            outcome.title
+        );
+        brief.finding(
+            "Historical outcome acceptance",
+            detail,
+            "operator recorded",
+            outcome.paths(),
+        );
+        brief.findings.last_mut().unwrap().source_id = Some(format!(
+            "{} / {} / {}",
+            outcome.task, outcome.revision, outcome.accepted_at
+        ));
+        brief.latest_evidence_at = brief.latest_evidence_at.max(Some(outcome.accepted_at));
+    }
 }
 
 fn science(brief: &mut Brief, research: &Research) {

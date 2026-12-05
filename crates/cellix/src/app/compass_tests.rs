@@ -1751,6 +1751,83 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
     });
 }
 
+/// Keep the data and its source under the same labels when inspecting a deep result.
+/// The pinned label band has no row action, and it leaves with the results table.
+#[test]
+fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    use cellix_input::{Key, KeyEvent};
+    let dir = research_project();
+    let refs: Vec<_> = (0..48)
+        .map(|n| {
+            serde_json::json!({
+                "name": format!("Hybrid retrieval study evaluated against archived split {n:02}"),
+                "source": format!("Proceedings {n:02}"),
+                "metrics": {"Recall": 0.125},
+            })
+        })
+        .collect();
+    fs::write(
+        dir.path().join("runs/reference.json"),
+        serde_json::to_vec(&refs).unwrap(),
+    )
+    .unwrap();
+    let sections = (0..35)
+        .map(|n| format!("\\section{{Section {n:02}}}\nText.\n"))
+        .collect::<String>();
+    fs::write(dir.path().join("paper/main.tex"), sections).unwrap();
+    for width in [100, 170] {
+        let mut app = App::new(dir.path().to_path_buf(), (width, 32));
+        let sidebar = track_research(&mut app);
+        click(&mut app, place(&sidebar, "Research", true));
+        let mut grid = screen(&app);
+        for _ in 0..55 {
+            if grid.text().contains("Proceedings 28") {
+                break;
+            }
+            app.handle(Event::Key(KeyEvent::plain(Key::Down)));
+            grid = screen(&app);
+        }
+        let (source, row) = place(&grid, "Proceedings 28", false);
+        let (col, header) = place(&grid, "Model", false);
+        assert!(
+            header < row && grid.row_text(header).contains("Where from"),
+            "{}",
+            grid.text()
+        );
+        assert!(
+            !grid.text().contains("Table 1 · Results"),
+            "the original header should have scrolled away"
+        );
+        let text = grid.row_text(row);
+        assert!(text.contains("›") && text.contains("split 28"), "{text}");
+        click(&mut app, (col, header));
+        assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        click(&mut app, (source, row));
+        let grid = screen(&app);
+        for words in [
+            "Proceedings 28",
+            "Recall 0.125",
+            "Where from",
+            "Open reference.json",
+        ] {
+            assert!(
+                grid.text().contains(words),
+                "{words} missing:\n{}",
+                grid.text()
+            );
+        }
+        // The labels stay with the data, not above the manuscript.
+        for _ in 0..5 {
+            app.handle(Event::Key(KeyEvent::plain(Key::PageDown)));
+        }
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Section 34") && !text.contains("Where from"),
+            "{text}"
+        );
+    }
+}
+
 /// The manuscript: every section with how far it has got, one an agent said is behind; a
 /// press opens a section's file at its heading, and a draft or one not started offers a
 /// to-do naming it.
@@ -3394,4 +3471,108 @@ fn compass_adopt_harness_targets_the_selected_workspace_before_and_after_trackin
     adopt(&mut app, &grid);
     assert!(!dir.path().join(crate::harness::FILE_NAME).exists());
     assert!(!nested.join(crate::harness::FILE_NAME).exists());
+}
+
+#[test]
+fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    use crate::compass_view::{BriefAction, Hit};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut proposal =
+        crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
+    crate::harness::save(&root, &proposal).unwrap();
+    let mut app = App::new(root.clone(), (160, 50));
+    app.run(Command::ShowCompass);
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Preview project brief", false));
+    let grid = until(&mut app, "read the untracked workspace", |s| {
+        s.contains("Check the first signal")
+    });
+    let text = grid.text();
+    for label in [
+        "Read-only workspace preview",
+        "Define a measurable outcome",
+        "View evidence",
+        "Track this workspace",
+    ] {
+        assert!(text.contains(label), "{label:?} missing:\n{text}");
+    }
+    for label in ["Request work", "Select all", "Discuss", "Ignore"] {
+        assert!(
+            !text.contains(label),
+            "{label:?} visible in preview:\n{text}"
+        );
+    }
+    let rec = app
+        .compass
+        .preview_for(&root)
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap()
+        .brief
+        .recommendations[0]
+        .id
+        .clone();
+    app.use_compass_hit(Hit::BriefAction(rec, BriefAction::Request));
+    assert!(app.compass.brief_busy.is_none());
+    click(&mut app, place(&grid, "View evidence", false));
+    assert!(screen(&app).text().contains("Acceptance criteria"));
+    proposal.contract.objective = "Check the second signal".into();
+    fs::write(
+        root.join(crate::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Refresh", true));
+    let grid = until(&mut app, "reread the changed proposal", |s| {
+        s.contains("Check the second signal")
+    });
+    assert!(app.compass.tracking.tracked.is_empty() && app.compass.tracking.seen.is_empty());
+    assert!(app.compass.projects.is_empty());
+    assert!(!root.join(model::LOG).exists());
+    assert!(cellix_review::todos::list(&root).is_empty());
+    click(&mut app, place(&grid, "cellix-harness.json", true));
+    assert!(
+        app.editors[app.active()]
+            .buffer
+            .path()
+            .unwrap()
+            .ends_with(crate::harness::FILE_NAME)
+    );
+}
+
+#[test]
+fn opening_an_untracked_project_in_compass_lands_on_its_read_only_brief() {
+    let (tracked, mut spaces) = tracked_window((170, 50));
+    let other = tempfile::tempdir().unwrap();
+    let local = dunce::canonicalize(other.path()).unwrap();
+    fs::write(
+        local.join("PLAN.md"),
+        "# Plan\n\n## Objective\nReconcile two ledgers.\n",
+    )
+    .unwrap();
+    spaces.open(local.clone());
+    spaces.switch(0);
+    spaces.app_mut().run(Command::CompassAllProjects);
+    let list = window_until(&mut spaces, "opened All projects", |t| {
+        t.contains("Open brief")
+    });
+    press(&mut spaces, place(&list, "Open brief", false));
+    let grid = window_until(&mut spaces, "opened the selected workspace's brief", |t| {
+        t.contains("Read-only workspace preview") && t.contains("Reconcile two ledgers")
+    });
+    assert!(spaces.layer.is_none());
+    assert_eq!(spaces.app().workspace.root(), local);
+    assert!(grid.text().contains("Track this workspace"));
+    assert!(spaces.app().compass().tracked(&local).is_none());
+    assert!(!local.join(model::LOG).exists());
+    assert!(!local.join(crate::harness::FILE_NAME).exists());
+    assert!(cellix_review::todos::list(&local).is_empty());
+    assert_ne!(tracked.path(), local);
+    spaces.app_mut().run(Command::CompassAllProjects);
+    window_until(&mut spaces, "returned to All projects", |t| {
+        t.contains("Open brief")
+    });
 }

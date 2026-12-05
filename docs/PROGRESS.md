@@ -6095,6 +6095,33 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
   actual terminal renders of engineering, research and 100-column navigation in scenes
   235–237. Scientific values in those captures belong to synthetic fixtures.
+
+
+
+## User-defined methodological modules (2026-12-05)
+
+The CLI preview accepts a declarative methodology catalog. Selected definitions,
+versions, transitive prerequisites and quality gates travel with the project.
+The real CLI integration test passed for an acoustics project combining two
+imported modules with the scientific foundation. It checked save and validate
+after removing the catalog, imported module discovery, a separately opened workspace’s
+Compass projection, missing gates, insufficient model capabilities,
+duplicate IDs, cycles and unknown prerequisites. It did not launch a provider.
+
+## External work requests and their receipts (2026-12-05)
+
+A local MCP launcher can grant one named participant permission to request reviewable
+work in one workspace. A retry resolves to the same native To-do. Receipts show when
+the user edits the requested scope or retires the task. This path grants no worker
+launch or spending authority. The external writer checks its journal limit before
+appending and checks metadata ownership and links on the opened files. The attached
+preview reader also checks the opened proposal's link count.
+
+A real local stdio smoke created one To-do for two identical requests. The integration
+fixtures cover a second participant, a reopened process, modified acceptance criteria,
+retired and reused IDs, the pending limit, a nearly full journal, and linked metadata.
+Live external agent dispatch, independent evidence submission, and paid-resource
+authorization remain separate milestones.
 ## Approved project harness revisions (2026-12-05)
 
 - Unix users can review and approve the saved contract and strategy, inspect earlier revisions, and pin a workspace To-do to its reviewed scope. The existing broker reads the local revision after restart. A changed or closed pinned task cannot produce a worker brief.
@@ -6129,3 +6156,250 @@ contract and approval head. An already pinned To-do keeps its original revision.
 The PTY scenario covers interactive activation, standard Compass project reading,
 repeat adoption and a proposal edited during the confirmation prompt.
 The guarded PTY scenario passed against the actual terminal survey and Compass CLI.
+
+## Manual project leadership and handoff (2026-12-05)
+
+- The Unix workspace approval record now preserves operator-reported leadership changes and provider availability. The CLI and live broker can read the same approved contract, current lead, coordination sequence, pinned work and blockers. A retry retrieves its original handoff. Marking a provider available leaves the lead unchanged.
+- The real CLI/PTY test `manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback` passed using deterministic provider labels. It exercises both transfer directions, stale and competing requests, an unavailable provider, edited work, original receipts and a real broker restart. `handoff_keeps_live_work_visible_among_retired_pins` passed with 70 retired pins and open, in-progress and legacy mirrored work. The approved-contract PTY also passed its new cross-source collision and hard-linked journal checks.
+- Independent review led to work ordering that keeps in-progress items ahead of retired pins. Historical receipts resolve their pinned proposal even after a repository edit. These checks cover logical coordination and recovery. No provider session received a task, no account was billed, and native worker authorization remains pending.
+
+## External review of a pinned work item (2026-12-05)
+
+A local operator can assign a review of a pinned workspace To-do to a named
+external participant. A real Cellix binary on a PTY approved the fixture, and
+separate stdio processes claimed, retrieved and reported on its evidence. The
+test passed for a wrong actor, a concurrent claim, retry after reconnect,
+changed evidence, a native To-do marked done and cancellation. The reported
+finding stayed unverified as an acceptance judgment. The fixture used a protocol
+client. It did not use a paid provider or an authenticated Claude Desktop chat.
+
+## Acceptance evidence on pinned To-dos (2026-12-05)
+
+The terminal now collects evidence against the exact task, contract criteria and
+methodological gates. Work completion, external review, and operator acceptance
+remain distinct. Reviews declare their scope. Changes requested or inconclusive
+findings require explicit follow-up, and the proof includes those findings.
+Reopening the work or changing a file triggers revalidation.
+
+The guarded engineering, publication and external-review PTY cases passed through
+real local CLI and stdio processes. Scientific inputs were deterministic fixtures.
+The scenarios covered changed files during confirmation, missing independent
+review, review by the implementer, wrong gate, pending and adverse findings,
+and idempotent approval. The larger integration still requires its release gate.
+
+## Survey activation and outcome evidence
+
+The project survey and acceptance commands now use the same local approval
+history. The survey integration scenario follows a newly activated UI project
+through pinning its first To-do and retrieving its exact visual acceptance
+criterion. The broader fixtures exercise independent scientific review and
+recorded execution evidence.
+
+## Declarative Architect strategies (2026-12-05)
+
+The project survey can select named strategies. A native Architect can read a
+project-scoped draft, submit an edited set of roles and stages, and compare the
+result with the saved proposal. The CLI regression covers a custom future
+provider, a scientific review condition, separate and native-delegated sessions,
+changed project state, malformed graphs and preservation of the reviewed
+contract. It uses synthetic data. Executing these proposed stages requires
+broker integration with the approved revision and work assignments.
+Activating a candidate for an existing project is pending integration with the
+revision store's human confirmation and compare-and-swap operation.
+
+## Roll back an approved harness strategy (2026-12-05)
+
+The terminal previews and restores an earlier strategy against the active
+contract. The guarded PTY regression passed with a changed project objective,
+an already pinned task, a concurrent approval during review, and a repeated
+restoration. It also checked that the portable proposal retained its bytes.
+
+## Activate a candidate execution strategy
+
+A real terminal test rejected a changed objective, a missing methodology
+gate, a stale base and a candidate edited during confirmation. A reviewed
+provider preference activated with the original acceptance criteria. The
+rollback regression exercised existing work pins and restoration races.
+
+## Approved context in native sessions
+
+The real hook command received native-format session fixtures for Claude
+Code, Codex and Gemini. The regression checked a changed draft, a foreign
+workspace, an unsupported client and an unnamed session. The test establishes
+the hook output and workspace boundary. It did not start a hosted model turn.
+
+## Read-only native provider discovery (2026-12-05)
+
+`cellix harness discover` now reports supported account modes and model declarations
+with their sources. `--limits` explicitly requests available ChatGPT rate-limit
+windows. The fixture passed through the real CLI, including pagination, rejected
+workspace executables, private-field filtering, missing and oversized responses,
+and descendant cleanup. Independent review identified a nested-workspace PATH hole
+and a surviving helper on successful exit. Both have regression coverage.
+
+The installed Codex and Claude clients answered the guarded metadata smoke test.
+Codex reported ChatGPT authentication, eight model entries and capacity windows.
+Claude reported `loggedIn: true` and claude.ai authentication. These probes made no model turn. Live
+task execution, enforced billing and Desktop participation require separate evidence.
+
+## Conditional workflow stages
+
+A terminal regression exercised a completed dependency, a conditional review finding and restart. Task completion alone left the successor waiting. The survey activation and strategy replacement regressions also passed.
+
+## Compass Research table on long projects (2026-12-05)
+
+Metric and source labels stay visible inside the results table as it scrolls. A
+disclosure marker opens the full model name, recorded values and source. Manuscript
+sections have their own open marker. The header leaves when the manuscript comes
+into view. Narrow tables give the number of hidden metrics and explain how to
+open them.
+
+The App regression scrolled to the 29th of 48 synthetic references at 100 and
+170 columns, opened its evidence, checked header hits and scrolled beyond the
+table. Real-terminal scenes 207–210, 229 and 241 exercised the research views in
+pixels. Scene 242 selected the same deep reference on the cell tier and checked
+the actual rendered text. The headless terminal now follows negotiated SGR mouse
+coordinates when switching between cells and pixels. Independent visual review
+checked the chart, paper, narrow table and expanded deep selection. The generated
+architecture figure remains open pending an explicit model topology source.
+
+## Compass preview for untracked workspaces (2026-12-05)
+
+An untracked workspace can open its project Brief from the existing Compass sidebar.
+The preview reads local evidence once, supports manual refresh and opens referenced
+files in the editor. Tracking remains an explicit action. The App regression checks
+that opening and refreshing the preview leaves the portfolio, journal and To-dos
+untouched. Real terminal scenes 200 and 240 exercise the sidebar and expanded evidence.
+
+## Inspections of harness effectiveness
+
+The terminal scenario exercised repeated changes requested at one gate,
+distinct task identities and historical acceptance. A separate acceptance
+scenario checked its outcome projection. The tests use local workspace
+evidence and record no provider cost.
+
+Integration verification exposed a transient failure on a second Compass recommendation
+request. The workspace journal now explicitly unlocks at scope exit and allows a short
+wait for a concurrent writer. An inherited descriptor regression keeps a second copy
+open while acquiring the same journal for the next action.
+
+## Local client setup and workspace identity (2026-12-05)
+
+Install, check and disconnect edit one named entry in the selected client's JSON
+settings. Other settings and the values of other integrations survive, including
+unknown numeric precision. Ambiguous names, redirected files, and conflicting
+grants are refused. Installation uses atomic replacement under the settings lock.
+Close the external client while changing its file because it has its own writer.
+
+The check starts the actual Cellix stdio process and reads the selected workspace
+identity. Generated Unix configurations pin the directory's device and inode.
+The nine local MCP integration tests passed on macOS, including a replacement
+directory at the old path, configuration collisions, duplicate member names and
+the real handshake. A client reload and actual conversation are separate checks.
+
+## Approved harness context in a local MCP session (2026-12-05)
+
+A launcher can grant one participant the approved project contract, reviewable
+work requests and assigned reviews. A guarded PTY test approved a project,
+changed its portable draft, then attached a real stdio client. It returned the
+approved revision, withheld the unshared draft, listed exactly the three
+granted tools, and refused inconsistent participant identities.
+
+## External acceptance and review progress
+
+A real local stdio reader retrieved the revision, task and SHA-256 from the
+operator decision made in the acceptance PTY scenario. A client with only a
+harness grant was denied. The regression checked that local evidence file
+contents did not appear in the report. The MCP review and task request tools
+also passed against this combined approval history.
+
+## Grant access to a project document
+
+The stdio integration scenario verified scoped document reads, multibyte page boundaries, changed files, unrelated paths and filesystem links. It used the real local server and a protocol test client.
+
+## Evidence for rendered journeys
+
+The PTY scenario presented a capture drawn from the Cellix Grid and checked rejection of text disguised as an image and a truncated capture. The check proves the input was a decodable image at acceptance.
+
+## Task-specific methods
+
+The CLI test checked a built-in module, project selection and a portable project extension.
+
+## Provider incidents and leadership fallback
+
+A real CLI and PTY test simulated exhaustion, an outage, a model-specific
+limit and ambiguous execution. It exercised both transfer directions, skipped
+an unknown provider, preserved one To-do across retries and confirmed that
+restored availability alone left leadership in place. The incident reports
+were fixtures entered through the operator interface.
+
+## Pinned native handoffs and durable run control (2026-12-05)
+
+A local operator can bind a pinned To-do, its dependencies and checkout to
+existing named sessions. Each session discovers its own assignments through the
+broker. The lead delegates, the worker pulls once, acknowledges and reports.
+Reconciliation retains previous attempt events. The shared run control pauses
+new delivery and permits the outstanding session to report or relinquish work.
+Independent review found a rework dead end and a broker-frame/resource issue.
+The revised implementation preserves reported attempts, supports reopened
+tasks and performs bounded native handoff work outside the PTY desk loop.
+
+Two guarded PTY tests passed using the real CLI, broker, held PTYs and operator
+terminals with deterministic provider stand-ins. Each stand-in calculated
+3 hits in 4 fixture cases after pulling its task. The tests covered both provider
+directions, a single-session topology, Compass and external-request task IDs,
+accepted dependencies, invalidated evidence, concurrent ownership, paused and
+resumed delivery, rework, same-name process replacement, and an ambiguous offer
+across a broker restart. An actual provider turn, paid execution and an external
+MCP worker grant were outside this test.
+
+## Native provider configuration boundaries (2026-12-05)
+
+Metadata probes now check the native config location as well as their executable
+and working directory. An override inside the project, a symlink into it or a
+relative override returns an unavailable observation before the native process
+starts. The reusable resolver returns the absolute installed executable and the
+helper search path to callers. It assumes the user trusts native configuration
+kept outside this workspace.
+
+Three guarded CLI checks passed, covering project-local and valid config paths,
+the existing bounded protocol/privacy fixture and both installed providers.
+Codex again reported ChatGPT authentication, eight catalog entries and rate-limit
+windows. Claude reported `loggedIn: true` and `authMethod: claude.ai`. No provider
+turn ran.
+
+## Approved operator evidence in Compass (2026-12-05)
+
+The native Brief, Plan view, Compass CLI and synthesis selection resolve the same
+workspace contract. A changed draft is visible beside the approved objective.
+Current leadership and availability come from the runtime's receipt history.
+A historical outcome links its checklist, experiment and review files and retains
+the original digests, including differing versions of the same reviewed path.
+
+A guarded real-PTY regression exercised a live approval, chmod and recovery,
+operator handoff, availability, adverse review, amended evidence, acceptance and
+stale synthesis rejection. The project and evidence files were test fixtures.
+Independent source review identified the need to preserve per-review digests
+and to invalidate cached trust on permission changes. Both cases are covered.
+Three headless tour scenes exercised the proposal, a standard engineering Brief
+and a real operator-approved project. The render review caught an incorrect
+empty-project statement next to an approved handoff and a duplicated period.
+The rerender shows the recorded transfer, changed proposal and source receipts.
+The config-derived architecture figure remains open until explicit components
+and edges can be rendered with their source.
+
+## A standard workspace’s default project Brief (2026-12-05)
+
+Choosing an untracked workspace by name or Open brief on All projects opens its
+read-only project Brief. The window selects the existing workspace for that path.
+Track it continues to enroll independently. The native App test opened a second
+workspace's documented objective, returned to the portfolio and verified that
+viewing it created no harness, To-do or Compass journal.
+
+## Assign Compass recommendations to an approved revision
+
+A real terminal approved a combined UI and production project. Two selected recommendations became two pinned To-dos, each with its displayed criteria in the acceptance checklist. Repeating the request created no additional work. A stale head was rejected before To-do creation. Neither request launched a model turn.
+
+## Parallel work in separate checkouts
+
+A CLI and broker test bound two held processes to independent stages in distinct Git worktrees. It rejected the wrong role, missing capability, checkout contention and attempts beyond the approved limit. The sessions were deterministic fixtures. No hosted model turn was requested.

@@ -2,6 +2,8 @@
 //! so it only runs when they ask, keeps whatever else is in that file, and refuses a file
 //! it can't read rather than replace it.
 
+pub mod mcp_config;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

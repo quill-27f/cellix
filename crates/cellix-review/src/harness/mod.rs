@@ -1,7 +1,9 @@
 //! Portable harness proposals. A proposal describes the requested work and carries no
 //! authority to run it. The catalog order is stable, including shared prerequisites.
 pub mod assessment;
+pub mod catalog;
 pub mod providers;
+pub mod workflow;
 
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Module {
     pub id: String,
@@ -20,10 +22,32 @@ pub struct Module {
     requires: Vec<String>,
     required_capabilities: Vec<String>,
     gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    guidance: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    independent_gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    executed_run_gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rendered_gates: Vec<String>,
 }
 
 pub fn modules() -> Vec<Module> {
     serde_json::from_str(include_str!("modules.json")).expect("built-in methodology catalog")
+}
+
+/// Retrieve one versioned methodology when the task needs its guidance.
+pub fn guide(id: &str, contract: Option<&Contract>) -> Result<Module, String> {
+    if contract.is_some_and(|c| !c.modules.iter().any(|m| m.id == id)) {
+        return Err(format!(
+            "methodology {id:?} is outside this project contract"
+        ));
+    }
+    let extensions = contract.map_or(&[][..], |c| c.extensions.as_slice());
+    catalog::compose(extensions)?
+        .into_iter()
+        .find(|module| module.id == id)
+        .ok_or_else(|| format!("unknown methodology {id:?}"))
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -41,6 +65,10 @@ pub struct Contract {
     pub acceptance_criteria: Vec<String>,
     pub modules: Vec<ModuleRef>,
     pub required_gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extensions: Vec<Module>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_limit: Option<u8>,
     authorization: Authorization,
 }
 
@@ -49,6 +77,52 @@ pub struct Contract {
 pub struct ModuleRef {
     pub id: String,
     pub version: u16,
+}
+
+impl Contract {
+    pub fn worker_limit(&self) -> u8 {
+        self.worker_limit.unwrap_or(1)
+    }
+
+    pub fn set_worker_limit(&mut self, limit: u8) -> Result<(), String> {
+        if !(1..=8).contains(&limit) {
+            return Err("choose a worker limit from 1 to 8".into());
+        }
+        self.worker_limit = Some(limit);
+        Ok(())
+    }
+
+    /// Gates that require findings from an independent review.
+    pub fn independent_gates(&self) -> BTreeSet<String> {
+        self.module_values(|module| &module.independent_gates)
+    }
+
+    /// Gates that require evidence from an executed experiment.
+    pub fn executed_run_gates(&self) -> BTreeSet<String> {
+        self.module_values(|module| &module.executed_run_gates)
+    }
+
+    /// Gates whose evidence includes a decodable capture of the rendered application.
+    pub fn rendered_gates(&self) -> BTreeSet<String> {
+        self.module_values(|module| &module.rendered_gates)
+    }
+
+    pub fn required_capabilities(&self) -> BTreeSet<String> {
+        self.module_values(|module| &module.required_capabilities)
+    }
+
+    fn module_values(&self, select: fn(&Module) -> &[String]) -> BTreeSet<String> {
+        modules()
+            .iter()
+            .chain(&self.extensions)
+            .filter(|module| {
+                self.modules
+                    .iter()
+                    .any(|pin| pin.id == module.id && pin.version == module.version)
+            })
+            .flat_map(|module| select(module).iter().cloned())
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -61,15 +135,21 @@ enum Authorization {
 #[serde(deny_unknown_fields)]
 pub struct Strategy {
     pub preferred_lead: Option<String>,
+    /// Operator-approved preference order for logical leadership during an outage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_leads: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recommended_model: Option<providers::Pin>,
     topology: Topology,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<workflow::Workflow>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Topology {
     SingleLead,
+    LeadWithSpecialists,
 }
 
 fn check_text(value: &str, name: &str) -> Result<(), String> {
@@ -85,6 +165,16 @@ pub fn preview(
     criteria: &[&str],
     lead: Option<&str>,
 ) -> Result<Proposal, String> {
+    preview_with_modules(objective, requested, criteria, lead, &[])
+}
+
+pub fn preview_with_modules(
+    objective: &str,
+    requested: &[&str],
+    criteria: &[&str],
+    lead: Option<&str>,
+    extensions: &[Module],
+) -> Result<Proposal, String> {
     check_text(objective, "objective")?;
     if let Some(name) = lead {
         check_text(name, "preferred lead")?;
@@ -95,7 +185,7 @@ pub fn preview(
     for criterion in criteria {
         check_text(criterion, "acceptance criterion")?;
     }
-    let catalog = modules();
+    let catalog = catalog::compose(extensions)?;
     let mut selected = BTreeSet::new();
     let mut pending = requested.to_vec();
     if pending.is_empty() {
@@ -118,7 +208,11 @@ pub fn preview(
                 id: module.id.clone(),
                 version: module.version,
             });
-            required_gates.extend_from_slice(&module.gates);
+            for gate in &module.gates {
+                if !required_gates.contains(gate) {
+                    required_gates.push(gate.clone());
+                }
+            }
         }
     }
     let proposal = Proposal {
@@ -126,14 +220,24 @@ pub fn preview(
         contract: Contract {
             objective: objective.to_owned(),
             acceptance_criteria: criteria.iter().map(|s| s.to_string()).collect(),
+            extensions: catalog
+                .iter()
+                .filter(|m| {
+                    selected.contains(m.id.as_str()) && extensions.iter().any(|e| e.id == m.id)
+                })
+                .cloned()
+                .collect(),
             modules,
             required_gates,
+            worker_limit: None,
             authorization: Authorization::HumanApprovalSubscriptionOnly,
         },
         strategy: Strategy {
             preferred_lead: lead.map(str::to_owned),
             topology: Topology::SingleLead,
+            workflow: None,
             recommended_model: None,
+            fallback_leads: Vec::new(),
         },
     };
     if serde_json::to_vec_pretty(&proposal)
@@ -159,19 +263,27 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
             proposal.schema_version
         ));
     }
+    workflow::check(&proposal)?;
     let contract = &proposal.contract;
+    if !(1..=8).contains(&contract.worker_limit()) {
+        return Err("choose a worker limit from 1 to 8".into());
+    }
     let ids: Vec<_> = contract.modules.iter().map(|m| m.id.as_str()).collect();
     let criteria: Vec<_> = contract
         .acceptance_criteria
         .iter()
         .map(String::as_str)
         .collect();
-    let expected = preview(
+    let expected = preview_with_modules(
         &contract.objective,
         &ids,
         &criteria,
         proposal.strategy.preferred_lead.as_deref(),
+        &contract.extensions,
     )?;
+    if expected.contract.extensions.len() != contract.extensions.len() {
+        return Err("unused module definitions in contract".into());
+    }
     let pins = |modules: &[ModuleRef]| -> BTreeSet<(String, u16)> {
         modules.iter().map(|m| (m.id.clone(), m.version)).collect()
     };
@@ -188,11 +300,21 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
     {
         return Err("a required methodology gate is missing".into());
     }
+    let fallbacks = &proposal.strategy.fallback_leads;
+    if fallbacks.len() > 8 || fallbacks.iter().collect::<BTreeSet<_>>().len() != fallbacks.len() {
+        return Err("give at most eight distinct fallback providers in preference order".into());
+    }
+    for provider in fallbacks {
+        providers::check_id(provider)?;
+    }
     if let Some(pin) = &proposal.strategy.recommended_model {
+        if !fallbacks.is_empty() {
+            return Err("a pinned model requires an explicitly reviewed leadership change".into());
+        }
         if proposal.strategy.preferred_lead.is_some() {
             return Err("select either a preferred lead or a registry model".into());
         }
-        pin.validate(&contract.modules)?;
+        pin.validate(contract)?;
     }
     for gate in &contract.required_gates {
         check_text(gate, "required gate")?;
@@ -236,14 +358,51 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+/// Only a proposal with a unique workspace file may be shared with a client.
+pub fn read_shared_file(path: &Path) -> io::Result<Proposal> {
     let file = open_regular(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.nlink() != 1 {
+            return Err(io::Error::other("Shared proposal must have a single link."));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // The handle is borrowed from the live File and the output has the API's exact layout.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A successful call initialized the output structure.
+        if unsafe { info.assume_init() }.nNumberOfLinks != 1 {
+            return Err(io::Error::other("Shared proposal must have a single link."));
+        }
+    }
+    parse(&read_bounded(file, MAX_BYTES)?)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    read_limited(path, MAX_BYTES)
+}
+
+fn read_limited(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    read_bounded(open_regular(path)?, limit)
+}
+
+fn read_bounded(file: std::fs::File, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BYTES {
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "file exceeds 64 KiB",
+            format!("file exceeds {} KiB", limit / 1024),
         ));
     }
     Ok(bytes)

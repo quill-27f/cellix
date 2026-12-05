@@ -1,5 +1,13 @@
 //! Machine-local approval records for one canonical workspace. These are reviewed
 //! inputs to the broker; they never authorize a process, payment or acceptance.
+pub mod evaluation;
+pub mod leadership;
+
+pub mod outcomes;
+pub mod reviews;
+pub mod run_control;
+pub mod scheduler;
+pub mod stages;
 use crate::harness::{self, Proposal};
 use cellix_review::todos::{self, Item};
 use serde::{Deserialize, Serialize};
@@ -39,6 +47,8 @@ impl Workspace {
 #[serde(deny_unknown_fields)]
 pub struct Revision {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_from: Option<String>,
     pub proposal: Proposal,
 }
 
@@ -48,6 +58,10 @@ pub struct Pin {
     pub revision: String,
     pub outcome: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_dependencies: Vec<String>,
     journal_bytes: usize,
     journal_sha256: String,
 }
@@ -59,18 +73,43 @@ pub struct History {
     workspace: Workspace,
     pub revisions: Vec<Revision>,
     pub pins: BTreeMap<String, Pin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stage_links: BTreeMap<String, stages::Link>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    coordination: Vec<leadership::Receipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviews: BTreeMap<String, reviews::Review>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outcomes: BTreeMap<String, Vec<outcomes::Outcome>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bindings: BTreeMap<String, Vec<scheduler::Binding>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    run_control: Vec<run_control::Change>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
+/// Stable native and externally assigned To-do IDs share the existing CLI
+/// boundary. Provider registry identifiers have a separate, shorter grammar.
+pub fn check_task_id(id: &str) -> io::Result<()> {
+    if id.is_empty() || id.len() > 256 || id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid("give the full stable To-do ID"));
+    }
+    Ok(())
+}
+
 fn revision_id(
     root: &Workspace,
     previous: Option<&str>,
     proposal: &Proposal,
+    strategy_from: Option<&str>,
 ) -> io::Result<String> {
-    let mut value = serde_json::to_value((1, root, previous, proposal))?;
+    let mut value = match strategy_from {
+        Some(source) => serde_json::to_value((2, root, previous, proposal, source))?,
+        None => serde_json::to_value((1, root, previous, proposal))?,
+    };
     value.sort_all_objects();
     let bytes = serde_json::to_vec(&value)?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -156,10 +195,41 @@ fn empty(workspace: Workspace) -> History {
         workspace,
         revisions: Vec::new(),
         pins: BTreeMap::new(),
+        stage_links: BTreeMap::new(),
+        coordination: Vec::new(),
+        reviews: BTreeMap::new(),
+        outcomes: BTreeMap::new(),
+        bindings: BTreeMap::new(),
+        run_control: Vec::new(),
     }
 }
 
+/// A lightweight change indicator for the background Compass worker. The
+/// projection itself always uses the fully validated record.
+pub fn stamp(root: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let workspace = Workspace::open(root).ok()?;
+    // Distinguish an unavailable/untrusted record from one never created.
+    // The full read verifies ownership and permissions before exposing a receipt.
+    let unavailable = Some((std::time::UNIX_EPOCH, u64::MAX));
+    let meta = match record_file(&workspace, false).and_then(fs::symlink_metadata) {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return unavailable,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return unavailable,
+    };
+    // ctime changes on chmod/chown and content replacement, even when mtime
+    // and length have been preserved. It is an invalidator, not an event date.
+    let seconds = u64::try_from(meta.ctime()).ok()?;
+    let nanos = u32::try_from(meta.ctime_nsec()).ok()?;
+    let changed = std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos))?;
+    Some((changed, meta.len()))
+}
+
 impl History {
+    pub fn coordination(&self) -> &[leadership::Receipt] {
+        &self.coordination
+    }
+
     pub fn head(&self) -> Option<&str> {
         self.revisions.last().map(|r| r.id.as_str())
     }
@@ -186,15 +256,40 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if history.schema_version != 1 || history.workspace != workspace {
+        if !matches!(history.schema_version, 1..=7 | 9)
+            || history.schema_version < 9 && !history.stage_links.is_empty()
+            || (history.schema_version < 2 && !history.coordination.is_empty())
+            || (history.schema_version < 3 && !history.reviews.is_empty())
+            || history.schema_version < 4 && !history.outcomes.is_empty()
+            || history.schema_version < 6
+                && (!history.bindings.is_empty() || !history.run_control.is_empty())
+            || history.workspace != workspace
+        {
             return Err(invalid(
                 "approval record does not match this workspace or schema",
             ));
         }
         let mut previous = None;
+        let mut seen = BTreeMap::new();
+        let mut previous_contract = None;
         for revision in &history.revisions {
+            if let Some(source) = &revision.strategy_from
+                && (history.schema_version < 5
+                    || seen.get(source.as_str()).copied() != Some(&revision.proposal.strategy)
+                    || previous_contract != Some(&revision.proposal.contract))
+            {
+                return Err(invalid("invalid restored strategy or changed contract"));
+            }
+            seen.insert(revision.id.as_str(), &revision.proposal.strategy);
+            previous_contract = Some(&revision.proposal.contract);
             harness::parse(&serde_json::to_vec(&revision.proposal)?).map_err(invalid)?;
-            if revision_id(&workspace, previous, &revision.proposal)? != revision.id {
+            if revision_id(
+                &workspace,
+                previous,
+                &revision.proposal,
+                revision.strategy_from.as_deref(),
+            )? != revision.id
+            {
                 return Err(invalid(
                     "approval record has an inconsistent revision history",
                 ));
@@ -209,6 +304,12 @@ impl History {
         {
             return Err(invalid("a work pin references an unknown revision"));
         }
+        leadership::validate(&history)?;
+        reviews::validate(&history)?;
+        outcomes::validate(&history)?;
+        stages::validate(&history)?;
+        scheduler::validate(&history)?;
+        run_control::validate(&history)?;
         Ok(history)
     }
 }
@@ -257,11 +358,103 @@ pub fn approve(root: &Path, expected: &History, proposal: Proposal) -> io::Resul
         if record.head() != expected.head() {
             return Err(invalid("the approved revision changed during review"));
         }
-        id = revision_id(&record.workspace, record.head(), &proposal)?;
+        id = revision_id(&record.workspace, record.head(), &proposal, None)?;
         record.revisions.push(Revision {
+            strategy_from: None,
             id: id.clone(),
             proposal,
         });
+        Ok(true)
+    })?;
+    Ok(id)
+}
+
+/// Reconstruct only the earlier execution strategy. The active contract supplies
+/// the requirements and resource boundary and the usual parser checks compatibility.
+pub fn restoration(history: &History, target: &str) -> io::Result<Proposal> {
+    let current = history
+        .revisions
+        .last()
+        .ok_or_else(|| invalid("no active project contract"))?;
+    let previous = history.revision(target)?;
+    let mut data = serde_json::to_value(&current.proposal)?;
+    data["strategy"] = serde_json::to_value(&previous.proposal.strategy)?;
+    harness::parse(&serde_json::to_vec(&data)?).map_err(invalid)
+}
+
+#[derive(Clone, Copy)]
+pub enum StrategySource<'a> {
+    Revision(&'a str),
+    Candidate(&'a Path),
+}
+
+impl StrategySource<'_> {
+    pub fn preview(self, history: &History) -> io::Result<Proposal> {
+        match self {
+            Self::Revision(target) => restoration(history, target),
+            Self::Candidate(path) => {
+                let current = history
+                    .revisions
+                    .last()
+                    .ok_or_else(|| invalid("no active project contract"))?;
+                let candidate = harness::read_file(path)?;
+                if candidate.contract != current.proposal.contract {
+                    return Err(invalid(
+                        "a strategy candidate must retain the full active contract",
+                    ));
+                }
+                Ok(candidate)
+            }
+        }
+    }
+}
+
+pub fn select_strategy(
+    root: &Path,
+    expected: &History,
+    source: StrategySource<'_>,
+    shown: Proposal,
+) -> io::Result<String> {
+    let mut id = String::new();
+    update(root, |record| {
+        if record.workspace != expected.workspace {
+            return Err(invalid("workspace changed during review"));
+        }
+        let current = record
+            .revisions
+            .last()
+            .ok_or_else(|| invalid("no active project contract"))?;
+        let restored = match source {
+            StrategySource::Revision(target) => Some(target),
+            StrategySource::Candidate(_) => None,
+        };
+        let proposal = source.preview(record)?;
+        if proposal != shown {
+            return Err(invalid("the proposed strategy changed during review"));
+        }
+        if expected.head() != Some(current.id.as_str()) {
+            if current.strategy_from.as_deref() == restored
+                && current.proposal == shown
+                && record.revisions.iter().rev().nth(1).map(|r| r.id.as_str()) == expected.head()
+            {
+                id = current.id.clone();
+                return Ok(false);
+            }
+            return Err(invalid("the active revision changed during review"));
+        }
+        if current.proposal == proposal {
+            id = current.id.clone();
+            return Ok(false);
+        }
+        id = revision_id(&record.workspace, record.head(), &proposal, restored)?;
+        record.revisions.push(Revision {
+            id: id.clone(),
+            strategy_from: restored.map(str::to_owned),
+            proposal,
+        });
+        if restored.is_some() {
+            record.schema_version = record.schema_version.max(5);
+        }
         Ok(true)
     })?;
     Ok(id)
@@ -296,6 +489,11 @@ pub fn work_log(root: &Path) -> io::Result<WorkLog> {
     };
     let folder = open(&project, c".cellix", libc::O_DIRECTORY)?;
     let file = open(&folder, c"todos.jsonl", 0)?;
+    if file.metadata()?.nlink() != 1 {
+        return Err(invalid(
+            "expected a workspace-local To-do log with one link",
+        ));
+    }
     let bytes = bounded(file, MAX_RECORD)?;
     if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err(invalid("To-do history is incomplete"));
@@ -314,16 +512,69 @@ pub fn work_log(root: &Path) -> io::Result<WorkLog> {
 }
 
 pub fn pin(root: &Path, key: &str, revision: &str) -> io::Result<String> {
+    pin_work(root, key, revision, None)
+}
+
+/// Attach the exact recommendation the operator requested to its existing To-do.
+/// The journal and approval record have separate locks. A retry resolves the same
+/// To-do and snapshot, including after an interruption between those writes.
+pub(crate) fn pin_recommendation(
+    root: &Path,
+    revision: &str,
+    recommendation: &cellix_review::compass::brief::Recommendation,
+) -> io::Result<String> {
+    let id = format!("brief-{}", recommendation.id);
+    pin_work(root, &id, revision, Some(recommendation))
+}
+
+fn pin_work(
+    root: &Path,
+    key: &str,
+    revision: &str,
+    recommendation: Option<&cellix_review::compass::brief::Recommendation>,
+) -> io::Result<String> {
     if key.trim_start_matches('#').trim().is_empty() {
         return Err(invalid("give a To-do number or ID"));
     }
     let list = work_log(root)?;
     let chosen =
         todos::find(&list.items, key).ok_or_else(|| invalid("no unique matching To-do"))?;
+    if let Some(rec) = recommendation {
+        if chosen.id != key
+            || chosen.source != "compass-brief"
+            || chosen.text != rec.title
+            || chosen.description != rec.work_description()
+        {
+            return Err(invalid(
+                "the linked To-do differs from the requested recommendation",
+            ));
+        }
+        if rec.acceptance.is_empty()
+            || rec.acceptance.len() > 32
+            || rec.acceptance.iter().any(|text| {
+                text.trim().is_empty() || text.len() > 1024 || text.chars().any(char::is_control)
+            })
+            || rec.dependencies.len() > 8
+        {
+            return Err(invalid("invalid recommendation criteria or dependencies"));
+        }
+        for dependency in &rec.dependencies {
+            check_task_id(dependency)?;
+            if dependency == key {
+                return Err(invalid("the recommendation depends on itself"));
+            }
+        }
+    }
     let proposed = Pin {
         revision: revision.to_owned(),
         outcome: chosen.text.clone(),
         description: chosen.description.clone(),
+        task_criteria: recommendation
+            .map(|r| r.acceptance.clone())
+            .unwrap_or_default(),
+        task_dependencies: recommendation
+            .map(|r| r.dependencies.clone())
+            .unwrap_or_default(),
         journal_bytes: list.bytes.len(),
         journal_sha256: format!("{:x}", Sha256::digest(&list.bytes)),
     };
@@ -336,6 +587,14 @@ pub fn pin(root: &Path, key: &str, revision: &str) -> io::Result<String> {
             .ok_or_else(|| invalid("To-do disappeared before pinning"))?;
         if let Some(pin) = record.pins.get(&item.id) {
             if pin.revision == revision {
+                if recommendation.is_some()
+                    && (pin.task_criteria != proposed.task_criteria
+                        || pin.task_dependencies != proposed.task_dependencies)
+                {
+                    return Err(invalid(
+                        "an earlier pin has different recommendation criteria",
+                    ));
+                }
                 if let Some(reason) = pin.work_blocker(&current, &item.id) {
                     return Err(invalid(reason));
                 }
@@ -377,6 +636,9 @@ pub fn preflight(root: &Path, id: &str) -> io::Result<Preflight> {
         "worker_isolation_unverified",
         "native_account_and_billing_unverified",
     ];
+    if stages::eligible(root, &record, id).is_err() {
+        blockers.push("workflow_stage_not_ready");
+    }
     let live = work_log(root)?;
     if let Some(reason) = pin.work_blocker(&live, id) {
         blockers.push(reason);
@@ -426,6 +688,7 @@ impl WorkLog {
             matches!(
                 e,
                 todos::Event::Remove { .. }
+                    | todos::Event::Number { .. }
                     | todos::Event::Clear { .. }
                     | todos::Event::Replace { .. }
             )
@@ -435,9 +698,24 @@ impl WorkLog {
             return true;
         }
         let (mut items, mut next) = todos::replay(&self.events[..since]);
+        let Some(original) = items.iter().find(|i| i.id == id) else {
+            return false;
+        };
+        let identity = (
+            original.number,
+            original.at,
+            original.source.clone(),
+            original.parent.clone(),
+        );
         for batch in later.split_inclusive(can_remove) {
             todos::apply_to(&mut items, &mut next, batch);
-            if !items.iter().any(|i| i.id == id) {
+            if !items.iter().any(|i| {
+                i.id == id
+                    && i.number == identity.0
+                    && i.at == identity.1
+                    && i.source == identity.2
+                    && i.parent == identity.3
+            }) {
                 return false;
             }
         }

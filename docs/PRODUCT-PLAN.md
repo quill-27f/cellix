@@ -215,9 +215,11 @@ measurements. It supplies no successful-execution evidence.
 
 ### Compass design follow-through
 
-Board 6 calls for a manuscript-level open action, discoverable pressable rows,
-a results header that remains visible during scrolling and an architecture figure
-derived from the project's configuration. Verify these against rendered scenes.
+Board 6’s manuscript opens from its heading. Research keeps metric and source labels
+visible while the results table scrolls. Result and manuscript section rows show where
+a press opens detail or source. Its architecture figure is still open. The research
+reader currently exposes recorded run metrics and manuscript figure references. A
+generated diagram requires a project source that declares the model’s actual topology.
 The Runs charts now complement the comparison table. Comparisons across datasets,
 protocols or budgets need explicit comparability before they can support scientific
 claims. Retain the original observations when a comparison is unavailable.
@@ -226,9 +228,18 @@ claims. Retain the original observations when a comparison is unavailable.
 
 | Requested outcome | Evidence and remaining work |
 |---|---|
-| 1–2. Default Brief for new, adopted and ordinary projects | Tracked projects open on Brief. The CLI can build a local Brief without enrolling the workspace. Project setup has a separate save-only path. |
-| 3–7. Engineering, design, research and production emphasis | Domain fixtures exercise decisions and rationale, observed test results, unconfirmed notes, publication and scale requirements, compatible baseline comparisons and uncertainty. UI projects can report required visual gates. Independent, accepted customer journeys still need a canonical outcome event. |
+| 1–2. Default Brief for new, adopted and ordinary projects | Tracked projects open on Brief. Untracked workspaces can open a read-only Brief from the sidebar or CLI, inspect local evidence and refresh. Project setup has a separate save-only path. |
+| 3–7. Engineering, design, research and production emphasis | Domain fixtures exercise decisions and rationale, observed test results, unconfirmed notes, publication and scale requirements, compatible baseline comparisons and uncertainty. UI projects can report required visual gates. Approved To-dos now have operator acceptance receipts with exact criteria, file and work identities, and scoped independent review. Projection of those receipts into the Brief is the next integration. |
 | 8–11. Individual and bulk actions | App and journal tests cover evidence, discussion, defer, ignore, bulk requests and direct navigation to the same shared To-do. Approval-bound worker scheduling and dependency resolution follow the broker revision and lease milestones. |
 | 12–14. Durable decisions, deduplication and permissions | Stable recommendation and To-do IDs, exact evidence revalidation and bounded writes survive retries. Requests confer no authorization to run experiments, deploy or spend. |
 | 15–19. Cost, sourcing, freshness and continuity | Deterministic reports require no model. An existing native lead can submit selected findings from a material evidence revision. Cached prose must match current evidence before publication. Provider substitution and automatic synthesis on leadership transfer require broker integration. |
-| 20. Rendered experience | Real headless terminal scenes 235–237 cover a default engineering project, matched scientific comparisons and expanded recommendation evidence at 100 columns. |
+| 20. Rendered experience | Real headless terminal scenes 235–237 cover a default engineering project, matched scientific comparisons and expanded recommendation evidence at 100 columns. Scene 240 opens and inspects a read-only workspace preview. |
+
+### Integrated execution evidence
+
+| Platform scenarios | Exercised behavior | Verification boundary |
+|---|---|---|
+| 15, 26–28, 48, 54–56 | A named external reviewer claims pinned work, reads a permitted artifact and submits a finding. Human acceptance requires every criterion and the applicable independent findings. Reopening a task, changing evidence or leaving an adverse finding unresolved invalidates current acceptance. | Real local CLI, terminal and stdio processes. Scientific results in the tests are fixtures. |
+| 17–18, 21, 23 | A manual leadership handoff preserves revision, active To-do identity and availability across restart. Both provider directions are covered. | Local broker and deterministic participant records. Authenticated remote model execution requires a separate smoke test. |
+| 40–41, 44–45, 49 | A portable catalog carries selected versioned modules and their gates. Project pins reference the exact approved configuration. | Real CLI import and transfer between workspaces after removing the source catalog. Pinning records model selection, with provider-side model reproducibility dependent on the provider. |
+| 46–47 | Evaluation groups recorded acceptance and review findings by the revision that governed each work item. Rollback retains current requirements and existing work pins. | Historical decision counts refer to operator-approved evidence. Per-outcome costs require attributable billing records. |

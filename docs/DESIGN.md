@@ -4058,7 +4058,9 @@ on its tab close it, as Settings'.
   papers", with their source, then "Your runs", with their state: "Done 29 Nov", or a chip,
   "Running · 40%", in the accent. The best number of each column over the final rows is bold;
   a running row's numbers are quiet and never bold; a missing one is "—". A sentence under it
-  says where the numbers come from. A row pressed shows its detail on a panel under the table:
+  says where the numbers come from. Column labels stay at the top as the table scrolls.
+  A disclosure marker identifies each result. Opening it reveals the full model name and
+  source in a panel immediately below the chosen row. The panel includes
   what it is and its state in plain words, its dataset, when it started and finished, its note,
   every number it has, the file it's read from, Open the File, and for a run still going Add a
   To-do. Then the manuscript: Open manuscript opens the source from its beginning, followed by its file and how many sections are written, and a row each with
@@ -4150,7 +4152,7 @@ comments. `harness/guard.sh -- cargo run --release -p cellix --example wheel <pr
 Opening a tracked project lands on its Brief. Project-specific findings, comparable
 results and proposed actions are projections of the Compass worker's current snapshot.
 The Map, Decisions, Plan, Runs and Research views retain their direct navigation.
-The same projection is available to an untracked local project through the CLI.
+An untracked local workspace can open the same projection from its project row in All projects, the Compass sidebar or the CLI. Opening the preview makes one background read. Refresh requests a new read. Tracking remains an explicit choice, and only tracked projects contribute to portfolio updates and recommendation actions.
 
 Findings carry their evidence, provenance and source identities where available. Scientific
 comparisons require an explicit candidate, completed observations, a primary metric and a
@@ -4181,12 +4183,21 @@ The proposal is editable project content. Activation will require a separately
 approved snapshot. The broker will enforce that snapshot on every dispatch and
 acceptance, including requests from a native client.
 
-The read-only MCP process takes its workspace from the launch arguments and
+The MCP process takes its workspace from the launch arguments and
 uses local stdio. Its resource list exposes the workspace identity. With
 `--share-preview` it also exposes the current proposal. Every read validates
 the bounded regular file at the fixed workspace-relative name. Repository text
 remains untrusted. An invalid edit makes that resource unavailable until repaired. Remote workspaces
 require a separately authorized transport on the machine that owns the folder.
+
+A local Unix launcher may separately grant a named participant two work-request
+operations. Cellix maps its request key to a stable, participant-scoped To-do
+identifier and records the outcome and acceptance criteria in the existing journal.
+External status reads return only that item’s identifier and lifecycle state.
+The service opens the journal relative to held workspace and metadata directory
+descriptors, refuses redirected or multiply linked logs, and serializes external
+writers while checking the original request for retries. Execution and human
+acceptance remain under the project's own controls.
 
 The command palette opens the survey in the active workspace's terminal using
 the executable and separate arguments. The ordinary workspace path stays
@@ -4194,6 +4205,16 @@ available. Compass enrollment uses its existing locked settings transaction.
 Plan then and now reads a validated proposal and presents its objective,
 criteria and required gates. `compass --json` exposes the same projection.
 The worker checks the proposal's stamp along with its other project inputs.
+
+### Portable methodology catalogs
+
+A catalog provides named, versioned module definitions, prerequisite IDs, native
+capability requirements, and plain-language gates. Preview resolves prerequisites
+and embeds just the selected extension definitions in the portable contract.
+Catalog inspection uses the same ordering and validation as preview. Opening a
+previously saved proposal requires no external catalog. Built-in IDs
+are reserved. Unknown dependencies, cycles, unsupported versions, or missing
+required gates prevent activation. Capability checks cover every selected module.
 
 ### Approved revisions and pinned work
 
@@ -4232,3 +4253,266 @@ the portable proposal and approved head again, enrolls the workspace in Compass,
 and persists the approved revision. An interruption after enrollment leaves a
 tracked project with its original approval head. The same confirmation can be
 retried. Activation does not grant compute, native-worker launch or publication.
+
+### Manual leadership and provider status
+
+The first manual coordination change promotes a version 1 local approval record to
+version 2 in the same atomic replacement, preserving its revision IDs and pins. Older
+binaries reject version 2. A workspace approval record owns its operator-reported
+coordination sequence. Each
+transition carries an idempotency key, the observed sequence and approved revision, the
+prior lead and target provider status, a reason and a timestamp. A retry of the original
+request returns its original receipt even after later changes. A different request with
+a stale sequence or revision fails. Recording a provider status leaves the current lead
+and work pins in place. A transfer to a provider reported unavailable is refused.
+
+A transfer captures local To-do and approval state at the recorded transition. The
+handoff includes up to 64 items, with live in-progress and pending work first. Counts
+identify any omitted items and observed closed or missing pins. Pinned
+items preserve their original outcomes, revisions and blockers. A missing or unreadable
+journal carries an explicit state. Doing items need an ownership check. No transfer
+starts a worker, changes a To-do, moves a worktree or asserts that an external client
+received the handoff. The current report includes the approved proposal. Reading a historical receipt resolves
+the contract and strategy from its exact approved revision.
+The CLI writes under the existing settings lock. Both it and the broker read the same
+atomically replaced record. Legacy mirrored tasks with read-time IDs use their To-do
+number in the handoff.
+
+An external review belongs to one workspace, existing To-do, approved task
+revision, launcher-granted reviewer identity and artifact digest. The approval
+history stores the assignment, claim key and result. An interrupted stdio
+connection recovers its existing claim. Concurrent claim keys cannot take it.
+The task scope and artifact are checked again at report time. A To-do marked
+done can still receive review. An explicit share grants only the assigned bytes,
+opened component by component inside the pinned workspace. Uploads and shell
+commands have no role in this protocol.
+
+### Accepting an outcome
+
+A pinned To-do can finish implementation and still await acceptance. The local
+approval record retains the operator's checklist, work history fingerprint,
+artifact digests, relevant independent findings and decision time. The checklist
+contains the outcome and every criterion and gate from the approved revision.
+Cellix shows this evidence and recomputes it under the approval lock at
+confirmation. A later change to the work or evidence requires revalidation.
+Accepted receipts remain available as historical decisions.
+
+Scientific and publication modules declare which gates require separate reviews.
+An assigned reviewer pulls the named evidence and its requested criteria.
+Outstanding reviews and adverse findings must be resolved. A correction cites the
+previous finding when assigned, so ordering survives a clock adjustment.
+Subject and reviewer identities use local workspace grants and recorded To-do
+ownership. Shared accounts and external aliases depend on the operator's
+knowledge of who controls them.
+
+The experiment gate checks the existing Compass run record, its explicit
+completion status, dataset, evaluation protocol and reported result. A negative
+or inconclusive result can be described in the run's notes. The run's JSON
+configuration and execution trace are also hashed. The defaults are
+`config.json` and `history.jsonl` in the run directory. Optional
+`config_file` and `execution_log` fields select other local filenames.
+A training history must contain a step with a measured series. These records
+are reported execution evidence. The decision also requires the scientific
+reviews declared by the methodology.
+
+### Architect strategy proposals
+
+A workflow names roles and stages within an approved proposal. Each role declares
+its capabilities, optional provider preferences, and whether it works as the
+lead, a native delegate or a separate session. The stage graph admits parallel branches.
+Conditions can inspect a named predecessor's completed, changes-requested or
+blocked result. The contract still owns the required evidence and human decisions.
+Stage outcomes are plain text. Parsing rejects commands, scripts, environment
+overrides, permissions and budget expressions.
+
+The Architect starts with the saved proposal and an editable workflow. The
+deterministic recommendation uses the pinned modules' independent review gates
+and visual capabilities. A submitted draft must match the complete base observed
+in the workspace. Its result is a validated candidate that can be inspected with
+the normal proposal diff. A changed project requires a refreshed draft. Existing
+single-lead proposals keep their representation. Role names identify requested
+responsibilities. The broker binds actual workers and controls execution.
+
+### Restoring a strategy
+
+An operator can select the strategy from any previously approved revision and
+preview it against the current contract. The usual schema and capability checks
+apply to the combination. Restoring it records a new active revision with its
+source identity in the revision digest. Concurrent changes to the approval head
+require a fresh preview. Work already pinned keeps its original revision.
+The portable proposal remains a separately reviewable source for future changes.
+
+### Activate a candidate execution strategy
+
+Strategy activation verifies that the complete candidate contract equals
+the current approved contract. It rereads the candidate during confirmation
+and compares the current head inside the existing history lock. The portable
+proposal remains a separately editable project artifact.
+
+### Approved context in native sessions
+
+Native SessionStart extends the provider’s existing context response for a
+named session. The hook checks the event directory against its actual working
+directory before finding a local approval. A bounded objective and revision
+identify the project. Assignment, spending and acceptance remain governed by
+their existing authorities.
+
+### Explicit native provider discovery
+
+`cellix harness discover` emits a versioned observation to stdout on request. Codex
+uses a local stdio app-server with Cellix client identification. It initializes the
+connection, reads the account without requesting a token refresh, and pages the visible model
+catalog. An explicit limits option requests the main ChatGPT rate-limit bucket when
+the client reports a ChatGPT account. The report retains declared model IDs and reasoning
+efforts, capacity percentages, window durations and reset times. Each field names the
+supplying method and distinguishes reported values, partial results and unavailable
+information. Authentication and picker membership do not prove billing, task fitness or
+remaining paid budget. [Codex app-server](https://developers.openai.com/codex/app-server/)
+
+Claude uses the documented JSON authentication status and its exit code. This interface
+does not measure model availability or capacity. Both probes discard raw diagnostics,
+identity fields, provider descriptions and credentials. They use absolute native program
+lookup outside project directories, a disposable working directory, bounded replies and
+a time limit per client. On macOS and Linux cleanup includes the probe's process group.
+Other platforms guarantee cleanup of the immediate native process. Discovery makes no login,
+thread, turn, credit or scheduling request. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference)
+
+### Conditional workflow stages
+
+Each stage resolves dependencies against the same project revision. Operator acceptance unlocks completed branches. Unresolved review findings can activate remediation or investigation. Missing proof keeps the stage waiting.
+
+### Inspections of harness effectiveness
+
+The evaluator reads pins, decisions and review receipts for one approved
+strategy. It counts separate tasks with acceptance, groups repeated changes at
+the same reviewed gate and links each observation to a task or review. Time
+from the first assigned review to first acceptance is available when both
+timestamps exist. Billing attribution remains unavailable without charge
+records. Evaluations use historical decisions. Current evidence validity can
+be inspected separately for each task.
+
+The local MCP install command edits a single entry in a caller-selected JSON file.
+It checks grants by exact executable and arguments, preserves unedited JSON values,
+and refuses duplicate names. On Unix a generated entry records the workspace directory
+identity. A replacement at the same path requires a new grant. The check command
+verifies the saved entry and completes a handshake with the real stdio server.
+
+An external review belongs to one workspace, existing To-do, approved task
+revision, launcher-granted reviewer identity and artifact digest. The approval
+history stores the assignment, claim key and result. An interrupted stdio
+connection recovers its existing claim. Concurrent claim keys cannot take it.
+The task scope and artifact are checked again at report time. A To-do marked
+done can still receive review. An explicit share grants only the assigned bytes,
+opened component by component inside the pinned workspace. Uploads and shell
+commands have no role in this protocol.
+
+One local stdio connection can carry work-request and review permissions for
+the same operator-granted participant. Tool discovery follows the actual grant.
+The approved harness resource reads the current head of the validated approval
+history. Sharing a draft is a separate launcher option. Existing configuration,
+installation, directory replacement detection and disconnection apply to the
+combined entry.
+
+### Sharing acceptance evidence through MCP
+
+A read-only progress grant projects the same revision evaluator as the local
+CLI. It summarizes up to eight accepted tasks and three review recommendations,
+with bounded evidence references. File contents and proposal drafts require
+their own grants. Reading the report uses the private approval history and
+does not scan repository files.
+
+### Grant access to a project document
+
+Document grants enumerate specific workspace paths. The review evidence reader enforces workspace boundaries and file limits. Each UTF-8 page identifies the digest of the complete file, allowing a client to detect replacement between requests.
+
+### Evidence for rendered journeys
+
+Rendered gates open a bounded workspace artifact through the review evidence reader and decode its image before acceptance. The receipt pins the bytes. A reviewer still assesses whether the image demonstrates the requested journey.
+
+### Task-specific methods
+
+Guidance travels with each versioned methodology and is loaded by module identifier. The contract still defines the required gates. Instructions for other specialties stay out of the task context.
+
+### Provider incidents and leadership fallback
+
+An approved ordered list can transfer logical leadership atomically with a
+confirmed provider-wide incident. Both the availability change and actual
+successor are replayed from the same receipt. An empty list keeps transfers
+manual. Model-pinned configurations require a separately reviewed change.
+The work handoff retains ownership and execution uncertainty. Recovery of a
+provider preserves the current leader. Worker scheduling keeps its own
+authorization and fencing checks.
+
+### Native task delivery in an existing turn
+
+An operator binds a pinned native To-do to two named, already-running Cellix
+sessions belonging to its workspace. The session that leads follows the last
+explicit provider choice. The broker identifies the caller by the operating
+system's Unix socket peer PID and the held process ancestry on macOS and Linux.
+The provider label comes from the broker job record. The recorded generation
+includes kernel process start time, socket device/inode,
+and canonical checkout device/inode. A descendant running inside the chosen
+native session acts with that session's authorization. Repository content and
+caller-supplied names cannot choose a different participant.
+
+The approval history owns each task attempt. The operator reviews the exact
+pinned scope and declares worker capabilities, which remain separate from host
+sandbox permissions. Dependencies refer to native To-do IDs and require current
+outcome evidence. The first implementation allows one outstanding assignment
+per workspace. Git-linked workers use the main checkout's coordination history
+to prevent conflicting ownership across checked-out branches. Both participants
+may be the same session for single-agent work.
+
+Each authenticated participant can read its task IDs, attempt numbers and
+next actions from a scoped inbox. The lead delegates through the workspace broker. The worker pulls, acknowledges
+receipt, and reports implementation from its current native turn. The runtime
+persists the offer before returning context. Retrying an uncertain pull returns
+the recorded state without handing the task out again. The operator can inspect
+the session and checkout and explicitly reconcile an uncertain or reported
+attempt before authorizing rework. Prior transitions remain attached to their
+attempt. A durable pause stops new bindings, delegations and first offers.
+Acknowledgements, reports and reconciliation continue during a pause. A
+resume names the exact pause it clears. A report leaves the native evidence-based acceptance policy in force.
+
+A binding authorizes a local handoff under the existing host's permissions.
+Source checks do not attest provider authentication, subscription billing or
+sandbox containment. No automatic provider invocation, terminal paste or paid
+overflow is needed for pull. An externally hosted client requires its own
+workspace-scoped worker grant. The existing external reviewer grant retains
+its reviewed artifact scope.
+
+
+The native executable resolver also checks the effective provider configuration
+directory, home and configured XDG directory, including symlinks and missing
+leaves. A project-local override leaves discovery unavailable before the
+provider starts. Native configuration outside the workspace is trusted by
+the local operator. The launcher can reuse the same absolute executable and
+sanitized helper search path.
+
+### Approved harness evidence in Compass
+
+On Unix, the background reader and CLI resolve project requirements through the
+workspace's operator approval history. The approved revision supplies objectives and
+gates. The editable proposal is validated separately and reported as matching,
+changed, missing or unreadable. A read or trust failure on the approval record is
+visible. Standard workspaces continue to use local project files.
+
+The Brief reports the latest recorded leadership and provider changes alongside
+recent historical outcome decisions. The JSON projection includes the revision,
+timestamps, operator reasons and digests for checklist files, run sources and
+reviewed artifacts. Earlier reviews can refer to older bytes at the same path.
+Opening a path shows its current contents. The existing acceptance command can
+revalidate it against the historical receipt.
+
+The Compass worker observes the protected file's Unix change time. Both Brief
+synthesis selection and recommendation actions validate against the same approved
+workspace snapshot as the report. A change to the protected history invalidates
+the earlier synthesis. Neither reading a report nor refreshing it starts work.
+
+### Assign Compass recommendations to an approved revision
+
+A recommendation request verifies the displayed revision, rechecks the recommendation, and links a shared To-do. Its pin includes the specific recommendation criteria and dependencies. A stale revision blocks admission. Worker binding, completion and operator acceptance retain separate receipts. The Brief can display scheduled work and historical acceptance.
+
+### Parallel work in separate checkouts
+
+The scheduler checks every live worker’s pinned limit, the current contract and the incoming strategy inside the approval lock. It enforces unique checkout ownership, stage prerequisites, required capabilities and bounded attempts. The owning lead retains responsibility for any provider-managed helpers.

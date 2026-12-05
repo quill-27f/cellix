@@ -9854,5 +9854,222 @@
     "title": "Approve a displayed project harness and enable its Compass Brief from setup",
     "test": "activating_the_reviewed_survey_enables_compass_and_is_safe_to_repeat",
     "passes": true
+  },
+  {
+    "id": "harness-portable-methodology-catalog",
+    "milestone": 24,
+    "title": "Import a reusable methodology with pinned gates and capabilities",
+    "test": "an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces",
+    "passes": true
+  },
+  {
+    "id": "harness-manual-leadership",
+    "milestone": 24,
+    "title": "Transfer logical leadership with an approved handoff and independent provider status",
+    "test": "manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback",
+    "passes": true
+  },
+  {
+    "id": "harness-external-review",
+    "milestone": 24,
+    "title": "Pull an assigned review and return findings on the exact pinned artifact",
+    "test": "an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity",
+    "passes": true
+  },
+  {
+    "id": "harness-methodology-evidence-kinds",
+    "milestone": 24,
+    "title": "Identify independent-review and executed-experiment evidence for each selected gate",
+    "test": "selected_methodologies_declare_the_evidence_each_gate_requires",
+    "passes": true
+  },
+  {
+    "id": "harness-pinned-outcome",
+    "milestone": 25,
+    "title": "Record operator acceptance against every pinned criterion and recheck changed work",
+    "test": "accepting_pinned_work_rechecks_each_criterion_and_detects_changed_evidence",
+    "passes": true
+  },
+  {
+    "id": "harness-scientific-acceptance",
+    "milestone": 25,
+    "title": "Require recorded experiment provenance and independent scoped scientific findings",
+    "test": "scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_of_its_gates",
+    "passes": true
+  },
+  {
+    "id": "harness-architect-workflows",
+    "milestone": 24,
+    "title": "Preview an Architect's bounded roles and conditional stages against the saved contract",
+    "test": "an_architect_proposes_a_bounded_workflow_against_the_current_project_contract",
+    "passes": true
+  },
+  {
+    "id": "harness-restore-approved-strategy",
+    "milestone": 27,
+    "title": "Restore an earlier execution strategy while retaining the current approval contract and work pins",
+    "test": "restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins",
+    "passes": true
+  },
+  {
+    "id": "harness-activate-strategy",
+    "milestone": 27,
+    "title": "Approve a candidate execution strategy while retaining the current contract and existing work pins",
+    "test": "activating_a_strategy_candidate_preserves_all_approved_gates_and_rechecks_the_file",
+    "passes": true
+  },
+  {
+    "id": "harness-native-session-context",
+    "milestone": 23,
+    "title": "Supply the approved project objective and pinned work context at native session start",
+    "test": "native_session_start_receives_the_approved_context_only_in_its_own_workspace",
+    "passes": true
+  },
+  {
+    "id": "harness-observe-native-providers",
+    "milestone": 24,
+    "title": "Discover native account modes, model declarations and reported capacity",
+    "test": "harness_discovers_only_native_metadata_and_keeps_account_identity_private",
+    "passes": true
+  },
+  {
+    "id": "harness-workflow-stage-evidence",
+    "milestone": 24,
+    "title": "Resolve project workflow dependencies and conditional stages from pinned evidence",
+    "test": "workflow_stages_follow_pinned_evidence_and_scoped_review_findings_across_restart",
+    "passes": true
+  },
+  {
+    "id": "compass-untracked-brief",
+    "milestone": 22,
+    "title": "Preview and refresh local project evidence before tracking the workspace",
+    "test": "compass_previews_and_refreshes_an_untracked_brief_without_enrollment",
+    "passes": true
+  },
+  {
+    "id": "compass-research-sticky-header",
+    "milestone": 22,
+    "title": "Keep metric and source labels in view when inspecting a deep Research result",
+    "test": "compass_research_keeps_column_labels_while_opening_a_deep_result",
+    "passes": true
+  },
+  {
+    "id": "harness-revision-evaluation",
+    "milestone": 27,
+    "title": "Evaluate acceptance receipts and repeated review findings for an approved configuration",
+    "test": "revision_evaluation_links_repeated_review_findings_without_counting_task_activity_as_acceptance",
+    "passes": true
+  },
+  {
+    "id": "mcp-work-requests",
+    "milestone": 22,
+    "title": "Request reviewable work from an authorized external participant",
+    "test": "an_external_work_request_is_scoped_idempotent_and_visible_in_native_todos",
+    "passes": true
+  },
+  {
+    "id": "mcp-work-boundary",
+    "milestone": 22,
+    "title": "Keep externally requested work in its authorized workspace journal",
+    "test": "mcp_work_requests_reject_redirected_metadata_and_shared_file_links",
+    "passes": true
+  },
+  {
+    "id": "mcp-client-install",
+    "milestone": 24,
+    "title": "Install, check and disconnect a workspace entry without overwriting other client settings",
+    "test": "configuring_an_external_client_preserves_other_entries_and_refuses_changed_grants",
+    "passes": true
+  },
+  {
+    "id": "mcp-approved-harness-and-review-grants",
+    "milestone": 25,
+    "title": "Attach the same scoped participant to the approved contract, tasks and review requests",
+    "test": "an_mcp_client_reads_the_approved_contract_and_only_its_granted_tools",
+    "passes": true
+  },
+  {
+    "id": "mcp-recorded-progress",
+    "milestone": 26,
+    "title": "Inspect bounded historical acceptance and review evidence through a scoped external client",
+    "test": "accepting_pinned_work_rechecks_each_criterion_and_detects_changed_evidence",
+    "passes": true
+  },
+  {
+    "id": "mcp-granted-project-documents",
+    "milestone": 24,
+    "title": "Read authorized project documents in digest-bound pages",
+    "test": "shared_project_documents_resolve_only_granted_paths_and_page_one_version",
+    "passes": true
+  },
+  {
+    "id": "harness-rendered-acceptance-evidence",
+    "milestone": 25,
+    "title": "Require a decodable workspace capture before accepting rendered work",
+    "test": "accepting_a_visual_journey_requires_a_decodable_workspace_capture",
+    "passes": true
+  },
+  {
+    "id": "harness-task-methodology-guide",
+    "milestone": 25,
+    "title": "Load versioned task-specific methodology on demand",
+    "test": "task_guidance_loads_one_selected_versioned_methodology_including_portable_extensions",
+    "passes": true
+  },
+  {
+    "id": "harness-provider-incidents",
+    "milestone": 26,
+    "title": "Transfer logical leadership after a definite provider incident when approved alternatives are available",
+    "test": "reported_exhaustion_uses_only_an_approved_available_fallback_and_never_redispatches_work",
+    "passes": true
+  },
+  {
+    "id": "harness-native-session-binding",
+    "milestone": 24,
+    "title": "Bind pinned work to live native participants and fence uncertain delivery across broker restart",
+    "test": "native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_offer",
+    "passes": true
+  },
+  {
+    "id": "harness-pause-and-resume",
+    "milestone": 24,
+    "title": "Stop new harness delivery and resume only the intended durable pause",
+    "test": "durable_pause_survives_restart_and_a_stale_resume_cannot_clear_a_new_pause",
+    "passes": true
+  },
+  {
+    "id": "harness-native-config-boundary",
+    "milestone": 24,
+    "title": "Keep repository-local native account configuration out of metadata probes",
+    "test": "project_provider_config_directories_never_start_a_native_probe",
+    "passes": true
+  },
+  {
+    "id": "compass-approved-runtime",
+    "milestone": 23,
+    "title": "Read the approved workspace contract, operator handoffs and historical outcome receipts in Compass",
+    "test": "compass_tracks_approved_revisions_coordination_and_historical_outcome_evidence",
+    "passes": true
+  },
+  {
+    "id": "compass-standard-project-page",
+    "milestone": 23,
+    "title": "Open a standard workspace’s read-only Brief from All projects",
+    "test": "opening_an_untracked_project_in_compass_lands_on_its_read_only_brief",
+    "passes": true
+  },
+  {
+    "id": "brief-pinned-recommendation-criteria",
+    "milestone": 25,
+    "title": "Carry the selected Compass recommendations and their criteria into the approved work revision",
+    "test": "requesting_compass_recommendations_pins_the_displayed_criteria_without_duplicate_work",
+    "passes": true
+  },
+  {
+    "id": "native-parallel-stage-bindings",
+    "milestone": 26,
+    "title": "Limit parallel workers to the approved contract, stage role and distinct registered checkouts",
+    "test": "parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkouts",
+    "passes": true
   }
 ]

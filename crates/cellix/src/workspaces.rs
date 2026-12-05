@@ -1986,21 +1986,20 @@ impl Workspaces {
     }
 
     /// A press on All projects: a project goes to its workspace, opening it if it isn't open
-    /// here, with Compass in the sidebar and the project's map in front. Manage is the
+    /// here, with Compass in the sidebar and the project's Brief in front. Manage is the
     /// layer's; tracking and the rest are Compass's, as the workspace in front has it.
     fn layer_compass(&mut self, hit: crate::compass_view::Hit) {
         use crate::compass_view::Hit as CompassHit;
         match hit {
             CompassHit::Open(root, ..) => {
                 self.layer = None;
-                let found = self.list.iter().position(|w| {
-                    let app = &w.app;
-                    let here = app.workspace.root();
-                    here == root
-                        || app
+                let found = self.find(&root).or_else(|| {
+                    self.list.iter().position(|w| {
+                        w.app
                             .compass()
-                            .tracked(here)
+                            .tracked(w.app.workspace.root())
                             .is_some_and(|t| t.folder == root)
+                    })
                 });
                 let at = match found {
                     Some(at) => at,

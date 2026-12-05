@@ -1,5 +1,5 @@
 //! Model declarations supplied by the user. Runner IDs are names, never commands.
-use super::{ModuleRef, Proposal, check_text, modules, read_bytes};
+use super::{Contract, Proposal, check_text, modules, read_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -49,7 +49,7 @@ pub(super) struct Pin {
     reasoning_effort: Option<String>,
 }
 
-fn check_id(id: &str) -> Result<(), String> {
+pub fn check_id(id: &str) -> Result<(), String> {
     if id.len() > 128
         || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
         || !id
@@ -61,7 +61,7 @@ fn check_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn unique_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
+pub(super) fn unique_ids<'a>(ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for id in ids {
         check_id(id)?;
@@ -82,7 +82,7 @@ impl Model {
 }
 
 impl Pin {
-    pub(super) fn validate(&self, selected: &[ModuleRef]) -> Result<(), String> {
+    pub(super) fn validate(&self, contract: &Contract) -> Result<(), String> {
         check_id(&self.provider)?;
         check_id(&self.runner)?;
         self.model.validate()?;
@@ -96,7 +96,8 @@ impl Pin {
         }
         for module in modules()
             .iter()
-            .filter(|m| selected.iter().any(|r| r.id == m.id))
+            .chain(contract.extensions.iter())
+            .filter(|m| contract.modules.iter().any(|r| r.id == m.id))
         {
             for capability in &module.required_capabilities {
                 if !self.model.capabilities.contains(capability) {
@@ -158,7 +159,7 @@ impl Registry {
             model: m.clone(),
             reasoning_effort: effort.map(str::to_owned),
         };
-        pin.validate(&proposal.contract.modules)?;
+        pin.validate(&proposal.contract)?;
         proposal.strategy.recommended_model = Some(pin);
         Ok(())
     }

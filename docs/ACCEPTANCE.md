@@ -253,3 +253,23 @@ CLI declarations. Per-account access, scientific performance and available
 quota were unmeasured. Codex documents subscription access through ChatGPT
 sign-in and separately billed API-key access. The proposal and stdio tests
 require neither. [Codex authentication](https://developers.openai.com/codex/auth/)
+
+### Installed provider metadata, 2026-12-05
+
+The guarded CLI diagnostic `installed_native_provider_metadata_smoke` ran on macOS
+through the actual installed clients. Codex 0.174.0 answered initialization,
+`account/read` with token refresh disabled, `model/list`, and the explicitly
+requested `account/rateLimits/read`. It reported ChatGPT account mode, eight
+visible catalog entries, and capacity windows. Its catalog declared low, medium,
+high, xhigh, max and ultra efforts for six IDs: gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra
+and gpt-6-sol. Two additional entries, gpt-6-luna and gpt-5.6-luna, declared
+low, medium, high, xhigh and max. Account identity, limits consumed, and reset times are excluded
+from this acceptance record. [Codex app-server](https://developers.openai.com/codex/app-server/)
+
+Claude Code 2.1.332 answered `auth status` with `loggedIn: true` and
+`authMethod: claude.ai` on this host.
+The command supplies neither a model catalog nor capacity windows. Neither
+provider received a prompt or started a model turn. Actual per-model access,
+billing guarantees, agent sandbox permissions, and Desktop interoperability
+were outside this diagnostic. The separate deterministic protocol fixture also
+passed. [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)

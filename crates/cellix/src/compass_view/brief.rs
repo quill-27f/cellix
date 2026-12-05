@@ -8,6 +8,8 @@ fn status(state: Option<&State>) -> &'static str {
         Some(State::Deferred) => "Deferred",
         Some(State::Ignored) => "Ignored",
         Some(State::AwaitingApproval) => "Awaiting approval",
+        Some(State::Scheduled) => "Scheduled",
+        Some(State::Accepted) => "Acceptance recorded",
         Some(State::InProgress) => "In progress",
         Some(State::AwaitingValidation) => "Awaiting validation",
         Some(State::Blocked) => "Blocked",
@@ -71,24 +73,26 @@ fn recommendation(
     let expanded = page.brief.expanded.as_ref() == Some(&rec.id);
     let action = |op| Hit::BriefAction(rec.id.clone(), op);
     let mut actions = Vec::new();
-    if state.is_none() {
-        let select = if page.brief.selected.get(&rec.id) == Some(rec) {
-            "Selected"
-        } else {
-            "Select"
-        };
-        actions.extend([
-            (select, Hit::BriefSelect(rec.id.clone())),
-            ("Request work", action(BriefAction::Request)),
-            ("Defer", action(BriefAction::Defer)),
-            ("Ignore", action(BriefAction::Ignore)),
-        ]);
-    } else if matches!(state, Some(State::Ignored | State::Deferred)) {
-        actions.push(("Restore", action(BriefAction::Restore)));
-    } else if state != Some(&State::Blocked) {
-        actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone())));
+    if !page.brief.preview {
+        if state.is_none() {
+            let select = if page.brief.selected.get(&rec.id) == Some(rec) {
+                "Selected"
+            } else {
+                "Select"
+            };
+            actions.extend([
+                (select, Hit::BriefSelect(rec.id.clone())),
+                ("Request work", action(BriefAction::Request)),
+                ("Defer", action(BriefAction::Defer)),
+                ("Ignore", action(BriefAction::Ignore)),
+            ]);
+        } else if matches!(state, Some(State::Ignored | State::Deferred)) {
+            actions.push(("Restore", action(BriefAction::Restore)));
+        } else if state != Some(&State::Blocked) {
+            actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone())));
+        }
+        actions.push(("Discuss", action(BriefAction::Discuss)));
     }
-    actions.push(("Discuss", action(BriefAction::Discuss)));
     actions.push((
         if expanded {
             "Hide details"
@@ -222,22 +226,34 @@ pub(super) fn project_brief(
         refresh,
     );
     r += 1;
-    let Some(brief) = compass.briefs.get(&project.root) else {
+    let preview = page
+        .brief
+        .preview
+        .then(|| compass.preview_for(&project.root))
+        .flatten();
+    let local = preview.and_then(|p| p.report.as_ref());
+    let Some(brief) = local
+        .map(|read| &read.brief)
+        .or_else(|| compass.briefs.get(&project.root))
+    else {
         return r + pen.para((x, r), "Reading project evidence…", (quiet, NOTE), right);
     };
-    let checked = if compass.fresh {
-        compass.last_read.map_or_else(
-            || "Read from workspace files".to_string(),
-            |at| {
-                let sec = at / 1000;
-                format!(
-                    "Checked {:02}:{:02}:{:02} UTC",
-                    sec / 3600 % 24,
-                    sec / 60 % 60,
-                    sec % 60
-                )
-            },
-        )
+    let checked = if preview.map_or(compass.fresh, |p| !p.loading()) {
+        local
+            .map(|read| read.checked)
+            .or(compass.last_read)
+            .map_or_else(
+                || "Read from workspace files".to_string(),
+                |at| {
+                    let sec = at / 1000;
+                    format!(
+                        "Checked {:02}:{:02}:{:02} UTC",
+                        sec / 3600 % 24,
+                        sec / 60 % 60,
+                        sec % 60
+                    )
+                },
+            )
     } else {
         "Refreshing workspace evidence…".to_string()
     };
@@ -257,7 +273,10 @@ pub(super) fn project_brief(
     };
     let top = r;
     let saved = project.brief_synthesis.as_ref();
-    let current = compass.current_syntheses.contains(&project.root);
+    let current = local.map_or_else(
+        || compass.current_syntheses.contains(&project.root),
+        |read| read.current_synthesis,
+    );
     if let Some(saved) = saved {
         let clock = saved.at / 1000;
         let when = format!(
@@ -380,7 +399,7 @@ pub(super) fn project_brief(
         let selected = eligible
             .filter(|rec| page.brief.selected.get(&rec.id) == Some(rec))
             .count();
-        if total > 0 {
+        if total > 0 && !page.brief.preview {
             let request = format!("Request selected ({selected})");
             let mut buttons = vec![(
                 if selected == total {

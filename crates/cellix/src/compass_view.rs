@@ -99,6 +99,7 @@ pub enum Hit {
     /// Track this workspace, as a product, or as research where the box is ticked.
     Track,
     AdoptHarness(PathBuf),
+    PreviewBrief,
     /// The sidebar's "It's research" box.
     Research,
     /// Track this workspace as research, from the page.
@@ -189,6 +190,7 @@ pub enum BriefAction {
 
 #[derive(Clone, Debug, Default)]
 pub struct BriefPage {
+    pub preview: bool,
     pub selected: std::collections::BTreeMap<String, cellix_review::compass::brief::Recommendation>,
     pub expanded: Option<String>,
     pub show_all: bool,
@@ -1124,6 +1126,13 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
         side_link(
             pen,
             (x, r, right),
+            ("Preview project brief", ""),
+            Hit::PreviewBrief,
+        );
+        r += 1;
+        side_link(
+            pen,
+            (x, r, right),
             ("Adopt harness", ""),
             Hit::AdoptHarness(root.to_owned()),
         );
@@ -1905,24 +1914,57 @@ fn lay_page(
         spots: Vec::new(),
         shown: None,
     };
-    let rows = match page
-        .project
-        .as_deref()
-        .and_then(|root| compass.project(root))
-    {
-        Some(project) => project_page(&mut pen, compass, page, project),
-        None => {
-            let (x, right) = column(area);
-            let name = page.project.as_deref().unwrap_or(here);
-            let quiet = theme.secondary_words();
+    let rows = if page.brief.preview {
+        let (x, right) = column(area);
+        let root = page.project.as_deref().unwrap_or(here);
+        pen.words(
+            (x, 1),
+            &folder_name(root),
+            (theme.heading, true, NAME),
+            right,
+        );
+        pen.words(
+            (x, 2),
+            "Read-only workspace preview",
+            (theme.secondary_words(), false, NOTE),
+            right,
+        );
+        let preview = compass.preview_for(root);
+        if let Some(error) = preview.and_then(|p| p.error.as_ref()) {
+            let end = 4 + pen.para((x, 4), error, (theme.text.fg, NOTE), right);
+            pen.button((x, end), "Refresh", false, Hit::BriefRefresh);
+            end + 1
+        } else if let Some(local) = preview.and_then(|p| p.report.as_ref()) {
+            project_brief(&mut pen, compass, page, &local.project, (x, 4, right))
+        } else {
             pen.words(
-                (x, 1),
-                &folder_name(name),
-                (theme.heading, true, NAME),
+                (x, 4),
+                "Reading workspace evidence…",
+                (theme.secondary_words(), false, NOTE),
                 right,
             );
-            pen.words((x, 2), "Reading…", (quiet, false, 100), right);
-            3
+            5
+        }
+    } else {
+        match page
+            .project
+            .as_deref()
+            .and_then(|root| compass.project(root))
+        {
+            Some(project) => project_page(&mut pen, compass, page, project),
+            None => {
+                let (x, right) = column(area);
+                let name = page.project.as_deref().unwrap_or(here);
+                let quiet = theme.secondary_words();
+                pen.words(
+                    (x, 1),
+                    &folder_name(name),
+                    (theme.heading, true, NAME),
+                    right,
+                );
+                pen.words((x, 2), "Reading…", (quiet, false, 100), right);
+                3
+            }
         }
     };
     keep_in(pen.grid.as_deref_mut(), from, area);
@@ -2011,8 +2053,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     if tracked == 0 {
         r += pen.para(
             (x, r),
-            "Compass keeps where each of your projects stands in one place: what changed and \
-             why, and what needs you. Nothing is tracked yet: track this workspace to start.",
+            "Open a workspace below to read its brief. Track a workspace to follow its progress here.",
             (quiet, 100),
             right,
         );
@@ -2101,9 +2142,39 @@ fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> 
     let mut r = r;
     for folder in around.untracked {
         let said = format!("{} isn't tracked.", folder_name(folder));
-        let end = pen.words((x, r), &said, (quiet, false, 100), right);
-        let at = (end + 1.5).ceil() as u16;
-        pen.button((at, r), "Track it", false, Hit::TrackFolder(folder.clone()));
+        let open = Hit::Open(folder.clone(), View::Brief, None);
+        let buttons = pen.button_width("Open brief") + pen.button_width("Track it") + 2;
+        let wrap = right.saturating_sub(x) < buttons + 18;
+        let text_right = if wrap {
+            right
+        } else {
+            right.saturating_sub(buttons + 2)
+        };
+        let end = pen.words((x, r), &said, (quiet, false, 100), text_right);
+        pen.spot(
+            (x, r),
+            ((end.ceil() as u16).saturating_sub(x), 1),
+            open.clone(),
+        );
+        let at = if wrap {
+            r += 1;
+            x
+        } else {
+            (end + 1.5).ceil() as u16
+        };
+        let after = pen.button((at, r), "Open brief", false, open);
+        let track = if right.saturating_sub(after) < pen.button_width("Track it") + 1 {
+            r += 1;
+            x
+        } else {
+            after + 1
+        };
+        pen.button(
+            (track, r),
+            "Track it",
+            false,
+            Hit::TrackFolder(folder.clone()),
+        );
         r += 2;
     }
     r
@@ -3043,10 +3114,30 @@ fn plan(
     let text = theme.text.fg;
     let mut r = r;
     if let Some(report) = &project.harness {
-        pen.words((x, r), "Harness proposal", (text, true, 105), right);
+        use cellix_review::compass::HarnessReport;
+        let heading = match report {
+            HarnessReport::Approved { .. } => "Approved harness",
+            HarnessReport::ApprovalUnavailable => "Harness approval",
+            _ => "Harness proposal",
+        };
+        pen.words((x, r), heading, (text, true, 105), right);
         r += 1;
+        if let HarnessReport::Approved { runtime, .. } = report {
+            r += pen.para(
+                (x, r),
+                runtime.draft.detail(),
+                (quiet, NOTE),
+                right.min(x + READING),
+            );
+        }
         match report {
-            cellix_review::compass::HarnessReport::Proposed {
+            HarnessReport::Proposed {
+                objective,
+                acceptance_criteria,
+                required_gates,
+                ..
+            }
+            | HarnessReport::Approved {
                 objective,
                 acceptance_criteria,
                 required_gates,
@@ -3070,7 +3161,15 @@ fn plan(
                     }
                 }
             }
-            cellix_review::compass::HarnessReport::Unavailable => {
+            HarnessReport::ApprovalUnavailable => {
+                r += pen.para(
+                    (x, r),
+                    "Compass could not verify the local approval record.",
+                    (theme.attention, NOTE),
+                    right,
+                );
+            }
+            HarnessReport::Unavailable => {
                 r += pen.para(
                     (x, r),
                     "Compass could not read a valid harness proposal.",
@@ -3079,7 +3178,11 @@ fn plan(
                 );
             }
         }
-        let source = cellix_review::harness::FILE_NAME;
+        let source = match report {
+            HarnessReport::Approved { runtime, .. } => &runtime.revision,
+            HarnessReport::ApprovalUnavailable => "Operator approval record",
+            _ => cellix_review::harness::FILE_NAME,
+        };
         pen.words((x, r), source, (quiet, false, NOTE), right);
         r += 2;
     }
@@ -3395,7 +3498,10 @@ fn results_table(
         })
         .max()
         .unwrap_or(0) as u16;
-    let names = (longest + 2).clamp(14, 32);
+    let available = right.saturating_sub(x);
+    let names = (longest + 4)
+        .clamp(14, 32)
+        .min(available.saturating_sub(19).max(5));
     let mut columns: Vec<(&String, u16)> = Vec::new();
     let mut at = x + names;
     // Every metric's column as wide as the widest needs, so they stand evenly apart.
@@ -3416,23 +3522,18 @@ fn results_table(
     }
     let from = at + 3;
     let hidden = research.columns.len() - columns.len();
-    // The header, and a line under it.
-    pen.words((x, r), "Model", (quiet, true, 85), x + names);
-    for (metric, end) in &columns {
-        let label = if lower_is_better(metric) {
-            format!("{metric} ↓")
-        } else {
-            (*metric).clone()
-        };
-        pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+    let header = r;
+    let area = pen.area;
+    let top = pen.top;
+    let pin = top > header && area.h > 1;
+    let paint = pen.grid.as_deref().map(Grid::painted_so_far);
+    if pin {
+        // Reserve the first visible row for the column labels. Moving the clip and
+        // scroll origin together leaves every other row, including its hit, in place.
+        pen.area.y += 1;
+        pen.area.h -= 1;
+        pen.top += 1;
     }
-    let where_from = if hidden > 0 {
-        format!("Where from · {hidden} more in the detail")
-    } else {
-        "Where from".to_string()
-    };
-    pen.words((from, r), &where_from, (quiet, true, 85), right);
-    pen.rule((x, r), right, 1.0);
     r += 1;
     let published = research.reference.len();
     for (index, row) in rows.iter().enumerate() {
@@ -3449,6 +3550,12 @@ fn results_table(
             pen.words((x, r), "YOUR RUNS", (theme.accent, true, 75), right);
             r += 1;
         }
+        // A collapsed offscreen result takes exactly one row. Skip measuring its
+        // shortened name and comparing its metrics when only the position matters.
+        if page.row != Some(index) && pen.y(r).is_none() {
+            r += 1;
+            continue;
+        }
         let on = pen.spot((x, r), (right - x, 1), Hit::Row(index));
         if page.row == Some(index) {
             pen.band((x, r), (right - x, 1), theme.tint);
@@ -3459,7 +3566,14 @@ fn results_table(
             Row::Published(p) => (&p.name, &p.metrics, true),
             Row::Run(run) => (&run.name, &run.metrics, run.completed()),
         };
-        pen.words((x, r), name, (text, false, 100), x + names - 1);
+        let fold = if page.row == Some(index) {
+            "⌄"
+        } else {
+            "›"
+        };
+        pen.words((x, r), fold, (quiet, true, 100), x + 2);
+        let label = run_label(name, names.saturating_sub(3), Font::default(), pen.measure);
+        pen.words((x + 2, r), &label, (text, false, 100), x + names - 1);
         for (metric, end) in &columns {
             match metrics.get(*metric) {
                 Some(value) => {
@@ -3505,15 +3619,39 @@ fn results_table(
             });
         }
     }
+    if pin {
+        keep_in(pen.grid.as_deref_mut(), paint, pen.area);
+        pen.area = area;
+        pen.top = top;
+    }
+    if header >= top || (pin && top < r) {
+        let r = header.max(top);
+        pen.words((x, r), "Model", (quiet, true, 85), x + names);
+        for (metric, end) in &columns {
+            let label = if lower_is_better(metric) {
+                format!("{metric} ↓")
+            } else {
+                (*metric).clone()
+            };
+            pen.words_right_bold((*end, r), &label, (quiet, true, 85));
+        }
+        let where_from = if hidden > 0 {
+            format!("Where from · +{hidden}")
+        } else {
+            "Where from".to_string()
+        };
+        pen.words((from, r), &where_from, (quiet, true, 85), right);
+        pen.rule((x, r), right, 1.0);
+    }
     r += 1;
-    // A line of reading width, as a page keeps.
-    r += pen.para(
-        (x, r),
+    let mut note = String::from(
         "Published rows come from the reference file. Each run supplies its own results file. \
          Bold marks the best value among published rows and completed runs.",
-        (quiet, 85),
-        right.min(x + 100),
     );
+    if hidden > 0 {
+        note.push_str(" Open a row to see all its metrics.");
+    }
+    r += pen.para((x, r), &note, (quiet, 85), right.min(x + 100));
     r
 }
 
@@ -3534,8 +3672,20 @@ fn row_detail(
         Row::Published(p) => (&p.name, &p.metrics),
         Row::Run(run) => (&run.name, &run.metrics),
     };
-    pen.words((x, r), name, (text, true, 105), right);
-    r += 1;
+    let title_font = Font {
+        bold: true,
+        size: 105,
+        ..Font::default()
+    };
+    for line in crate::threads::wrap_in(
+        name,
+        f32::from(right.saturating_sub(x).max(1)),
+        title_font,
+        pen.measure,
+    ) {
+        pen.words((x, r), &line, (text, true, 105), right);
+        r += 1;
+    }
     let said = match row {
         Row::Published(p) => {
             let mut said = "Published numbers".to_string();
@@ -3696,7 +3846,8 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
         if on {
             pen.band((x, r), (right - x, 1), theme.page_hover);
         }
-        pen.words((x, r), &section.title, (text, false, 100), x + titles);
+        pen.words((x, r), "›", (quiet, true, 100), x + titles.min(2));
+        pen.words((x + 2, r), &section.title, (text, false, 100), x + titles);
         let end = pen.chip((f32::from(x + titles + 1), r), state, color);
         let words = match section.words {
             0 if section.todo => "a TODO, no words yet".to_string(),

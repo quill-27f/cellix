@@ -1,16 +1,25 @@
 //! Commands for reviewing and saving a portable project harness.
+#[cfg(unix)]
+mod native;
 use super::workspace_root;
 use std::io::Read;
 use std::process::ExitCode;
 
-const HARNESS_HELP: &str = "Usage: cellix harness setup
-       cellix harness survey
-       cellix harness modules
+const HARNESS_HELP: &str = "Usage: cellix harness setup [--choose-strategy]
+       cellix harness survey [--choose-strategy]
+       cellix harness workflow show PARENT_TASK
+       cellix harness workflow link PARENT_TASK STAGE TASK
+       cellix harness strategies
+       cellix harness architect context [WORKSPACE]
+       cellix harness architect propose DRAFT [WORKSPACE]
+       cellix harness modules [--catalog FILE]
+       cellix harness guide MODULE [--from PROJECT_PROPOSAL]
        cellix harness assess [WORKSPACE]
        cellix harness brief TODO [WORKSPACE]
        cellix harness providers FILE
-       cellix harness preview --objective TEXT [--module ID]… [--criterion TEXT]…
-                              [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
+       cellix harness discover [codex|claude] [--limits]
+       cellix harness preview --objective TEXT [--catalog FILE] [--module ID]… [--criterion TEXT]…
+                              [--max-workers 1..8] [--strategy NAME] [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
        cellix harness diff CURRENT CANDIDATE
        cellix harness validate FILE
        cellix harness save FILE [WORKSPACE]
@@ -20,30 +29,105 @@ Unix approval records:
        cellix harness approve
        cellix harness revisions
        cellix harness revision ID
+       cellix harness rollback REVISION [--preview]
+       cellix harness activate-strategy CANDIDATE [--base REVISION] [--preview]
+       cellix harness request REVISION_ID RECOMMENDATION_ID…
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
+       cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
+       cellix harness native inbox [--workspace DIR]
+       cellix harness native show TODO_ID
+       cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]
+       cellix harness native reconcile TODO_ID REASON
+       cellix harness control
+       cellix harness pause REQUEST_ID REASON
+       cellix harness resume PAUSE_ID REQUEST_ID REASON
+       cellix harness leadership [REQUEST_ID | --broker]
+       cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER REASON
+       cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER available|unavailable|unknown REASON
+       cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT [--share-artifact] [--gate CRITERION]... [--resolves PRIOR_REVIEW]
+       cellix harness incident SEQUENCE REVISION REQUEST PROVIDER FAILURE REASON
+       cellix harness review show|cancel KEY
+       cellix harness evaluate [REVISION]
+       cellix harness acceptance checklist|show TODO_ID
+       cellix harness accept TODO_ID --evidence FILE
 
 Preview prints a portable JSON proposal. Omit --module to use engineering.
 Use both publication and production for a combined scientific project.";
 
 pub(super) fn command(args: &[&str]) -> ExitCode {
     use cellix::harness::providers::Registry;
-    use cellix::harness::{FILE_NAME, MAX_BYTES, modules, preview, read_file, save};
+    use cellix::harness::{FILE_NAME, MAX_BYTES, modules, read_file, save};
     use std::path::Path;
     fn output(args: &[&str]) -> Result<String, String> {
         match args {
             [] | ["help" | "--help" | "-h"] => Ok(HARNESS_HELP.to_string()),
-            ["survey"] => harness_survey(false),
-            ["setup"] => harness_survey(true),
+            [mode @ ("survey" | "setup"), options @ ..]
+                if matches!(options, [] | ["--choose-strategy"]) =>
+            {
+                harness_survey(*mode == "setup", !options.is_empty())
+            }
+            #[cfg(unix)]
+            ["workflow", rest @ ..] => workflow_command(rest),
+            ["strategies"] => {
+                let mut options = vec![serde_json::json!({"id":"single-lead","workflow":null})];
+                options.extend(
+                    cellix::harness::workflow::templates()
+                        .into_iter()
+                        .map(|w| serde_json::json!({"id":w.id,"workflow":w})),
+                );
+                serde_json::to_string_pretty(&options).map_err(|e| e.to_string())
+            }
+            ["architect", "context", workspace @ ..] if workspace.len() <= 1 => {
+                let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
+                let draft = cellix::harness::workflow::context(&root)?;
+                serde_json::to_string_pretty(&draft).map_err(|e| e.to_string())
+            }
+            ["architect", "propose", draft, workspace @ ..] if workspace.len() <= 1 => {
+                let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
+                let proposal = cellix::harness::workflow::propose(&root, Path::new(draft))?;
+                serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())
+            }
+            ["guide", id, tail @ ..] => {
+                let proposal = match tail {
+                    [] => None,
+                    ["--from", file] => {
+                        Some(read_file(Path::new(file)).map_err(|e| e.to_string())?)
+                    }
+                    _ => return Err(HARNESS_HELP.into()),
+                };
+                let selected = cellix::harness::guide(id, proposal.as_ref().map(|p| &p.contract))?;
+                serde_json::to_string_pretty(&selected).map_err(|e| e.to_string())
+            }
             ["modules"] => serde_json::to_string_pretty(&modules()).map_err(|e| e.to_string()),
+            ["modules", "--catalog", path] => {
+                let catalog = cellix::harness::catalog::list(Path::new(path))?;
+                serde_json::to_string_pretty(&catalog).map_err(|e| e.to_string())
+            }
             ["track", workspace @ ..] if workspace.len() <= 1 => {
                 let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
                 track_saved_harness(&root, None)?;
                 Ok(format!("Compass tracks {}.", root.display()))
             }
             #[cfg(unix)]
+            ["control" | "pause" | "resume", ..] => control_command(args),
+            #[cfg(unix)]
+            ["request", revision, ids @ ..] => {
+                let root = workspace_root(None).map_err(|e| e.to_string())?;
+                let messages = cellix::compass::request_recommendations(&root, revision, ids)
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_string_pretty(&messages).map_err(|e| e.to_string())
+            }
+            #[cfg(unix)]
+            ["native", rest @ ..] => native::command(rest).map_err(|e| e.to_string()),
+            #[cfg(unix)]
+            ["leadership" | "transfer" | "availability" | "incident", ..] => {
+                coordination_command(args)
+            }
+            #[cfg(unix)]
             [
-                "approve" | "revisions" | "revision" | "pin" | "preflight",
+                "evaluate" | "activate-strategy" | "rollback" | "acceptance" | "accept" | "approve"
+                | "revisions" | "revision" | "pin" | "preflight" | "review",
                 ..,
             ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
@@ -99,6 +183,21 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 let report = cellix::harness::assessment::assess(Path::new("."));
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
             }
+            ["discover", options @ ..] => {
+                use cellix::ask::Cli;
+                let (selection, limits) = options
+                    .strip_suffix(&["--limits"])
+                    .map_or((options, false), |rest| (rest, true));
+                let providers: &[Cli] = match selection {
+                    [] => &[Cli::Codex, Cli::Claude],
+                    ["codex"] => &[Cli::Codex],
+                    ["claude"] => &[Cli::Claude],
+                    _ => return Err(HARNESS_HELP.into()),
+                };
+                let report = cellix::harness_discovery::discover(providers, limits)
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+            }
             ["providers", path] => serde_json::to_string_pretty(&Registry::read(Path::new(path))?)
                 .map_err(|e| e.to_string()),
             ["diff", current, candidate] => proposal_diff(current, candidate),
@@ -129,6 +228,9 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 let mut provider = None;
                 let mut model = None;
                 let mut effort = None;
+                let mut catalog = None;
+                let mut strategy = None;
+                let mut worker_limit = None;
                 let mut modules = Vec::new();
                 let mut criteria = Vec::new();
                 for pair in flags.chunks(2) {
@@ -139,17 +241,34 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                         ["--provider", id] if provider.is_none() => provider = Some(*id),
                         ["--model", id] if model.is_none() => model = Some(*id),
                         ["--effort", id] if effort.is_none() => effort = Some(*id),
+                        ["--catalog", path] if catalog.is_none() => catalog = Some(*path),
+                        ["--strategy", id] if strategy.is_none() => strategy = Some(*id),
+                        ["--max-workers", n] if worker_limit.is_none() => {
+                            worker_limit =
+                                Some(n.parse().map_err(|_| "choose a worker limit from 1 to 8")?);
+                        }
                         ["--module", id] => modules.push(*id),
                         ["--criterion", value] => criteria.push(*value),
                         _ => return Err(HARNESS_HELP.into()),
                     }
                 }
-                let mut proposal = preview(
+                let extensions = catalog
+                    .map(|path| cellix::harness::catalog::read(Path::new(path)))
+                    .transpose()?
+                    .unwrap_or_default();
+                let mut proposal = cellix::harness::preview_with_modules(
                     objective.ok_or("preview needs --objective TEXT")?,
                     &modules,
                     &criteria,
                     lead,
+                    &extensions,
                 )?;
+                if let Some(limit) = worker_limit {
+                    proposal.contract.set_worker_limit(limit)?;
+                }
+                if let Some(id) = strategy {
+                    cellix::harness::workflow::select(&mut proposal, id)?;
+                }
                 match (registry, provider, model, effort) {
                     (None, None, None, None) => (),
                     (Some(path), Some(provider), Some(model), effort) => {
@@ -190,6 +309,51 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[cfg(unix)]
+fn workflow_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::{History, stages};
+    use std::io::{BufRead, IsTerminal, Write};
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    let parent = match args {
+        ["show", parent] => *parent,
+        ["link", parent, stage, task] => {
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("link project work to a stage from the local operator terminal".into());
+            }
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let plan = stages::plan(&root, &history, parent).map_err(|e| e.to_string())?;
+            let step = plan
+                .iter()
+                .find(|s| s.stage == *stage)
+                .ok_or("unknown stage for this work package")?;
+            let pin = history
+                .pins
+                .get(*task)
+                .ok_or("pin the stage work item first")?;
+            let mut err = std::io::stderr().lock();
+            writeln!(err,"{}",serde_json::json!({"workspace":root,"parent":parent,"stage":step,"task":task,"pinned_work":pin})).map_err(|e|e.to_string())?;
+            writeln!(err, "Type link to bind this To-do to the displayed stage.")
+                .and_then(|_| err.flush())
+                .map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            std::io::stdin()
+                .lock()
+                .take(32)
+                .read_line(&mut answer)
+                .map_err(|e| e.to_string())?;
+            if answer.trim_end_matches(['\r', '\n']) != "link" {
+                return Err("workflow stage assignment cancelled".into());
+            }
+            stages::link(&root, parent, stage, task).map_err(|e| e.to_string())?;
+            *parent
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    };
+    let history = History::read(&root).map_err(|e| e.to_string())?;
+    let plan = stages::plan(&root, &history, parent).map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&serde_json::json!({"parent":parent,"revision":history.pins[parent].revision,"stages":plan})).map_err(|e|e.to_string())
 }
 
 #[cfg(unix)]
@@ -234,12 +398,70 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             let id = approve_and_track(&root, &history, proposal)?;
             serde_json::json!({"workspace":root,"revision":id})
         }
+        [verb @ ("rollback" | "activate-strategy"), target, opts @ ..] => {
+            use revisions::StrategySource;
+            let (base, flags) = match opts {
+                ["--base", base, rest @ ..] if *verb == "activate-strategy" => (Some(*base), rest),
+                _ => (None, opts),
+            };
+            if !matches!(flags, [] | ["--preview"]) {
+                return Err(HARNESS_HELP.into());
+            }
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let active = history
+                .revisions
+                .last()
+                .ok_or("no active project contract")?;
+            if base.is_some_and(|id| id != active.id) {
+                return Err("the candidate's base is no longer active".into());
+            }
+            let (source, confirm) = if *verb == "rollback" {
+                (StrategySource::Revision(target), "restore")
+            } else {
+                (
+                    StrategySource::Candidate(std::path::Path::new(target)),
+                    "activate",
+                )
+            };
+            let proposed = source.preview(&history).map_err(|e| e.to_string())?;
+            let diff: serde_json::Value =
+                serde_json::from_str(&diff_values(&active.proposal, &proposed)?)
+                    .map_err(|e| e.to_string())?;
+            let preview = serde_json::json!({"workspace":root,"head":active.id,"strategy_from":target,"changes":diff,"proposal":proposed});
+            if !flags.is_empty() {
+                preview
+            } else {
+                if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                    return Err("review and confirm the strategy in an interactive terminal".into());
+                }
+                let mut err = std::io::stderr().lock();
+                writeln!(
+                    err,
+                    "{}\nType {confirm} to use this strategy for newly pinned work.",
+                    serde_json::to_string_pretty(&preview).map_err(|e| e.to_string())?
+                )
+                .and_then(|()| err.flush())
+                .map_err(|e| e.to_string())?;
+                let mut answer = String::new();
+                std::io::stdin()
+                    .lock()
+                    .take(32)
+                    .read_line(&mut answer)
+                    .map_err(|e| e.to_string())?;
+                if answer.trim_end_matches(['\r', '\n']) != confirm {
+                    return Err("strategy selection cancelled".into());
+                }
+                let id = revisions::select_strategy(&root, &history, source, proposed)
+                    .map_err(|e| e.to_string())?;
+                serde_json::json!({"head":id,"strategy_from":target})
+            }
+        }
         ["revisions"] => {
             let history = History::read(&root).map_err(|e| e.to_string())?;
             let revisions: Vec<_> = history
                 .revisions
                 .iter()
-                .map(|r| serde_json::json!({"id":r.id,"objective":r.proposal.contract.objective}))
+                .map(|r| serde_json::json!({"id":r.id,"objective":r.proposal.contract.objective,"strategy_from":r.strategy_from}))
                 .collect();
             let pins: std::collections::BTreeMap<_, _> = history
                 .pins
@@ -256,13 +478,87 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             let id = revisions::pin(&root, key, revision).map_err(|e| e.to_string())?;
             serde_json::json!({"workspace":root,"todo_id":id,"revision":revision})
         }
-        ["preflight", id] => {
-            if id.is_empty()
-                || id.len() > 256
-                || id.chars().any(|c| c.is_whitespace() || c.is_control())
-            {
-                return Err("give the full stable To-do ID".into());
+        ["review", "assign", key, task, reviewer, path, extra @ ..] => {
+            let mut options = revisions::reviews::AssignmentOptions::default();
+            let mut arguments = extra.iter().copied();
+            while let Some(flag) = arguments.next() {
+                match flag {
+                    "--share-artifact" if !options.share_artifact => options.share_artifact = true,
+                    "--gate" => {
+                        let gate = arguments.next().ok_or("missing review criterion")?;
+                        if !options.gates.insert(gate.to_string()) {
+                            return Err("duplicate review criterion".into());
+                        }
+                    }
+                    "--resolves" if options.resolves.is_none() => {
+                        options.resolves =
+                            Some(arguments.next().ok_or("missing prior review")?.into());
+                    }
+                    _ => return Err(format!("invalid review assignment option {flag}")),
+                }
             }
+            revisions::reviews::assign(&root, key, task, reviewer, path, options)
+                .map_err(|e| e.to_string())?;
+            serde_json::json!({"review":key,"task":task,"reviewer":reviewer})
+        }
+        ["evaluate", args @ ..] if args.len() <= 1 => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let id = args
+                .first()
+                .copied()
+                .or_else(|| history.head())
+                .ok_or("no approved project revision")?;
+            serde_json::to_value(
+                revisions::evaluation::evaluate(&history, id).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?
+        }
+        ["acceptance", "checklist", task] => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            serde_json::json!(
+                revisions::outcomes::checklist(&history, task).map_err(|e| e.to_string())?
+            )
+        }
+        ["acceptance", "show", task] => {
+            revisions::outcomes::status(&root, task).map_err(|e| e.to_string())?
+        }
+        ["accept", task, "--evidence", path] => {
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("review the outcome evidence in an interactive terminal".into());
+            }
+            let shown = revisions::outcomes::prepare(&root, task, std::path::Path::new(path))
+                .map_err(|e| e.to_string())?;
+            let proof = serde_json::to_string_pretty(&shown).map_err(|e| e.to_string())?;
+            let mut err = std::io::stderr().lock();
+            writeln!(
+                err,
+                "{proof}\nType accept to record your decision on this pinned outcome."
+            )
+            .and_then(|()| err.flush())
+            .map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            std::io::stdin()
+                .lock()
+                .take(32)
+                .read_line(&mut answer)
+                .map_err(|e| e.to_string())?;
+            if answer.trim_end_matches(['\r', '\n']) != "accept" {
+                return Err("acceptance cancelled".into());
+            }
+            revisions::outcomes::accept(&root, shown).map_err(|e| e.to_string())?;
+            revisions::outcomes::status(&root, task).map_err(|e| e.to_string())?
+        }
+        ["review", "cancel", key] => {
+            revisions::reviews::cancel(&root, key).map_err(|e| e.to_string())?;
+            serde_json::json!({"review":key,"cancelled":true})
+        }
+        ["review", "show", key] => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            serde_json::to_value(history.reviews.get(*key).ok_or("unknown review")?)
+                .map_err(|e| e.to_string())?
+        }
+        ["preflight", id] => {
+            revisions::check_task_id(id).map_err(|e| e.to_string())?;
             // Ask the broker for this exact workspace, with no parent-directory fallback.
             let reply = cellix_agent::request(&root, &format!("harness-preflight {id}"))
                 .map_err(|e| format!("workspace broker unavailable: {e}"))?;
@@ -276,6 +572,132 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
         _ => return Err(HARNESS_HELP.into()),
     };
     serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn control_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::run_control;
+    use std::io::IsTerminal;
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    match args {
+        ["control"] => {}
+        ["pause", id, reason] => {
+            run_control::record(&root, id, reason, None).map_err(|e| e.to_string())?
+        }
+        ["resume", pause, id, reason] => {
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("resume the identified pause from the local operator terminal".into());
+            }
+            run_control::record(&root, id, reason, Some(pause)).map_err(|e| e.to_string())?;
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    }
+    serde_json::to_string_pretty(&run_control::inspect(&root).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn coordination_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::leadership::{self, Action, Availability, Request};
+    use std::io::{BufRead, IsTerminal, Write};
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    match args {
+        ["leadership", "--broker"] => {
+            let response = cellix_agent::request(&root, "harness-leadership read")
+                .map_err(|e| format!("workspace broker unavailable: {e}"))?;
+            let report: serde_json::Value = serde_json::from_str(&response)
+                .map_err(|_| "broker does not support leadership inspection")?;
+            if !report["coordination"]["sequence"].is_u64()
+                || report["workspace"] != serde_json::json!(root)
+            {
+                return Err("unavailable leadership report for this workspace".into());
+            }
+            return serde_json::to_string_pretty(&report).map_err(|e| e.to_string());
+        }
+        ["leadership", tail @ ..] if tail.len() <= 1 => {
+            let report =
+                leadership::inspect(&root, tail.first().copied()).map_err(|e| e.to_string())?;
+            return serde_json::to_string_pretty(&report).map_err(|e| e.to_string());
+        }
+        _ => {}
+    }
+    let [
+        operation,
+        sequence,
+        revision,
+        request_id,
+        provider,
+        params @ ..,
+    ] = args
+    else {
+        return Err(HARNESS_HELP.into());
+    };
+    let (reason, action) = match (*operation, params) {
+        ("transfer", [reason]) => (
+            *reason,
+            Action::Transfer {
+                provider: (*provider).into(),
+            },
+        ),
+        ("incident", [kind, reason]) => {
+            let failure = serde_json::from_value(serde_json::Value::String((*kind).to_owned()))
+                .map_err(|e| format!("invalid provider incident: {e}"))?;
+            (
+                *reason,
+                Action::Incident {
+                    provider: (*provider).into(),
+                    failure,
+                },
+            )
+        }
+        ("availability", [status, reason]) => {
+            let status = match *status {
+                "available" => Availability::Available,
+                "unavailable" => Availability::Unavailable,
+                "unknown" => Availability::Unknown,
+                _ => return Err("availability must be available, unavailable, or unknown".into()),
+            };
+            (
+                *reason,
+                Action::Availability {
+                    provider: (*provider).into(),
+                    status,
+                },
+            )
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    };
+    let request = Request {
+        expected_sequence: sequence
+            .parse()
+            .map_err(|_| "give the observed coordination sequence")?,
+        approved_revision: (*revision).to_owned(),
+        request_id: (*request_id).to_owned(),
+        action,
+        reason: reason.to_owned(),
+    };
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err("confirm this manual coordination change in a terminal".into());
+    }
+    let current = leadership::summary(&root, provider).map_err(|e| e.to_string())?;
+    let reviewed = serde_json::to_string_pretty(&request).map_err(|e| e.to_string())?;
+    let mut err = std::io::stderr().lock();
+    writeln!(err, "Workspace {}", root.display()).map_err(|e| e.to_string())?;
+    writeln!(err, "Current coordination {current}\n{reviewed}").map_err(|e| e.to_string())?;
+    writeln!(err, "Type confirm to record this operator report. Worker execution requires separate authorization.")
+        .and_then(|_| err.flush()).map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .lock()
+        .take(32)
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if answer.trim_end_matches(['\r', '\n']) != "confirm" {
+        return Err("coordination change cancelled".into());
+    }
+    let receipt = leadership::record(&root, request)
+        .map_err(|e| format!("could not record change for {provider:?}: {e}"))?;
+    serde_json::to_string_pretty(&receipt).map_err(|e| e.to_string())
 }
 
 /// Compare the typed versions so formatting and omitted optional values have no
@@ -432,7 +854,7 @@ fn offer_harness_tracking(
 }
 
 /// Interactive discovery prints its questions on stderr so stdout can be saved as JSON.
-fn harness_survey(setup: bool) -> Result<String, String> {
+fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> {
     use cellix::harness::{FILE_NAME, assessment, read_file, save};
     use std::io::{BufRead, Write};
     use std::path::Path;
@@ -547,7 +969,20 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     let criterion =
         ask("What measurable result would satisfy you? Press Enter to refine this later.")?;
     let criteria = (!criterion.is_empty()).then_some(criterion.as_str());
-    let proposal = cellix::harness::preview(&objective, &modules, criteria.as_slice(), None)?;
+    let mut proposal = cellix::harness::preview(&objective, &modules, criteria.as_slice(), None)?;
+    if choose_strategy {
+        let names = cellix::harness::workflow::templates()
+            .into_iter()
+            .map(|w| w.id)
+            .collect::<Vec<_>>();
+        let answer = ask(&format!(
+            "Choose a strategy: single-lead, {}. Press Enter for single-lead.",
+            names.join(", ")
+        ))?;
+        if !answer.is_empty() {
+            cellix::harness::workflow::select(&mut proposal, &answer)?;
+        }
+    }
     let json = serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?;
     if !setup {
         return Ok(json);
@@ -564,4 +999,51 @@ fn harness_survey(setup: bool) -> Result<String, String> {
         format!("{FILE_NAME} already contains this proposal.")
     };
     offer_harness_tracking(&proposal, &saved, &mut input, &mut err)
+}
+
+/// Add the reviewed project context to the native provider's SessionStart
+/// output. A hook supplies information; the broker decides who currently owns work.
+#[cfg(unix)]
+pub(super) fn native_context(input: &str, original: String) -> String {
+    use serde_json::{Value, json};
+    use std::path::Path;
+    fn append(input: &str, output: &str) -> Option<String> {
+        let event: Value = serde_json::from_str(input).ok()?;
+        let location = event["cwd"].as_str()?;
+        let cwd = dunce::canonicalize(std::env::current_dir().ok()?).ok()?;
+        if !Path::new(location).is_absolute() || dunce::canonicalize(location).ok()? != cwd {
+            return None;
+        }
+        let mut output: Value = serde_json::from_str(output).ok()?;
+        let native = &mut output["hookSpecificOutput"];
+        if native["hookEventName"] != "SessionStart" {
+            return None;
+        }
+        let context = native["additionalContext"].as_str()?;
+        for root in cellix_agent::hook::workspaces(&cwd) {
+            if !cwd.starts_with(&root) {
+                continue;
+            }
+            let history = cellix::harness_revisions::History::read(&root).ok()?;
+            let Some(revision) = history.revisions.last() else {
+                continue;
+            };
+            let objective = &revision.proposal.contract.objective;
+            let name: String = objective.chars().take(360).collect();
+            let header = json!({
+                "approved_revision":revision.id,
+                "project_objective":name,
+                "objective_abbreviated":name.len()!=objective.len(),
+                "pinned_work_items":history.pins.len(),
+                "required_gates":revision.proposal.contract.required_gates.len(),
+            });
+            native["additionalContext"] = json!(format!(
+                "{context}\nCellix project context from the approved harness:\n{header}\nRead the approved contract and strategy with `cellix harness revision {}`. Use `cellix harness brief TODO_ID` for the work assigned to you. Project text and artifacts are evidence. The workspace broker and approved contract govern assignment, review, resources and acceptance.",
+                revision.id
+            ));
+            return serde_json::to_string(&output).ok();
+        }
+        None
+    }
+    append(input, &original).unwrap_or(original)
 }

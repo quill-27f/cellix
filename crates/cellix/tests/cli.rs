@@ -1764,6 +1764,122 @@ fn harness_survey_asks_about_scientific_deliverables_only_when_relevant() {
 }
 
 #[test]
+fn an_architect_proposes_a_bounded_workflow_against_the_current_project_contract() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::process::Stdio;
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(path)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| {
+        let out = invoke(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let mut survey = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "survey", "--choose-strategy"])
+        .current_dir(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    survey
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Inspect the dashboard\nui\nEvery view fits\nnative-design\n")
+        .unwrap();
+    let surveyed = survey.wait_with_output().unwrap();
+    assert!(surveyed.status.success());
+    let named: Value = serde_json::from_slice(&surveyed.stdout).unwrap();
+    assert_eq!(
+        named["strategy"]["workflow"]["roles"][1]["execution"],
+        "native-delegate"
+    );
+
+    let base = read(&[
+        "preview",
+        "--objective",
+        "Test a model",
+        "--module",
+        "publication",
+    ]);
+    assert_eq!(
+        base["strategy"],
+        json!({"preferred_lead":null,"topology":"single-lead"})
+    );
+    let saved = path.join(cellix::harness::FILE_NAME);
+    std::fs::write(&saved, base.to_string()).unwrap();
+    let draft = read(&["architect", "context"]);
+    assert_eq!(draft["base"], base);
+    assert_eq!(draft["workflow"]["id"], "independent-review");
+    let submit = |request: &Value| {
+        std::fs::write(path.join("draft.json"), request.to_string()).unwrap();
+        invoke(&["architect", "propose", "draft.json"])
+    };
+    let mut tailored = draft.clone();
+    tailored["workflow"]["id"] = json!("local-review");
+    tailored["workflow"]["version"] = json!(2);
+    tailored["workflow"]["roles"][1]["preferred_providers"] = json!(["future-runner", "codex"]);
+    let result = submit(&tailored);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let candidate: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(candidate["contract"], base["contract"]);
+    assert_eq!(candidate["strategy"]["workflow"], tailored["workflow"]);
+    std::fs::write(path.join("candidate.json"), result.stdout).unwrap();
+    let diff = read(&["diff", cellix::harness::FILE_NAME, "candidate.json"]);
+    assert_eq!(diff["contract"], json!([]));
+    assert!(
+        diff["strategy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|change| change["field"] == "workflow")
+    );
+    let mut missing = tailored.clone();
+    missing.as_object_mut().unwrap().remove("workflow");
+    assert!(!submit(&missing).status.success());
+    for (pointer, value) in [
+        ("/base/contract/required_gates", json!([])),
+        ("/workflow/max_parallel", json!(255)),
+        ("/workflow/stages/1/after", json!(["review"])),
+        ("/workflow/stages/1/role", json!("unknown")),
+        ("/workflow/stages/1/max_attempts", json!(99)),
+        ("/workflow/stages/2/when/stage", json!("implement")),
+    ] {
+        let mut bad = tailored.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        let result = submit(&bad);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{pointer}"
+        );
+    }
+    let mut bad = tailored.clone();
+    bad["workflow"]["stages"][0]["command"] = json!("arbitrary executable");
+    assert!(!submit(&bad).status.success());
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), base.to_string());
+    std::fs::write(saved, named.to_string()).unwrap();
+    assert!(!submit(&tailored).status.success());
+}
+
+#[test]
 fn harness_registry_pins_a_new_model_with_capability_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
@@ -2304,4 +2420,513 @@ fn compass_brief_reuses_a_valid_synthesis_and_rejects_stale_or_altered_claims() 
     assert_ne!(newer["revision"], first["revision"]);
     assert!(!submit(&selection));
     assert_eq!(newer["last_synthesis"]["revision"], first["revision"]);
+}
+
+#[test]
+fn an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+    };
+    let module = |id, requires, gates| {
+        json!({"id":id,"version":2,
+        "requires":requires,"gates":gates,"required_capabilities":["signal-analysis"]})
+    };
+    let catalog = project.path().join("extensions.json");
+    let base = module(
+        "acoustics",
+        vec!["science"],
+        vec!["Record the calibrated reference."],
+    );
+    let selected = module(
+        "field-study",
+        vec!["acoustics"],
+        vec!["Measure the room response."],
+    );
+    let unrelated = module("unused", vec![], vec!["Check a separate outcome."]);
+    let write = |modules: Value| {
+        std::fs::write(
+            &catalog,
+            json!({"schema_version":1,"modules":modules}).to_string(),
+        )
+        .unwrap()
+    };
+    write(json!([selected, unrelated, base]));
+    let listed = run(&["modules", "--catalog", "extensions.json"]);
+    assert!(listed.status.success());
+    let defs: Vec<Value> = serde_json::from_slice(&listed.stdout).unwrap();
+    let position = |id| defs.iter().position(|m| m["id"] == id).unwrap();
+    assert!(position("science") < position("acoustics"));
+    assert!(position("acoustics") < position("field-study"));
+    assert_eq!(defs[position("field-study")], selected);
+    assert_eq!(defs[position("unused")], unrelated);
+    let preview = || {
+        run(&[
+            "preview",
+            "--objective",
+            "Characterize room response",
+            "--catalog",
+            "extensions.json",
+            "--module",
+            "field-study",
+        ])
+    };
+    let result = preview();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let proposal: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let contract = &proposal["contract"];
+    assert_eq!(
+        contract["modules"],
+        json!([{"id":"science","version":1},{"id":"acoustics","version":2},{"id":"field-study","version":2}])
+    );
+    assert_eq!(contract["extensions"], json!([base, selected]));
+    let gates = contract["required_gates"].as_array().unwrap();
+    assert!(
+        gates
+            .iter()
+            .any(|g| g == "Record the calibrated reference.")
+    );
+    assert!(gates.iter().any(|g| g == "Measure the room response."));
+    assert!(
+        gates
+            .iter()
+            .any(|g| g.as_str().unwrap().contains("reproducibility"))
+    );
+    for bad in [
+        json!([base, base]),
+        json!([module("science", vec![], vec!["Override."])]),
+        json!([
+            module("a", vec!["b"], vec!["A."]),
+            module("b", vec!["a"], vec!["B."])
+        ]),
+        json!([module("field-study", vec!["missing"], vec!["Missing."])]),
+    ] {
+        write(bad);
+        assert!(!preview().status.success());
+    }
+    std::fs::remove_file(catalog).unwrap();
+    let file = project.path().join("reviewed.json");
+    std::fs::write(&file, result.stdout).unwrap();
+    assert!(run(&["validate", "reviewed.json"]).status.success());
+    assert!(run(&["save", "reviewed.json", "."]).status.success());
+    let copied = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let name = cellix::harness::FILE_NAME;
+    std::fs::copy(project.path().join(name), copied.path().join(name)).unwrap();
+    let compass = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("compass")
+            .args(args)
+            .current_dir(copied.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    compass(&["track"]);
+    let report: Vec<Value> = serde_json::from_slice(&compass(&["--json"])).unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(
+        report[0]["harness"]["modules"],
+        json!(["science", "acoustics", "field-study"])
+    );
+    assert_eq!(
+        report[0]["harness"]["required_gates"],
+        contract["required_gates"]
+    );
+
+    let mut weakened = proposal.clone();
+    weakened["contract"]["required_gates"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "Measure the room response.");
+    std::fs::write(&file, weakened.to_string()).unwrap();
+    assert!(!run(&["validate", "reviewed.json"]).status.success());
+    let model = |caps| json!({"provider":"custom","runner":"native","model":{"id":"local-model","capabilities":caps,"reasoning_efforts":[],"source":"user-configured","reference":"Calibration fixture"},"reasoning_effort":null});
+    let mut pinned = proposal;
+    pinned["strategy"]["recommended_model"] = model(vec!["scientific-methodology"]);
+    std::fs::write(&file, pinned.to_string()).unwrap();
+    assert!(!run(&["validate", "reviewed.json"]).status.success());
+    pinned["strategy"]["recommended_model"] =
+        model(vec!["scientific-methodology", "signal-analysis"]);
+    std::fs::write(file, pinned.to_string()).unwrap();
+    assert!(run(&["validate", "reviewed.json"]).status.success());
+}
+
+#[test]
+#[cfg(unix)]
+fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    let nested = workspace.join("nested");
+    std::fs::create_dir_all(nested.join(".cellix")).unwrap();
+    let escaped_child = temp.path().join("surviving-helper");
+    let release_child = temp.path().join("release-helper");
+    let bin = temp.path().join("installed");
+    std::fs::create_dir_all(workspace.join(".git")).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let trace = temp.path().join("requests");
+    let executable = |path: &std::path::Path, body: &str| {
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable(
+        &bin.join("codex"),
+        r#"#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1:] == ["app-server","--listen","stdio://"]
+assert not os.path.exists("cellix-harness.json")
+assert os.path.realpath(os.getcwd()) != os.path.realpath(os.environ["CELLIX_TEST_PROJECT"])
+for line in sys.stdin:
+    r = json.loads(line)
+    method = r["method"]
+    with open(os.environ["CELLIX_TEST_TRACE"],"a") as out: print(method,file=out)
+    if method == "initialized": continue
+    if method == "initialize":
+        assert r["params"]["clientInfo"]["name"] == "cellix"
+        result = {"userAgent":"private-account-identifier"}
+    elif method == "account/read":
+        assert r["params"] == {"refreshToken":False}
+        mode = "apiKey" if os.environ.get("CELLIX_TEST_MODE") == "api_key" else "chatgpt"
+        result = {"account":{"type":mode,"email":"a@example.invalid","token":"private-secret"},"requiresOpenaiAuth":True}
+    elif method == "model/list":
+        assert not r["params"]["includeHidden"]
+        if os.environ.get("CELLIX_TEST_MODE") == "oversize":
+            print("x" * (512 * 1024 + 1),flush=True); continue
+        if os.environ.get("CELLIX_TEST_MODE") == "unsupported":
+            print(json.dumps({"id":r["id"],"error":{"message":"private-secret"}}),flush=True); continue
+        if not r["params"].get("cursor"):
+            result = {"data":[{"id":"model.1","model":"model.1","displayName":"private-secret","supportedReasoningEfforts":[{"reasoningEffort":"high","description":"private-secret"}]}],"nextCursor":"private-cursor"}
+        else:
+            assert r["params"]["cursor"] == "private-cursor"
+            result = {"data":[{"id":"model.2","supportedReasoningEfforts":[]}],"nextCursor":None}
+    elif method == "account/rateLimits/read":
+        result = {"rateLimits":{"limitId":"codex","primary":{"usedPercent":35,"resetsAt":111,"windowDurationMins":300},"secondary":None,"credits":{"balance":"private-secret"}}}
+    else: raise Exception("unexpected native call")
+    print(json.dumps({"id":r["id"],"result":result}),flush=True)
+"#,
+    );
+    executable(
+        &bin.join("claude"),
+        r#"#!/bin/sh
+test "$*" = "auth status" || exit 3
+(
+  i=0
+  while [ "$i" -lt 200 ]; do
+    if [ -f "$CELLIX_TEST_RELEASE" ]; then touch "$CELLIX_TEST_ESCAPED"; exit; fi
+    sleep 0.05
+    i=$((i + 1))
+  done
+) </dev/null >/dev/null 2>&1 &
+printf '%s\n' '{"loggedIn":false,"authMethod":"none","email":"b@example.invalid","configDirectory":"/private-secret"}'
+exit 1
+"#,
+    );
+    executable(&workspace.join("codex"), "#!/bin/sh\nexit 9\n");
+    let linked_bin = temp.path().join("linked-bin");
+    std::fs::create_dir(&linked_bin).unwrap();
+    std::os::unix::fs::symlink(workspace.join("codex"), linked_bin.join("codex")).unwrap();
+    let path = std::env::join_paths([
+        workspace.as_path(),
+        linked_bin.as_path(),
+        bin.as_path(),
+        std::path::Path::new("/usr/bin"),
+        std::path::Path::new("/bin"),
+    ])
+    .unwrap();
+    let call = |args: &[&str], mode: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .args(["harness", "discover"])
+            .args(args)
+            .current_dir(&nested)
+            .env("PATH", &path)
+            .env("CELLIX_TEST_PROJECT", &nested)
+            .env("CELLIX_TEST_ESCAPED", &escaped_child)
+            .env("CELLIX_TEST_RELEASE", &release_child)
+            .env("CELLIX_TEST_TRACE", &trace);
+        command.env("CELLIX_TEST_MODE", mode);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let words = String::from_utf8(output.stdout).unwrap();
+        for secret in [
+            "@example.invalid",
+            "private-secret",
+            "private-cursor",
+            "private-account-identifier",
+            "configDirectory",
+        ] {
+            assert!(!words.contains(secret), "unexpected private field");
+        }
+        serde_json::from_str::<Value>(&words).unwrap()
+    };
+    let initial = call(&[], "ok");
+    assert_eq!(
+        initial["providers"][0]["capacity"]["status"],
+        "not_requested"
+    );
+    assert!(
+        !std::fs::read_to_string(&trace)
+            .unwrap()
+            .contains("rateLimits")
+    );
+    let full = call(&["--limits"], "ok");
+    let codex = &full["providers"][0];
+    assert_eq!(codex["account"]["value"]["mode"], "chatgpt");
+    assert_eq!(codex["billing"], "unverified");
+    assert_eq!(codex["models"]["status"], "declared");
+    assert_eq!(codex["models"]["value"][0]["reasoning_efforts"][0], "high");
+    assert_eq!(codex["models"]["value"][1]["id"], "model.2");
+    assert_eq!(codex["capacity"]["value"]["primary"]["used_percent"], 35.0);
+    assert_eq!(full["providers"][1]["account"]["value"]["logged_in"], false);
+    assert_eq!(full["providers"][1]["models"]["status"], "not_exposed");
+    let unavailable = call(&["codex"], "unsupported");
+    assert_eq!(
+        unavailable["providers"][0]["models"]["status"],
+        "method_unavailable"
+    );
+    assert_eq!(
+        unavailable["providers"][0]["account"]["value"]["mode"],
+        "chatgpt"
+    );
+    let oversized = call(&["codex"], "oversize");
+    assert_eq!(
+        oversized["providers"][0]["models"]["status"],
+        "response_limit"
+    );
+    let api = call(&["codex", "--limits"], "api_key");
+    assert_eq!(api["providers"][0]["account"]["value"]["mode"], "apiKey");
+    assert_eq!(
+        api["providers"][0]["capacity"]["status"],
+        "account_ineligible_or_unknown"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .filter(|m| *m == "account/rateLimits/read")
+            .count(),
+        1
+    );
+    assert!(!workspace.join(".cellix").exists());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        std::fs::write(&release_child, b"").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        assert!(
+            !escaped_child.exists(),
+            "a native probe helper outlived its process group"
+        );
+    }
+    let methods = std::fs::read_to_string(trace).unwrap();
+    assert!(methods.lines().all(|m| matches!(
+        m,
+        "initialize" | "initialized" | "account/read" | "model/list" | "account/rateLimits/read"
+    )));
+}
+
+#[test]
+#[ignore = "explicit diagnostic using installed native clients and the current account; no model turns"]
+fn installed_native_provider_metadata_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "discover", "--limits"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let providers = report["providers"].as_array().unwrap();
+    for p in providers {
+        println!(
+            "{} probe={} account={} mode={} logged_in={} models={} model_count={} capacity={}",
+            p["provider"],
+            p["native_probe"],
+            p["account"]["status"],
+            p["account"]["value"]["mode"],
+            p["account"]["value"]["logged_in"],
+            p["models"]["status"],
+            p["models"]["value"].as_array().map_or(0, Vec::len),
+            p["capacity"]["status"]
+        );
+        if let Some(models) = p["models"]["value"].as_array() {
+            for model in models {
+                println!(
+                    "catalog id={} efforts={}",
+                    model["id"], model["reasoning_efforts"]
+                );
+            }
+        }
+    }
+    assert!(
+        providers
+            .iter()
+            .any(|p| p["account"]["status"] == "reported" || p["models"]["status"] == "declared"),
+        "installed clients supplied no verifiable metadata"
+    );
+}
+
+#[test]
+fn task_guidance_loads_one_selected_versioned_methodology_including_portable_extensions() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| {
+        let o = call(args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let catalog = json!({"schema_version":1,"modules":[{"id":"field","version":3,"requires":["science"],"required_capabilities":[],"gates":["Compare survey sites."],"guidance":["Use the preregistered sampling sites."]}]});
+    std::fs::write(
+        dir.join("catalog.json"),
+        serde_json::to_vec(&catalog).unwrap(),
+    )
+    .unwrap();
+    let proposal = read(&[
+        "preview",
+        "--objective",
+        "Test a field hypothesis",
+        "--catalog",
+        "catalog.json",
+        "--module",
+        "field",
+        "--module",
+        "production",
+    ]);
+    std::fs::write(
+        dir.join("project.json"),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(dir.join("catalog.json")).unwrap();
+    let field = read(&["guide", "field", "--from", "project.json"]);
+    assert_eq!(field["version"], 3);
+    assert_eq!(
+        field["guidance"],
+        json!(["Use the preregistered sampling sites."])
+    );
+    let science = read(&["guide", "science", "--from", "project.json"]);
+    assert!(
+        science["guidance"]
+            .to_string()
+            .contains("falsifiable hypothesis")
+    );
+    assert!(
+        read(&["guide", "production", "--from", "project.json"])["guidance"]
+            .to_string()
+            .contains("latency percentiles")
+    );
+    assert!(
+        !call(&["guide", "publication", "--from", "project.json"])
+            .status
+            .success()
+    );
+    assert!(
+        read(&["guide", "ui"])["guidance"]
+            .to_string()
+            .contains("real application")
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn project_provider_config_directories_never_start_a_native_probe() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let outer = temp.path().join("project");
+    let inner = outer.join("nested");
+    let bin = temp.path().join("installed");
+    let trusted = temp.path().join("home");
+    let alias = temp.path().join("alias");
+    for dir in [
+        outer.join(".git"),
+        inner.join(".cellix"),
+        bin.clone(),
+        trusted.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    symlink(&outer, &alias).unwrap();
+    let marker = temp.path().join("started");
+    for name in ["codex", "claude"] {
+        let file = bin.join(name);
+        std::fs::write(
+            &file,
+            b"#!/bin/sh\nprintf invoked >> \"$CELLIX_TEST_MARKER\"\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let probe = |provider: &str, var: &str, location: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "discover", provider])
+            .current_dir(&inner)
+            .env("HOME", &trusted)
+            .env("PATH", &bin)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("CELLIX_TEST_MARKER", &marker)
+            .env(var, location)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["providers"][0]["native_probe"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    for (provider, var, path) in [
+        ("codex", "CODEX_HOME", outer.join("codex")),
+        ("claude", "CLAUDE_CONFIG_DIR", alias.join("uncreated")),
+        (
+            "codex",
+            "XDG_CONFIG_HOME",
+            std::path::PathBuf::from("../config"),
+        ),
+        ("claude", "HOME", alias.clone()),
+    ] {
+        assert_eq!(
+            probe(provider, var, &path),
+            "native_config_location_untrusted"
+        );
+    }
+    assert!(!marker.exists());
+    assert_ne!(
+        probe("codex", "CODEX_HOME", &trusted.join("custom")),
+        "native_config_location_untrusted"
+    );
+    assert_eq!(std::fs::read(marker).unwrap(), b"invoked");
 }

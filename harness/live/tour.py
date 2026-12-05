@@ -2226,7 +2226,7 @@ def compass_scenes(scratch):
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
-             "229-compass-research-completion", "231-compass-project-harness",
+             "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
@@ -2332,6 +2332,8 @@ def compass_scenes(scratch):
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
+    if not only or "243-compass-approved-brief" in only.split(","):
+        approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
     compass_home(tracked)
@@ -2342,6 +2344,45 @@ def compass_scenes(scratch):
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+def approved_brief_scene(scratch, brief):
+    """Exercise operator receipts in the tour's disposable home and project."""
+    import pty
+    root = os.path.join(scratch, "warehouse")
+    os.makedirs(root)
+    env = {**os.environ, "HOME": HOME}
+    cli = [os.path.abspath(binary), "harness"]
+    proposal = os.path.join(root, "cellix-harness.json")
+
+    def confirm(args, answer):
+        # The approval CLI checks both input and its diagnostic stream for a TTY.
+        master, slave = pty.openpty()
+        try:
+            os.write(master, (answer + "\n").encode())
+            return json.loads(subprocess.check_output([*cli, *args], cwd=root, env=env,
+                                                     stdin=slave, stderr=slave, timeout=10))
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def draft(objective):
+        with open(proposal, "wb") as target:
+            subprocess.run([*cli, "preview", "--objective", objective,
+                            "--criterion", "Reconcile every invoice in the sample."],
+                           cwd=root, env=env, stdout=target, check=True)
+
+    draft("Verify imported invoice totals")
+    confirm(["approve"], "approve")
+    state = json.loads(subprocess.check_output([*cli, "revisions"], cwd=root, env=env))
+    confirm(["transfer", "0", state["head"], "warehouse-takeover", "codex",
+             "Continue invoice validation"], "confirm")
+    draft("An unapproved objective")
+    compass_home([root])
+    shoot("243-compass-approved-brief",
+          [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
+           ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
+          expect="warehouse-takeover")
 
 
 def science_brief_scene(scratch, brief):
@@ -2366,7 +2407,8 @@ def science_brief_scene(scratch, brief):
 
 
 MANY_RUNS_SCENES = ["232-compass-runs-many-light", "233-compass-runs-many-narrow",
-                    "234-compass-runs-published-light"]
+                    "234-compass-runs-published-light", "241-compass-research-deep-row",
+                    "242-compass-research-deep-cells"]
 
 
 def many_runs_scenes(scratch, side):
@@ -2416,6 +2458,17 @@ def many_runs_scenes(scratch, side):
            ["until", "evaluation on held-out users"]],
           cwd=project, size="170x44", background="eff1f5",
           expect="Pick a run to chart its history.")
+
+    # The table keeps its own column labels through a deep scroll and an expanded row.
+    detail = [*side, ["click", *ON("Research")], ["until", "FROM THE PAPERS"],
+              ["wheel", *ON("FROM THE PAPERS"), 6], ["until", "Hybrid ranker"],
+              ["click", *ON("Hybrid ranker")], ["until", "Open reference.json"],
+              ["until", "Where from"]]
+    for name, background, tier in [(MANY_RUNS_SCENES[3], "eff1f5", {}),
+                                   (MANY_RUNS_SCENES[4], DARK, {"CELLIX_TIER": "cells"})]:
+        compass_home([project])
+        shoot(name, detail, cwd=project, size="140x35", background=background,
+              env=tier, expect="Tour reference fixture")
 
 
 MANY_SCENES = ["216-compass-decisions-many", "217-compass-decisions-many-wide",
@@ -3829,6 +3882,26 @@ with tempfile.TemporaryDirectory() as made:
           [*command("Show Compass"), ["until", "Adopt harness"], ["click", ["Adopt harness"]],
            ["until", "What outcome"]],
           "AGENTS.md", cwd=adopt, size="150x44", expect="What outcome")
+    if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
+        with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
+                            "--module", "engineering"], stdout=proposal, check=True)
+        shoot("240-compass-untracked-brief",
+              [*command("Show Compass"), ["until", "Preview project brief"],
+               ["click", ["Preview project brief"]], ["until", "Review samples offline"],
+               ["click", ["View evidence"]], ["until", "Acceptance criteria"]],
+              "AGENTS.md", cwd=adopt, size="150x44", expect="Read-only workspace preview")
+    if not os.environ.get("TOUR_ONLY") or "244-compass-standard-project-page" in os.environ["TOUR_ONLY"].split(","):
+        standard = os.path.join(scratch, "archive-import")
+        os.makedirs(standard)
+        with open(os.path.join(standard, "PLAN.md"), "w") as plan:
+            plan.write("# Import plan\n\n## Objective\nReconcile both ledgers before publishing totals.\n")
+        compass_home([], track=False)
+        shoot("244-compass-standard-project-page",
+              [*command("Show All Projects"), ["until", "Open brief"],
+               ["click", *ON("Open brief")], ["until", "Project brief"],
+               ["until", "Reconcile both ledgers"]], "PLAN.md", cwd=standard, size="100x40",
+              expect="Read-only workspace preview")
     compass_scenes(scratch)
 
 if FAILED:

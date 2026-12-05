@@ -1,5 +1,9 @@
-//! Read-only MCP resources. The launcher selects the workspace and what to share.
-//! No request can select a file path or dispatch a broker operation.
+//! Workspace-scoped stdio. The launcher grants access to specific resources or
+//! reviewable work requests; an MCP client cannot change its own grant.
+#[cfg(unix)]
+mod documents;
+#[cfg(unix)]
+mod reviews;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -8,19 +12,79 @@ use serde_json::{Value, json};
 
 const WORKSPACE: &str = "cellix://workspace/identity";
 const PREVIEW: &str = "cellix://workspace/harness-preview";
+#[cfg(unix)]
+const ACTIVE: &str = "cellix://workspace/harness";
+#[cfg(unix)]
+const PROGRESS: &str = "cellix://workspace/progress";
 const FRAME_LIMIT: usize = 64 * 1024;
-const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview]\ncellix mcp config NAME --workspace DIR [--share-preview]";
+use cellix::integrations::mcp_config::{self, Action};
+
+const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--share-harness] [--share-progress] [--share-document NAME=path.md] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]\ncellix mcp config NAME --workspace DIR [--share-preview] [--share-harness] [--share-progress] [--share-document NAME=path.md] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]\ncellix mcp install|disconnect|check NAME --client-config FILE --workspace DIR [--share-preview] [--share-harness] [--share-progress] [--share-document NAME=path.md] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]";
+
+#[cfg(unix)]
+fn workspace_id(path: &Path) -> io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path)?;
+    Ok(format!("{:x}.{:x}", metadata.dev(), metadata.ino()))
+}
 
 struct Resources {
     identity: String,
+    #[cfg(unix)]
+    documents: std::collections::BTreeMap<String, String>,
     share_preview: bool,
+    #[cfg(unix)]
+    share_harness: bool,
+    #[cfg(unix)]
+    share_progress: bool,
+    #[cfg(unix)]
+    reviewer: Option<String>,
+    #[cfg(unix)]
+    participant: Option<cellix_review::todos::external::Participant>,
+}
+
+struct ReadGrants {
+    preview: bool,
+    harness: bool,
+    progress: bool,
+    documents: std::collections::BTreeMap<String, String>,
 }
 
 impl Resources {
-    fn open(root: &Path, share: bool) -> io::Result<Self> {
+    fn open(
+        root: &Path,
+        participant: Option<&str>,
+        reviewer: Option<&str>,
+        expected: Option<&str>,
+        read: ReadGrants,
+    ) -> io::Result<Self> {
+        let ReadGrants {
+            preview: share,
+            harness: share_harness,
+            progress: share_progress,
+            documents,
+        } = read;
+        #[cfg(not(unix))]
+        if !documents.is_empty() {
+            return Err(io::Error::other(
+                "Document grants require Unix workspace identity.",
+            ));
+        }
         // A stdio server has its own process. Relative opens stay anchored to this
         // directory even if it is renamed while a client connects.
         std::env::set_current_dir(root)?;
+        #[cfg(unix)]
+        if let Some(expected) = expected
+            && workspace_id(Path::new("."))? != expected
+        {
+            return Err(io::Error::other(
+                "The configured directory is a different workspace. Review its grant again.",
+            ));
+        }
+        #[cfg(not(unix))]
+        if expected.is_some() {
+            return Err(io::Error::other("Unsupported workspace identity"));
+        }
         let root = std::env::current_dir()?;
         let root = root
             .to_str()
@@ -28,25 +92,176 @@ impl Resources {
         if share {
             Self::read_preview()?;
         }
+        let mut identity = json!({"workspace": root, "access": "read-only"});
+        if let Some(name) = participant {
+            identity["access"] = json!("reviewable-work-requests");
+            identity["participant"] = json!(name);
+        }
+        if let Some(name) = reviewer {
+            if participant.is_some_and(|p| p != name) {
+                return Err(io::Error::other(
+                    "Choose one participant identity for this connection.",
+                ));
+            }
+            identity["access"] = json!(if participant.is_some() {
+                "work-requests-and-reviews"
+            } else {
+                "assigned-reviews"
+            });
+            identity["participant"] = json!(name);
+        }
+        #[cfg(not(unix))]
+        if participant.is_some() || reviewer.is_some() || share_harness || share_progress {
+            return Err(io::Error::other(
+                "Work request grants require a supported Unix workspace.",
+            ));
+        }
         Ok(Self {
-            identity: json!({"workspace": root, "access": "read-only"}).to_string(),
+            identity: identity.to_string(),
+            #[cfg(unix)]
+            documents,
+            #[cfg(unix)]
+            share_harness,
+            #[cfg(unix)]
+            share_progress,
+            #[cfg(unix)]
+            reviewer: reviewer.map(str::to_owned),
+            #[cfg(unix)]
+            participant: participant
+                .map(|name| cellix_review::todos::external::Participant::new(Path::new("."), name))
+                .transpose()?,
             share_preview: share,
         })
     }
 
+    fn capabilities(&self) -> Value {
+        #[cfg(unix)]
+        if self.participant.is_some() || self.reviewer.is_some() {
+            return json!({"resources":{},"tools":{}});
+        }
+        json!({"resources":{}})
+    }
+
     fn read_preview() -> io::Result<String> {
-        let config = cellix::harness::read_file(Path::new(cellix::harness::FILE_NAME))?;
+        let config = cellix::harness::read_shared_file(Path::new(cellix::harness::FILE_NAME))?;
         Ok(serde_json::to_string(&config)?)
     }
 
     fn list(&self) -> Value {
-        let entry = |uri, name| json!({"uri":uri,"name":name,"mimeType":"application/json"});
+        let entry =
+            |uri: &str, name: &str| json!({"uri":uri,"name":name,"mimeType":"application/json"});
         let mut rows = vec![entry(WORKSPACE, "Workspace identity")];
         if self.share_preview {
             rows.push(entry(PREVIEW, "Current harness proposal"));
         }
+        #[cfg(unix)]
+        if self.share_harness {
+            rows.push(entry(ACTIVE, "Approved project harness"));
+        }
+        #[cfg(unix)]
+        if self.share_progress {
+            rows.push(entry(PROGRESS, "Recorded acceptance and review findings"));
+        }
+        #[cfg(unix)]
+        for (alias, path) in &self.documents {
+            rows.push(entry(&format!("{}{alias}", documents::PREFIX), path));
+        }
         json!({"resources":rows})
     }
+}
+
+/// Project facts for the approved head. Only paths and digests recorded at acceptance
+/// are shared. Reading this resource never opens evidence files or invokes an agent.
+#[cfg(unix)]
+fn read_progress() -> io::Result<String> {
+    use cellix::harness_revisions::{History, evaluation};
+    let history = History::read(Path::new("."))?;
+    let head = history
+        .head()
+        .ok_or_else(|| io::Error::other("no approved harness"))?;
+    let report = evaluation::evaluate(&history, head)?;
+    let outcomes: Vec<_> = report
+        .outcomes
+        .iter()
+        .take(8)
+        .map(|row| {
+            let decision = history.outcomes[row.task]
+                .last()
+                .expect("evaluated receipt");
+            let files = &decision.evidence.artifacts;
+            let artifacts: std::collections::BTreeMap<_, _> = files.iter().take(4).collect();
+            json!({
+                "task": row.task,
+                "accepted_at": decision.accepted_at,
+                "artifacts": artifacts,
+                "total_artifacts": files.len(),
+            })
+        })
+        .collect();
+    let recommendations: Vec<_> = report
+        .recommendations
+        .iter()
+        .map(|r| {
+            json!({
+                "action": r.action,
+                "gate": r.gate,
+                "affected_tasks": r.affected_tasks,
+                "review_keys": r.reviews.iter().take(8).collect::<Vec<_>>(),
+                "total_reviews":r.reviews.len(),
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&json!({
+        "revision":head,"scope":report.evidence_scope,"pinned_tasks":report.pinned_tasks,"reviews":report.reviews,
+        "tasks_with_recorded_acceptance":report.workloads_with_recorded_acceptance,"recent_decisions":outcomes,
+        "recommendations":recommendations
+    }))?)
+}
+
+#[cfg(unix)]
+fn work_tools() -> Value {
+    let key = json!({"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}$"});
+    json!({"tools":[
+        {"name":"request_work","description":"Create or recover one reviewable Cellix To-do. Reuse its key on retry. This does not start an agent or approve spending.",
+            "inputSchema":{"type":"object","properties":{"key":key,"outcome":{"type":"string","maxLength":240},"acceptance":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","maxLength":240}}},"required":["key","outcome","acceptance"],"additionalProperties":false}},
+        {"name":"work_status","description":"Read the current state of work requested by this participant.",
+            "inputSchema":{"type":"object","properties":{"key":key},"required":["key"],"additionalProperties":false}}
+    ]})
+}
+
+#[cfg(unix)]
+fn work_call(
+    client: &cellix_review::todos::external::Participant,
+    params: &Value,
+) -> Result<Value, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        key: String,
+        outcome: String,
+        acceptance: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Status {
+        key: String,
+    }
+    let args = &params["arguments"];
+    let receipt = match params["name"].as_str() {
+        Some("request_work") => {
+            let request: Request =
+                serde_json::from_value(args.clone()).map_err(|_| "Invalid work request.")?;
+            client.task(&request.key, Some((&request.outcome, &request.acceptance)))
+        }
+        Some("work_status") => {
+            let status: Status =
+                serde_json::from_value(args.clone()).map_err(|_| "Invalid status request.")?;
+            client.task(&status.key, None)
+        }
+        _ => return Err("Unknown work tool.".into()),
+    }
+    .map_err(|e| e.to_string())?;
+    serde_json::to_value(receipt).map_err(|e| e.to_string())
 }
 
 #[derive(PartialEq)]
@@ -86,19 +301,66 @@ fn answer(msg: &Value, phase: &mut Phase, resources: &Resources) -> Option<Value
                 return Some(error(id, -32602, "Invalid initialization parameters"));
             }
             *phase = Phase::Initializing;
-            json!({"protocolVersion":"2025-11-25","capabilities":{"resources":{}},
+            let capabilities = resources.capabilities();
+            json!({"protocolVersion":"2025-11-25","capabilities":capabilities,
                 "serverInfo":{"name":"cellix","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
         _ if *phase != Phase::Ready => return Some(error(id, -32002, "Initialization required")),
         "resources/list" => resources.list(),
+        #[cfg(unix)]
+        "tools/list" if resources.participant.is_some() || resources.reviewer.is_some() => {
+            let mut tools = if resources.participant.is_some() {
+                work_tools()
+            } else {
+                json!({"tools":[]})
+            };
+            if resources.reviewer.is_some() {
+                tools["tools"]
+                    .as_array_mut()
+                    .expect("tool list")
+                    .push(reviews::tool());
+            }
+            tools
+        }
+        #[cfg(unix)]
+        "tools/call" if resources.participant.is_some() || resources.reviewer.is_some() => {
+            let result = match (
+                params["name"].as_str(),
+                resources.participant.as_ref(),
+                resources.reviewer.as_deref(),
+            ) {
+                (Some("request_work" | "work_status"), Some(client), _) => {
+                    work_call(client, params)
+                }
+                (Some("review_assignment"), _, Some(actor)) => {
+                    reviews::call(actor, &params["arguments"]).map_err(|e| e.to_string())
+                }
+                _ => return Some(error(id, -32602, "Unknown or unauthorized tool")),
+            };
+            match result {
+                Ok(value) => {
+                    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
+                }
+                Err(message) => json!({"isError":true,"content":[{"type":"text","text":message}]}),
+            }
+        }
         "resources/read" => {
             let Some(uri) = params["uri"].as_str() else {
                 return Some(error(id, -32602, "Missing resource URI"));
             };
             let text = match uri {
+                #[cfg(unix)]
+                PROGRESS if resources.share_progress => read_progress().ok(),
                 WORKSPACE => Some(resources.identity.clone()),
                 PREVIEW if resources.share_preview => Resources::read_preview().ok(),
+                #[cfg(unix)]
+                ACTIVE if resources.share_harness => cellix::harness_revisions::History::read(Path::new(".")).ok().and_then(|history| {
+                    let head=history.revisions.last()?;
+                    serde_json::to_string(&json!({"revision":head.id,"contract":head.proposal.contract,"strategy":head.proposal.strategy})).ok()
+                }),
+                #[cfg(unix)]
+                _ if uri.starts_with(documents::PREFIX) => documents::read(&resources.documents,uri),
                 _ => None,
             };
             let Some(text) = text else {
@@ -137,9 +399,27 @@ fn serve(resources: Resources, mut input: impl BufRead, mut out: impl Write) -> 
     }
 }
 
+// Homebrew keeps bin/cellix across upgrades while the versioned Cellar path
+// disappears. Trust the stable launcher only when it resolves to this executable.
+fn client_program(running: std::path::PathBuf) -> std::path::PathBuf {
+    let stable = || {
+        let version = running.parent()?.parent()?;
+        let formula = version.parent()?;
+        let cellar = formula.parent()?;
+        if formula.file_name()? != "cellix" || cellar.file_name()? != "Cellar" {
+            return None;
+        }
+        let link = cellar.parent()?.join("bin").join(running.file_name()?);
+        (link.is_symlink()
+            && dunce::canonicalize(&link).ok()? == dunce::canonicalize(&running).ok()?)
+        .then_some(link)
+    };
+    stable().unwrap_or(running)
+}
+
 /// A configuration fragment is printable even when the Desktop application is closed.
 /// The user chooses the entry name, so several projects can coexist in one client.
-fn client_config(name: &str, root: &str, share: bool) -> io::Result<Value> {
+fn client_config(name: &str, root: &str, options: &[&str], disconnect: bool) -> io::Result<Value> {
     if name.is_empty()
         || name.len() > 80
         || !name
@@ -150,10 +430,21 @@ fn client_config(name: &str, root: &str, share: bool) -> io::Result<Value> {
             "server name needs 1 to 80 letters, digits, hyphens or underscores",
         ));
     }
-    let root = dunce::canonicalize(root)?;
-    if !root.is_dir() {
-        return Err(io::Error::other("select a workspace directory"));
-    }
+    let root = match dunce::canonicalize(root) {
+        Ok(path) if path.is_dir() => path,
+        Ok(_) => return Err(io::Error::other("select a workspace directory")),
+        Err(e)
+            if disconnect
+                && e.kind() == io::ErrorKind::NotFound
+                && Path::new(root).is_absolute()
+                && !Path::new(root)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)) =>
+        {
+            Path::new(root).to_owned()
+        }
+        Err(e) => return Err(e),
+    };
     let mut args = vec![
         "mcp",
         "serve",
@@ -161,14 +452,82 @@ fn client_config(name: &str, root: &str, share: bool) -> io::Result<Value> {
         root.to_str()
             .ok_or_else(|| io::Error::other("workspace path must be UTF-8"))?,
     ];
-    if share {
-        args.push("--share-preview");
+    args.extend_from_slice(options);
+    #[cfg(unix)]
+    let pin;
+    #[cfg(unix)]
+    if !disconnect {
+        pin = workspace_id(&root)?;
+        args.extend(["--workspace-id", pin.as_str()]);
     }
-    let program = cellix::hold::own_program()?;
+    let program = client_program(cellix::hold::own_program()?);
     let program = program
         .to_str()
         .ok_or_else(|| io::Error::other("executable path must be UTF-8"))?;
     Ok(json!({"mcpServers":{(name):{"command":program,"args":args}}}))
+}
+
+/// Exercise the installed entry through the real stdio server. Launch only the
+/// current Cellix executable with the locally selected workspace and flags.
+fn check_connection(root: &str, server: &Value) -> io::Result<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(
+            server["args"]
+                .as_array()
+                .ok_or_else(|| io::Error::other("Missing server arguments."))?
+                .iter()
+                .map(|arg| {
+                    arg.as_str()
+                        .ok_or_else(|| io::Error::other("Invalid server arguments."))
+                })
+                .collect::<io::Result<Vec<_>>>()?,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let send = |mut stdin: std::process::ChildStdin| -> io::Result<()> {
+        for request in [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cellix-check","version":env!("CARGO_PKG_VERSION")}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":WORKSPACE}}),
+        ] {
+            writeln!(stdin, "{request}")?;
+        }
+        Ok(())
+    };
+    let written = send(child.stdin.take().unwrap());
+    let output = child.wait_with_output()?;
+    written?;
+    let replies = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    let [hello, identity] = replies.as_slice() else {
+        return Err(io::Error::other(
+            "The stdio server did not complete its handshake.",
+        ));
+    };
+    let received = identity["result"]["contents"][0]["text"]
+        .as_str()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let expected = dunce::canonicalize(root)?;
+    if !output.status.success()
+        || hello["result"]["serverInfo"]["name"] != "cellix"
+        || received
+            .as_ref()
+            .and_then(|i| i["workspace"].as_str())
+            .map(Path::new)
+            != Some(expected.as_path())
+    {
+        return Err(io::Error::other(
+            "The stdio server did not return this workspace's identity.",
+        ));
+    }
+    Ok(format!(
+        "Cellix completed the stdio handshake for {}.",
+        expected.display()
+    ))
 }
 
 pub(super) fn command(args: &[&str]) -> ExitCode {
@@ -176,12 +535,134 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if let ["config", name, "--workspace", root, options @ ..] = args
-        && matches!(options, [] | ["--share-preview"])
+    let (root, options, config, edit) = match args {
+        ["config", name, "--workspace", root, options @ ..] => (*root, options, Some(*name), None),
+        [
+            verb @ ("install" | "disconnect" | "check"),
+            name,
+            "--client-config",
+            path,
+            "--workspace",
+            root,
+            options @ ..,
+        ] => {
+            let action = match *verb {
+                "install" => Action::Install,
+                "disconnect" => Action::Disconnect,
+                _ => Action::Check,
+            };
+            (*root, options, Some(*name), Some((action, *path)))
+        }
+        ["serve", "--workspace", root, options @ ..] => (*root, options, None, None),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut share = false;
+    #[cfg(unix)]
+    let mut share_harness = false;
+    #[cfg(not(unix))]
+    let share_harness = false;
+    #[cfg(unix)]
+    let mut reviewer = None;
+    #[cfg(not(unix))]
+    let reviewer = None;
+    #[cfg(unix)]
+    let mut participant = None;
+    #[cfg(not(unix))]
+    let participant = None;
+    #[cfg(unix)]
+    let mut expected = None;
+    #[cfg(not(unix))]
+    let expected = None;
+    #[cfg(unix)]
+    let mut share_progress = false;
+    #[cfg(not(unix))]
+    let share_progress = false;
+    #[cfg(unix)]
+    let mut documents = std::collections::BTreeMap::new();
+    #[cfg(not(unix))]
+    let documents = std::collections::BTreeMap::new();
+    let mut flags = options.iter().copied();
+    while let Some(flag) = flags.next() {
+        match flag {
+            "--share-preview" if !share => share = true,
+            #[cfg(unix)]
+            "--share-progress" if !share_progress => share_progress = true,
+            #[cfg(unix)]
+            "--share-document" => {
+                if let Err(e) = documents::grant(&mut documents, flags.next()) {
+                    eprintln!("cellix mcp: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            #[cfg(unix)]
+            "--share-harness" if !share_harness => share_harness = true,
+            #[cfg(unix)]
+            "--allow-reviews" if reviewer.is_none() => {
+                reviewer = flags
+                    .next()
+                    .filter(|name| cellix::harness_revisions::reviews::name(name));
+                if reviewer.is_none() {
+                    eprintln!("Select a valid reviewer identity.");
+                    return ExitCode::FAILURE;
+                }
+            }
+            #[cfg(unix)]
+            "--workspace-id" if expected.is_none() && config.is_none() => {
+                let Some(id) = flags.next().filter(|id| mcp_config::valid_workspace_id(id)) else {
+                    eprintln!("Invalid workspace identity.");
+                    return ExitCode::FAILURE;
+                };
+                expected = Some(id);
+            }
+            #[cfg(unix)]
+            "--allow-work-requests" if participant.is_none() => {
+                participant = flags
+                    .next()
+                    .filter(|name| cellix_review::todos::external::valid_name(name));
+                if participant.is_none() {
+                    eprintln!(
+                        "Select a participant name of 1–64 letters, digits, hyphens or underscores."
+                    );
+                    return ExitCode::FAILURE;
+                }
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    if participant
+        .zip(reviewer)
+        .is_some_and(|(work, reviews)| work != reviews)
     {
-        return match client_config(name, root, !options.is_empty()) {
-            Ok(config) => {
-                println!("{config:#}");
+        eprintln!("Select the same participant for all grants on this connection.");
+        return ExitCode::FAILURE;
+    }
+    if let Some(name) = config {
+        return match client_config(
+            name,
+            root,
+            options,
+            matches!(edit, Some((Action::Disconnect, _))),
+        )
+        .and_then(|config| match edit {
+            Some((action, path)) => {
+                let message =
+                    mcp_config::manage(Path::new(path), name, &config["mcpServers"][name], action)?;
+                if action == Action::Check {
+                    check_connection(root, &config["mcpServers"][name])
+                } else {
+                    Ok(message.into())
+                }
+            }
+            None => Ok(format!("{config:#}")),
+        }) {
+            Ok(message) => {
+                println!("{message}");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -190,21 +671,40 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
         };
     }
-    let (root, share) = match args {
-        ["serve", "--workspace", root] => (*root, false),
-        ["serve", "--workspace", root, "--share-preview"] => (*root, true),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match Resources::open(Path::new(root), share)
-        .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
+    match Resources::open(
+        Path::new(root),
+        participant,
+        reviewer,
+        expected,
+        ReadGrants {
+            preview: share,
+            harness: share_harness,
+            progress: share_progress,
+            documents,
+        },
+    )
+    .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cellix mcp: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn client_keeps_a_verified_homebrew_launcher_across_versions() {
+        let homebrew = tempfile::tempdir().unwrap();
+        let executable = homebrew.path().join("Cellar/cellix/0.1.0/bin/cellix");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::write(&executable, "example").unwrap();
+        let link = homebrew.path().join("bin/cellix");
+        std::fs::create_dir(link.parent().unwrap()).unwrap();
+        assert_eq!(super::client_program(executable.clone()), executable);
+        std::os::unix::fs::symlink(&executable, &link).unwrap();
+        assert_eq!(super::client_program(executable), link);
     }
 }

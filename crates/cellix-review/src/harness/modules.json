@@ -1,22 +1,56 @@
 [
   {
     "id": "engineering", "version": 1, "required_capabilities": ["coding"], "requires": [],
+    "guidance": [
+      "Define the customer outcome and a measurable acceptance criterion. Choose the smallest vertical change that can demonstrate it.",
+      "Record architectural decisions that affect later work, including alternatives and reasons for deferral. Increase review independence for irreversible changes, security boundaries and repeated failures.",
+      "Exercise the changed behavior through its normal entry point. Include failure, concurrency and recovery cases where relevant. Keep test output and review findings with the work item.",
+      "Report implementation, validation and acceptance separately. If a criterion fails, record the observation, fix the cause and rerun the affected checks."
+    ],
     "gates": ["Exercise the changed behavior against its acceptance criteria and retain the validation results."]
   },
   {
     "id": "ui", "version": 1, "required_capabilities": ["visual-reasoning"], "requires": ["engineering"],
-    "gates": ["Run the application and capture the affected user journey at each required layout.", "Record keyboard interaction and accessibility check results."]
+    "guidance": [
+      "Identify the user journey, supported viewports, keyboard path and expected loading, empty, error and success states.",
+      "Agree on visual hierarchy and reuse design tokens for typography, color, spacing, focus and component variants. Inspect a working prototype early.",
+      "Launch the real application and perform the journey at the affected sizes. Check clipping, alignment, legibility, focus order and interaction by mouse and keyboard.",
+      "Use deterministic layout and accessibility checks before visual review. Link the actual captures and findings. Recheck the rendered journey after a fix."
+    ],
+    "gates": ["Run the application and capture the affected user journey at each required layout.", "Record keyboard interaction and accessibility check results."],
+    "rendered_gates": ["Run the application and capture the affected user journey at each required layout."]
   },
   {
     "id": "science", "version": 1, "required_capabilities": ["scientific-methodology"], "requires": [],
-    "gates": ["Record the hypothesis, baseline and evaluation protocol before inspecting final test results.", "Link the executed experiment and its data, configuration, results and limitations.", "Record independent scientific and reproducibility findings."]
+    "guidance": [
+      "State a falsifiable hypothesis and its competing explanation. Record the dataset version, split, evaluation protocol, metrics, baseline, seeds and stopping rule before inspecting final test results.",
+      "Start with mathematical sanity checks, synthetic data and a small execution smoke test. Verify data, storage, hardware and authorized compute before scheduling larger experiments.",
+      "Reproduce the baseline and compare only compatible conditions. Examine leakage, sensitivity, distribution shift and uncertainty. Isolate proposed interventions with controlled ablations and repeated seeds where warranted.",
+      "Link each hypothesis to actual Compass runs, configurations, execution records, revisions and artifacts. Keep negative, failed and inconclusive runs visible. Separate observations, deductions, interpretations and limitations.",
+      "Use an independent reviewer to check the methodology, causal claims and reproducibility. Record the limits of the evidence before escalating scale."
+    ],
+    "gates": ["Record the hypothesis, baseline and evaluation protocol before inspecting final test results.", "Link the executed experiment and its data, configuration, results and limitations.", "Record independent scientific and reproducibility findings."],
+    "independent_gates": ["Record independent scientific and reproducibility findings."],
+    "executed_run_gates": ["Link the executed experiment and its data, configuration, results and limitations."]
   },
   {
     "id": "publication", "version": 1, "required_capabilities": [], "requires": ["science"],
-    "gates": ["Link manuscript claims to verified citations, derivations or executed experiments.", "Record an independent review of the manuscript and its limitations."]
+    "guidance": [
+      "Define the research gap and compare the contribution with relevant prior work. Verify each citation against the original source.",
+      "Separate published numbers from reproduced baselines and state any protocol or preprocessing gaps. Link figures, tables and equations to the underlying data and derivations.",
+      "Use the project manuscript and existing review tools. Assess novelty, limitations, statistical support and reproducibility independently before publication."
+    ],
+    "gates": ["Link manuscript claims to verified citations, derivations or executed experiments.", "Record an independent review of the manuscript and its limitations."],
+    "independent_gates": ["Record an independent review of the manuscript and its limitations."]
   },
   {
     "id": "production", "version": 1, "required_capabilities": [], "requires": ["engineering", "science"],
+    "guidance": [
+      "Agree on product and scientific success criteria. Specify target dataset size, traffic, operating cost, latency percentiles, throughput and resource ceilings.",
+      "Track the candidate from scientific feasibility through prototype and scale validation. Record model, data and configuration lineage, and measure training and inference at the claimed scale.",
+      "Check offline-to-online metric differences, integration, monitoring, failure handling and rollback. Record deployment prerequisites and seek explicit authorization for a rollout.",
+      "Use the same scientific evidence for shared claims in combined projects. Publication and operational readiness each retain their own acceptance criteria."
+    ],
     "gates": ["Measure quality, latency, throughput, memory and cost at the agreed target scale.", "Validate integration, monitoring, rollout and rollback against the operational requirements."]
   }
 ]

@@ -3955,6 +3955,25 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
     assert!(escaped.stdout.is_empty());
     std::fs::remove_file(&log).unwrap();
     std::fs::rename(&held, &log).unwrap();
+    std::fs::hard_link(&log, &held).unwrap();
+    let linked = cli(&["harness", "brief", &id]);
+    assert!(!linked.status.success());
+    assert!(linked.stdout.is_empty());
+    std::fs::remove_file(&held).unwrap();
+    assert!(cli(&["harness", "brief", &id]).status.success());
+    let original = std::fs::read(&log).unwrap();
+    let collision = serde_json::json!({"kind":"replace","at":1,"source":"other","owner":"other",
+        "items":[{"id":id,"text":"Measure recall","state":"todo"}]});
+    let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    writeln!(file, "{collision}").unwrap();
+    assert!(
+        with_broker()["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_recreated")
+    );
+    std::fs::write(&log, original).unwrap();
     cellix_review::todos::remove(&root, &id).unwrap();
     let recovered = with_broker();
     assert_eq!(recovered["revision"], first);
@@ -4126,6 +4145,26 @@ fn activating_the_reviewed_survey_enables_compass_and_is_safe_to_repeat() {
     assert_eq!(first["revisions"].as_array().unwrap().len(), 1);
     let status = run(&["compass", "--json"]).to_string();
     assert!(status.contains("Review a rendered dashboard"));
+    let rev = first["head"].as_str().unwrap();
+    let task = cellix_review::todos::add(
+        root,
+        "Review keyboard focus",
+        "developer",
+        "developer",
+        None,
+        "",
+    )
+    .unwrap();
+    run(&["harness", "pin", &task, rev]);
+    let checklist = run(&["harness", "acceptance", "checklist", &task]);
+    assert_eq!(checklist["revision"], rev);
+    assert!(
+        checklist["criteria"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["requirement"] == "Exercise the dashboard on a narrow terminal")
+    );
     let proposal = root.join(cellix::harness::FILE_NAME);
     let original = std::fs::read(&proposal).unwrap();
     let mut again = open();
@@ -4141,4 +4180,2470 @@ fn activating_the_reviewed_survey_enables_compass_and_is_safe_to_repeat() {
     assert!(!changed.wait_end().success());
     assert_eq!(run(&["harness", "revisions"])["head"], first["head"]);
     assert_ne!(std::fs::read(proposal).unwrap(), original);
+}
+
+#[test]
+#[cfg(unix)]
+fn manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback() {
+    use serde_json::Value;
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = home.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        let o = Command::new(bin)
+            .arg("harness")
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let ready = |args: &[&str], prompt| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &[("HOME", home)]);
+        screen.wait_for(prompt);
+        screen
+    };
+    let confirm = |args: &[&str], ok| {
+        let mut screen = ready(args, "Type confirm");
+        screen.send(b"confirm\r");
+        assert_eq!(screen.wait_end().success(), ok, "{}", screen.contents());
+    };
+    let p = cellix::harness::preview(
+        "Check the measured baseline",
+        &[],
+        &["Held-out recall exceeds 0.8"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(&root, &p).unwrap();
+    let mut approve = ready(&["approve"], "Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let observed = cli(&["leadership"]);
+    let rev = observed["approved_revision"].as_str().unwrap();
+    assert!(observed["coordination"]["lead"].is_null());
+    let id = cellix_review::todos::add(&root, "Measure recall", "you", "you", None, "").unwrap();
+    cli(&["pin", &id, rev]);
+    let other =
+        cellix_review::todos::add(&root, "Ask for independent review", "you", "you", None, "")
+            .unwrap();
+    confirm(
+        &[
+            "transfer",
+            "0",
+            &"0".repeat(64),
+            "stale-approval",
+            "claude",
+            "Stale approval",
+        ],
+        false,
+    );
+    let lead = [
+        "transfer",
+        "0",
+        rev,
+        "lead-1",
+        "claude",
+        "Start project coordination",
+    ];
+    confirm(&lead, true);
+    let first = cli(&["leadership", "lead-1"]);
+    assert_eq!(first["previous_lead"], Value::Null);
+    assert_eq!(
+        first["approved_proposal"]["contract"]["objective"],
+        "Check the measured baseline"
+    );
+    assert_eq!(first["request"]["action"]["provider"], "claude");
+    assert_eq!(first["handoff"]["work"][0]["id"], id);
+    assert_eq!(first["handoff"]["work"][0]["pinned_revision"], rev);
+    assert_eq!(first["handoff"]["work"][1]["id"], other);
+    assert_eq!(first["handoff"]["work"][1]["situation"], "awaiting_pin");
+    let out = [
+        "availability",
+        "1",
+        rev,
+        "quota",
+        "claude",
+        "unavailable",
+        "Operator observed quota limit",
+    ];
+    confirm(&out, true);
+    assert_eq!(cli(&["leadership"])["coordination"]["lead"], "claude");
+    let takeover = [
+        "transfer",
+        "2",
+        rev,
+        "takeover",
+        "codex",
+        "Continue the same work",
+    ];
+    let mut left = ready(&takeover, "Type confirm");
+    let mut rival = ready(
+        &[
+            "transfer",
+            "2",
+            rev,
+            "rival",
+            "another",
+            "Concurrent change",
+        ],
+        "Type confirm",
+    );
+    left.send(b"confirm\r");
+    left.wait_exit();
+    rival.send(b"confirm\r");
+    assert!(!rival.wait_end().success());
+    confirm(&takeover, true);
+    confirm(
+        &[
+            "transfer",
+            "2",
+            rev,
+            "takeover",
+            "codex",
+            "Different reason",
+        ],
+        false,
+    );
+    confirm(
+        &[
+            "transfer",
+            "3",
+            rev,
+            "blocked",
+            "claude",
+            "Still unavailable",
+        ],
+        false,
+    );
+    confirm(
+        &[
+            "availability",
+            "3",
+            rev,
+            "reset",
+            "claude",
+            "available",
+            "Operator observed recovery",
+        ],
+        true,
+    );
+    let current = cli(&["leadership"]);
+    assert_eq!(current["coordination"]["sequence"], 4);
+    assert_eq!(current["coordination"]["lead"], "codex");
+    assert_eq!(current["dispatch_allowed"], false);
+    assert_eq!(current["worker_initialization"], "unverified");
+    // Editing the original proposal does not change the approved contract or this pin.
+    let draft = cellix::harness::preview("Different objective", &[], &[], None).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&draft).unwrap(),
+    )
+    .unwrap();
+    cellix_review::todos::edit(&root, &id, "A different assignment").unwrap();
+    confirm(
+        &[
+            "transfer",
+            "4",
+            rev,
+            "return",
+            "claude",
+            "Manual return after recovery",
+        ],
+        true,
+    );
+    let received = cli(&["leadership", "return"]);
+    assert_eq!(received["previous_lead"], "codex");
+    assert_eq!(received["request"]["approved_revision"], rev);
+    assert_eq!(received["handoff"]["work"][0]["situation"], "todo_changed");
+    assert_eq!(received["handoff"]["work"][0]["outcome"], "Measure recall");
+    confirm(&lead, true);
+    assert_eq!(cli(&["leadership", "lead-1"]), first);
+    let check = || {
+        let mut broker = Command::new(bin)
+            .arg("workspace-broker")
+            .arg(&root)
+            .env("HOME", home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + WAIT;
+        let result = loop {
+            let o = Command::new(bin)
+                .args(["harness", "leadership", "--broker"])
+                .current_dir(&root)
+                .env("HOME", home)
+                .env("XDG_CACHE_HOME", home.join("cache"))
+                .output()
+                .unwrap();
+            if o.status.success() {
+                break serde_json::from_slice::<Value>(&o.stdout).unwrap();
+            }
+            if Instant::now() >= deadline {
+                let _ = broker.kill();
+                let _ = broker.wait();
+                panic!(
+                    "broker did not return workspace leadership: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let _ = broker.kill();
+        let _ = broker.wait();
+        result
+    };
+    let before = check();
+    let after = check();
+    assert_eq!(before, after);
+    assert_eq!(after["coordination"]["lead"], "claude");
+    assert_eq!(after["coordination"]["sequence"], 5);
+    assert_eq!(
+        after["approved_proposal"]["contract"]["objective"],
+        "Check the measured baseline"
+    );
+    assert_eq!(after["dispatch_allowed"], false);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity() {
+    use serde_json::{Value, json};
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let proposal =
+        cellix::harness::preview("Check retrieval", &[], &["Verify the held-out split"], None)
+            .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let task = cellix_review::todos::add(root, "Validate measured recall", "you", "you", None, "")
+        .unwrap();
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let history: Value = serde_json::from_slice(&cli(&["harness", "revisions"]).stdout).unwrap();
+    let revision = history["head"].as_str().unwrap();
+    assert!(cli(&["harness", "pin", &task, revision]).status.success());
+    let artifact = root.join("measured.json");
+    std::fs::write(&artifact, br#"{"recall":0.5}"#).unwrap();
+    let assign = |key, path| {
+        cli(&[
+            "harness",
+            "review",
+            "assign",
+            key,
+            &task,
+            "scientist",
+            path,
+            "--share-artifact",
+        ])
+    };
+    for invalid in ["../measured.json", ".cellix/todos.jsonl"] {
+        assert!(!assign("bad", invalid).status.success());
+    }
+    std::os::unix::fs::symlink(&artifact, root.join("linked.json")).unwrap();
+    assert!(!assign("bad", "linked.json").status.success());
+    assert!(assign("split", "measured.json").status.success());
+    let rpc = |actor: &str, args: Value| assigned_review_rpc(root, home.path(), actor, args);
+    let list = json!({"action":"list"});
+    assert_eq!(
+        rpc("stranger", list.clone())["structuredContent"]["assigned"],
+        json!([])
+    );
+    let claim = json!({"action":"claim","key":"split","claim":"session-one"});
+    assert_eq!(rpc("stranger", claim.clone())["isError"], true);
+    let first = rpc("scientist", claim.clone())["structuredContent"].clone();
+    assert_eq!(first["revision"], revision);
+    assert_eq!(first["task"], task);
+    assert_eq!(first["objective"], "Check retrieval");
+    assert_eq!(rpc("scientist", claim)["structuredContent"], first);
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"claim","key":"split","claim":"other-session"})
+        )["isError"],
+        true
+    );
+    let read = json!({"action":"read","key":"split","claim":"session-one"});
+    let bytes = rpc("scientist", read.clone());
+    use base64::Engine;
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(bytes["structuredContent"]["data"].as_str().unwrap())
+            .unwrap(),
+        br#"{"recall":0.5}"#
+    );
+    assert_eq!(rpc("stranger", read)["isError"], true);
+    let report = json!({"action":"report","key":"split","claim":"session-one","verdict":"inconclusive","finding":"The split provenance is missing.","evidence_sha256":first["evidence"]["sha256"]});
+    std::fs::write(&artifact, br#"{"recall":0.6}"#).unwrap();
+    assert_eq!(rpc("scientist", report.clone())["isError"], true);
+    std::fs::write(&artifact, br#"{"recall":0.5}"#).unwrap();
+    cellix_review::todos::set(root, &task, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(
+        rpc("scientist", report.clone())["structuredContent"]["acceptance"],
+        "unverified"
+    );
+    assert_eq!(
+        rpc("scientist", report)["structuredContent"]["status"],
+        "reported"
+    );
+    let receipt: Value =
+        serde_json::from_slice(&cli(&["harness", "review", "show", "split"]).stdout).unwrap();
+    assert_eq!(receipt["result"]["verdict"], "inconclusive");
+    assert_eq!(
+        rpc("scientist", list)["structuredContent"]["assigned"],
+        json!([])
+    );
+    assert!(assign("second", "measured.json").status.success());
+    assert!(
+        cli(&["harness", "review", "cancel", "second"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"claim","key":"second","claim":"again"})
+        )["isError"],
+        true
+    );
+    let no_share = cli(&[
+        "harness",
+        "review",
+        "assign",
+        "metadata",
+        &task,
+        "scientist",
+        "measured.json",
+    ]);
+    assert!(no_share.status.success());
+    let local = rpc(
+        "scientist",
+        json!({"action":"claim","key":"metadata","claim":"local"}),
+    );
+    assert_eq!(local["structuredContent"]["share_artifact"], false);
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"read","key":"metadata","claim":"local"})
+        )["isError"],
+        true
+    );
+    let records = home.path().join(".config/cellix/harness-revisions");
+    let file = std::fs::read_dir(records)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|f| f.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let original: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for (field, invalid) in [
+        ("claim_id", json!("bad/key")),
+        ("reported_at", Value::Null),
+        ("cancelled", json!(true)),
+    ] {
+        let mut damaged = original.clone();
+        damaged["reviews"]["split"][field] = invalid;
+        std::fs::write(&file, serde_json::to_vec(&damaged).unwrap()).unwrap();
+        assert_eq!(rpc("scientist", json!({"action":"list"}))["isError"], true);
+    }
+}
+#[test]
+#[cfg(unix)]
+fn accepting_pinned_work_rechecks_each_criterion_and_detects_changed_evidence() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        std::process::Command::new(bin)
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let proposal = cellix::harness::preview(
+        "Correct the import totals",
+        &[],
+        &["Import matches the source total"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let id = cellix_review::todos::add(
+        root,
+        "Validate the importer",
+        "developer",
+        "developer",
+        None,
+        "",
+    )
+    .unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let history = read(&["harness", "revisions"]);
+    let rev = history["head"].as_str().unwrap();
+    read(&["harness", "pin", &id, rev]);
+    let checklist = ["harness", "acceptance", "checklist", &id];
+    let show = ["harness", "acceptance", "show", &id];
+    let accept = ["harness", "accept", &id, "--evidence", "checklist.json"];
+    let mut rows = read(&checklist);
+    assert_eq!(rows["revision"], rev);
+    assert!(
+        rows["criteria"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["requirement"] == "Import matches the source total")
+    );
+    let file = root.join("checklist.json");
+    std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+    assert!(!open(&accept).wait_end().success());
+    let artifact = root.join("validation.txt");
+    std::fs::write(&artifact, "fixture: 32 rows, sum 125.75; actual 125.75").unwrap();
+    for row in rows["criteria"].as_array_mut().unwrap() {
+        row["artifact"] = json!("validation.txt");
+        row["explanation"] = json!("The fixture and imported records both sum to 125.75.");
+    }
+    std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+    assert!(!open(&accept).wait_end().success());
+    cellix_review::todos::set(root, &id, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(read(&show)["status"], "unverified");
+    // Neither a pipe nor an incomplete contract can accept work.
+    assert!(!cli(&accept).status.success());
+    let mut partial = rows.clone();
+    partial["criteria"].as_array_mut().unwrap().pop();
+    std::fs::write(&file, serde_json::to_vec(&partial).unwrap()).unwrap();
+    assert!(!open(&accept).wait_end().success());
+    std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+    let mut stale = open(&accept);
+    stale.wait_for("Type accept");
+    std::fs::write(&artifact, "fixed fixture: both totals 125.75").unwrap();
+    stale.send(b"accept\r");
+    assert!(!stale.wait_end().success());
+    assert_eq!(read(&show)["status"], "unverified");
+    let confirm = || {
+        let mut vote = open(&accept);
+        vote.wait_for("Type accept");
+        vote.send(b"accept\r");
+        vote.wait_exit();
+        read(&show)
+    };
+    let receipt = confirm();
+    let external = |flag| {
+        use std::process::{Command, Stdio};
+        let mut process = Command::new(bin)
+            .env("HOME", home.path())
+            .args(["mcp", "serve", "--workspace"])
+            .arg(root)
+            .arg(flag)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = process.stdin.take().unwrap();
+        for msg in [
+            json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"external-observer","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"cellix://workspace/progress"}}),
+        ] {
+            writeln!(stdin, "{msg}").unwrap();
+        }
+        drop(stdin);
+        let replies = process.wait_with_output().unwrap();
+        assert!(replies.status.success());
+        serde_json::from_slice::<Value>(
+            replies
+                .stdout
+                .trim_ascii_end()
+                .rsplit(|b| *b == b'\n')
+                .next()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert!(external("--share-harness")["error"].is_object());
+    let response = external("--share-progress");
+    let facts: Value =
+        serde_json::from_str(response["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(facts["revision"], rev);
+    assert_eq!(facts["tasks_with_recorded_acceptance"], 1);
+    assert_eq!(facts["recent_decisions"][0]["task"], id);
+    assert_eq!(
+        facts["recent_decisions"][0]["artifacts"],
+        receipt["decision"]["evidence"]["artifacts"]
+    );
+    assert!(!facts.to_string().contains("both totals 125.75"));
+
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(
+        receipt["decision"]["evidence"]["artifacts"]["validation.txt"]
+            .as_str()
+            .unwrap()
+            .len(),
+        64
+    );
+    let report = read(&["harness", "evaluate"]);
+    assert_eq!(report["workloads_with_recorded_acceptance"], 1);
+    assert_eq!(report["outcomes"][0]["task"], id);
+    assert_eq!(
+        report["outcomes"][0]["artifacts"],
+        serde_json::json!(["validation.txt"])
+    );
+    assert_eq!(confirm(), receipt);
+    let unrelated = cellix_review::todos::add(root, "Other work", "you", "you", None, "").unwrap();
+    cellix_review::todos::set(root, &unrelated, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(read(&show), receipt);
+    cellix_review::todos::set(root, &id, cellix_review::todos::State::Doing).unwrap();
+    cellix_review::todos::set(root, &id, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(read(&show)["status"], "work_changed");
+    assert_eq!(confirm()["status"], "accepted");
+
+    std::fs::write(&artifact, "revised fixture; rerun required").unwrap();
+    assert_eq!(read(&show)["status"], "evidence_changed");
+    std::fs::remove_file(artifact).unwrap();
+    assert_eq!(read(&show)["status"], "needs_revalidation");
+}
+
+#[cfg(unix)]
+fn assigned_review_rpc(
+    root: &Path,
+    home: &Path,
+    actor: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .env("HOME", home)
+        .args(["mcp", "serve", "--workspace"])
+        .arg(root)
+        .args(["--allow-reviews", actor])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for msg in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"client","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"review_assignment","arguments":args}}),
+    ] {
+        writeln!(input, "{msg}").unwrap();
+    }
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let reply: Value =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap();
+    reply["result"].clone()
+}
+
+#[test]
+#[cfg(unix)]
+fn scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_of_its_gates() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let home = tempfile::tempdir().unwrap();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .current_dir(root)
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let proposal =
+        cellix::harness::preview("Evaluate baseline retrieval", &["publication"], &[], None)
+            .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let task = cellix_review::todos::add(
+        root,
+        "Validate the baseline",
+        "engineer",
+        "engineer",
+        None,
+        "",
+    )
+    .unwrap();
+    let head = read(&["harness", "revisions"]);
+    read(&["harness", "pin", &task, head["head"].as_str().unwrap()]);
+    let mut checklist = read(&["harness", "acceptance", "checklist", &task]);
+    let folder = root.join("runs/base");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("config.json"),
+        br#"{"seed":7,"model":"test-fixture"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("history.jsonl"),
+        br#"{"step":1,"metrics":{"recall":0.4}}
+"#,
+    )
+    .unwrap();
+    let result = "runs/base/results.json";
+    let recorded = |status: &str| {
+        let run = json!({
+            "status": status, "dataset": "fixture",
+            "evaluation_protocol": "fixed split", "metrics": {"recall": 0.4},
+        });
+        std::fs::write(root.join(result), serde_json::to_vec(&run).unwrap()).unwrap()
+    };
+    recorded("running");
+    std::fs::write(root.join("manuscript.md"), "Baseline under study.").unwrap();
+    cellix_review::todos::set(root, &task, cellix_review::todos::State::Done).unwrap();
+    let science_gate = "Record independent scientific and reproducibility findings.";
+    let paper_gate = "Record an independent review of the manuscript and its limitations.";
+    let review = |key: &str,
+                  who: &str,
+                  file: &str,
+                  gate: &str,
+                  verdict: &str,
+                  resolves: Option<&str>| {
+        let mut args = vec![
+            "harness",
+            "review",
+            "assign",
+            key,
+            &task,
+            who,
+            file,
+            "--share-artifact",
+            "--gate",
+            gate,
+        ];
+        if let Some(prior) = resolves {
+            args.extend(["--resolves", prior]);
+        }
+        read(&args);
+        let invoke = |arguments: Value| assigned_review_rpc(root, home.path(), who, arguments);
+        let claim = invoke(json!({"action":"claim","key":key,"claim":"session"}));
+        let hash = &claim["structuredContent"]["evidence"]["sha256"];
+        assert!(hash.is_string());
+        assert_eq!(claim["structuredContent"]["gates"], json!([gate]));
+        assert_eq!(claim["structuredContent"]["resolves"], json!(resolves));
+        assert_eq!(
+            invoke(
+                json!({"action":"report","key":key,"claim":"session","evidence_sha256":hash,"verdict":verdict,"finding":"Reviewed the declared fixture against its protocol."})
+            )["structuredContent"]["status"],
+            "reported"
+        );
+    };
+    let independent = proposal.contract.independent_gates();
+    let evidence_path = root.join("checklist.json");
+    for row in checklist["criteria"].as_array_mut().unwrap() {
+        let criterion = row["requirement"].as_str().unwrap();
+        let paper = criterion.contains("manuscript");
+        let is_review = independent.contains(criterion);
+        row["artifact"] = json!(if paper { "manuscript.md" } else { result });
+        row["explanation"] = json!("Checked the supplied fixture and its stated limitations.");
+        if is_review {
+            row["review"] = json!(if paper { "paper" } else { "science" });
+        }
+    }
+    std::fs::write(&evidence_path, serde_json::to_vec(&checklist).unwrap()).unwrap();
+    let accept = ["harness", "accept", &task, "--evidence", "checklist.json"];
+    let show = ["harness", "acceptance", "show", &task];
+    // An explicitly running fixture cannot establish an executed-result gate.
+    assert!(!open(&accept).wait_end().success());
+    recorded("completed");
+    review(
+        "science",
+        "scientist",
+        result,
+        science_gate,
+        "reviewed",
+        None,
+    );
+    review(
+        "paper",
+        "engineer",
+        "manuscript.md",
+        paper_gate,
+        "reviewed",
+        None,
+    );
+    // A positive scientific finding does not cover the separate publication gate.
+    assert!(!open(&accept).wait_end().success());
+    review(
+        "wrong-scope",
+        "editor",
+        "manuscript.md",
+        "Validate the baseline",
+        "reviewed",
+        None,
+    );
+    let manuscript = checklist["criteria"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["review"] == "paper")
+        .unwrap();
+    manuscript["review"] = json!("wrong-scope");
+    std::fs::write(&evidence_path, serde_json::to_vec(&checklist).unwrap()).unwrap();
+    assert!(!open(&accept).wait_end().success());
+    review(
+        "independent-paper",
+        "editor",
+        "manuscript.md",
+        paper_gate,
+        "reviewed",
+        None,
+    );
+    let manuscript = checklist["criteria"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["review"] == "wrong-scope")
+        .unwrap();
+    manuscript["review"] = json!("independent-paper");
+    std::fs::write(&evidence_path, serde_json::to_vec(&checklist).unwrap()).unwrap();
+    read(&[
+        "harness",
+        "review",
+        "assign",
+        "pending",
+        &task,
+        "auditor",
+        result,
+        "--gate",
+        science_gate,
+    ]);
+    assert!(!open(&accept).wait_end().success());
+    read(&["harness", "review", "cancel", "pending"]);
+    review(
+        "objection",
+        "replicator",
+        result,
+        science_gate,
+        "changes_requested",
+        None,
+    );
+    assert!(!open(&accept).wait_end().success());
+    assert_eq!(read(&show)["status"], "unverified");
+    // The correction and its new review must refer to the current bytes.
+    std::fs::write(root.join(result),br#"{"status":"finished","metrics":{"recall":0.42},"dataset":"fixture","evaluation_protocol":"corrected fixed split"}"#).unwrap();
+    // A positive finding on the revised file cannot implicitly clear an earlier objection.
+    review(
+        "recheck",
+        "replicator",
+        result,
+        science_gate,
+        "reviewed",
+        None,
+    );
+    let science = checklist["criteria"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["review"] == "science")
+        .unwrap();
+    science["review"] = json!("recheck");
+    std::fs::write(&evidence_path, serde_json::to_vec(&checklist).unwrap()).unwrap();
+    assert!(!open(&accept).wait_end().success());
+    review(
+        "uncertain",
+        "replicator",
+        result,
+        science_gate,
+        "inconclusive",
+        Some("objection"),
+    );
+    assert!(!open(&accept).wait_end().success());
+    review(
+        "resolution",
+        "replicator",
+        result,
+        science_gate,
+        "reviewed",
+        Some("uncertain"),
+    );
+    let mut confirm = open(&accept);
+    confirm.wait_for("Type accept");
+    confirm.send(b"accept\r");
+    confirm.wait_exit();
+    assert_eq!(read(&show)["status"], "accepted");
+    let receipt = read(&show);
+    assert_eq!(
+        receipt["decision"]["evidence"]["run_sources"][result]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    std::fs::write(
+        folder.join("config.json"),
+        br#"{"seed":8,"model":"test-fixture"}"#,
+    )
+    .unwrap();
+    assert_eq!(read(&show)["status"], "evidence_changed");
+    std::fs::write(folder.join("history.jsonl"), br#"{"status":"finished"}"#).unwrap();
+    assert_eq!(read(&show)["status"], "needs_revalidation");
+    recorded("failed");
+    assert_eq!(read(&show)["status"], "needs_revalidation");
+}
+
+#[test]
+#[cfg(unix)]
+fn restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let home = tempfile::tempdir().unwrap();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let approve = |objective, lead| {
+        let draft = cellix::harness::preview(objective, &[], &[objective], Some(lead)).unwrap();
+        std::fs::write(
+            root.join(cellix::harness::FILE_NAME),
+            serde_json::to_vec(&draft).unwrap(),
+        )
+        .unwrap();
+        let mut screen = open(&["harness", "approve"]);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        screen.wait_exit();
+        read(&["harness", "revisions"])["head"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let earlier = approve("Prototype objective", "codex");
+    let active = approve("Accepted production threshold", "claude");
+    let pinned =
+        cellix_review::todos::add(root, "Measure the customer journey", "you", "you", None, "")
+            .unwrap();
+    read(&["harness", "pin", &pinned, &active]);
+    let args = ["harness", "rollback", earlier.as_str()];
+    let preview = read(&["harness", "rollback", &earlier, "--preview"]);
+    assert_eq!(preview["changes"]["contract"], serde_json::json!([]));
+    assert_eq!(
+        preview["proposal"]["contract"]["objective"],
+        "Accepted production threshold"
+    );
+    assert_eq!(preview["proposal"]["strategy"]["preferred_lead"], "codex");
+    let mut stale = open(&args);
+    stale.wait_for("Type restore");
+    let advanced = approve("Current production threshold", "claude");
+    stale.send(b"restore\r");
+    assert!(!stale.wait_end().success());
+    assert_eq!(read(&["harness", "revisions"])["head"], advanced);
+    // A user may be preparing a different portable proposal while choosing the
+    // active strategy. Restoration works entirely on approved local revisions.
+    let path = root.join(cellix::harness::FILE_NAME);
+    let portable = std::fs::read(&path).unwrap();
+    let restore = || {
+        let mut screen = open(&args);
+        screen.wait_for("Type restore");
+        screen.send(b"restore\r");
+        screen.wait_exit();
+        read(&["harness", "revisions"])
+    };
+    let result = restore();
+    let id = result["head"].as_str().unwrap();
+    assert_ne!(id, earlier);
+    assert_ne!(id, advanced);
+    let revision = read(&["harness", "revision", id]);
+    assert_eq!(
+        revision["proposal"]["contract"]["objective"],
+        "Current production threshold"
+    );
+    assert_eq!(revision["strategy_from"], earlier);
+    assert_eq!(revision["proposal"]["strategy"]["preferred_lead"], "codex");
+    assert_eq!(result["pins"][&pinned], active);
+    assert_eq!(restore(), result);
+    assert_eq!(std::fs::read(path).unwrap(), portable);
+}
+
+#[test]
+#[cfg(unix)]
+fn activating_a_strategy_candidate_preserves_all_approved_gates_and_rechecks_the_file() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let original = cellix::harness::preview(
+        "Measure serving latency",
+        &["production"],
+        &["Meet the latency target"],
+        Some("claude"),
+    )
+    .unwrap();
+    cellix::harness::save(root, &original).unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let before = read(&["harness", "revisions"]);
+    let id = before["head"].as_str().unwrap();
+    let path = root.join("candidate.json");
+    let store = |objective, modules: &[&str], lead| {
+        let p =
+            cellix::harness::preview(objective, modules, &["Meet the latency target"], Some(lead))
+                .unwrap();
+        std::fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+    };
+    let args = [
+        "harness",
+        "activate-strategy",
+        "candidate.json",
+        "--base",
+        id,
+    ];
+    store("Measure serving latency", &["engineering"], "codex");
+    assert!(!open(&args).wait_end().success());
+    store("Weakened objective", &["production"], "codex");
+    assert!(
+        !cli(&[
+            "harness",
+            "activate-strategy",
+            "candidate.json",
+            "--preview"
+        ])
+        .status
+        .success()
+    );
+    store("Measure serving latency", &["production"], "codex");
+    let preview = read(&[
+        "harness",
+        "activate-strategy",
+        "candidate.json",
+        "--base",
+        id,
+        "--preview",
+    ]);
+    assert_eq!(preview["changes"]["contract"], serde_json::json!([]));
+    let mut changed = open(&args);
+    changed.wait_for("Type activate");
+    store("Measure serving latency", &["production"], "other");
+    changed.send(b"activate\r");
+    assert!(!changed.wait_end().success());
+    assert_eq!(read(&["harness", "revisions"]), before);
+    store("Measure serving latency", &["production"], "codex");
+    let mut valid = open(&args);
+    valid.wait_for("Type activate");
+    valid.send(b"activate\r");
+    valid.wait_exit();
+    let after = read(&["harness", "revisions"]);
+    let head = after["head"].as_str().unwrap();
+    let active = read(&["harness", "revision", head]);
+    assert_eq!(
+        active["proposal"]["contract"],
+        serde_json::to_value(&original.contract).unwrap()
+    );
+    assert_eq!(active["proposal"]["strategy"]["preferred_lead"], "codex");
+    assert!(
+        !cli(&[
+            "harness",
+            "activate-strategy",
+            "candidate.json",
+            "--base",
+            id,
+            "--preview"
+        ])
+        .status
+        .success()
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn workflow_stages_follow_pinned_evidence_and_scoped_review_findings_across_restart() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let r = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .env("HOME", home.path())
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        serde_json::from_slice::<Value>(&r.stdout).unwrap()
+    };
+    let mut proposal = cellix::harness::preview("Correct customer totals", &[], &[], None).unwrap();
+    cellix::harness::workflow::select(&mut proposal, "independent-review").unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let revisions = read(&["harness", "revisions"]);
+    let rev = revisions["head"].as_str().unwrap();
+    let add = |outcome: &str| {
+        let id = cellix_review::todos::add(root, outcome, "you", "you", None, "").unwrap();
+        read(&["harness", "pin", &id, rev]);
+        id
+    };
+    let parent = add("Deliver correct totals");
+    let implement = add("Implement the correction");
+    let review = add("Check reported totals");
+    let fix = add("Resolve reported discrepancies");
+    for (stage, task) in [
+        ("implement", &implement),
+        ("review", &review),
+        ("remediate", &fix),
+    ] {
+        let mut screen = open(&["harness", "workflow", "link", &parent, stage, task]);
+        screen.wait_for("Type link");
+        screen.send(b"link\r");
+        screen.wait_exit();
+    }
+    let status = |key: &str| {
+        let plan = read(&["harness", "workflow", "show", &parent]);
+        plan["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["stage"] == key)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(status("implement")["state"], "ready");
+    assert_eq!(status("review")["state"], "waiting_for_dependency");
+    let accept = |task: &str| {
+        let mut form = read(&["harness", "acceptance", "checklist", task]);
+        for row in form["criteria"].as_array_mut().unwrap() {
+            row["artifact"] = json!("checks.txt");
+            row["explanation"] = json!("The fixture totals matched the validation record.");
+        }
+        std::fs::write(
+            root.join("criteria.json"),
+            serde_json::to_vec(&form).unwrap(),
+        )
+        .unwrap();
+        let mut screen = open(&["harness", "accept", task, "--evidence", "criteria.json"]);
+        screen.wait_for("Type accept");
+        screen.send(b"accept\r");
+        screen.wait_exit();
+    };
+    cellix_review::todos::set(root, &implement, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(status("review")["state"], "waiting_for_dependency");
+    std::fs::write(
+        root.join("checks.txt"),
+        "Matched the source totals for the fixture.",
+    )
+    .unwrap();
+    accept(&implement);
+    assert_eq!(status("review")["state"], "ready");
+    read(&[
+        "harness",
+        "review",
+        "assign",
+        "finding",
+        &review,
+        "reviewer",
+        "checks.txt",
+    ]);
+    let claim = assigned_review_rpc(
+        root,
+        home.path(),
+        "reviewer",
+        json!({"action":"claim","key":"finding","claim":"session"}),
+    );
+    let hash = &claim["structuredContent"]["evidence"]["sha256"];
+    let result = assigned_review_rpc(
+        root,
+        home.path(),
+        "reviewer",
+        json!({"action":"report","key":"finding","claim":"session","verdict":"changes_requested","finding":"The negative total still needs validation.","evidence_sha256":hash}),
+    );
+    assert_ne!(result["isError"], true, "{result}");
+    assert_eq!(status("review")["source"], "finding");
+    assert_eq!(status("remediate")["state"], "ready");
+    assert_eq!(status("remediate")["attempt_limit"], 2);
+    std::fs::write(
+        root.join("checks.txt"),
+        "The underlying measurements changed.",
+    )
+    .unwrap();
+    assert_eq!(status("implement")["state"], "ready");
+    assert_eq!(status("remediate")["state"], "waiting_for_dependency");
+}
+
+#[test]
+#[cfg(unix)]
+fn native_session_start_receives_the_approved_context_only_in_its_own_workspace() {
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let draft = cellix::harness::preview(
+        "Review the dashboard in the actual application",
+        &["ui"],
+        &["Check keyboard focus"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(root, &draft).unwrap();
+    let event = |agent: &str, location: &Path, name: Option<&str>| {
+        let mut cmd = Command::new(bin);
+        cmd.env("HOME", home.path())
+            .env_remove(cellix_agent::team::NAME_VAR)
+            .current_dir(root)
+            .args(["hook", "--agent", agent, "session-start"]);
+        if let Some(name) = name {
+            cmd.env(cellix_agent::team::NAME_VAR, name);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({"cwd":location,"session_id":"fixture-session"})
+        )
+        .unwrap();
+        let reply = child.wait_with_output().unwrap();
+        assert!(reply.status.success());
+        if reply.stdout.is_empty() {
+            return String::new();
+        }
+        let payload: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        payload["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert!(!event("Codex", root, Some("lead")).contains("approved_revision"));
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let changed = cellix::harness::preview("Draft for later", &[], &[], None).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&changed).unwrap(),
+    )
+    .unwrap();
+    for agent in ["Claude Code", "Codex", "Gemini"] {
+        let context = event(agent, root, Some("lead"));
+        assert!(context.contains("Review the dashboard in the actual application"));
+        assert!(context.contains("approved_revision"));
+        assert!(!context.contains("Draft for later"));
+        assert!(context.contains("cellix harness brief TODO_ID"));
+    }
+    assert!(!event("Codex", other.path(), Some("lead")).contains("approved_revision"));
+    assert!(!event("Codex", root, None).contains("approved_revision"));
+    assert!(!event("Kiro", root, Some("lead")).contains("approved_revision"));
+}
+
+#[test]
+#[cfg(unix)]
+fn revision_evaluation_links_repeated_review_findings_without_counting_task_activity_as_acceptance()
+{
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let cli = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let gate = "Keyboard selection preserves focus";
+    let approve = |lead: &str| {
+        let p = cellix::harness::preview("Correct keyboard navigation", &[], &[gate], Some(lead))
+            .unwrap();
+        std::fs::write(
+            root.join(cellix::harness::FILE_NAME),
+            serde_json::to_vec(&p).unwrap(),
+        )
+        .unwrap();
+        let mut screen =
+            Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        screen.wait_exit();
+        cli(&["harness", "revisions"])["head"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let revision = approve("codex");
+    let file = "focus.txt";
+    std::fs::write(root.join(file), "Focus left the list after selection.").unwrap();
+    for (index, key) in ["first", "second"].into_iter().enumerate() {
+        let task =
+            cellix_review::todos::add(root, key, "implementer", "implementer", None, "").unwrap();
+        cli(&["harness", "pin", &task, &revision]);
+        cellix_review::todos::set(root, &task, cellix_review::todos::State::Done).unwrap();
+        cli(&[
+            "harness", "review", "assign", key, &task, "qa", file, "--gate", gate,
+        ]);
+        let invoke = |args: Value| assigned_review_rpc(root, home.path(), "qa", args);
+        let claim = invoke(json!({"action":"claim","key":key,"claim":"local"}));
+        let hash = claim["structuredContent"]["evidence"]["sha256"].clone();
+        assert!(hash.is_string());
+        assert_eq!(
+            invoke(
+                json!({"action":"report","key":key,"claim":"local","verdict":"changes_requested","finding":"Focus did not return to the selected item.","evidence_sha256":hash})
+            )["structuredContent"]["status"],
+            "reported"
+        );
+        let report = cli(&["harness", "evaluate"]);
+        assert_eq!(report["pinned_tasks"], index + 1);
+        assert_eq!(report["reviews"]["changes_requested"], index + 1);
+        assert_eq!(report["workloads_with_recorded_acceptance"], 0);
+        assert_eq!(report["recommendations"].as_array().unwrap().len(), index);
+        assert!(report["paid_cost_per_accepted_outcome"].is_null());
+    }
+    let report = cli(&["harness", "evaluate", &revision]);
+    assert_eq!(report["recommendations"][0]["gate"], gate);
+    assert_eq!(
+        report["recommendations"][0]["reviews"],
+        json!(["first", "second"])
+    );
+    assert_ne!(approve("claude"), revision);
+    assert_eq!(cli(&["harness", "evaluate"])["pinned_tasks"], 0);
+    assert_eq!(cli(&["harness", "evaluate", &revision]), report);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_mcp_client_reads_the_approved_contract_and_only_its_granted_tools() {
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let proposal = cellix::harness::preview(
+        "Approved objective",
+        &[],
+        &["Verify the customer journey"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let later = cellix::harness::preview("Unapproved secret draft", &[], &[], None).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&later).unwrap(),
+    )
+    .unwrap();
+    let exchange = |flags: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .args(["mcp", "serve", "--workspace"])
+            .arg(root)
+            .args(flags)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for msg in [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cellix://workspace/harness"}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"cellix://workspace/harness-preview"}}),
+        ] {
+            writeln!(input, "{msg}").unwrap();
+        }
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let restricted = exchange(&[]);
+    assert!(restricted[1]["error"].is_object());
+    assert!(restricted[2]["error"].is_object());
+    let active = exchange(&[
+        "--share-harness",
+        "--allow-work-requests",
+        "qa",
+        "--allow-reviews",
+        "qa",
+    ]);
+    let contract: Value =
+        serde_json::from_str(active[1]["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(contract["revision"].as_str().unwrap().len(), 64);
+    assert_eq!(contract["contract"]["objective"], "Approved objective");
+    assert_eq!(
+        contract["contract"]["acceptance_criteria"][0],
+        "Verify the customer journey"
+    );
+    assert!(active[3]["error"].is_object());
+    assert!(
+        !serde_json::to_string(&active)
+            .unwrap()
+            .contains("Unapproved secret draft")
+    );
+    let names = active[2]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["request_work", "work_status", "review_assignment"]);
+    assert!(
+        !Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .args(["mcp", "config", "qa", "--workspace"])
+            .arg(root)
+            .args([
+                "--allow-work-requests",
+                "qa",
+                "--allow-reviews",
+                "different"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn accepting_a_visual_journey_requires_a_decodable_workspace_capture() {
+    use cellix_render::{Grid, Rasterizer, SoftwareRasterizer};
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let proposal = cellix::harness::preview("Review the To-dos page", &["ui"], &[], None).unwrap();
+    let visual = proposal.contract.rendered_gates();
+    assert_eq!(visual.len(), 1);
+    cellix::harness::save(root, &proposal).unwrap();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .env("HOME", home.path())
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()
+    };
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let head = read(&["harness", "revisions"]);
+    let id = cellix_review::todos::add(
+        root,
+        "Inspect the narrow To-dos view",
+        "developer",
+        "developer",
+        None,
+        "",
+    )
+    .unwrap();
+    read(&["harness", "pin", &id, head["head"].as_str().unwrap()]);
+    let mut checklist = read(&["harness", "acceptance", "checklist", &id]);
+    for row in checklist["criteria"].as_array_mut().unwrap() {
+        let capture = visual.contains(row["requirement"].as_str().unwrap());
+        row["artifact"] = json!(if capture {
+            "journey.png"
+        } else {
+            "observation.txt"
+        });
+        row["explanation"] = json!(if capture {
+            "Opened To-dos on a narrow grid and captured its rendered state."
+        } else {
+            "Fixture operator recorded the journey observation."
+        });
+    }
+    std::fs::write(
+        root.join("evidence.json"),
+        serde_json::to_vec(&checklist).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("observation.txt"),
+        "To-dos was opened on the narrow grid.",
+    )
+    .unwrap();
+    cellix_review::todos::set(root, &id, cellix_review::todos::State::Done).unwrap();
+    let path = root.join("journey.png");
+    let accept = ["harness", "accept", &id, "--evidence", "evidence.json"];
+    std::fs::write(&path, "Agent reports the view looks good").unwrap();
+    assert!(!open(&accept).wait_end().success());
+    // Exercise the same App, Grid and software rasterizer as harness/x snapshot.
+    let mut app = cellix::App::new(root.to_owned(), (64, 18));
+    app.run(cellix_input::Command::ShowTodos);
+    let mut grid = Grid::new(64, 18, app.background());
+    app.draw(&mut grid);
+    let mut rasterizer = SoftwareRasterizer::new(9, 18).unwrap();
+    let pixels = (0..grid.height())
+        .flat_map(|row| rasterizer.row(&grid, row).rgb)
+        .collect::<Vec<_>>();
+    image::save_buffer(&path, &pixels, 64 * 9, 18 * 18, image::ColorType::Rgb8).unwrap();
+    let mut confirm = open(&accept);
+    confirm.wait_for("Type accept");
+    confirm.send(b"accept\r");
+    confirm.wait_exit();
+    let status = ["harness", "acceptance", "show", &id];
+    assert_eq!(read(&status)["status"], "accepted");
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    assert_eq!(read(&status)["status"], "needs_revalidation");
+}
+
+#[test]
+#[cfg(unix)]
+fn reported_exhaustion_uses_only_an_approved_available_fallback_and_never_redispatches_work() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |key: Option<&str>| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        cmd.current_dir(root)
+            .env("HOME", home.path())
+            .args(["harness", "leadership"]);
+        if let Some(key) = key {
+            cmd.arg(key);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let p = cellix::harness::preview(
+        "Continue existing evidence collection",
+        &[],
+        &[],
+        Some("claude"),
+    )
+    .unwrap();
+    let mut document = serde_json::to_value(p).unwrap();
+    document["strategy"]["fallback_leads"] = json!(["future", "codex", "claude"]);
+    let proposal = cellix::harness::parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let initial = read(None);
+    let revision = initial["approved_revision"].as_str().unwrap();
+    let task =
+        cellix_review::todos::add(root, "Record held-out measurements", "you", "you", None, "")
+            .unwrap();
+    let notify = |op, sequence, key, provider, detail: &[&str]| {
+        let mut args = vec!["harness", op, sequence, revision, key, provider];
+        args.extend_from_slice(detail);
+        let mut s = open(&args);
+        s.wait_for("Type confirm");
+        s.send(b"confirm\r");
+        s.wait_exit();
+    };
+    notify("transfer", "0", "start", "claude", &["Project lead"]);
+    notify(
+        "availability",
+        "1",
+        "codex-ready",
+        "codex",
+        &["available", "Operator observed session"],
+    );
+    notify(
+        "incident",
+        "2",
+        "model-window",
+        "claude",
+        &["model-limit", "One model reports a limit"],
+    );
+    assert_eq!(read(None)["coordination"]["lead"], "claude");
+    notify(
+        "incident",
+        "3",
+        "delivery",
+        "claude",
+        &["unknown-execution", "Worker delivery unclear"],
+    );
+    assert!(read(Some("delivery"))["handoff"].is_null());
+    let observe_limit = || {
+        notify(
+            "incident",
+            "4",
+            "capacity",
+            "claude",
+            &[
+                "subscription-exhausted",
+                "Simulated full subscription exhaustion",
+            ],
+        )
+    };
+    observe_limit();
+    let receipt = read(Some("capacity"));
+    assert_eq!(receipt["automatic_successor"], "codex");
+    assert_eq!(receipt["handoff"]["work"][0]["id"], task);
+    assert_eq!(receipt["dispatch_allowed"], false);
+    assert_eq!(
+        read(None)["coordination"]["availability"]["claude"],
+        "unavailable"
+    );
+    observe_limit();
+    assert_eq!(read(Some("capacity")), receipt);
+    assert_eq!(read(None)["coordination"]["sequence"], 5);
+    notify(
+        "availability",
+        "5",
+        "claude-back",
+        "claude",
+        &["available", "Subscription window reset"],
+    );
+    assert_eq!(read(None)["coordination"]["lead"], "codex");
+    notify(
+        "incident",
+        "6",
+        "codex-out",
+        "codex",
+        &["provider-outage", "Simulated confirmed outage"],
+    );
+    assert_eq!(read(Some("codex-out"))["automatic_successor"], "claude");
+    assert_eq!(cellix_review::todos::list(root).len(), 1);
+    document["strategy"]["fallback_leads"] = json!(["claude", "claude"]);
+    assert!(cellix::harness::parse(&serde_json::to_vec(&document).unwrap()).is_err());
+}
+
+/// Real held PTYs, broker and operator terminals. The programs in the two PTYs
+/// are deterministic shell fixtures standing in for already-running providers.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_offer() {
+    use cellix::hold::{self, Held, Job, Member};
+    use serde_json::Value;
+    use std::io::Write;
+    use std::process::{Child, Command, Stdio};
+    struct Broker(Child);
+    impl Drop for Broker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    struct Worker(Held);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            self.0.kill();
+        }
+    }
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let launch = || {
+        Broker(
+            Command::new(bin)
+                .arg("workspace-broker")
+                .arg(&root)
+                .envs(env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .arg("harness")
+            .args(args)
+            .envs(env)
+            .env("CELLIX_NAME", "fake-codex")
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        screen.wait_exit();
+    };
+    let proposal =
+        cellix::harness::preview("Measure the baseline", &[], &["Measured run"], None).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    confirm(&["approve"], "approve");
+    let history = json(&["revisions"]);
+    let rev = history["head"].as_str().unwrap();
+    let start = |kind: &str| {
+        let name = format!("fake-{kind}");
+        let cache_dir = cache
+            .path()
+            .join("cellix/sessions")
+            .join(hold::folder_of(&root).file_name().unwrap());
+        // Write the result atomically so the observer never reads a partial reply.
+        let script = r#"while read -r action task tag; do
+          if [ "$action" = inbox ]; then set -- inbox; else set -- "$action" "$task" 1; fi
+          if [ "$action" = finish ] && [ "$received" = "$task" ]; then
+              awk '{hits += $1} END {printf "hits=%d total=%d rate=%.2f", hits, NR, hits/NR}' fixture-judgements.txt > "baseline-$task.txt"
+          fi
+          "$CELLIX_FIXTURE_PROGRAM" harness native "$@" > "$tag.tmp" 2> "$tag.err"
+          status=$?
+          if [ "$action" = pull ] && [ "$status" = 0 ] && grep -q '"handoff"' "$tag.tmp"; then received=$task; fi
+          echo "$status" > "$tag.code"
+          mv "$tag.tmp" "$tag.json"
+        done"#;
+        Worker(
+            hold::start(
+                Path::new(bin),
+                &cache_dir,
+                &Job {
+                    name: name.clone(),
+                    argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                    env: vec![
+                        format!("HOME={}", home.path().display()),
+                        format!("XDG_CACHE_HOME={}", cache.path().display()),
+                        format!("CELLIX_FIXTURE_PROGRAM={bin}"),
+                        "LC_ALL=C".into(),
+                    ],
+                    folder: root.clone(),
+                    size: (80, 24),
+                    pixels: (0, 0),
+                    member: Some(Member {
+                        name,
+                        kind: kind.into(),
+                        parent: None,
+                        outlive: true,
+                    }),
+                },
+            )
+            .unwrap(),
+        )
+    };
+    std::fs::write(root.join("fixture-judgements.txt"), b"1\n1\n0\n1\n").unwrap();
+    let claude = start("claude");
+    let codex = start("codex");
+    let mut broker = launch();
+    let wait = || {
+        let deadline = Instant::now() + WAIT;
+        while !cli(&["leadership", "--broker"]).status.success() {
+            assert!(Instant::now() < deadline, "workspace broker did not start");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    wait();
+    let action = |worker: &Worker, op: &str, task: &str, tag: &str, expected: bool| {
+        writeln!(worker.0.keys().unwrap(), "{op} {task} {tag}").unwrap();
+        let reply = root.join(format!("{tag}.json"));
+        let deadline = Instant::now() + WAIT;
+        while !reply.is_file() {
+            assert!(Instant::now() < deadline, "{tag} did not return");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let err = std::fs::read_to_string(root.join(format!("{tag}.err"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(format!("{tag}.code")))
+                .unwrap()
+                .trim()
+                == "0",
+            expected,
+            "{err}"
+        );
+        if expected {
+            serde_json::from_slice::<Value>(&std::fs::read(reply).unwrap()).unwrap()
+        } else {
+            Value::Null
+        }
+    };
+    for (seq, lead, worker, leader_session, worker_session) in [
+        ("0", "claude", "codex", &claude, &codex),
+        ("1", "codex", "claude", &codex, &claude),
+    ] {
+        let task = if seq == "0" {
+            "brief-baseline".to_owned()
+        } else {
+            // The native To-do ID of a scoped external request can exceed
+            // the maximum length of an individual provider registry ID.
+            format!("mcp.{}.{}", "a".repeat(64), "b".repeat(64))
+        };
+        let other =
+            cellix_review::todos::add(&root, "Another work package", "you", "you", None, "")
+                .unwrap();
+        cellix_review::todos::add_as(
+            &root,
+            &task,
+            cellix_review::todos::New {
+                text: "Measure the held-out baseline",
+                owner: "you",
+                source: "you",
+                parent: None,
+                active: "",
+                description: "Use recorded data",
+                comment: None,
+                priority: cellix_review::todos::Priority::default(),
+            },
+        )
+        .unwrap();
+        json(&["pin", &task, rev]);
+        json(&["pin", &other, rev]);
+        confirm(
+            &[
+                "transfer",
+                seq,
+                rev,
+                &format!("move-{seq}"),
+                lead,
+                "Operator selected the live session",
+            ],
+            "confirm",
+        );
+        let leader = format!("fake-{lead}");
+        let worker = format!("fake-{worker}");
+        let bind = [
+            "native",
+            "bind",
+            &task,
+            &leader,
+            &worker,
+            "--requires",
+            "coding",
+            "--capable",
+            "coding",
+        ];
+        // No named capability or current acceptance for the claimed dependency.
+        for flags in [["--requires", "gpu"], ["--depends", &other]] {
+            let denied = cli(&[
+                "native", "bind", &task, &leader, &worker, flags[0], flags[1],
+            ]);
+            assert!(!denied.status.success());
+            let err = String::from_utf8_lossy(&denied.stderr);
+            assert!(
+                err.contains("capability") || err.contains("dependency"),
+                "{err}"
+            );
+        }
+        confirm(&bind, "confirm");
+        confirm(&bind, "confirm");
+        assert!(!cli(&["native", "inbox"]).status.success());
+        let next = action(
+            leader_session,
+            "inbox",
+            "unused",
+            &format!("lead-inbox-{seq}"),
+            true,
+        );
+        assert_eq!(next["tasks"][0]["next"], "delegate");
+        assert_eq!(next["tasks"][0]["task"], task);
+        assert_eq!(next["tasks"][0]["attempt"], 1);
+        assert!(next["tasks"][0].get("handoff").is_none());
+        let stored = json(&["native", "show", &task]);
+        assert_eq!(stored["attempt"], 1);
+        assert_eq!(
+            stored["worker"]["provider"],
+            worker.trim_start_matches("fake-")
+        );
+        assert!(
+            !cli(&["native", "pull", &task, "1"]).status.success(),
+            "an unbound process claimed native identity"
+        );
+        let mut competing = Screen::start_with(
+            &root,
+            &["harness", "native", "bind", &other, &leader, &worker],
+            &env,
+        );
+        competing.wait_for("Type confirm");
+        competing.send(b"confirm\r");
+        assert!(!competing.wait_end().success());
+        action(
+            worker_session,
+            "delegate",
+            &task,
+            &format!("wrong-{seq}"),
+            false,
+        );
+        action(
+            leader_session,
+            "delegate",
+            &task,
+            &format!("delegated-{seq}"),
+            true,
+        );
+        let pause = |phase: &str| {
+            let id = format!("pause-{phase}-{seq}");
+            json(&["pause", &id, "Operator is checking the work"]);
+            id
+        };
+        let resume = |id: &str| {
+            let mut screen = Screen::start_with(
+                &root,
+                &[
+                    "harness",
+                    "resume",
+                    id,
+                    &format!("resume-{id}"),
+                    "Operator checked the work",
+                ],
+                &env,
+            );
+            screen.wait_exit();
+        };
+        let next = action(
+            worker_session,
+            "inbox",
+            "unused",
+            &format!("worker-inbox-{seq}"),
+            true,
+        );
+        assert_eq!(next["tasks"][0]["next"], "pull");
+        let first_pause = pause("delegated");
+        action(
+            worker_session,
+            "pull",
+            &task,
+            &format!("paused-{seq}"),
+            false,
+        );
+        assert_eq!(json(&["native", "show", &task])["state"], "delegated");
+        resume(&first_pause);
+        let received = action(worker_session, "pull", &task, &format!("first-{seq}"), true);
+        assert_eq!(received["handoff"]["task"], task);
+        assert_eq!(received["handoff"]["revision"], rev);
+        assert_eq!(
+            received["handoff"]["outcome"],
+            "Measure the held-out baseline"
+        );
+        drop(broker);
+        broker = launch();
+        wait();
+        let second_pause = pause("offered");
+        let retry = action(worker_session, "pull", &task, &format!("retry-{seq}"), true);
+        assert_eq!(retry["delivery"], "offered");
+        assert!(retry.get("handoff").is_none());
+        action(worker_session, "ack", &task, &format!("ack-{seq}"), true);
+        action(
+            worker_session,
+            "finish",
+            &task,
+            &format!("finish-{seq}"),
+            true,
+        );
+        assert_eq!(json(&["native", "show", &task])["state"], "reported");
+        assert_eq!(json(&["acceptance", "show", &task])["status"], "unverified");
+        resume(&second_pause);
+        let artifact = format!("baseline-{task}.txt");
+        assert_eq!(
+            std::fs::read_to_string(root.join(&artifact)).unwrap(),
+            "hits=3 total=4 rate=0.75"
+        );
+        let mut rows = json(&["acceptance", "checklist", &task]);
+        for row in rows["criteria"].as_array_mut().unwrap() {
+            row["artifact"] = serde_json::json!(artifact);
+            row["explanation"] = serde_json::json!("Checked measured fixture output.");
+        }
+        if seq == "1" {
+            // Previous acceptance becomes stale on reopening the same native
+            // work item. A second attempt still needs explicit reconciliation.
+            std::fs::write(
+                root.join("measured.json"),
+                serde_json::to_vec(&rows).unwrap(),
+            )
+            .unwrap();
+            cellix_review::todos::set(&root, &task, cellix_review::todos::State::Done).unwrap();
+            confirm(&["accept", &task, "--evidence", "measured.json"], "accept");
+            assert_eq!(json(&["acceptance", "show", &task])["status"], "accepted");
+            let dependent = [
+                "native",
+                "bind",
+                &other,
+                &leader,
+                &worker,
+                "--depends",
+                &task,
+            ];
+            confirm(&dependent, "confirm");
+            std::fs::write(root.join(&artifact), "changed evidence").unwrap();
+            assert!(
+                json(&["native", "show", &other])["blocker"]
+                    .as_str()
+                    .unwrap()
+                    .contains("dependency")
+            );
+            confirm(
+                &[
+                    "native",
+                    "reconcile",
+                    &other,
+                    "Evidence changed before delegation",
+                ],
+                "confirm",
+            );
+            cellix_review::todos::set(&root, &task, cellix_review::todos::State::Doing).unwrap();
+        }
+        confirm(
+            &[
+                "native",
+                "reconcile",
+                &task,
+                "Operator inspected checkout and requested another measurement",
+            ],
+            "confirm",
+        );
+        let retired = json(&["native", "show", &task]);
+        assert!(
+            retired["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["state"] == "reported")
+        );
+        confirm(&bind, "confirm");
+        assert_eq!(json(&["native", "show", &task])["attempt"], 2);
+        action(
+            worker_session,
+            "pull",
+            &task,
+            &format!("stale-{seq}"),
+            false,
+        );
+        confirm(
+            &[
+                "native",
+                "reconcile",
+                &task,
+                "Owner confirmed no delivery on this attempt",
+            ],
+            "confirm",
+        );
+    }
+    let single = cellix_review::todos::add(
+        &root,
+        "Measure the held-out baseline",
+        "you",
+        "you",
+        None,
+        "",
+    )
+    .unwrap();
+    json(&["pin", &single, rev]);
+    confirm(
+        &["native", "bind", &single, "fake-codex", "fake-codex"],
+        "confirm",
+    );
+    let inbox = action(&codex, "inbox", "unused", "single-inbox", true);
+    assert_eq!(inbox["tasks"][0]["leader"], true);
+    assert_eq!(inbox["tasks"][0]["worker"], true);
+    action(&codex, "delegate", &single, "single-delegate", true);
+    action(&codex, "pull", &single, "single-pull", true);
+    // Even the same broker name after a provider restart represents a new
+    // process generation. A received-but-unacknowledged offer stays fenced.
+    drop(codex);
+    let replacement = start("codex");
+    let next = action(&replacement, "inbox", "unused", "replaced-inbox", true);
+    assert!(next["tasks"].as_array().unwrap().is_empty());
+    action(&replacement, "ack", &single, "replaced-ack", false);
+    assert_eq!(json(&["native", "show", &single])["state"], "offered");
+}
+
+#[test]
+#[cfg(unix)]
+fn durable_pause_survives_restart_and_a_stale_resume_cannot_clear_a_new_pause() {
+    use serde_json::Value;
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let p = cellix::harness::preview("Validate the release", &[], &[], None).unwrap();
+    cellix::harness::save(path, &p).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(path)
+            .env("HOME", home.path())
+            .output()
+            .unwrap()
+    };
+    let open = |args: &[&str]| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        Screen::start_with(path, &words, &[("HOME", home.path())])
+    };
+    let mut approve = open(&["approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let pause = ["pause", "r1", "Inspect a failed check"];
+    assert!(run(&pause).status.success());
+    assert!(run(&pause).status.success());
+    assert!(!run(&["pause", "r1", "Unrelated reason"]).status.success());
+    let control = || serde_json::from_slice::<Value>(&run(&["control"]).stdout).unwrap();
+    assert_eq!(control()["active_pause"]["id"], "r1");
+    assert_eq!(control()["history"].as_array().unwrap().len(), 1);
+    let resume = ["resume", "r1", "r2", "Validated the correction"];
+    assert!(!run(&resume).status.success());
+    open(&resume).wait_exit();
+    assert!(control()["active_pause"].is_null());
+    assert!(
+        run(&["pause", "r3", "Recheck new findings"])
+            .status
+            .success()
+    );
+    open(&resume).wait_exit(); // exact prior receipt
+    assert!(
+        !open(&["resume", "r1", "r4", "Old ticket"])
+            .wait_end()
+            .success()
+    );
+    assert_eq!(control()["active_pause"]["id"], "r3");
+}
+
+/// The broker holds actual idle processes. The test only binds the sessions and
+/// inspects receipts, so the two providers need no account or model turn.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkouts() {
+    use cellix::hold::{self, Job, Member};
+    use serde_json::Value;
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .envs(env)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=Cellix",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Fixture",
+    ]);
+    let second_home = tempfile::tempdir().unwrap();
+    let second = second_home.path().join("worker");
+    git(&[
+        "worktree",
+        "add",
+        "--detach",
+        second.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .arg("harness")
+            .args(args)
+            .envs(env)
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        screen.wait_end().success()
+    };
+    let mut proposal = json(&[
+        "preview",
+        "--objective",
+        "Test two independent layouts",
+        "--strategy",
+        "independent-review",
+        "--max-workers",
+        "2",
+    ]);
+    proposal["strategy"]["workflow"]["max_parallel"] = 2.into();
+    let stages = proposal["strategy"]["workflow"]["stages"]
+        .as_array_mut()
+        .unwrap();
+    stages[1]["after"] = serde_json::json!([]);
+    let roles = proposal["strategy"]["workflow"]["roles"]
+        .as_array_mut()
+        .unwrap();
+    roles[1]["required_capabilities"] = serde_json::json!(["layout"]);
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    assert!(confirm(&["approve"], "approve"));
+    let history = json(&["revisions"]);
+    let rev = history["head"].as_str().unwrap();
+    assert!(confirm(
+        &[
+            "transfer",
+            "0",
+            rev,
+            "lead",
+            "codex",
+            "Select the local lead"
+        ],
+        "confirm"
+    ));
+    let task = |title| {
+        let id = cellix_review::todos::add(&root, title, "you", "you", None, "").unwrap();
+        json(&["pin", &id, rev]);
+        id
+    };
+    let parent = task("Validate the layouts");
+    let implementation = task("Exercise first layout");
+    let review = task("Measure second layout");
+    let extra = task("Additional work");
+    assert!(confirm(
+        &["workflow", "link", &parent, "implement", &implementation],
+        "link"
+    ));
+    assert!(confirm(
+        &["workflow", "link", &parent, "review", &review],
+        "link"
+    ));
+    let directory = cache
+        .path()
+        .join("cellix/sessions")
+        .join(hold::folder_of(&root).file_name().unwrap());
+    struct Worker(hold::Held);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            self.0.kill();
+        }
+    }
+    let start = |name: &str, provider: &str, path: &Path| {
+        Worker(
+            hold::start(
+                Path::new(bin),
+                &directory,
+                &Job {
+                    name: name.into(),
+                    argv: vec!["/bin/cat".into()],
+                    env: vec![],
+                    folder: path.into(),
+                    size: (80, 24),
+                    pixels: (0, 0),
+                    member: Some(Member {
+                        name: name.into(),
+                        kind: provider.into(),
+                        parent: None,
+                        outlive: true,
+                    }),
+                },
+            )
+            .unwrap(),
+        )
+    };
+    let _lead = start("lead", "codex", &root);
+    let _reviewer = start("reviewer", "claude", &second);
+    struct Broker(std::process::Child);
+    impl Drop for Broker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _broker = Broker(
+        Command::new(bin)
+            .arg("workspace-broker")
+            .arg(&root)
+            .envs(env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + WAIT;
+    while !cli(&["leadership", "--broker"]).status.success() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let denied = |args: &[&str], why: &str| {
+        let out = cli(args);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(why),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    denied(
+        &["native", "bind", &implementation, "lead", "reviewer"],
+        "project lead",
+    );
+    denied(
+        &["native", "bind", &review, "lead", "reviewer"],
+        "capability",
+    );
+    denied(
+        &[
+            "native",
+            "bind",
+            &review,
+            "lead",
+            "lead",
+            "--capable",
+            "layout",
+        ],
+        "separate worker",
+    );
+    assert!(confirm(
+        &["native", "bind", &implementation, "lead", "lead"],
+        "confirm"
+    ));
+    assert!(confirm(
+        &[
+            "native",
+            "bind",
+            &review,
+            "lead",
+            "reviewer",
+            "--capable",
+            "layout"
+        ],
+        "confirm"
+    ));
+    assert!(!confirm(
+        &["native", "bind", &extra, "lead", "reviewer"],
+        "confirm"
+    ));
+    assert_eq!(json(&["native", "show", &implementation])["state"], "bound");
+    assert_eq!(json(&["native", "show", &review])["state"], "bound");
+    assert!(json(&["native", "show", &extra]).is_null());
+    assert!(confirm(
+        &[
+            "native",
+            "reconcile",
+            &review,
+            "Inspector verified the worker is idle"
+        ],
+        "confirm"
+    ));
+    denied(
+        &[
+            "native",
+            "bind",
+            &review,
+            "lead",
+            "reviewer",
+            "--capable",
+            "layout",
+        ],
+        "attempt limit",
+    );
+}
+
+#[cfg(unix)]
+#[path = "pty/compass_operator.rs"]
+mod compass_operator;
+
+#[test]
+#[cfg(unix)]
+fn requesting_compass_recommendations_pins_the_displayed_criteria_without_duplicate_work() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let proposal = cellix::harness::preview(
+        "Validate the dashboard at target scale",
+        &["ui", "production"],
+        &[],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(&root)
+            .envs(env)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let mut approve = Screen::start_with(&root, &["harness", "approve"], &env);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    assert!(cli(&["harness", "track"]).status.success());
+    let history = json(&["harness", "revisions"]);
+    let head = history["head"].as_str().unwrap();
+    let brief = json(&["compass", "brief", ".", "--json"]);
+    let recs = brief["brief"]["recommendations"].as_array().unwrap();
+    assert!(recs.len() >= 2, "{brief}");
+    let ids = [
+        recs[0]["id"].as_str().unwrap(),
+        recs[1]["id"].as_str().unwrap(),
+    ];
+    assert!(
+        !cli(&["harness", "request", "stale", ids[0], ids[1]])
+            .status
+            .success()
+    );
+    assert!(cellix_review::todos::list(&root).is_empty());
+    let request = ["harness", "request", head, ids[0], ids[1]];
+    json(&request);
+    json(&request);
+    let tasks = cellix_review::todos::list(&root);
+    assert_eq!(tasks.len(), 2);
+    for rec in &recs[..2] {
+        let id = format!("brief-{}", rec["id"].as_str().unwrap());
+        let pinned = json(&["harness", "acceptance", "checklist", &id]);
+        assert_eq!(pinned["revision"], head);
+        for criterion in rec["acceptance"].as_array().unwrap() {
+            assert!(
+                pinned["criteria"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["requirement"] == *criterion)
+            );
+        }
+        assert!(json(&["harness", "native", "show", &id]).is_null());
+        let status = json(&["harness", "acceptance", "show", &id]);
+        assert_eq!(status["status"], "unverified");
+    }
 }

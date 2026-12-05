@@ -1,0 +1,694 @@
+//! An operator binds existing native sessions to one pinned To-do. The broker
+//! serves the handoff within an existing turn. Delivery, acknowledgement and
+//! reported completion stay distinct from the project's evidence-based acceptance.
+mod native;
+pub(crate) use native::serve;
+pub use native::{Request, request, sessions};
+
+use super::{History, check_task_id, invalid, leadership, outcomes, stages, update, work_log};
+use cellix_review::harness::providers::check_id;
+use cellix_review::harness::workflow::Execution;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    pub name: String,
+    pub provider: String,
+    pub worktree: PathBuf,
+    worktree_device: u64,
+    worktree_inode: u64,
+    socket_device: u64,
+    socket_inode: u64,
+    pid: u32,
+    start: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Constraints {
+    pub dependencies: Vec<String>,
+    pub required_capabilities: Vec<String>,
+    pub operator_declared_capabilities: Vec<String>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Bound,
+    Delegated,
+    Offered,
+    Acknowledged,
+    Reported,
+    Released,
+}
+
+impl State {
+    fn active(self) -> bool {
+        !matches!(self, Self::Reported | Self::Released)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub state: State,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub task: String,
+    pub revision: String,
+    pub attempt: u32,
+    pub leader: Session,
+    pub worker: Session,
+    pub constraints: Constraints,
+    pub state: State,
+    pub events: Vec<Transition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<String>,
+}
+
+impl Binding {
+    fn transition(&mut self, state: State) {
+        self.events.push(Transition {
+            state,
+            at: cellix_review::todos::now(),
+        });
+        self.state = state;
+    }
+}
+
+impl History {
+    /// Project the last recorded assignment at the same To-do ID used by Compass.
+    /// A persisted generation does not establish that its process is still alive.
+    pub fn binding(&self, task: &str) -> Option<&Binding> {
+        self.bindings.get(task)?.last()
+    }
+}
+
+pub fn for_task(root: &Path, task: &str) -> io::Result<Option<Binding>> {
+    Ok(History::read(root)?.binding(task).cloned())
+}
+
+/// Explicit refresh may recheck a dependency's evidence. Compass can use the
+/// cheaper History::binding projection when it already holds this snapshot.
+pub fn inspect(root: &Path, task: &str) -> io::Result<Value> {
+    let history = History::read(root)?;
+    let Some(binding) = history.binding(task) else {
+        return Ok(Value::Null);
+    };
+    let mut result = serde_json::to_value(binding)?;
+    let blocker = matches!(binding.state, State::Bound | State::Delegated)
+        .then(|| check_work(root, &history, binding).err())
+        .flatten()
+        .map(|error| error.to_string());
+    result["blocker"] = json!(blocker);
+    result["session_liveness"] = json!("not_probed");
+    result["capability_source"] = json!("local_operator_declaration");
+    Ok(result)
+}
+
+fn check_bounds(task: &str, constraints: &Constraints) -> io::Result<()> {
+    check_task_id(task)?;
+    if constraints.dependencies.len() > 8
+        || constraints
+            .dependencies
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != constraints.dependencies.len()
+    {
+        return Err(invalid(
+            "a binding supports up to eight accepted dependencies",
+        ));
+    }
+    for dependency in &constraints.dependencies {
+        check_task_id(dependency)?;
+    }
+    for ids in [
+        &constraints.required_capabilities,
+        &constraints.operator_declared_capabilities,
+    ] {
+        if ids.len() > 32 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(invalid("give up to 32 distinct IDs per constraint"));
+        }
+        for id in ids {
+            check_id(id).map_err(invalid)?;
+        }
+    }
+    if constraints.dependencies.iter().any(|id| id == task) {
+        return Err(invalid("a task cannot depend on itself"));
+    }
+    if !constraints
+        .required_capabilities
+        .iter()
+        .all(|cap| constraints.operator_declared_capabilities.contains(cap))
+    {
+        return Err(invalid(
+            "a required capability is missing from the operator's worker declaration",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate(record: &History) -> io::Result<()> {
+    let mut owners = BTreeSet::new();
+    for (task, attempts) in &record.bindings {
+        if attempts.is_empty() || attempts.len() > 32 {
+            return Err(invalid("invalid number of native binding attempts"));
+        }
+        for (i, binding) in attempts.iter().enumerate() {
+            let pin = record
+                .pins
+                .get(task)
+                .ok_or_else(|| invalid("native binding has no work pin"))?;
+            if binding.task != *task
+                || binding.revision != pin.revision
+                || binding.attempt as usize != i + 1
+                || (i + 1 < attempts.len() && binding.state != State::Released)
+                || (binding.state == State::Released) != binding.reconciliation.is_some()
+            {
+                return Err(invalid("inconsistent native binding history"));
+            }
+            if binding.events.first().map(|event| event.state) != Some(State::Bound)
+                || binding.events.last().map(|event| event.state) != Some(binding.state)
+                || binding.events.len() > 6
+                || !binding.events.windows(2).all(|pair| {
+                    matches!(
+                        (pair[0].state, pair[1].state),
+                        (State::Bound, State::Delegated)
+                            | (State::Delegated, State::Offered)
+                            | (State::Offered, State::Acknowledged)
+                            | (State::Acknowledged, State::Reported)
+                            | (
+                                State::Bound
+                                    | State::Delegated
+                                    | State::Offered
+                                    | State::Acknowledged
+                                    | State::Reported,
+                                State::Released
+                            )
+                    )
+                })
+            {
+                return Err(invalid("inconsistent native delivery events"));
+            }
+            check_bounds(task, &binding.constraints)?;
+            if binding.state.active()
+                && !owners.insert((
+                    binding.worker.worktree_device,
+                    binding.worker.worktree_inode,
+                ))
+            {
+                return Err(invalid("conflicting native worktree ownership"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
+    for session in [&binding.leader, &binding.worker] {
+        let metadata = std::fs::symlink_metadata(&session.worktree)?;
+        if !metadata.is_dir()
+            || metadata.dev() != session.worktree_device
+            || metadata.ino() != session.worktree_inode
+        {
+            return Err(invalid(
+                "the selected session checkout was moved or replaced",
+            ));
+        }
+    }
+    // All Cellix binders for linked checkouts use the same OS lock and history.
+    // Requiring the canonical main checkout here prevents a second workspace
+    // record for a linked checkout from separately claiming its directory.
+    let metadata = root
+        .ancestors()
+        .any(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok());
+    if !metadata {
+        if binding.leader.worktree == root && binding.worker.worktree == root {
+            return Ok(());
+        }
+        return Err(invalid(
+            "non-Git sessions must belong to this workspace directory",
+        ));
+    }
+    let checkouts = cellix_review::registered_checkouts(root)
+        .ok_or_else(|| invalid("Git worktree registration unavailable"))?;
+    if checkouts
+        .first()
+        .and_then(|path| dunce::canonicalize(path).ok())
+        .as_deref()
+        != Some(root)
+    {
+        return Err(invalid(
+            "manage shared native worktree ownership from the main checkout",
+        ));
+    }
+    let paths: BTreeSet<_> = checkouts
+        .iter()
+        .filter_map(|path| dunce::canonicalize(path).ok())
+        .collect();
+    if !paths.contains(&binding.leader.worktree) || !paths.contains(&binding.worker.worktree) {
+        return Err(invalid(
+            "session checkout is outside the registered worktrees",
+        ));
+    }
+    Ok(())
+}
+
+fn check_work(root: &Path, history: &History, binding: &Binding) -> io::Result<()> {
+    history.ensure_running()?;
+    let task = &binding.task;
+    let pin = history
+        .pins
+        .get(task)
+        .ok_or_else(|| invalid("pin the existing To-do before binding it"))?;
+    if pin.revision != binding.revision {
+        return Err(invalid("the pinned revision changed"));
+    }
+    if let Some(step) = stages::eligible(root, history, task)? {
+        let declared = &binding.constraints.operator_declared_capabilities;
+        if binding.attempt > u32::from(step.attempt_limit) {
+            return Err(invalid("stage attempt limit reached"));
+        }
+        if !step
+            .role
+            .required_capabilities
+            .iter()
+            .all(|cap| declared.contains(cap))
+        {
+            return Err(invalid("worker lacks a required stage capability"));
+        }
+        match step.role.execution {
+            Execution::Lead if binding.leader != binding.worker => {
+                return Err(invalid("assign this stage to its project lead"));
+            }
+            Execution::SeparateSession if binding.leader == binding.worker => {
+                return Err(invalid("the stage requires a separate worker session"));
+            }
+            Execution::NativeDelegate
+                if binding.worker != binding.leader
+                    || !declared.iter().any(|id| id == "native-subagents") =>
+            {
+                return Err(invalid(
+                    "a provider-managed stage requires its lead session and a declared native-subagents capability",
+                ));
+            }
+            _ => {}
+        }
+    }
+    let log = work_log(root)?;
+    if let Some(reason) = pin.work_blocker(&log, task) {
+        return Err(invalid(reason));
+    }
+    let item = log
+        .items
+        .iter()
+        .find(|item| item.id == *task)
+        .ok_or_else(|| invalid("To-do missing"))?;
+    if !item.owner.is_empty()
+        && item.owner != cellix_review::todos::YOU
+        && item.owner != binding.worker.name
+    {
+        return Err(invalid("To-do already has another owner"));
+    }
+    for id in binding
+        .constraints
+        .dependencies
+        .iter()
+        .chain(&pin.task_dependencies)
+    {
+        // The outcome service revalidates current work identity and evidence.
+        if !outcomes::currently_accepted(root, history, id)? {
+            return Err(invalid(format!(
+                "dependency {id} needs current acceptance evidence"
+            )));
+        }
+    }
+    // Current acceptance requires closed work. work_blocker above rejects a
+    // closed task and permits explicit remediation when the same task reopens.
+    leadership::permits_binding(history, &binding.leader.provider, &binding.worker.provider)?;
+    check_checkouts(&history.workspace.path, binding)
+}
+
+/// Prepare exactly what the operator will confirm. A second observation of the
+/// live broker sessions is required when the confirmation returns.
+pub fn prepare(
+    root: &Path,
+    task: &str,
+    leader: Session,
+    worker: Session,
+    constraints: Constraints,
+) -> io::Result<Binding> {
+    check_bounds(task, &constraints)?;
+    let history = History::read(root)?;
+    let pin = history
+        .pins
+        .get(task)
+        .ok_or_else(|| invalid("pin the To-do before binding it"))?;
+    let previous = history
+        .bindings
+        .get(task)
+        .and_then(|entries| entries.last());
+    let attempt = previous.map_or(1, |entry| {
+        entry.attempt + u32::from(entry.state == State::Released)
+    });
+    let binding = Binding {
+        task: task.into(),
+        revision: pin.revision.clone(),
+        attempt,
+        leader,
+        worker,
+        constraints,
+        state: State::Bound,
+        events: Vec::new(),
+        reconciliation: None,
+    };
+    check_work(root, &history, &binding)?;
+    Ok(binding)
+}
+
+fn same_grant(a: &Binding, b: &Binding) -> bool {
+    a.task == b.task
+        && a.revision == b.revision
+        && a.attempt == b.attempt
+        && a.leader == b.leader
+        && a.worker == b.worker
+        && a.constraints == b.constraints
+}
+
+pub fn bind(root: &Path, mut grant: Binding, leader: Session, worker: Session) -> io::Result<()> {
+    update(root, |history| {
+        if grant.leader != leader
+            || grant.worker != worker
+            || grant.state != State::Bound
+            || grant.reconciliation.is_some()
+            || !grant.events.is_empty()
+        {
+            return Err(invalid("reviewed session binding changed"));
+        }
+        check_bounds(&grant.task, &grant.constraints)?;
+        if let Some(prior) = history
+            .bindings
+            .get(&grant.task)
+            .and_then(|list| list.last())
+        {
+            if same_grant(prior, &grant) {
+                return Ok(false);
+            }
+            if prior.state != State::Released || grant.attempt != prior.attempt + 1 {
+                return Err(invalid(
+                    "task already bound; inspect and reconcile the existing attempt",
+                ));
+            }
+        } else if grant.attempt != 1 {
+            return Err(invalid("stale native binding"));
+        }
+        if grant.attempt > 32 {
+            return Err(invalid("native attempt limit reached"));
+        }
+        check_work(root, history, &grant)?;
+        let mut capacity = usize::from(
+            history
+                .revision(&grant.revision)?
+                .proposal
+                .contract
+                .worker_limit(),
+        );
+        // Every live worker retains its approved limit. A newer revision can
+        // narrow future admission while older assignments finish in place.
+        let current = history
+            .head()
+            .ok_or_else(|| invalid("no active project revision"))?;
+        capacity = capacity.min(usize::from(
+            history.revision(current)?.proposal.contract.worker_limit(),
+        ));
+        let mut active = 0;
+        for binding in history
+            .bindings
+            .values()
+            .filter_map(|entries| entries.last())
+            .filter(|b| b.state.active())
+            .chain(std::iter::once(&grant))
+        {
+            let proposal = &history.revision(&binding.revision)?.proposal;
+            let parallel = proposal
+                .strategy
+                .workflow
+                .as_ref()
+                .map_or(1, |flow| flow.max_parallel);
+            capacity = capacity.min(usize::from(proposal.contract.worker_limit().min(parallel)));
+            active += 1;
+            if binding.task != grant.task
+                && (
+                    binding.worker.worktree_device,
+                    binding.worker.worktree_inode,
+                ) == (grant.worker.worktree_device, grant.worker.worktree_inode)
+            {
+                return Err(invalid(
+                    "project native concurrency conflict: an active worker owns its checkout",
+                ));
+            }
+        }
+        if active > capacity {
+            return Err(invalid("project native concurrency limit reached"));
+        }
+        grant.transition(State::Bound);
+        history
+            .bindings
+            .entry(grant.task.clone())
+            .or_default()
+            .push(grant);
+        history.schema_version = history.schema_version.max(6);
+        Ok(true)
+    })
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Delegate,
+    Pull,
+    Acknowledge,
+    Finish,
+}
+
+/// Called only after the broker has attributed the connected OS process to the
+/// exact live native session. No provider process is started or sent a prompt.
+pub(crate) fn act(
+    root: &Path,
+    task: &str,
+    attempt: u32,
+    actor: &Session,
+    action: Action,
+) -> io::Result<Value> {
+    let mut output = Value::Null;
+    update(root, |history| {
+        let binding = history
+            .bindings
+            .get(task)
+            .and_then(|list| list.last())
+            .ok_or_else(|| invalid("no native binding for this task"))?;
+        let allowed = if action == Action::Delegate {
+            &binding.leader
+        } else {
+            &binding.worker
+        };
+        if allowed != actor || binding.attempt != attempt {
+            return Err(invalid("stale attempt or native session identity"));
+        }
+        let before = binding.state;
+        let after = match (action, before) {
+            (Action::Delegate, State::Bound) => State::Delegated,
+            (Action::Pull, State::Delegated) => State::Offered,
+            (Action::Acknowledge, State::Offered) => State::Acknowledged,
+            (Action::Finish, State::Acknowledged) => State::Reported,
+            (
+                Action::Delegate,
+                State::Delegated | State::Offered | State::Acknowledged | State::Reported,
+            )
+            | (Action::Pull, State::Offered | State::Acknowledged | State::Reported)
+            | (Action::Acknowledge, State::Acknowledged | State::Reported)
+            | (Action::Finish, State::Reported) => before,
+            _ => {
+                return Err(invalid(
+                    "operation does not match the current delivery state",
+                ));
+            }
+        };
+        output = json!({"task":task,"attempt":attempt,"delivery":after,"outcome_status":"not_evaluated"});
+        if after == before {
+            return Ok(false);
+        }
+        if matches!(action, Action::Delegate | Action::Pull) {
+            check_work(root, history, binding)?;
+        }
+        if action == Action::Pull {
+            let pin = &history.pins[task];
+            let revision = history.revision(&pin.revision)?;
+            let mut matching = history
+                .reviews
+                .iter()
+                .filter(|(_, r)| r.task == task && r.revision == pin.revision);
+            let reviews: Vec<_> = matching.by_ref().take(12).map(|(key,r)| json!({
+                "key":key,"scope":r.gates,"artifact":r.evidence,"cancelled":r.cancelled,"finding":r.result
+            })).collect();
+            let stage = stages::eligible(root, history, task)?;
+            let routing = stage.as_ref().map(|step| json!({
+                "stage":step.stage, "role":step.role.id, "required_outcome":step.outcome,
+                "execution":step.role.execution, "attempt_limit":step.attempt_limit,
+                "owner":binding.worker.name, "preferred_providers":step.role.preferred_providers,
+                "provider":binding.worker.provider, "selection_source":"operator_binding",
+                "provider_managed_helpers":step.role.execution == Execution::NativeDelegate
+            }));
+            output["handoff"] = json!({"workspace":history.workspace.path, "revision":revision.id,
+                "task":task,"outcome":pin.outcome,"description":pin.description,"contract":revision.proposal.contract,
+                "strategy":revision.proposal.strategy, "lead":binding.leader.name,"worker":binding.worker.name,
+                "worktree":binding.worker.worktree,"constraints":binding.constraints,"stage":routing,"task_dependencies":pin.task_dependencies,
+                "reviews":reviews, "other_review_count":matching.count(),"checklist":outcomes::checklist(history,task)?});
+        }
+        let current = history
+            .bindings
+            .get_mut(task)
+            .and_then(|entries| entries.last_mut())
+            .ok_or_else(|| invalid("binding disappeared"))?;
+        current.transition(after);
+        Ok(true)
+    })?;
+    Ok(output)
+}
+
+/// Operator reconciliation releases a lease after inspecting the session and
+/// checkout. The previous attempt remains in history and cannot be pulled.
+pub fn release(root: &Path, shown: &Binding, reason: &str) -> io::Result<()> {
+    if reason.trim().is_empty() || reason.len() > 1024 || reason.chars().any(char::is_control) {
+        return Err(invalid("give a short plain-text reconciliation reason"));
+    }
+    update(root, |history| {
+        let current = history
+            .bindings
+            .get_mut(&shown.task)
+            .and_then(|entries| entries.last_mut())
+            .ok_or_else(|| invalid("unknown native binding"))?;
+        if current != shown || current.state == State::Released {
+            return Err(invalid("native binding changed or already closed"));
+        }
+        current.transition(State::Released);
+        current.reconciliation = Some(reason.into());
+        Ok(true)
+    })
+}
+
+fn inbox(root: &Path, actor: &Session) -> io::Result<Value> {
+    let history = History::read(root)?;
+    let paused = history.pause_record().is_some();
+    let mut tasks = Vec::new();
+    for entries in history.bindings.values() {
+        let Some(binding) = entries.last() else {
+            continue;
+        };
+        let leader = &binding.leader == actor;
+        let worker = &binding.worker == actor;
+        if !binding.state.active() || (!leader && !worker) {
+            continue;
+        }
+        let next = match binding.state {
+            State::Bound if leader && !paused => Some("delegate"),
+            State::Delegated if worker && !paused => Some("pull"),
+            State::Acknowledged if worker => Some("finish_after_implementation"),
+            State::Offered if worker => Some("ack_if_received_or_reconcile_with_operator"),
+            _ => None,
+        };
+        tasks.push(
+            json!({"task":binding.task,"attempt":binding.attempt,"revision":binding.revision,
+            "delivery":binding.state,"leader":leader,"worker":worker,"next":next}),
+        );
+    }
+    Ok(
+        json!({"session":actor.name,"provider":actor.provider,"workspace":history.workspace.path,"paused":paused,"tasks":tasks}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn linked_checkouts_share_one_local_binding_authority() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let main = base.join("primary");
+        let linked = base.join("linked tree");
+        std::fs::create_dir(&main).unwrap();
+        let git = |args: &[&str]| {
+            let call = Command::new("git")
+                .arg("-C")
+                .arg(&main)
+                .args([
+                    "-c",
+                    "user.name=Cellix Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                call.status.success(),
+                "{}",
+                String::from_utf8_lossy(&call.stderr)
+            );
+        };
+        git(&["init", "--quiet"]);
+        git(&["commit", "--allow-empty", "--quiet", "-m", "fixture"]);
+        git(&[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            linked.to_str().unwrap(),
+        ]);
+        let session = |dir: PathBuf| {
+            let folder = std::fs::metadata(&dir).unwrap();
+            Session {
+                name: "worker".into(),
+                provider: "fixture".into(),
+                worktree: dir,
+                worktree_device: folder.dev(),
+                worktree_inode: folder.ino(),
+                socket_device: 1,
+                socket_inode: 3,
+                pid: 1,
+                start: "fixture".into(),
+            }
+        };
+        let mut binding = Binding {
+            task: "brief-work".into(),
+            revision: "fixture".into(),
+            attempt: 1,
+            leader: session(main.clone()),
+            worker: session(linked.clone()),
+            constraints: Constraints::default(),
+            state: State::Bound,
+            events: vec![],
+            reconciliation: None,
+        };
+        check_checkouts(&main, &binding).unwrap();
+        assert!(check_checkouts(&linked, &binding).is_err());
+        binding.worker.worktree = base.clone();
+        assert!(check_checkouts(&main, &binding).is_err());
+    }
+}

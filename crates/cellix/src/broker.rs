@@ -26,7 +26,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     let (heard, desk_heard) = std::sync::mpsc::channel();
     let asked = std::sync::Mutex::new(asked);
     let preflight_root = dunce::canonicalize(root)?;
-    let own = move |line: &str| -> Option<cellix_agent::route::Own> {
+    let own = move |line: &str, peer: Option<u32>| -> Option<cellix_agent::route::Own> {
         use cellix_agent::route::Own;
         let asked = asked.lock().ok()?.clone();
         match line.trim().split_once(' ') {
@@ -35,6 +35,27 @@ pub fn run(root: &Path) -> io::Result<()> {
                 let call: cellix_agent::team::Asked = serde_json::from_str(json).ok()?;
                 asked.send(Asked::Call(call, reply)).ok()?;
                 Some(Own::Answer(answered))
+            }
+            Some(("harness-session", body)) => {
+                let (reply, result) = std::sync::mpsc::channel();
+                let call = (body.len() <= 2048)
+                    .then(|| serde_json::from_str(body).ok())
+                    .flatten();
+                if let Some(call) = call {
+                    asked.send(Asked::Native(call, peer, reply)).ok()?;
+                } else {
+                    let _ = reply.send(
+                        serde_json::json!({"error":"invalid native session request"}).to_string(),
+                    );
+                }
+                Some(Own::Answer(result))
+            }
+            Some(("harness-leadership", "read")) => {
+                let (reply, result) = std::sync::mpsc::channel();
+                let answer = crate::harness_revisions::leadership::inspect(&preflight_root, None)
+                    .unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
+                let _ = reply.send(answer.to_string());
+                Some(Own::Answer(result))
             }
             Some(("harness-preflight", id)) => {
                 let (reply, result) = std::sync::mpsc::channel();
@@ -83,6 +104,11 @@ pub fn run(_root: &Path) -> io::Result<()> {
 enum Asked {
     Call(cellix_agent::team::Asked, std::sync::mpsc::Sender<String>),
     Event(cellix_agent::AgentEvent),
+    Native(
+        crate::harness_revisions::scheduler::Request,
+        Option<u32>,
+        std::sync::mpsc::Sender<String>,
+    ),
 }
 
 #[cfg(unix)]
@@ -113,6 +139,7 @@ mod desk {
         windows: Windows,
         team: Team,
         sessions: Vec<Session>,
+        native_handoff: std::sync::Arc<std::sync::atomic::AtomicBool>,
         theme: Theme,
         looked: Option<Instant>,
         /// The cards waiting on the person, by key, as the windows were told of them.
@@ -127,6 +154,7 @@ mod desk {
                 windows,
                 team: Team::default(),
                 sessions: Vec::new(),
+                native_handoff: Default::default(),
                 theme: Theme::default(),
                 looked: None,
                 cards: HashMap::new(),
@@ -162,6 +190,16 @@ mod desk {
                 Asked::Call(call, reply) => {
                     let root = self.root.clone();
                     self.team.team_call(&mut self.sessions, &root, call, reply);
+                }
+                Asked::Native(call, peer, reply) => {
+                    crate::harness_revisions::scheduler::serve(
+                        &self.root,
+                        &self.sessions,
+                        call,
+                        peer,
+                        self.native_handoff.clone(),
+                        reply,
+                    );
                 }
                 Asked::Event(mut event) => {
                     event.agent = crate::agents::tab_name(&event.agent).to_string();
