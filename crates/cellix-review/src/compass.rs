@@ -1081,6 +1081,11 @@ pub struct Run {
 }
 
 impl Run {
+    /// Its results file records successful completion, so its metrics can be ranked.
+    pub fn completed(&self) -> bool {
+        self.status == Some(RunStatus::Finished)
+    }
+
     /// Still going, or not started: its numbers aren't final.
     pub fn going(&self) -> bool {
         matches!(self.status, Some(RunStatus::Running | RunStatus::Queued))
@@ -1177,7 +1182,7 @@ impl Research {
             .chain(
                 self.runs
                     .iter()
-                    .filter(|r| !r.going())
+                    .filter(|r| r.completed())
                     .filter_map(|r| r.metrics.get(metric)),
             )
             .copied()
@@ -1642,7 +1647,7 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         let finished = research
             .runs
             .iter()
-            .filter(|run| run.status == Some(RunStatus::Finished))
+            .filter(|run| run.completed())
             .map(|run| run.at)
             .max();
         let written = paper_files(root)
@@ -2190,12 +2195,18 @@ fn parse_run(
         at,
     };
     let mut method = None;
+    let mut has_status = false;
     for (key, value) in fields {
         match (key.to_ascii_lowercase().as_str(), value) {
             ("method", Value::String(name)) => method = Some(name),
             ("name", Value::String(name)) => run.name = name,
             ("dataset", Value::String(name)) => run.dataset = Some(name),
-            ("status" | "state", Value::String(word)) => run.status = RunStatus::parse(&word),
+            ("status" | "state", value) => {
+                has_status |= !value.is_null();
+                if let Some(word) = value.as_str() {
+                    run.status = RunStatus::parse(word);
+                }
+            }
             ("progress", Value::Number(n)) => {
                 run.progress = n
                     .as_f64()
@@ -2222,8 +2233,8 @@ fn parse_run(
     if let Some(method) = method {
         run.name = method;
     }
-    if run.status.is_none() {
-        run.status = if run.finished.is_some() || run.progress == Some(1.0) {
+    if !has_status {
+        run.status = if run.finished.is_some() {
             Some(RunStatus::Finished)
         } else if run.progress.is_some() {
             Some(RunStatus::Running)

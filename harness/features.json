@@ -9623,5 +9623,19 @@
     "title": "A catch-up whose start never answers offers Send instructions now once the longest a start takes has passed, and never sends the work on a guess where the start carried it",
     "test": "a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_guess",
     "passes": true
+  },
+  {
+    "id": "compass-completed-runs",
+    "milestone": 22,
+    "title": "Compass distinguishes successful completion from progress and failed or unknown runs",
+    "test": "compass_ranks_only_completed_research_runs",
+    "passes": true
+  },
+  {
+    "id": "compass-open-manuscript",
+    "milestone": 22,
+    "title": "Open the manuscript from the Research view",
+    "test": "compass_opens_the_manuscript_source_from_the_research_view",
+    "passes": true
   }
 ]

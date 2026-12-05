@@ -6017,3 +6017,14 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - One flake: `an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation` failed
   once under the full suite's load and passed alone and on the re-run; the tree is
   unchanged.
+
+## Compass research results and manuscript access (2026-12-05)
+
+- The results table and Runs view distinguish successful finishes from failed,
+  unknown and progress-only records. The sidebar counts successful finishes.
+  Open manuscript opens the source as a whole; section links retain their line.
+- The App tests cover incomplete and failed outcomes and opening the source at
+  two widths. A dedicated tour fixture shows a completed baseline alongside
+  failed, unknown and 100%-progress-only runs. The visual review found truncated
+  backing text for status and manuscript controls; the heading and run status
+  now give their backing text room.

@@ -609,16 +609,7 @@ fn track_research(app: &mut App) -> Grid {
 /// Opens the Research view from the sidebar's link to it.
 fn open_research(app: &mut App) -> Grid {
     let grid = screen(app);
-    let (x, y) = (0..grid.height())
-        .rev()
-        .find_map(|y| {
-            let row = grid.row_text(y);
-            row.find("Research ")
-                .filter(|_| row.contains("runs"))
-                .map(|at| (row[..at].chars().count() as u16, y))
-        })
-        .unwrap_or_else(|| panic!("no Research link:\n{}", grid.text()));
-    click(app, (x, y));
+    click(app, place(&grid, "runs done", true));
     screen(app)
 }
 
@@ -629,7 +620,7 @@ fn only_a_research_project_has_a_research_view() {
     let dir = research_project();
     let mut app = App::new(dir.path().to_path_buf(), (170, 70));
     let grid = track_research(&mut app);
-    assert!(grid.text().contains("2 of 3 runs"), "{}", grid.text());
+    assert!(grid.text().contains("2 of 3 runs done"), "{}", grid.text());
     let grid = open_research(&mut app);
     let text = grid.text();
     for words in ["Map", "Decisions", "Plan then and now", "Table 1 · Results"] {
@@ -1428,6 +1419,55 @@ fn a_two_point_ramp_draws_interior_strips_on_the_pixel_tier() {
     );
 }
 
+/// Failed, provisional and undocumented outcomes keep their observed metrics. Only
+/// a successful finish qualifies a run for the sidebar count or a winning number.
+#[test]
+fn compass_ranks_only_completed_research_runs() {
+    let dir = research_project();
+    for (name, data) in [
+        (
+            "failed",
+            r#"{"status":"failed","finished":1764590400,"loss":0.11}"#,
+        ),
+        (
+            "unknown",
+            r#"{"status":"aborted","finished":1764590400,"loss":0.12}"#,
+        ),
+        ("unreported", r#"{"loss":0.13}"#),
+        ("evaluating", r#"{"progress":100,"loss":0.14}"#),
+        ("ended", r#"{"finished":1764590400,"loss":1.11}"#),
+    ] {
+        let path = dir.path().join("runs").join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("results.json"), data).unwrap();
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    let side = track_research(&mut app);
+    assert!(side.text().contains("3 of 8 runs done"), "{}", side.text());
+    let grid = open_research(&mut app);
+    for (value, final_best) in [
+        ("0.1100", false),
+        ("0.1200", false),
+        ("0.1300", false),
+        ("0.1400", false),
+        ("1.11", true),
+    ] {
+        let (x, y) = place(&grid, value, true);
+        assert_eq!(grid.cell(x, y).style.bold, final_best, "{value}");
+    }
+    assert!(grid.text().contains("Running · 100%"));
+    click(&mut app, place(&grid, "Runs", false));
+    let grid = until(&mut app, "Runs", |text| {
+        text.contains("No step history recorded")
+    });
+    let (x, y) = place(&grid, "failed", true);
+    click(&mut app, (x + 1, y));
+    let grid = until(&mut app, "failed run's observed history", |text| {
+        text.contains("failed: no step history")
+    });
+    assert!(!grid.text().contains("finals:"), "{}", grid.text());
+}
+
 /// The results table: the published rows with their sources, then the runs; a column a
 /// metric, the reference file's first; the best final number of each column in bold, lower
 /// for the loss; a running row's progress and no bold for its better numbers; a dash where
@@ -1555,6 +1595,33 @@ fn the_manuscript_shows_each_sections_state_and_opens_it_at_its_line() {
     assert!(path.ends_with("paper/method.tex"), "{path:?}");
     let head = editor.selections.primary().head;
     assert_eq!(editor.buffer.rope().char_to_line(head), 0);
+}
+
+#[test]
+fn compass_opens_the_manuscript_source_from_the_research_view() {
+    for width in [100, 170] {
+        let dir = research_project();
+        let mut app = App::new(dir.path().to_path_buf(), (width, 70));
+        track_research(&mut app);
+        let grid = open_research(&mut app);
+        assert!(
+            grid.text()
+                .contains("paper/main.tex · 1 of 5 sections written"),
+            "{}",
+            grid.text()
+        );
+        click(&mut app, place(&grid, "Open manuscript", true));
+        let path = app.editors[app.active()].buffer.path().unwrap();
+        assert!(path.ends_with("paper/main.tex"), "{path:?}");
+    }
+
+    let dir = research_project();
+    fs::rename(dir.path().join("paper"), dir.path().join("archive")).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (100, 70));
+    track_research(&mut app);
+    let text = open_research(&mut app).text();
+    assert!(text.contains("No paper yet"), "{text}");
+    assert!(!text.contains("Open manuscript") && !text.contains("Open source"));
 }
 
 /// A figure: its caption, and where there are no pixels a button that opens its picture,

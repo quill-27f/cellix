@@ -3918,7 +3918,7 @@ every run past the 200th by folder name. Published rows are `runs/reference.json
 has: the reference file's in the order it writes them, then each run's new ones in its order.
 
 `Research::best(metric)` is the best value over the rows whose numbers are final, the published
-ones and the runs that aren't queued or running; smaller is better where the metric's name says
+ones and the runs with a successful completion; smaller is better where the metric's name says
 loss, error, perplexity (ppl), latency, time, MSE, MAE, RMSE, WER, CER, FID or memory.
 
 A section of the manuscript has its line, and a state: not started with no words, a draft with
@@ -4061,7 +4061,7 @@ on its tab close it, as Settings'.
   says where the numbers come from. A row pressed shows its detail on a panel under the table:
   what it is and its state in plain words, its dataset, when it started and finished, its note,
   every number it has, the file it's read from, Open the File, and for a run still going Add a
-  To-do. Then the manuscript: its file and how many sections are written, and a row each with
+  To-do. Then the manuscript: Open manuscript opens the source from its beginning, followed by its file and how many sections are written, and a row each with
   its title, its state as a chip (Written in the accent, Draft in the warning's amber, Not
   started quiet, Out of date in the attention colour), its words, and for a draft or one not
   started Add a To-do at the row's end; a press on the row opens its `.tex` at its heading, in a

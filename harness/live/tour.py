@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 430
+SCENES_IN_ALL = 431
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2198,7 +2198,7 @@ def compass_home(projects, seen_days=6, track=True):
         kept = {}
     if track:
         then = (int(time.time()) - seen_days * 86_400) * 1000
-        kinds = {"lumen": "research"}
+        kinds = {"lumen": "research", "calibration": "research"}
         kept["compass"] = {
             "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
             "seen": {p: then for p in projects if not p.endswith("lumen")},
@@ -2220,7 +2220,7 @@ def compass_scenes(scratch):
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
-             *MANY_SCENES]
+             "229-compass-research-completion", *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2264,8 +2264,8 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("208-compass-research-paper",
           [*research, ["click", *ON("With a user token")], ["until", "Read from runs/"],
-           ["wheel", *ON("YOUR RUNS"), 3], ["until", "The manuscript"], ["wait", 0.6]],
-          cwd=lumen, size="170x44", expect="The manuscript")
+           ["wheel", *ON("YOUR RUNS"), 3], ["until", "Open manuscript"], ["wait", 0.6]],
+          cwd=lumen, size="170x44", expect="Open manuscript")
     compass_home(tracked)
     shoot("209-compass-research-figure",
           [*research, ["wheel", *ON("YOUR RUNS"), 8], ["until", "Figure 1"], ["wait", 1.5]],
@@ -2285,6 +2285,21 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x48", expect="Our item text 1.6")
     compass_home(tracked)
     shoot("223-compass-runs-narrow", runs_tab, cwd=lumen, size="100x44", expect="Step 5 · loss 0.5")
+    calibration = f"{scratch}/calibration"
+    for folder, record in [
+        ("baseline", {"status": "done", "loss": 0.45}),
+        ("unstable", {"status": "failed", "finished": 1764590400, "loss": 0.1}),
+        ("unreported", {"loss": 0.2}),
+        ("evaluating", {"progress": 100, "loss": 0.3}),
+    ]:
+        os.makedirs(f"{calibration}/runs/{folder}")
+        with open(f"{calibration}/runs/{folder}/results.json", "w") as results:
+            json.dump(record, results)
+    compass_home([calibration])
+    shoot("229-compass-research-completion",
+          [*side, ["click", *ON("1 of 4 runs done")], ["until", "Status unknown"],
+           ["until", "Running · 100%"], ["until", "Failed"]],
+          cwd=calibration, size="150x44", expect="YOUR RUNS")
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)

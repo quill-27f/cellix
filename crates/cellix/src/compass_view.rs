@@ -640,6 +640,17 @@ impl Pen<'_> {
     /// A chip of coloured words, their colour's wash behind them: a status, a kind. Gives
     /// where it ends.
     fn chip(&mut self, (x, r): (f32, u16), text: &str, color: Rgb) -> f32 {
+        self.chip_with_room((x, r), text, color, None)
+    }
+
+    /// In a table's last column, cell text can use the space after the painted chip.
+    fn chip_with_room(
+        &mut self,
+        (x, r): (f32, u16),
+        text: &str,
+        color: Rgb,
+        cell_right: Option<u16>,
+    ) -> f32 {
         let font = Font {
             size: NOTE,
             ..Font::default()
@@ -660,7 +671,13 @@ impl Pen<'_> {
             let chip = Bounds::cells(x, f32::from(y) + 0.05, wide + pad * 2.0, 0.9);
             grid.panel(chip, 30, Some(mix(ground, color, 0.16)), None);
             let first = cell + if pad >= 1.0 { 1 } else { 0 };
-            grid.put_str(first, y, text, style, end.ceil() as u16);
+            grid.put_str(
+                first,
+                y,
+                text,
+                style,
+                cell_right.unwrap_or(end.ceil() as u16),
+            );
             grid.text_run((x + pad, f32::from(y)), end, text, (color, false), font);
         }
         end
@@ -1176,17 +1193,19 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
                 .research
                 .as_ref()
                 .map_or_else(String::new, |research| {
-                    let done = research.runs.iter().filter(|r| !r.going()).count();
-                    format!("{done} of {} runs", research.runs.len())
+                    let done = research.runs.iter().filter(|r| r.completed()).count();
+                    format!("{done} of {} runs done", research.runs.len())
                 }),
             _ => String::new(),
         };
-        side_link(
-            pen,
-            (x, r, right),
-            (view.name(), &note),
-            Hit::Open(folder.clone(), view, None),
-        );
+        let hit = Hit::Open(folder.clone(), view, None);
+        if view == View::Research && view.name().len() + note.len() + 1 > usize::from(right - x) {
+            side_link(pen, (x, r, right), (view.name(), ""), hit.clone());
+            r += 1;
+            side_link(pen, (x, r, right), ("", &note), hit);
+        } else {
+            side_link(pen, (x, r, right), (view.name(), &note), hit);
+        }
         r += 1;
     }
     // The row that starts one, except while a card just above says the same.
@@ -3102,7 +3121,7 @@ fn run_state(run: &Run) -> String {
             None => "Done".to_string(),
         },
         (Some(status), _) => status.words().to_string(),
-        (None, _) => format!("Read {}", date_words(run.at)),
+        (None, _) => "Status unknown".to_string(),
     }
 }
 
@@ -3318,16 +3337,16 @@ fn results_table(
         } else if on {
             pen.band((x, r), (right - x, 1), theme.page_hover);
         }
-        let (name, metrics, going) = match row {
-            Row::Published(p) => (&p.name, &p.metrics, false),
-            Row::Run(run) => (&run.name, &run.metrics, run.going()),
+        let (name, metrics, final_row) = match row {
+            Row::Published(p) => (&p.name, &p.metrics, true),
+            Row::Run(run) => (&run.name, &run.metrics, run.completed()),
         };
         pen.words((x, r), name, (text, false, 100), x + names - 1);
         for (metric, end) in &columns {
             match metrics.get(*metric) {
                 Some(value) => {
-                    let best = !going && research.best(metric) == Some(*value);
-                    let color = if going { quiet } else { text };
+                    let best = final_row && research.best(metric) == Some(*value);
+                    let color = if final_row { text } else { quiet };
                     pen.words_right_bold((*end, r), &number(*value), (color, best, 100));
                 }
                 None => pen.words_right((*end, r), "—", (quiet, 100)),
@@ -3352,7 +3371,7 @@ fn results_table(
                     _ => quiet,
                 };
                 if run.going() {
-                    pen.chip((f32::from(from) - 0.7, r), &state, color);
+                    pen.chip_with_room((f32::from(from) - 0.7, r), &state, color, Some(right));
                 } else {
                     pen.words((from, r), &state, (color, false, NOTE), right);
                 }
@@ -3372,9 +3391,8 @@ fn results_table(
     // A line of reading width, as a page keeps.
     r += pen.para(
         (x, r),
-        "Published rows are copied with their source; your rows are read from each run's \
-         results file, so nothing in them is typed by hand. A run still going isn't counted \
-         for the best.",
+        "Published rows come from the reference file. Each run supplies its own results file. \
+         Bold marks the best value among published rows and completed runs.",
         (quiet, 85),
         right.min(x + 100),
     );
@@ -3509,9 +3527,10 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
         .filter(|s| s.state() == SectionState::Written && !s.out_of_date)
         .count();
     let n = research.manuscript.len().to_string();
-    pen.words((x, r), "The manuscript", (text, true, 100), right);
-    r += 1;
+    let heading = "The manuscript";
+    let heading_end = pen.words((x, r), heading, (text, true, 100), right);
     let Some(paper) = &research.paper else {
+        r += 1;
         r += pen.para(
             (x, r),
             "No paper yet: Compass reads paper/main.tex, and what it brings in with \\input \
@@ -3521,6 +3540,24 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
         );
         return r;
     };
+    let label = if Path::new(paper) == Path::new("paper/main.tex") {
+        "Open manuscript"
+    } else {
+        "Open source"
+    };
+    // Both the painted title and its cell fallback must fit beside the action.
+    let mut button_x = (heading_end.ceil() as u16).max(x + heading.len() as u16) + 2;
+    if button_x.saturating_add(pen.button_width(label)) > right {
+        r += 1;
+        button_x = x;
+    }
+    pen.button(
+        (button_x, r),
+        label,
+        false,
+        Hit::OpenAt(paper.clone(), None),
+    );
+    r += 1;
     let about = format!("{paper} · {written} of {n} sections written");
     pen.words((x, r), &about, (quiet, false, NOTE), right);
     r += 1;
@@ -3702,9 +3739,13 @@ fn best_owner<'a>(
         .iter()
         .find_map(|r| (r.metrics.get(metric) == Some(&best)).then_some((r.name.as_str(), best)))
         .or_else(|| {
-            research.runs.iter().filter(|r| !r.going()).find_map(|r| {
-                (r.metrics.get(metric) == Some(&best)).then_some((r.name.as_str(), best))
-            })
+            research
+                .runs
+                .iter()
+                .filter(|r| r.completed())
+                .find_map(|r| {
+                    (r.metrics.get(metric) == Some(&best)).then_some((r.name.as_str(), best))
+                })
         })
 }
 
@@ -3856,7 +3897,9 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         }
         // The run's numbers, against the best: the direction by the metric's own rule,
         // so a going run ahead of the best is never said to be behind it.
-        if let Some(research) = &project.research {
+        if let Some(research) = &project.research
+            && (run.going() || run.completed())
+        {
             struct Gap {
                 metric: String,
                 value: f64,
@@ -3886,7 +3929,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                 let Some((owner, best)) = best_owner(research, metric) else {
                     continue;
                 };
-                if *value == best {
+                if *value == best && run.completed() {
                     bests.push((metric, *value));
                 } else {
                     let better = if lower_is_better(metric) {
@@ -3897,7 +3940,13 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                     behind.push(Gap {
                         metric: metric.clone(),
                         value: *value,
-                        word: if better { "ahead of" } else { "behind" },
+                        word: if *value == best {
+                            "level with"
+                        } else if better {
+                            "ahead of"
+                        } else {
+                            "behind"
+                        },
                         owner: owner.to_string(),
                         best,
                     });
