@@ -6107,3 +6107,25 @@ Integration verification exposed a transient failure on a second Compass recomme
 request. The workspace journal now explicitly unlocks at scope exit and allows a short
 wait for a concurrent writer. An inherited descriptor regression keeps a second copy
 open while acquiring the same journal for the next action.
+
+## New workspace setup and existing workspace adoption (2026-12-05)
+
+A new folder can start the project survey from the existing folder finder. Standard
+creation and Git initialization remain available. **Adopt harness** opens the same
+survey for the active workspace from Compass or the command palette. The survey
+names its working directory, previews the proposal and asks separately about saving
+and tracking. Reopening an existing proposal preserves it and the workspace's files.
+
+Verified with guarded picker and Compass App tests, real PTY tests for cancellation and
+existing proposals, and real terminal tour scenes 107, 200–201 and 238–239. Independent
+visual review checked the default selection, workspace scope and cancellation prompt.
+Lead initialization and approved worker dispatch remain separate features.
+
+## Activate the reviewed survey in its workspace (2026-12-05)
+
+The survey now offers activation alongside save-only and ordinary Compass
+tracking. Activation reenrolls idempotently and validates both the displayed
+contract and approval head. An already pinned To-do keeps its original revision.
+The PTY scenario covers interactive activation, standard Compass project reading,
+repeat adoption and a proposal edited during the confirmation prompt.
+The guarded PTY scenario passed against the actual terminal survey and Compass CLI.

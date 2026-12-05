@@ -4224,3 +4224,11 @@ unavailable execution guarantees. Blocked preflight exits unsuccessfully. This r
 cannot attest an isolated worker or a subscription-backed account, so the broker grants
 no harness dispatch. The approval digest detects inconsistency. It cannot authenticate
 a person against another process running as the same local account.
+
+A local interactive survey can activate the exact proposal it has displayed.
+It shows the current approval head and any differences before activation. Saving
+only and ordinary Compass tracking remain independent choices. Activation checks
+the portable proposal and approved head again, enrolls the workspace in Compass,
+and persists the approved revision. An interruption after enrollment leaves a
+tracked project with its original approval head. The same confirmation can be
+retried. Activation does not grant compute, native-worker launch or publication.

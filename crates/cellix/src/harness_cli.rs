@@ -231,7 +231,7 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             if answer.trim_end_matches(['\r', '\n']) != "approve" {
                 return Err("approval cancelled".into());
             }
-            let id = revisions::approve(&root, &history, proposal).map_err(|e| e.to_string())?;
+            let id = approve_and_track(&root, &history, proposal)?;
             serde_json::json!({"workspace":root,"revision":id})
         }
         ["revisions"] => {
@@ -338,6 +338,18 @@ fn track_saved_harness(
 
 /// Saving and opting in to machine-local Compass tracking are separate decisions.
 /// Print the save result or existing JSON before this optional prompt, including on a PTY.
+#[cfg(unix)]
+fn approve_and_track(
+    root: &std::path::Path,
+    history: &cellix::harness_revisions::History,
+    proposal: cellix::harness::Proposal,
+) -> Result<String, String> {
+    // Tracking can complete independently. An interruption before approval leaves
+    // an ordinary Compass workspace, and retrying an identical approval is safe.
+    track_saved_harness(root, Some(&proposal))?;
+    cellix::harness_revisions::approve(root, history, proposal).map_err(|e| e.to_string())
+}
+
 fn offer_harness_tracking(
     proposal: &cellix::harness::Proposal,
     output: &str,
@@ -349,6 +361,31 @@ fn offer_harness_tracking(
     writeln!(out, "{output}")
         .and_then(|()| out.flush())
         .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let activation = {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+            let root = workspace_root(None).map_err(|e| e.to_string())?;
+            let history =
+                cellix::harness_revisions::History::read(&root).map_err(|e| e.to_string())?;
+            if let Some(previous) = history.revisions.last() {
+                writeln!(err, "Current approved revision {}", previous.id)
+                    .map_err(|e| e.to_string())?;
+                if previous.proposal != *proposal {
+                    writeln!(
+                        err,
+                        "Changes since approval\n{}",
+                        diff_values(&previous.proposal, proposal)?
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            writeln!(err, "Type activate to approve the displayed harness and enable its Compass Brief. Worker launch has a separate grant.").map_err(|e|e.to_string())?;
+            Some((root, history))
+        } else {
+            None
+        }
+    };
     write!(
         err,
         "Track this workspace in Compass? Type yes to track. Press Enter to finish.\n> "
@@ -356,11 +393,37 @@ fn offer_harness_tracking(
     .and_then(|()| err.flush())
     .map_err(|e| e.to_string())?;
     let mut answer = String::new();
-    let size = input
+    if input
         .take(4099)
         .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    if size < 4099 && answer.trim().eq_ignore_ascii_case("yes") {
+        .map_err(|e| e.to_string())?
+        >= 4099
+    {
+        return Err("setup answer exceeds 4096 bytes".into());
+    }
+    if answer.trim().eq_ignore_ascii_case("activate") {
+        #[cfg(unix)]
+        if let Some((root, history)) = activation {
+            let current = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
+                .map_err(|e| e.to_string())?;
+            if &current != proposal {
+                return Err(
+                    "the displayed proposal changed; reopen setup to review the current version"
+                        .into(),
+                );
+            }
+            let revision = approve_and_track(&root, &history, current)?;
+            writeln!(
+                err,
+                "Harness active at revision {revision}. Compass tracks {}.",
+                root.display()
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(String::new());
+        }
+        return Err("approve the harness in an interactive local terminal".into());
+    }
+    if answer.trim().eq_ignore_ascii_case("yes") {
         let root = workspace_root(None).map_err(|e| e.to_string())?;
         track_saved_harness(&root, Some(proposal))?;
         writeln!(err, "Compass tracks {}.", root.display()).map_err(|e| e.to_string())?;
@@ -379,6 +442,8 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     let mut default_work = Vec::new();
     let mut default_deliverable = "experiments";
     if setup {
+        let root = workspace_root(None).map_err(|e| e.to_string())?;
+        writeln!(err, "Workspace folder: {root:?}").map_err(|e| e.to_string())?;
         let report = assessment::assess(Path::new("."));
         match report.existing_proposal {
             "valid" => {

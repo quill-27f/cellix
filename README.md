@@ -307,8 +307,9 @@ which git ignores.
 
 ## Preview a project harness
 
-Open the command palette and choose **Harness: Set up project**, or run
-`cellix harness setup` from the project directory. Review the proposed configuration
+In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
+For an existing workspace, choose **Adopt harness** in Compass or the command palette.
+You can also run `cellix harness setup` from the project directory. Review the proposed configuration
 and type `yes` to save it. A separate prompt offers to track the project in Compass.
 
 For a JSON preview, run `cellix harness survey` to describe an outcome and choose engineering, UI
@@ -320,6 +321,10 @@ cellix harness survey > proposal.json
 cellix harness validate proposal.json
 cellix harness save proposal.json .
 ```
+
+In an interactive Unix setup session, type `activate` after reviewing the saved
+proposal to approve its revision and enable Compass Brief. Press Enter to keep
+only the portable proposal, or type `yes` for standard Compass tracking.
 
 Saving creates a portable `cellix-harness.json`. An equivalent file can be
 saved again. A different existing proposal is preserved and reported as a

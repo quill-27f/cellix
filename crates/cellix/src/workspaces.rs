@@ -588,6 +588,21 @@ impl Workspaces {
                 let index = self.open(root);
                 self.switch(index);
             }
+            Some(WorkspaceRequest::SetupHarness(root)) => match dunce::canonicalize(&root) {
+                Ok(folder) if folder.is_dir() => {
+                    let index = if self.app().workspace.root() == root {
+                        self.active
+                    } else {
+                        self.open(folder)
+                    };
+                    self.switch(index);
+                    self.app_mut().run(Command::SetupProjectHarness);
+                }
+                _ => self.app_mut().say(format!(
+                    "Workspace folder is unavailable: {}",
+                    root.display()
+                )),
+            },
             Some(WorkspaceRequest::OpenAndStart(root, program)) => {
                 let index = self.open(root);
                 self.switch(index);

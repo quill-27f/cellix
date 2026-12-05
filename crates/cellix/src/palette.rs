@@ -331,7 +331,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 154] = [
+pub const COMMANDS: [(&str, Command); 155] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -413,6 +413,7 @@ pub const COMMANDS: [(&str, Command); 154] = [
     ),
     ("Compass: Catch up with an agent", Command::CompassCatchUp),
     ("Harness: Set up project", Command::SetupProjectHarness),
+    ("Workspace: Adopt harness", Command::AdoptProjectHarness),
     ("Agent: Show Agent Context", Command::ShowAgentContext),
     ("View: Toggle Terminal", Command::ToggleTerminal),
     ("Terminal: New Terminal", Command::NewTerminal),
@@ -1625,6 +1626,9 @@ impl Palette {
             Some(Item::Folder(_, _, note)) if *note == crate::folders::THIS_FOLDER => Some(OPENS),
             Some(Item::Folder(..)) => Some(GOES_IN),
             Some(Item::NewFolder(_, _, crate::folders::Making::Make(_))) => Some(CREATES),
+            Some(Item::NewFolder(_, _, crate::folders::Making::SetupHarness)) => {
+                Some("Enter opens the survey")
+            }
             _ => None,
         }
     }
@@ -1951,6 +1955,10 @@ impl Palette {
                         // Under the row that names it, so it needn't again: with its name it
                         // was cut short in the list's width.
                         parts.words = "Create it with a new git repository and open it".to_string();
+                    }
+                    Making::SetupHarness => {
+                        parts.icon = Some((Icon::Folder, "+", theme.accent));
+                        parts.words = "Create it and set up a project harness".to_string();
                     }
                     Making::Cant(why) => {
                         parts.icon = Some((Icon::CircleX, "!", theme.error));

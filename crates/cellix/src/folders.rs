@@ -188,6 +188,8 @@ const MOST_MADE: usize = 3;
 pub enum Making {
     /// Make it and open it, with a git repository started in it when true.
     Make(bool),
+    /// Make the folder and bring up the optional project survey there.
+    SetupHarness,
     /// Why it can't be made, said plainly.
     Cant(String),
 }
@@ -211,7 +213,11 @@ impl Picker {
         let row = |making| Item::NewFolder(path.clone(), shown.to_string(), making);
         match self.cant_make(&path, shown) {
             Some(why) => vec![row(Making::Cant(why))],
-            None => vec![row(Making::Make(false)), row(Making::Make(true))],
+            None => vec![
+                row(Making::Make(false)),
+                row(Making::Make(true)),
+                row(Making::SetupHarness),
+            ],
         }
     }
 
@@ -331,7 +337,13 @@ fn writable(folder: &Path) -> bool {
 /// it when asked. Says plainly what went wrong when the folder couldn't be made, and, when it
 /// was but the repository wasn't, says that beside it.
 pub fn make(path: &Path, git: bool) -> Result<Option<String>, String> {
-    std::fs::create_dir_all(path)
+    // If a folder appeared after the offer, let the user choose the existing project
+    // explicitly before we initialise a repository or start its survey.
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Choose a new folder name".to_string())?;
+    std::fs::create_dir_all(parent)
+        .and_then(|()| std::fs::create_dir(path))
         .map_err(|e| format!("Couldn't create {}: {}", path.display(), plain_error(&e)))?;
     if !git {
         return Ok(None);
@@ -424,7 +436,8 @@ mod tests {
                 .collect()
         };
         let offered = made("~/src/new/");
-        assert_eq!(offered.len(), 2, "with a repository and without");
+        assert_eq!(offered.len(), 3);
+        assert_eq!(offered[2].2, Making::SetupHarness);
         assert_eq!(offered[0].0, home.join("src/new"));
         assert_eq!(offered[0].1, "~/src/new");
         assert_eq!(offered[0].2, Making::Make(false));
