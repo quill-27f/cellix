@@ -1,5 +1,7 @@
 //! Workspace-scoped stdio. The launcher grants access to specific resources or
 //! reviewable work requests; an MCP client cannot change its own grant.
+#[cfg(unix)]
+mod reviews;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -8,10 +10,12 @@ use serde_json::{Value, json};
 
 const WORKSPACE: &str = "cellix://workspace/identity";
 const PREVIEW: &str = "cellix://workspace/harness-preview";
+#[cfg(unix)]
+const ACTIVE: &str = "cellix://workspace/harness";
 const FRAME_LIMIT: usize = 64 * 1024;
 use cellix::integrations::mcp_config::{self, Action};
 
-const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]\ncellix mcp config NAME --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]\ncellix mcp install|disconnect|check NAME --client-config FILE --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]";
+const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--share-harness] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]\ncellix mcp config NAME --workspace DIR [--share-preview] [--share-harness] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]\ncellix mcp install|disconnect|check NAME --client-config FILE --workspace DIR [--share-preview] [--share-harness] [--allow-work-requests PARTICIPANT] [--allow-reviews PARTICIPANT]";
 
 #[cfg(unix)]
 fn workspace_id(path: &Path) -> io::Result<String> {
@@ -24,6 +28,10 @@ struct Resources {
     identity: String,
     share_preview: bool,
     #[cfg(unix)]
+    share_harness: bool,
+    #[cfg(unix)]
+    reviewer: Option<String>,
+    #[cfg(unix)]
     participant: Option<cellix_review::todos::external::Participant>,
 }
 
@@ -32,6 +40,8 @@ impl Resources {
         root: &Path,
         share: bool,
         participant: Option<&str>,
+        reviewer: Option<&str>,
+        share_harness: bool,
         expected: Option<&str>,
     ) -> io::Result<Self> {
         // A stdio server has its own process. Relative opens stay anchored to this
@@ -61,14 +71,31 @@ impl Resources {
             identity["access"] = json!("reviewable-work-requests");
             identity["participant"] = json!(name);
         }
+        if let Some(name) = reviewer {
+            if participant.is_some_and(|p| p != name) {
+                return Err(io::Error::other(
+                    "Choose one participant identity for this connection.",
+                ));
+            }
+            identity["access"] = json!(if participant.is_some() {
+                "work-requests-and-reviews"
+            } else {
+                "assigned-reviews"
+            });
+            identity["participant"] = json!(name);
+        }
         #[cfg(not(unix))]
-        if participant.is_some() {
+        if participant.is_some() || reviewer.is_some() || share_harness {
             return Err(io::Error::other(
                 "Work request grants require a supported Unix workspace.",
             ));
         }
         Ok(Self {
             identity: identity.to_string(),
+            #[cfg(unix)]
+            share_harness,
+            #[cfg(unix)]
+            reviewer: reviewer.map(str::to_owned),
             #[cfg(unix)]
             participant: participant
                 .map(|name| cellix_review::todos::external::Participant::new(Path::new("."), name))
@@ -79,7 +106,7 @@ impl Resources {
 
     fn capabilities(&self) -> Value {
         #[cfg(unix)]
-        if self.participant.is_some() {
+        if self.participant.is_some() || self.reviewer.is_some() {
             return json!({"resources":{},"tools":{}});
         }
         json!({"resources":{}})
@@ -95,6 +122,10 @@ impl Resources {
         let mut rows = vec![entry(WORKSPACE, "Workspace identity")];
         if self.share_preview {
             rows.push(entry(PREVIEW, "Current harness proposal"));
+        }
+        #[cfg(unix)]
+        if self.share_harness {
+            rows.push(entry(ACTIVE, "Approved project harness"));
         }
         json!({"resources":rows})
     }
@@ -191,17 +222,36 @@ fn answer(msg: &Value, phase: &mut Phase, resources: &Resources) -> Option<Value
         _ if *phase != Phase::Ready => return Some(error(id, -32002, "Initialization required")),
         "resources/list" => resources.list(),
         #[cfg(unix)]
-        "tools/list" if resources.participant.is_some() => work_tools(),
-        #[cfg(unix)]
-        "tools/call" if resources.participant.is_some() => {
-            if !matches!(
-                params["name"].as_str(),
-                Some("request_work" | "work_status")
-            ) {
-                return Some(error(id, -32602, "Unknown work tool"));
+        "tools/list" if resources.participant.is_some() || resources.reviewer.is_some() => {
+            let mut tools = if resources.participant.is_some() {
+                work_tools()
+            } else {
+                json!({"tools":[]})
+            };
+            if resources.reviewer.is_some() {
+                tools["tools"]
+                    .as_array_mut()
+                    .expect("tool list")
+                    .push(reviews::tool());
             }
-            let client = resources.participant.as_ref()?;
-            match work_call(client, params) {
+            tools
+        }
+        #[cfg(unix)]
+        "tools/call" if resources.participant.is_some() || resources.reviewer.is_some() => {
+            let result = match (
+                params["name"].as_str(),
+                resources.participant.as_ref(),
+                resources.reviewer.as_deref(),
+            ) {
+                (Some("request_work" | "work_status"), Some(client), _) => {
+                    work_call(client, params)
+                }
+                (Some("review_assignment"), _, Some(actor)) => {
+                    reviews::call(actor, &params["arguments"]).map_err(|e| e.to_string())
+                }
+                _ => return Some(error(id, -32602, "Unknown or unauthorized tool")),
+            };
+            match result {
                 Ok(value) => {
                     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
                 }
@@ -215,6 +265,11 @@ fn answer(msg: &Value, phase: &mut Phase, resources: &Resources) -> Option<Value
             let text = match uri {
                 WORKSPACE => Some(resources.identity.clone()),
                 PREVIEW if resources.share_preview => Resources::read_preview().ok(),
+                #[cfg(unix)]
+                ACTIVE if resources.share_harness => cellix::harness_revisions::History::read(Path::new(".")).ok().and_then(|history| {
+                    let head=history.revisions.last()?;
+                    serde_json::to_string(&json!({"revision":head.id,"contract":head.proposal.contract,"strategy":head.proposal.strategy})).ok()
+                }),
                 _ => None,
             };
             let Some(text) = text else {
@@ -415,6 +470,14 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
     };
     let mut share = false;
     #[cfg(unix)]
+    let mut share_harness = false;
+    #[cfg(not(unix))]
+    let share_harness = false;
+    #[cfg(unix)]
+    let mut reviewer = None;
+    #[cfg(not(unix))]
+    let reviewer = None;
+    #[cfg(unix)]
     let mut participant = None;
     #[cfg(not(unix))]
     let participant = None;
@@ -426,6 +489,18 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
     while let Some(flag) = flags.next() {
         match flag {
             "--share-preview" if !share => share = true,
+            #[cfg(unix)]
+            "--share-harness" if !share_harness => share_harness = true,
+            #[cfg(unix)]
+            "--allow-reviews" if reviewer.is_none() => {
+                reviewer = flags
+                    .next()
+                    .filter(|name| cellix::harness_revisions::reviews::name(name));
+                if reviewer.is_none() {
+                    eprintln!("Select a valid reviewer identity.");
+                    return ExitCode::FAILURE;
+                }
+            }
             #[cfg(unix)]
             "--workspace-id" if expected.is_none() && config.is_none() => {
                 let Some(id) = flags.next().filter(|id| mcp_config::valid_workspace_id(id)) else {
@@ -451,6 +526,13 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+    if participant
+        .zip(reviewer)
+        .is_some_and(|(work, reviews)| work != reviews)
+    {
+        eprintln!("Select the same participant for all grants on this connection.");
+        return ExitCode::FAILURE;
     }
     if let Some(name) = config {
         return match client_config(
@@ -481,8 +563,15 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
         };
     }
-    match Resources::open(Path::new(root), share, participant, expected)
-        .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
+    match Resources::open(
+        Path::new(root),
+        share,
+        participant,
+        reviewer,
+        share_harness,
+        expected,
+    )
+    .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

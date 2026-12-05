@@ -1,5 +1,6 @@
 //! Machine-local approval records for one canonical workspace. These are reviewed
 //! inputs to the broker; they never authorize a process, payment or acceptance.
+pub mod reviews;
 use crate::harness::{self, Proposal};
 use cellix_review::todos::{self, Item};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,8 @@ pub struct History {
     workspace: Workspace,
     pub revisions: Vec<Revision>,
     pub pins: BTreeMap<String, Pin>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviews: BTreeMap<String, reviews::Review>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -156,6 +159,7 @@ fn empty(workspace: Workspace) -> History {
         workspace,
         revisions: Vec::new(),
         pins: BTreeMap::new(),
+        reviews: BTreeMap::new(),
     }
 }
 
@@ -186,7 +190,10 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if history.schema_version != 1 || history.workspace != workspace {
+        if !matches!(history.schema_version, 1 | 3)
+            || history.workspace != workspace
+            || history.schema_version == 1 && !history.reviews.is_empty()
+        {
             return Err(invalid(
                 "approval record does not match this workspace or schema",
             ));
@@ -209,6 +216,7 @@ impl History {
         {
             return Err(invalid("a work pin references an unknown revision"));
         }
+        reviews::validate(&history)?;
         Ok(history)
     }
 }

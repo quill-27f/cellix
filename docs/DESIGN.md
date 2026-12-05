@@ -4239,3 +4239,19 @@ It checks grants by exact executable and arguments, preserves unedited JSON valu
 and refuses duplicate names. On Unix a generated entry records the workspace directory
 identity. A replacement at the same path requires a new grant. The check command
 verifies the saved entry and completes a handshake with the real stdio server.
+
+An external review belongs to one workspace, existing To-do, approved task
+revision, launcher-granted reviewer identity and artifact digest. The approval
+history stores the assignment, claim key and result. An interrupted stdio
+connection recovers its existing claim. Concurrent claim keys cannot take it.
+The task scope and artifact are checked again at report time. A To-do marked
+done can still receive review. An explicit share grants only the assigned bytes,
+opened component by component inside the pinned workspace. Uploads and shell
+commands have no role in this protocol.
+
+One local stdio connection can carry work-request and review permissions for
+the same operator-granted participant. Tool discovery follows the actual grant.
+The approved harness resource reads the current head of the validated approval
+history. Sharing a draft is a separate launcher option. Existing configuration,
+installation, directory replacement detection and disconnection apply to the
+combined entry.

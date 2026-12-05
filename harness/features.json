@@ -9847,5 +9847,19 @@
     "title": "Install, check and disconnect a workspace entry without overwriting other client settings",
     "test": "configuring_an_external_client_preserves_other_entries_and_refuses_changed_grants",
     "passes": true
+  },
+  {
+    "id": "harness-external-review",
+    "milestone": 24,
+    "title": "Pull an assigned review and return findings on the exact pinned artifact",
+    "test": "an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity",
+    "passes": true
+  },
+  {
+    "id": "mcp-approved-harness-and-review-grants",
+    "milestone": 25,
+    "title": "Attach the same scoped participant to the approved contract, tasks and review requests",
+    "test": "an_mcp_client_reads_the_approved_contract_and_only_its_granted_tools",
+    "passes": true
   }
 ]

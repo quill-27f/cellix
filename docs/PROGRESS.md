@@ -6136,3 +6136,21 @@ identity. Generated Unix configurations pin the directory's device and inode.
 The nine local MCP integration tests passed on macOS, including a replacement
 directory at the old path, configuration collisions, duplicate member names and
 the real handshake. A client reload and actual conversation are separate checks.
+
+## External review of a pinned work item (2026-12-05)
+
+A local operator can assign a review of a pinned workspace To-do to a named
+external participant. A real Cellix binary on a PTY approved the fixture, and
+separate stdio processes claimed, retrieved and reported on its evidence. The
+test passed for a wrong actor, a concurrent claim, retry after reconnect,
+changed evidence, a native To-do marked done and cancellation. The reported
+finding stayed unverified as an acceptance judgment. The fixture used a protocol
+client. It did not use a paid provider or an authenticated Claude Desktop chat.
+
+## Approved harness context in a local MCP session (2026-12-05)
+
+A launcher can grant one participant the approved project contract, reviewable
+work requests and assigned reviews. A guarded PTY test approved a project,
+changed its portable draft, then attached a real stdio client. It returned the
+approved revision, withheld the unshared draft, listed exactly the three
+granted tools, and refused inconsistent participant identities.
