@@ -337,6 +337,18 @@ workspace identity and the explicitly shared preview. A new resource read picks 
 the integration. The commands in this section configure a proposal and start
 no agent sessions.
 
+To install one project in a client's JSON settings, close that client first and use
+its configuration path. Cellix keeps other entries and refuses conflicting names
+or grants. Use the same arguments with `check` to verify the configured entry and
+perform a local stdio handshake. Use `disconnect` to remove that entry. Reload
+the client after install or disconnect.
+
+```sh
+cellix mcp install research --client-config /path/to/client.json --workspace /path/to/project
+cellix mcp check research --client-config /path/to/client.json --workspace /path/to/project
+cellix mcp disconnect research --client-config /path/to/client.json --workspace /path/to/project
+```
+
 On macOS and Linux, the launcher can also grant a named participant the ability
 to request work. Add `--allow-work-requests desktop-designer` to the server
 arguments or the configuration command. `request_work` takes a stable request
@@ -351,6 +363,14 @@ Worker launch and spending have separate permissions.
 To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.
+
+On Unix, `cellix harness approve` reviews the saved proposal and records an immutable local
+revision. Copy its full revision ID to `cellix harness pin '#1' REVISION_ID`. That To-do's
+brief will keep the reviewed contract and strategy across subsequent edits. Inspect the
+history with `cellix harness revisions` or read a full snapshot with `cellix harness revision ID`.
+With the workspace broker running, `cellix harness preflight TODO_ID` reports the execution
+blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
+and provider account support.
 
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the

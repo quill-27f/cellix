@@ -16,6 +16,13 @@ const HARNESS_HELP: &str = "Usage: cellix harness setup
        cellix harness save FILE [WORKSPACE]
        cellix harness track [WORKSPACE]
 
+Unix approval records:
+       cellix harness approve
+       cellix harness revisions
+       cellix harness revision ID
+       cellix harness pin TODO REVISION_ID
+       cellix harness preflight TODO_ID
+
 Preview prints a portable JSON proposal. Omit --module to use engineering.
 Use both publication and production for a combined scientific project.";
 
@@ -34,23 +41,56 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 track_saved_harness(&root, None)?;
                 Ok(format!("Compass tracks {}.", root.display()))
             }
+            #[cfg(unix)]
+            [
+                "approve" | "revisions" | "revision" | "pin" | "preflight",
+                ..,
+            ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
                 if key.trim_start_matches('#').trim().is_empty() {
                     return Err("give a To-do number or ID".into());
                 }
                 let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
-                let proposal = read_file(&root.join(FILE_NAME)).map_err(|e| e.to_string())?;
-                let items = cellix_review::todos::list(&root);
-                let item = cellix_review::todos::find(&items, key)
-                    .ok_or_else(|| format!("no unique To-do matches {key:?} in this workspace"))?;
                 let workspace = root.to_str().ok_or("workspace path must be UTF-8")?;
-                let brief = serde_json::json!({
+                #[cfg(unix)]
+                let history =
+                    cellix::harness_revisions::History::read(&root).map_err(|e| e.to_string())?;
+                #[cfg(unix)]
+                let log = cellix::harness_revisions::work_log(&root).map_err(|e| e.to_string())?;
+                #[cfg(unix)]
+                let items = &log.items;
+                #[cfg(not(unix))]
+                let items = &cellix_review::todos::list(&root);
+                let item = cellix_review::todos::find(items, key)
+                    .ok_or_else(|| format!("no unique To-do matches {key:?} in this workspace"))?;
+                #[cfg(unix)]
+                let pinned = history
+                    .pins
+                    .get(&item.id)
+                    .map(|pin| {
+                        history
+                            .revision(&pin.revision)
+                            .map(|rev| (&rev.proposal, pin))
+                    })
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                let mut brief = serde_json::json!({
                     "schema_version": 1,
                     "workspace": workspace,
-                    "proposal": proposal,
                     "todo": item,
                     "acceptance": "unverified",
                 });
+                #[cfg(unix)]
+                if let Some((proposal, pin)) = pinned {
+                    if let Some(reason) = pin.work_blocker(&log, &item.id) {
+                        return Err(format!("cannot prepare this pinned work brief: {reason}"));
+                    }
+                    brief["proposal"] = serde_json::json!(proposal);
+                    brief["work_pin"] = serde_json::json!(pin);
+                    return serde_json::to_string_pretty(&brief).map_err(|e| e.to_string());
+                }
+                brief["proposal"] =
+                    serde_json::json!(read_file(&root.join(FILE_NAME)).map_err(|e| e.to_string())?);
                 serde_json::to_string_pretty(&brief).map_err(|e| e.to_string())
             }
             ["assess", workspace @ ..] if workspace.len() <= 1 => {
@@ -140,6 +180,9 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             if !value.is_empty() {
                 println!("{value}");
             }
+            if args.first() == Some(&"preflight") {
+                return ExitCode::FAILURE;
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -149,12 +192,107 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
     }
 }
 
+#[cfg(unix)]
+fn revision_command(args: &[&str]) -> Result<String, String> {
+    use cellix::harness_revisions::{self as revisions, History};
+    use std::io::{BufRead, IsTerminal, Write};
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    let result = match args {
+        ["approve"] => {
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("review and confirm the proposal in an interactive terminal".into());
+            }
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let proposal = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
+                .map_err(|e| e.to_string())?;
+            let words = serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?;
+            let previous = history.head().unwrap_or("none");
+            let mut err = std::io::stderr().lock();
+            writeln!(
+                err,
+                "Workspace {}\nCurrent approved revision {previous}\n{words}",
+                root.display()
+            )
+            .map_err(|e| e.to_string())?;
+            if let Some(last) = history.revisions.last()
+                && last.proposal != proposal
+            {
+                let diff = diff_values(&last.proposal, &proposal)?;
+                writeln!(err, "Changes since the previous approval\n{diff}")
+                    .map_err(|e| e.to_string())?;
+            }
+            writeln!(err, "Type approve to record this contract and strategy. Worker execution requires separate authorization.").and_then(|()| err.flush()).map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            std::io::stdin()
+                .lock()
+                .take(32)
+                .read_line(&mut answer)
+                .map_err(|e| e.to_string())?;
+            if answer.trim_end_matches(['\r', '\n']) != "approve" {
+                return Err("approval cancelled".into());
+            }
+            let id = revisions::approve(&root, &history, proposal).map_err(|e| e.to_string())?;
+            serde_json::json!({"workspace":root,"revision":id})
+        }
+        ["revisions"] => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let revisions: Vec<_> = history
+                .revisions
+                .iter()
+                .map(|r| serde_json::json!({"id":r.id,"objective":r.proposal.contract.objective}))
+                .collect();
+            let pins: std::collections::BTreeMap<_, _> = history
+                .pins
+                .iter()
+                .map(|(id, pin)| (id, &pin.revision))
+                .collect();
+            serde_json::json!({"workspace":root,"head":history.head(),"revisions":revisions,"pins":pins})
+        }
+        ["revision", id] => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            serde_json::json!(history.revision(id).map_err(|e| e.to_string())?)
+        }
+        ["pin", key, revision] => {
+            let id = revisions::pin(&root, key, revision).map_err(|e| e.to_string())?;
+            serde_json::json!({"workspace":root,"todo_id":id,"revision":revision})
+        }
+        ["preflight", id] => {
+            if id.is_empty()
+                || id.len() > 256
+                || id.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err("give the full stable To-do ID".into());
+            }
+            // Ask the broker for this exact workspace, with no parent-directory fallback.
+            let reply = cellix_agent::request(&root, &format!("harness-preflight {id}"))
+                .map_err(|e| format!("workspace broker unavailable: {e}"))?;
+            let result: serde_json::Value = serde_json::from_str(&reply)
+                .map_err(|_| "broker does not support harness preflight")?;
+            if result["dispatch_allowed"] != false {
+                return Err("unsupported harness preflight response".into());
+            }
+            result
+        }
+        _ => return Err(HARNESS_HELP.into()),
+    };
+    serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
+}
+
 /// Compare the typed versions so formatting and omitted optional values have no
 /// effect. Lists are presented whole, preserving their order and the author's words.
 fn proposal_diff(current: &str, candidate: &str) -> Result<String, String> {
+    let read = |file: &str| {
+        cellix::harness::read_file(std::path::Path::new(file)).map_err(|e| format!("{file}: {e}"))
+    };
+    diff_values(&read(current)?, &read(candidate)?)
+}
+
+fn diff_values(
+    current: &cellix::harness::Proposal,
+    candidate: &cellix::harness::Proposal,
+) -> Result<String, String> {
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
-    use std::path::Path;
 
     fn changes(path: &str, old: &Value, new: &Value, result: &mut Vec<Value>) {
         if old == new {
@@ -175,13 +313,8 @@ fn proposal_diff(current: &str, candidate: &str) -> Result<String, String> {
         }
     }
 
-    let read = |file: &str| {
-        let proposal =
-            cellix::harness::read_file(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
-        serde_json::to_value(proposal).map_err(|e| e.to_string())
-    };
-    let old = read(current)?;
-    let new = read(candidate)?;
+    let old = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    let new = serde_json::to_value(candidate).map_err(|e| e.to_string())?;
     let mut contract = Vec::new();
     let mut strategy = Vec::new();
     changes("", &old["contract"], &new["contract"], &mut contract);

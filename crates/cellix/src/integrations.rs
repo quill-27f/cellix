@@ -2,6 +2,8 @@
 //! so it only runs when they ask, keeps whatever else is in that file, and refuses a file
 //! it can't read rather than replace it.
 
+pub mod mcp_config;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -66,11 +68,27 @@ pub(crate) fn with_settings_lock<T>(
         fs::create_dir_all(parent)?;
     }
     let lock_path = path.with_extension("lock");
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)?;
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let lock = options.open(&lock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = lock.metadata()?;
+        // SAFETY: geteuid has no preconditions or side effects.
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.nlink() != 1 {
+            return Err(io::Error::other(
+                "expected an account-owned regular settings lock",
+            ));
+        }
+    }
     lock.lock()?;
     let result = write();
     let _ = lock.unlock();

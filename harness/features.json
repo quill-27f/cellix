@@ -9825,7 +9825,7 @@
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
-    "passes": false
+    "passes": true
   },
   {
     "id": "mcp-work-requests",
@@ -9839,6 +9839,13 @@
     "milestone": 22,
     "title": "Keep externally requested work in its authorized workspace journal",
     "test": "mcp_work_requests_reject_redirected_metadata_and_shared_file_links",
+    "passes": true
+  },
+  {
+    "id": "mcp-client-install",
+    "milestone": 24,
+    "title": "Install, check and disconnect a workspace entry without overwriting other client settings",
+    "test": "configuring_an_external_client_preserves_other_entries_and_refuses_changed_grants",
     "passes": true
   }
 ]

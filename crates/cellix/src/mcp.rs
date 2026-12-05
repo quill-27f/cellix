@@ -9,7 +9,16 @@ use serde_json::{Value, json};
 const WORKSPACE: &str = "cellix://workspace/identity";
 const PREVIEW: &str = "cellix://workspace/harness-preview";
 const FRAME_LIMIT: usize = 64 * 1024;
-const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]\ncellix mcp config NAME --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]";
+use cellix::integrations::mcp_config::{self, Action};
+
+const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]\ncellix mcp config NAME --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]\ncellix mcp install|disconnect|check NAME --client-config FILE --workspace DIR [--share-preview] [--allow-work-requests PARTICIPANT]";
+
+#[cfg(unix)]
+fn workspace_id(path: &Path) -> io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path)?;
+    Ok(format!("{:x}.{:x}", metadata.dev(), metadata.ino()))
+}
 
 struct Resources {
     identity: String,
@@ -19,10 +28,27 @@ struct Resources {
 }
 
 impl Resources {
-    fn open(root: &Path, share: bool, participant: Option<&str>) -> io::Result<Self> {
+    fn open(
+        root: &Path,
+        share: bool,
+        participant: Option<&str>,
+        expected: Option<&str>,
+    ) -> io::Result<Self> {
         // A stdio server has its own process. Relative opens stay anchored to this
         // directory even if it is renamed while a client connects.
         std::env::set_current_dir(root)?;
+        #[cfg(unix)]
+        if let Some(expected) = expected
+            && workspace_id(Path::new("."))? != expected
+        {
+            return Err(io::Error::other(
+                "The configured directory is a different workspace. Review its grant again.",
+            ));
+        }
+        #[cfg(not(unix))]
+        if expected.is_some() {
+            return Err(io::Error::other("Unsupported workspace identity"));
+        }
         let root = std::env::current_dir()?;
         let root = root
             .to_str()
@@ -227,9 +253,27 @@ fn serve(resources: Resources, mut input: impl BufRead, mut out: impl Write) -> 
     }
 }
 
+// Homebrew keeps bin/cellix across upgrades while the versioned Cellar path
+// disappears. Trust the stable launcher only when it resolves to this executable.
+fn client_program(running: std::path::PathBuf) -> std::path::PathBuf {
+    let stable = || {
+        let version = running.parent()?.parent()?;
+        let formula = version.parent()?;
+        let cellar = formula.parent()?;
+        if formula.file_name()? != "cellix" || cellar.file_name()? != "Cellar" {
+            return None;
+        }
+        let link = cellar.parent()?.join("bin").join(running.file_name()?);
+        (link.is_symlink()
+            && dunce::canonicalize(&link).ok()? == dunce::canonicalize(&running).ok()?)
+        .then_some(link)
+    };
+    stable().unwrap_or(running)
+}
+
 /// A configuration fragment is printable even when the Desktop application is closed.
 /// The user chooses the entry name, so several projects can coexist in one client.
-fn client_config(name: &str, root: &str, options: &[&str]) -> io::Result<Value> {
+fn client_config(name: &str, root: &str, options: &[&str], disconnect: bool) -> io::Result<Value> {
     if name.is_empty()
         || name.len() > 80
         || !name
@@ -240,10 +284,21 @@ fn client_config(name: &str, root: &str, options: &[&str]) -> io::Result<Value> 
             "server name needs 1 to 80 letters, digits, hyphens or underscores",
         ));
     }
-    let root = dunce::canonicalize(root)?;
-    if !root.is_dir() {
-        return Err(io::Error::other("select a workspace directory"));
-    }
+    let root = match dunce::canonicalize(root) {
+        Ok(path) if path.is_dir() => path,
+        Ok(_) => return Err(io::Error::other("select a workspace directory")),
+        Err(e)
+            if disconnect
+                && e.kind() == io::ErrorKind::NotFound
+                && Path::new(root).is_absolute()
+                && !Path::new(root)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)) =>
+        {
+            Path::new(root).to_owned()
+        }
+        Err(e) => return Err(e),
+    };
     let mut args = vec![
         "mcp",
         "serve",
@@ -252,11 +307,81 @@ fn client_config(name: &str, root: &str, options: &[&str]) -> io::Result<Value> 
             .ok_or_else(|| io::Error::other("workspace path must be UTF-8"))?,
     ];
     args.extend_from_slice(options);
-    let program = cellix::hold::own_program()?;
+    #[cfg(unix)]
+    let pin;
+    #[cfg(unix)]
+    if !disconnect {
+        pin = workspace_id(&root)?;
+        args.extend(["--workspace-id", pin.as_str()]);
+    }
+    let program = client_program(cellix::hold::own_program()?);
     let program = program
         .to_str()
         .ok_or_else(|| io::Error::other("executable path must be UTF-8"))?;
     Ok(json!({"mcpServers":{(name):{"command":program,"args":args}}}))
+}
+
+/// Exercise the installed entry through the real stdio server. Launch only the
+/// current Cellix executable with the locally selected workspace and flags.
+fn check_connection(root: &str, server: &Value) -> io::Result<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(
+            server["args"]
+                .as_array()
+                .ok_or_else(|| io::Error::other("Missing server arguments."))?
+                .iter()
+                .map(|arg| {
+                    arg.as_str()
+                        .ok_or_else(|| io::Error::other("Invalid server arguments."))
+                })
+                .collect::<io::Result<Vec<_>>>()?,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let send = |mut stdin: std::process::ChildStdin| -> io::Result<()> {
+        for request in [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cellix-check","version":env!("CARGO_PKG_VERSION")}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":WORKSPACE}}),
+        ] {
+            writeln!(stdin, "{request}")?;
+        }
+        Ok(())
+    };
+    let written = send(child.stdin.take().unwrap());
+    let output = child.wait_with_output()?;
+    written?;
+    let replies = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()?;
+    let [hello, identity] = replies.as_slice() else {
+        return Err(io::Error::other(
+            "The stdio server did not complete its handshake.",
+        ));
+    };
+    let received = identity["result"]["contents"][0]["text"]
+        .as_str()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let expected = dunce::canonicalize(root)?;
+    if !output.status.success()
+        || hello["result"]["serverInfo"]["name"] != "cellix"
+        || received
+            .as_ref()
+            .and_then(|i| i["workspace"].as_str())
+            .map(Path::new)
+            != Some(expected.as_path())
+    {
+        return Err(io::Error::other(
+            "The stdio server did not return this workspace's identity.",
+        ));
+    }
+    Ok(format!(
+        "Cellix completed the stdio handshake for {}.",
+        expected.display()
+    ))
 }
 
 pub(super) fn command(args: &[&str]) -> ExitCode {
@@ -264,9 +389,25 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let (root, options, config) = match args {
-        ["config", name, "--workspace", root, options @ ..] => (*root, options, Some(*name)),
-        ["serve", "--workspace", root, options @ ..] => (*root, options, None),
+    let (root, options, config, edit) = match args {
+        ["config", name, "--workspace", root, options @ ..] => (*root, options, Some(*name), None),
+        [
+            verb @ ("install" | "disconnect" | "check"),
+            name,
+            "--client-config",
+            path,
+            "--workspace",
+            root,
+            options @ ..,
+        ] => {
+            let action = match *verb {
+                "install" => Action::Install,
+                "disconnect" => Action::Disconnect,
+                _ => Action::Check,
+            };
+            (*root, options, Some(*name), Some((action, *path)))
+        }
+        ["serve", "--workspace", root, options @ ..] => (*root, options, None, None),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -277,10 +418,22 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
     let mut participant = None;
     #[cfg(not(unix))]
     let participant = None;
+    #[cfg(unix)]
+    let mut expected = None;
+    #[cfg(not(unix))]
+    let expected = None;
     let mut flags = options.iter().copied();
     while let Some(flag) = flags.next() {
         match flag {
             "--share-preview" if !share => share = true,
+            #[cfg(unix)]
+            "--workspace-id" if expected.is_none() && config.is_none() => {
+                let Some(id) = flags.next().filter(|id| mcp_config::valid_workspace_id(id)) else {
+                    eprintln!("Invalid workspace identity.");
+                    return ExitCode::FAILURE;
+                };
+                expected = Some(id);
+            }
             #[cfg(unix)]
             "--allow-work-requests" if participant.is_none() => {
                 participant = flags
@@ -300,9 +453,26 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
         }
     }
     if let Some(name) = config {
-        return match client_config(name, root, options) {
-            Ok(config) => {
-                println!("{config:#}");
+        return match client_config(
+            name,
+            root,
+            options,
+            matches!(edit, Some((Action::Disconnect, _))),
+        )
+        .and_then(|config| match edit {
+            Some((action, path)) => {
+                let message =
+                    mcp_config::manage(Path::new(path), name, &config["mcpServers"][name], action)?;
+                if action == Action::Check {
+                    check_connection(root, &config["mcpServers"][name])
+                } else {
+                    Ok(message.into())
+                }
+            }
+            None => Ok(format!("{config:#}")),
+        }) {
+            Ok(message) => {
+                println!("{message}");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -311,7 +481,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
         };
     }
-    match Resources::open(Path::new(root), share, participant)
+    match Resources::open(Path::new(root), share, participant, expected)
         .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
     {
         Ok(()) => ExitCode::SUCCESS,
@@ -319,5 +489,21 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             eprintln!("cellix mcp: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn client_keeps_a_verified_homebrew_launcher_across_versions() {
+        let homebrew = tempfile::tempdir().unwrap();
+        let executable = homebrew.path().join("Cellar/cellix/0.1.0/bin/cellix");
+        std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        std::fs::write(&executable, "example").unwrap();
+        let link = homebrew.path().join("bin/cellix");
+        std::fs::create_dir(link.parent().unwrap()).unwrap();
+        assert_eq!(super::client_program(executable.clone()), executable);
+        std::os::unix::fs::symlink(&executable, &link).unwrap();
+        assert_eq!(super::client_program(executable), link);
     }
 }

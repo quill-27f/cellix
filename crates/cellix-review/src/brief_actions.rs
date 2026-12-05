@@ -72,6 +72,36 @@ pub fn apply_many(root: &Path, recs: &[Recommendation], action: Action) -> io::R
     apply_in(tracked, recs, action)
 }
 
+/// Explicitly unlock on scope exit. A concurrently forked process can keep an
+/// inherited descriptor alive briefly even after this thread closes its copy.
+struct JournalLock(fs::File);
+
+impl JournalLock {
+    fn acquire(file: fs::File) -> io::Result<Self> {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::other(
+                        "Compass is updating this workspace. Try again.",
+                    ));
+                }
+                Err(fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
     if recs.is_empty() || recs.len() > 5 {
         return Err(io::Error::other(
@@ -109,12 +139,7 @@ fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::R
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let guard = options.open(compass::log_file(root))?;
-    guard.try_lock().map_err(|e| {
-        io::Error::other(format!(
-            "Compass is updating this workspace. Try again ({e})."
-        ))
-    })?;
+    let _guard = JournalLock::acquire(options.open(compass::log_file(root))?)?;
     let project = compass::read(tracked, todos::now());
     let fresh = compass::brief::read(&project);
     let mut unique = std::collections::BTreeSet::new();
@@ -242,6 +267,21 @@ fn write_one(
 mod tests {
     use super::*;
     use crate::compass::{Kind, NewNote, NoteKind};
+
+    #[test]
+    fn a_brief_write_unlocks_when_another_descriptor_survives_it() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let held = temp.reopen().unwrap();
+        let inherited = held.try_clone().unwrap();
+        let guard = JournalLock::acquire(held).unwrap();
+        assert!(matches!(
+            temp.as_file().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(guard);
+        temp.as_file().try_lock().unwrap();
+        drop(inherited);
+    }
 
     #[test]
     fn brief_decisions_survive_rereads_and_requests_link_one_reviewable_todo() {

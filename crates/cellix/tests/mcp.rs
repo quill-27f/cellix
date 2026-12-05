@@ -138,15 +138,22 @@ fn mcp_config_names_the_workspace_and_emits_separate_arguments() {
     assert!(output.status.success());
     let config: Value = serde_json::from_slice(&output.stdout).unwrap();
     let server = &config["mcpServers"]["project-a"];
-    assert_eq!(
-        server["args"],
-        json!([
-            "mcp",
-            "serve",
-            "--workspace",
-            dunce::canonicalize(dir.path()).unwrap()
-        ])
-    );
+    let mut args = vec![
+        json!("mcp"),
+        json!("serve"),
+        json!("--workspace"),
+        json!(dunce::canonicalize(dir.path()).unwrap()),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(dir.path()).unwrap();
+        args.extend([
+            json!("--workspace-id"),
+            json!(format!("{:x}.{:x}", meta.dev(), meta.ino())),
+        ]);
+    }
+    assert_eq!(server["args"], json!(args));
     assert!(Path::new(server["command"].as_str().unwrap()).is_absolute());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
@@ -364,4 +371,104 @@ fn external_work_can_be_recovered_at_the_journal_and_pending_limits() {
         "awaiting_approval"
     );
     assert_eq!(std::fs::read(file).unwrap(), padded);
+}
+
+#[test]
+fn configuring_an_external_client_preserves_other_entries_and_refuses_changed_grants() {
+    let owner = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let config = owner.path().join("client.json");
+    let run = |action: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["mcp", action, "research", "--client-config"])
+            .arg(&config)
+            .arg("--workspace")
+            .arg(project.path())
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let original = r#"{"clientPreferences":{"opaque":1.234567890123456789012345},"mcpServers":{"personal":{"command":"unrelated","args":["keep"]}}}"#;
+    std::fs::write(&config, original).unwrap();
+    assert!(run("install", &[]).status.success());
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert!(saved.contains("1.234567890123456789012345"));
+    let value: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        value["mcpServers"]["personal"],
+        json!({"command":"unrelated","args":["keep"]})
+    );
+    assert!(run("install", &[]).status.success());
+    assert!(run("check", &[]).status.success());
+    assert!(!run("install", &["--share-preview"]).status.success());
+    assert!(!run("disconnect", &["--share-preview"]).status.success());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), saved);
+    assert!(run("disconnect", &[]).status.success());
+    assert!(run("disconnect", &[]).status.success());
+    assert!(!run("check", &[]).status.success());
+    let remaining: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    assert_eq!(remaining, serde_json::from_str::<Value>(original).unwrap());
+    let mut ambiguous = value.clone();
+    let mut text = ambiguous["mcpServers"]["research"].to_string();
+    text.insert_str(1, r#""command":"unrelated","#);
+    ambiguous["mcpServers"]["research"] = Value::Null;
+    let duplicate = ambiguous
+        .to_string()
+        .replace(r#""research":null"#, &format!(r#""research":{text}"#));
+    std::fs::write(&config, &duplicate).unwrap();
+    for action in ["check", "install", "disconnect"] {
+        assert!(!run(action, &[]).status.success());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), duplicate);
+    }
+    for input in [
+        "{",
+        "[]",
+        r#"{"mcpServers":{},"mcpServers":{}}"#,
+        r#"{"mcpServers":{"research":{"command":"another-client"}}}"#,
+    ] {
+        std::fs::write(&config, input).unwrap();
+        assert!(!run("install", &[]).status.success());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), input);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn an_installed_grant_refuses_a_replacement_workspace_at_the_same_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("client.json");
+    let project = dir.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let command = |verb| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["mcp", verb, "local", "--client-config"])
+            .arg(&config)
+            .arg("--workspace")
+            .arg(&project)
+            .output()
+            .unwrap()
+    };
+    assert!(command("install").status.success());
+    assert!(command("check").status.success());
+    let saved: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    let server = &saved["mcpServers"]["local"];
+    std::fs::rename(&project, dir.path().join("original")).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let launch = Command::new(server["command"].as_str().unwrap())
+        .args(
+            server["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| arg.as_str().unwrap()),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!launch.status.success());
+    assert!(launch.stdout.is_empty());
+    assert!(!command("check").status.success());
+    assert!(command("disconnect").status.success());
+    assert!(command("install").status.success());
+    assert!(command("check").status.success());
 }
