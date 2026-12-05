@@ -64,10 +64,10 @@ impl Request {
 }
 
 #[derive(Default, Serialize)]
-struct Status<'a> {
+pub(crate) struct Status<'a> {
     sequence: u64,
-    lead: Option<&'a str>,
-    availability: BTreeMap<&'a str, Availability>,
+    pub(crate) lead: Option<&'a str>,
+    pub(crate) availability: BTreeMap<&'a str, Availability>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +103,12 @@ pub struct Receipt {
     handoff: Option<Handoff>,
 }
 
+impl Receipt {
+    pub(crate) fn recorded_request(&self) -> (&Request, u64) {
+        (&self.request, self.recorded_at_unix_s)
+    }
+}
+
 impl<'a> Status<'a> {
     fn apply(&mut self, event: &'a Receipt) {
         self.sequence = event.sequence;
@@ -121,7 +127,7 @@ impl<'a> Status<'a> {
     }
 }
 
-fn status(events: &[Receipt]) -> Status<'_> {
+pub(crate) fn status(events: &[Receipt]) -> Status<'_> {
     let mut snapshot = Status::default();
     for event in events {
         snapshot.apply(event);

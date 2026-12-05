@@ -6143,3 +6143,23 @@ real local CLI and stdio processes. Scientific inputs were deterministic fixture
 The scenarios covered changed files during confirmation, missing independent
 review, review by the implementer, wrong gate, pending and adverse findings,
 and idempotent approval. The larger integration still requires its release gate.
+
+## Approved operator evidence in Compass (2026-12-05)
+
+The native Brief, Plan view, Compass CLI and synthesis selection resolve the same
+workspace contract. A changed draft is visible beside the approved objective.
+Current leadership and availability come from the runtime's receipt history.
+A historical outcome links its checklist, experiment and review files and retains
+the original digests, including differing versions of the same reviewed path.
+
+A guarded real-PTY regression exercised a live approval, chmod and recovery,
+operator handoff, availability, adverse review, amended evidence, acceptance and
+stale synthesis rejection. The project and evidence files were test fixtures.
+Independent source review identified the need to preserve per-review digests
+and to invalidate cached trust on permission changes. Both cases are covered.
+Three headless tour scenes exercised the proposal, a standard engineering Brief
+and a real operator-approved project. The render review caught an incorrect
+empty-project statement next to an approved handoff and a duplicated period.
+The rerender shows the recorded transfer, changed proposal and source receipts.
+The config-derived architecture figure remains open until explicit components
+and edges can be rendered with their source.

@@ -7,6 +7,8 @@
 //! tracked project's notes or HEAD change (looked at every few seconds), and once a minute
 //! for the rest, which `Cache` makes cheap while nothing changed.
 
+mod runtime;
+
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,15 @@ use cellix_review::compass::{
 };
 
 use crate::settings::Settings;
+
+/// The same workspace evidence and approval snapshot used by the native view and CLI.
+pub fn read_project(tracked: &Tracked, now: u64) -> Project {
+    model::read_with_runtime(tracked, now, runtime::read)
+}
+
+fn cached_project(cache: &mut Cache, tracked: &Tracked, now: u64) -> Project {
+    cache.read_with_runtime(tracked, now, runtime::stamp(&tracked.folder), runtime::read)
+}
 
 /// What the person tracks, from their settings file.
 pub fn load() -> Tracking {
@@ -284,6 +295,7 @@ fn sign_of(tracking: &Tracking) -> Sign {
     for tracked in &tracking.tracked {
         let git = git_dir(&tracked.folder);
         sign.push(model::harness_stamp(&tracked.folder));
+        sign.push(runtime::stamp(&tracked.folder));
         sign.push(stamp(&model::log_file(&tracked.folder)));
         sign.push(stamp(&git.join("HEAD")));
         sign.push(stamp(&git.join("logs/HEAD")));
@@ -314,9 +326,13 @@ fn work(
                     force = true;
                 }
                 Ok(Ask::BriefAction(root, recommendations, action)) => {
-                    let result =
-                        cellix_review::brief_actions::apply_many(&root, &recommendations, action)
-                            .map_err(|error| error.to_string());
+                    let result = cellix_review::brief_actions::apply_many_with(
+                        &root,
+                        &recommendations,
+                        action,
+                        read_project,
+                    )
+                    .map_err(|error| error.to_string());
                     if tell.send(Answer::BriefAction(root, result)).is_err() {
                         return;
                     }
@@ -324,7 +340,8 @@ fn work(
                 }
                 Ok(Ask::Drift(tracked, since)) => {
                     let known = projects.iter().find(|p| p.root == tracked.folder).cloned();
-                    let project = known.unwrap_or_else(|| cache.read(&tracked, now_ms()));
+                    let project =
+                        known.unwrap_or_else(|| cached_project(&mut cache, &tracked, now_ms()));
                     let drift = model::drift(&project, since);
                     if tell
                         .send(Answer::Drift(tracked.folder, since, drift))
@@ -366,7 +383,7 @@ fn work(
         let read: Vec<Project> = tracking
             .tracked
             .iter()
-            .map(|t| cache.read(t, now))
+            .map(|t| cached_project(&mut cache, t, now))
             .collect();
         if force || read != projects {
             projects = read.clone();

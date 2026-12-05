@@ -34,7 +34,14 @@ pub fn revision(brief: &Brief) -> String {
         &brief.recommendations,
     ))
     .expect("brief fields are serializable");
-    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, byte| {
+    let bytes = bytes.iter().chain(
+        brief
+            .approval_record_digest
+            .as_deref()
+            .unwrap_or("")
+            .as_bytes(),
+    );
+    let hash = bytes.fold(0xcbf29ce484222325u64, |h, byte| {
         (h ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
     });
     format!("brief-v1-{hash:016x}")
@@ -101,7 +108,16 @@ pub(crate) fn latest(lines: &[Line], project: &compass::Project) -> Option<Saved
 pub fn save(tracked: &Tracked, by: &str, selection: Selection) -> io::Result<Saved> {
     let now = crate::todos::now();
     let project = compass::read(tracked, now);
-    let brief = compass::brief::read(&project);
+    save_project(&project, by, selection)
+}
+
+pub fn save_project(
+    project: &compass::Project,
+    by: &str,
+    selection: Selection,
+) -> io::Result<Saved> {
+    let now = crate::todos::now();
+    let brief = compass::brief::read(project);
     if selection.version != 1 || selection.revision != revision(&brief) {
         return Err(io::Error::other(
             "The evidence or schema changed. Read the current Brief before submitting a synthesis.",
@@ -139,15 +155,15 @@ pub fn save(tracked: &Tracked, by: &str, selection: Selection) -> io::Result<Sav
             "The selected evidence exceeds the synthesis size limit.",
         ));
     }
-    if let Some(previous) = project.brief_synthesis
+    if let Some(previous) = &project.brief_synthesis
         && previous.revision == saved.revision
         && previous.narrative == saved.narrative
         && previous.by == saved.by
     {
-        return Ok(previous);
+        return Ok(previous.clone());
     }
     compass::record(
-        &tracked.folder,
+        &project.root,
         &Line {
             kind: "brief_synthesis".into(),
             at: now,

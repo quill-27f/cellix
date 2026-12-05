@@ -9868,5 +9868,12 @@
     "title": "Require recorded experiment provenance and independent scoped scientific findings",
     "test": "scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_of_its_gates",
     "passes": true
+  },
+  {
+    "id": "compass-approved-runtime",
+    "milestone": 23,
+    "title": "Read the approved workspace contract, operator handoffs and historical outcome receipts in Compass",
+    "test": "compass_tracks_approved_revisions_coordination_and_historical_outcome_evidence",
+    "passes": true
   }
 ]

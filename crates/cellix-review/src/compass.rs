@@ -9,6 +9,7 @@
 //! project's HEAD, its refs or one of the files read changes.
 
 pub mod brief;
+pub mod runtime;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
@@ -1259,11 +1260,25 @@ pub enum HarnessReport {
         modules: Vec<String>,
         required_gates: Vec<String>,
     },
+    Approved {
+        objective: String,
+        acceptance_criteria: Vec<String>,
+        modules: Vec<String>,
+        required_gates: Vec<String>,
+        runtime: Box<runtime::Approved>,
+    },
+    ApprovalUnavailable,
     Unavailable,
 }
 
-fn harness_report(root: &Path) -> Option<HarnessReport> {
-    match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
+pub type RuntimeReader = fn(&Path, &io::Result<crate::harness::Proposal>) -> Option<HarnessReport>;
+
+fn harness_report(root: &Path, runtime: RuntimeReader) -> Option<HarnessReport> {
+    let draft = crate::harness::read_file(&root.join(crate::harness::FILE_NAME));
+    if let Some(report) = runtime(root, &draft) {
+        return Some(report);
+    }
+    match draft {
         Ok(proposal) => Some(HarnessReport::Proposed {
             objective: proposal.contract.objective,
             modules: proposal
@@ -1457,10 +1472,14 @@ fn is_open(status: &str) -> bool {
 
 /// Reads one project. Everything optional; nothing written anywhere.
 pub fn read(tracked: &Tracked, now: u64) -> Project {
+    read_with_runtime(tracked, now, |_, _| None)
+}
+
+pub fn read_with_runtime(tracked: &Tracked, now: u64, runtime: RuntimeReader) -> Project {
     let head = head(&tracked.folder);
     let decisions_file = first_file(&tracked.folder, &DECISIONS);
     let history = History::read(&tracked.folder, head, decisions_file);
-    build(tracked, now, &history)
+    build(tracked, now, &history, runtime)
 }
 
 fn head(root: &Path) -> Option<String> {
@@ -1482,7 +1501,7 @@ fn modified(path: &Path) -> Option<u64> {
     u64::try_from(since.as_millis()).ok()
 }
 
-fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
+fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader) -> Project {
     let root = &tracked.folder;
     let name = root.file_name().map_or_else(
         || root.display().to_string(),
@@ -1760,7 +1779,7 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         brief_states: crate::brief_actions::project_states(&lines, &items),
         brief_synthesis: None,
         flags,
-        harness: harness_report(root),
+        harness: harness_report(root, runtime),
         engineering: brief::engineering(root),
         research,
         catch_ups,
@@ -1859,10 +1878,25 @@ fn recorded_summary(project: &Project) -> String {
         let done = research.runs.iter().filter(|run| run.completed()).count();
         return format!("{n} {runs} recorded, {done} completed.");
     }
-    if matches!(project.harness, Some(HarnessReport::Proposed { .. })) {
-        return "Proposal saved. No progress recorded yet.".to_string();
+    match &project.harness {
+        Some(HarnessReport::Approved { runtime, .. }) => {
+            if let Some(outcome) = runtime.recent_outcomes.first() {
+                format!(
+                    "Recorded acceptance for “{}”.",
+                    outcome.title.trim_end_matches('.')
+                )
+            } else if let Some(event) = runtime.recent_coordination.last() {
+                format!("{}.", event.change)
+            } else {
+                "Harness approved. No outcome accepted yet.".into()
+            }
+        }
+        Some(HarnessReport::ApprovalUnavailable) => {
+            "Harness approval could not be verified.".into()
+        }
+        Some(HarnessReport::Proposed { .. }) => "Proposal saved. No progress recorded yet.".into(),
+        _ => "Nothing recorded yet.".into(),
     }
-    "Nothing recorded yet.".to_string()
 }
 
 /// A commit's subject without the identifiers it ends with, which belong to the evidence:
@@ -3018,6 +3052,7 @@ fn heading_key(heading: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     harness: Option<(SystemTime, u64)>,
+    runtime: Option<(SystemTime, u64)>,
     head: Option<String>,
     times: Vec<Option<(SystemTime, u64)>>,
     hour: u64,
@@ -3070,6 +3105,7 @@ impl Stamp {
         }
         Self {
             harness: harness_stamp(root),
+            runtime: None,
             head,
             times: paths.iter().map(|p| stamp_of(p)).collect(),
             hour: now / 3_600_000,
@@ -3092,7 +3128,18 @@ impl Cache {
     /// A project as `read` gives it: the last read while nothing it came from has changed,
     /// and git's history kept while HEAD is the same.
     pub fn read(&mut self, tracked: &Tracked, now: u64) -> Project {
-        let stamp = Stamp::of(tracked, now);
+        self.read_with_runtime(tracked, now, None, |_, _| None)
+    }
+
+    pub fn read_with_runtime(
+        &mut self,
+        tracked: &Tracked,
+        now: u64,
+        signature: Option<(SystemTime, u64)>,
+        runtime: RuntimeReader,
+    ) -> Project {
+        let mut stamp = Stamp::of(tracked, now);
+        stamp.runtime = signature;
         if let Some((kept, _, project)) = self.kept.get(&tracked.folder)
             && *kept == stamp
         {
@@ -3108,7 +3155,7 @@ impl Cache {
             }
             _ => History::read(&tracked.folder, stamp.head.clone(), decisions_file),
         };
-        let project = build(tracked, now, &history);
+        let project = build(tracked, now, &history, runtime);
         self.kept
             .insert(tracked.folder.clone(), (stamp, history, project.clone()));
         project

@@ -4295,3 +4295,23 @@ configuration and execution trace are also hashed. The defaults are
 A training history must contain a step with a measured series. These records
 are reported execution evidence. The decision also requires the scientific
 reviews declared by the methodology.
+
+### Approved harness evidence in Compass
+
+On Unix, the background reader and CLI resolve project requirements through the
+workspace's operator approval history. The approved revision supplies objectives and
+gates. The editable proposal is validated separately and reported as matching,
+changed, missing or unreadable. A read or trust failure on the approval record is
+visible. Standard workspaces continue to use local project files.
+
+The Brief reports the latest recorded leadership and provider changes alongside
+recent historical outcome decisions. The JSON projection includes the revision,
+timestamps, operator reasons and digests for checklist files, run sources and
+reviewed artifacts. Earlier reviews can refer to older bytes at the same path.
+Opening a path shows its current contents. The existing acceptance command can
+revalidate it against the historical receipt.
+
+The Compass worker observes the protected file's Unix change time. Both Brief
+synthesis selection and recommendation actions validate against the same approved
+workspace snapshot as the report. A change to the protected history invalidates
+the earlier synthesis. Neither reading a report nor refreshing it starts work.

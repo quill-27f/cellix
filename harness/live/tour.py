@@ -2221,7 +2221,7 @@ def compass_scenes(scratch):
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
-             "229-compass-research-completion", "231-compass-project-harness",
+             "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
@@ -2327,6 +2327,8 @@ def compass_scenes(scratch):
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
+    if not only or "243-compass-approved-brief" in only.split(","):
+        approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
     compass_home(tracked)
@@ -2337,6 +2339,45 @@ def compass_scenes(scratch):
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+def approved_brief_scene(scratch, brief):
+    """Exercise operator receipts in the tour's disposable home and project."""
+    import pty
+    root = os.path.join(scratch, "warehouse")
+    os.makedirs(root)
+    env = {**os.environ, "HOME": HOME}
+    cli = [os.path.abspath(binary), "harness"]
+    proposal = os.path.join(root, "cellix-harness.json")
+
+    def confirm(args, answer):
+        # The approval CLI checks both input and its diagnostic stream for a TTY.
+        master, slave = pty.openpty()
+        try:
+            os.write(master, (answer + "\n").encode())
+            return json.loads(subprocess.check_output([*cli, *args], cwd=root, env=env,
+                                                     stdin=slave, stderr=slave, timeout=10))
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def draft(objective):
+        with open(proposal, "wb") as target:
+            subprocess.run([*cli, "preview", "--objective", objective,
+                            "--criterion", "Reconcile every invoice in the sample."],
+                           cwd=root, env=env, stdout=target, check=True)
+
+    draft("Verify imported invoice totals")
+    confirm(["approve"], "approve")
+    state = json.loads(subprocess.check_output([*cli, "revisions"], cwd=root, env=env))
+    confirm(["transfer", "0", state["head"], "warehouse-takeover", "codex",
+             "Continue invoice validation"], "confirm")
+    draft("An unapproved objective")
+    compass_home([root])
+    shoot("243-compass-approved-brief",
+          [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
+           ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
+          expect="warehouse-takeover")
 
 
 def science_brief_scene(scratch, brief):

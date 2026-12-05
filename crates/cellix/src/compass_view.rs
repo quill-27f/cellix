@@ -3023,10 +3023,30 @@ fn plan(
     let text = theme.text.fg;
     let mut r = r;
     if let Some(report) = &project.harness {
-        pen.words((x, r), "Harness proposal", (text, true, 105), right);
+        use cellix_review::compass::HarnessReport;
+        let heading = match report {
+            HarnessReport::Approved { .. } => "Approved harness",
+            HarnessReport::ApprovalUnavailable => "Harness approval",
+            _ => "Harness proposal",
+        };
+        pen.words((x, r), heading, (text, true, 105), right);
         r += 1;
+        if let HarnessReport::Approved { runtime, .. } = report {
+            r += pen.para(
+                (x, r),
+                runtime.draft.detail(),
+                (quiet, NOTE),
+                right.min(x + READING),
+            );
+        }
         match report {
-            cellix_review::compass::HarnessReport::Proposed {
+            HarnessReport::Proposed {
+                objective,
+                acceptance_criteria,
+                required_gates,
+                ..
+            }
+            | HarnessReport::Approved {
                 objective,
                 acceptance_criteria,
                 required_gates,
@@ -3050,7 +3070,15 @@ fn plan(
                     }
                 }
             }
-            cellix_review::compass::HarnessReport::Unavailable => {
+            HarnessReport::ApprovalUnavailable => {
+                r += pen.para(
+                    (x, r),
+                    "Compass could not verify the local approval record.",
+                    (theme.attention, NOTE),
+                    right,
+                );
+            }
+            HarnessReport::Unavailable => {
                 r += pen.para(
                     (x, r),
                     "Compass could not read a valid harness proposal.",
@@ -3059,7 +3087,11 @@ fn plan(
                 );
             }
         }
-        let source = cellix_review::harness::FILE_NAME;
+        let source = match report {
+            HarnessReport::Approved { runtime, .. } => &runtime.revision,
+            HarnessReport::ApprovalUnavailable => "Operator approval record",
+            _ => cellix_review::harness::FILE_NAME,
+        };
         pen.words((x, r), source, (quiet, false, NOTE), right);
         r += 2;
     }

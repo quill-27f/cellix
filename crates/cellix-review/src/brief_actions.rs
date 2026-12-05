@@ -63,16 +63,35 @@ pub fn apply(root: &Path, rec: &Recommendation, action: Action) -> io::Result<St
 }
 
 pub fn apply_many(root: &Path, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    apply_many_with(root, recs, action, compass::read)
+}
+
+pub fn apply_many_with(
+    root: &Path,
+    recs: &[Recommendation],
+    action: Action,
+    read: fn(&Tracked, u64) -> compass::Project,
+) -> io::Result<Vec<String>> {
     let tracking = Tracking::load();
     let tracked = tracking
         .tracked
         .iter()
         .find(|t| t.folder == root)
         .ok_or_else(|| io::Error::other("This workspace is no longer tracked by Compass."))?;
-    apply_in(tracked, recs, action)
+    apply_snapshot(tracked, recs, action, read)
 }
 
+#[cfg(test)]
 fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::Result<Vec<String>> {
+    apply_snapshot(tracked, recs, action, compass::read)
+}
+
+fn apply_snapshot(
+    tracked: &Tracked,
+    recs: &[Recommendation],
+    action: Action,
+    read: fn(&Tracked, u64) -> compass::Project,
+) -> io::Result<Vec<String>> {
     if recs.is_empty() || recs.len() > 5 {
         return Err(io::Error::other(
             "Select one to five current recommendations.",
@@ -115,7 +134,7 @@ fn apply_in(tracked: &Tracked, recs: &[Recommendation], action: Action) -> io::R
             "Compass is updating this workspace. Try again ({e})."
         ))
     })?;
-    let project = compass::read(tracked, todos::now());
+    let project = read(tracked, todos::now());
     let fresh = compass::brief::read(&project);
     let mut unique = std::collections::BTreeSet::new();
     for rec in recs {

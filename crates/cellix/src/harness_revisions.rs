@@ -176,12 +176,21 @@ fn empty(workspace: Workspace) -> History {
 /// projection itself always uses the fully validated record.
 pub fn stamp(root: &Path) -> Option<(std::time::SystemTime, u64)> {
     let workspace = Workspace::open(root).ok()?;
-    let path = record_file(&workspace, false).ok()?;
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    Some((meta.modified().ok()?, meta.len()))
+    // Distinguish an unavailable/untrusted record from one never created.
+    // The full read verifies ownership and permissions before exposing a receipt.
+    let unavailable = Some((std::time::UNIX_EPOCH, u64::MAX));
+    let meta = match record_file(&workspace, false).and_then(fs::symlink_metadata) {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return unavailable,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(_) => return unavailable,
+    };
+    // ctime changes on chmod/chown and content replacement, even when mtime
+    // and length have been preserved. It is an invalidator, not an event date.
+    let seconds = u64::try_from(meta.ctime()).ok()?;
+    let nanos = u32::try_from(meta.ctime_nsec()).ok()?;
+    let changed = std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos))?;
+    Some((changed, meta.len()))
 }
 
 impl History {

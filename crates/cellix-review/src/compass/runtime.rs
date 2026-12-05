@@ -1,0 +1,97 @@
+//! Compact read model for operator-approved state held by the native harness runtime.
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Draft {
+    Matches,
+    Changed,
+    Missing,
+    Unreadable,
+}
+
+impl Draft {
+    pub fn detail(&self) -> &'static str {
+        match self {
+            Self::Matches => "The saved proposal matches the approved revision.",
+            Self::Changed => "The saved proposal has changed since approval.",
+            Self::Missing => "The saved proposal is missing from this workspace.",
+            Self::Unreadable => "The saved proposal could not be validated.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Coordination {
+    pub sequence: u64,
+    pub request: String,
+    pub revision: String,
+    pub recorded_at: u64,
+    pub change: CoordinationChange,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CoordinationChange {
+    Transfer { provider: String },
+    Availability { provider: String, status: String },
+}
+
+impl std::fmt::Display for CoordinationChange {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transfer { provider } => write!(output, "Leadership transferred to {provider}"),
+            Self::Availability { provider, status } => {
+                write!(output, "Provider {provider} marked {status}")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Outcome {
+    pub task: String,
+    pub title: String,
+    pub revision: String,
+    pub accepted_at: u64,
+    pub artifacts: BTreeMap<String, String>,
+    pub run_sources: BTreeMap<String, BTreeMap<String, String>>,
+    pub reviews: BTreeMap<String, Review>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Review {
+    pub reviewer: String,
+    pub finding: String,
+    pub verdict: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+impl Outcome {
+    pub fn paths(&self) -> Vec<String> {
+        self.artifacts
+            .keys()
+            .chain(self.run_sources.values().flat_map(|run| run.keys()))
+            .chain(self.reviews.values().map(|r| &r.path))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Approved {
+    pub revision: String,
+    pub record_digest: String,
+    pub draft: Draft,
+    pub lead: Option<String>,
+    pub provider_availability: BTreeMap<String, String>,
+    pub coordination_count: usize,
+    pub recent_coordination: Vec<Coordination>,
+    pub outcome_count: usize,
+    pub recent_outcomes: Vec<Outcome>,
+}

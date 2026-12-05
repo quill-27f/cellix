@@ -4825,3 +4825,7 @@ fn scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_o
     recorded("failed");
     assert_eq!(read(&show)["status"], "needs_revalidation");
 }
+
+#[cfg(unix)]
+#[path = "pty/compass_operator.rs"]
+mod compass_operator;
