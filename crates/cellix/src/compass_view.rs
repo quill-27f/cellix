@@ -3865,7 +3865,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                 best: f64,
             }
             let mut behind: Vec<Gap> = Vec::new();
-            let mut bests: Vec<String> = Vec::new();
+            let mut bests: Vec<(&String, f64)> = Vec::new();
             // The charted metric's own final number stands first, however the table
             // orders the columns.
             let mut columns: Vec<&String> = research.columns.iter().collect();
@@ -3887,7 +3887,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                     continue;
                 };
                 if *value == best {
-                    bests.push(format!(" {} {} best", metric, trim_number(*value)));
+                    bests.push((metric, *value));
                 } else {
                     let better = if lower_is_better(metric) {
                         *value < best
@@ -3907,8 +3907,38 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                 let label = if run.going() { " numbers:" } else { " finals:" };
                 pieces.push((text, false, label.to_string()));
             }
-            for words in bests {
-                pieces.push((text, false, words));
+            // The charted metric's own comparison, best or behind, leads the rest.
+            let selected = page.runs.metric.as_str();
+            if let Some(at) = bests.iter().position(|(metric, _)| *metric == selected) {
+                let (metric, value) = bests.remove(at);
+                pieces.push((
+                    text,
+                    false,
+                    format!(" {} {} best", metric, trim_number(value)),
+                ));
+            } else if let Some(at) = behind.iter().position(|gap| gap.metric == selected) {
+                let gap = behind.remove(at);
+                let of = if gap.owner.ends_with('s') { "'" } else { "'s" };
+                pieces.push((
+                    quiet,
+                    false,
+                    format!(
+                        " {} {} {} {}{} {}",
+                        gap.metric,
+                        trim_number(gap.value),
+                        gap.word,
+                        gap.owner,
+                        of,
+                        trim_number(gap.best)
+                    ),
+                ));
+            }
+            for (metric, value) in bests {
+                pieces.push((
+                    text,
+                    false,
+                    format!(" {} {} best", metric, trim_number(value)),
+                ));
             }
             if !behind.is_empty() {
                 // The owner said once when every gap is the same run's, in the same
@@ -3976,25 +4006,28 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         let mut row = r;
         let mut ink_at = f32::from(x);
         let mut cell_at = x;
-        let mut first = true;
         let mut skipped = 0;
-        for (colour, bold, words) in pieces {
+        for (index, (colour, bold, words)) in pieces.into_iter().enumerate() {
             let cells = unicode_width::UnicodeWidthStr::width(words.as_str()) as u16;
             // The second row keeps room for the "+N more" tail, so the tail always
-            // says itself whole.
+            // says itself whole; a clause that lands there is re-checked against it.
             let room: u16 = if row > r { 10 } else { 0 };
-            if !first && cell_at + cells + room > right {
+            let fits = index == 0 || cell_at + cells + room <= right;
+            if !fits {
                 if row == r {
                     row += 1;
                     ink_at = f32::from(x);
                     cell_at = x;
+                    if cell_at + cells + 10 > right {
+                        skipped += 1;
+                        continue;
+                    }
                 } else {
                     skipped += 1;
                     continue;
                 }
             }
             (ink_at, cell_at) = pen.say((ink_at, cell_at), row, &words, (colour, bold, 100), right);
-            first = false;
         }
         if skipped > 0 {
             let words = format!(" +{skipped} more");

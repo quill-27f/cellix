@@ -5978,3 +5978,19 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   - The Windows target can't be checked on this machine (a C dependency's build script
     needs a Windows cross toolchain); the shared path has no unix-only calls left, and
     the Windows CI job will exercise it when Windows builds resume.
+
+## The Runs tab, through Codex's seventh review (2026-12-05)
+
+- Codex's seventh review held the gate on the lock's timeout and the status's two
+  edge cases; this slice applies it:
+  - The lock is the operating system's own file lock on a persistent sibling file,
+    held across the whole transaction and left in place: a paused writer's lock is
+    never stolen by a timeout, and a writer that exits releases it as its process
+    ends. Tested: a paused live holder blocks the next and both writes land, and a
+    child process exiting mid-transaction lets the next writer proceed at once.
+  - The Claude and Cursor integration files get an edit-under-lock operation too, and
+    Cursor's remove deletes under the lock; nothing reads outside and writes inside.
+  - The status line re-checks a clause against the row it lands on, with the tail's
+    room, so a long run name still leaves the "+N more" tail whole (tested), and the
+    charted metric's own comparison — best or behind — leads the rest, so a selected
+    metric behind a reference isn't pushed aside by another metric's best (tested).

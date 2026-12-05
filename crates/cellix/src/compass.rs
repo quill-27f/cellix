@@ -803,6 +803,96 @@ mod tests {
         assert_eq!(saved.seen(&atlas), None);
     }
 
+    /// A writer paused mid-transaction blocks the next, and both writes land: the
+    /// lock is never stolen by a timeout.
+    #[test]
+    fn a_paused_writer_blocks_and_both_writes_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cellix/settings.json");
+        let file_for_second = file.clone();
+        let second = std::thread::spawn(move || {
+            // Begun while the first writer holds the lock; it waits, then writes.
+            crate::integrations::with_settings_lock(&file_for_second, || {
+                let mut settings =
+                    crate::integrations::read_settings(&file_for_second).unwrap_or_default();
+                settings.insert("second".to_string(), serde_json::json!("two"));
+                crate::integrations::write_settings_raw(&file_for_second, &settings)
+            })
+        });
+        // The first writer holds the lock a while, writing its key.
+        crate::integrations::with_settings_lock(&file, || {
+            let mut settings = crate::integrations::read_settings(&file).unwrap_or_default();
+            settings.insert("first".to_string(), serde_json::json!("one"));
+            crate::integrations::write_settings_raw(&file, &settings)?;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            Ok(())
+        })
+        .unwrap();
+        second.join().unwrap().unwrap();
+        let settings = crate::integrations::read_settings(&file).unwrap();
+        assert_eq!(
+            settings.get("first").and_then(serde_json::Value::as_str),
+            Some("one")
+        );
+        assert_eq!(
+            settings.get("second").and_then(serde_json::Value::as_str),
+            Some("two")
+        );
+    }
+
+    /// A writer that exits mid-transaction releases the lock with its process: the next
+    /// writer proceeds at once.
+    #[test]
+    fn a_writer_that_exits_releases_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cellix/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let child = std::process::Command::new(&exe)
+            .arg("compass::tests::lock_helper_exits")
+            .arg("--exact")
+            .env("LOCK_HELPER", &file)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        // The parent acquires at once: the child's lock died with it.
+        crate::integrations::with_settings_lock(&file, || {
+            let mut settings = crate::integrations::read_settings(&file).unwrap_or_default();
+            settings.insert("after".to_string(), serde_json::json!("the exit"));
+            crate::integrations::write_settings_raw(&file, &settings)
+        })
+        .unwrap();
+        let settings = crate::integrations::read_settings(&file).unwrap();
+        assert_eq!(
+            settings.get("after").and_then(serde_json::Value::as_str),
+            Some("the exit")
+        );
+    }
+
+    /// The child of `a_writer_that_exits_releases_the_lock`: it locks the given file and
+    /// exits with the lock held.
+    #[test]
+    fn lock_helper_exits() {
+        let Some(file) = std::env::var_os("LOCK_HELPER") else {
+            return;
+        };
+        let file = std::path::PathBuf::from(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(file.with_extension("lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        // Exits with the lock held: the operating system releases it.
+        std::process::exit(0);
+    }
+
     /// Overlapping writers on one settings file: the lock serializes the reads and
     /// writes, so the record stays whole and nothing is lost.
     #[test]

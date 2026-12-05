@@ -96,8 +96,18 @@ pub(crate) fn write_settings_raw(path: &Path, settings: &Map<String, Value>) -> 
     fs::rename(draft, path)
 }
 
-pub(crate) fn write_settings(path: &Path, settings: &Map<String, Value>) -> io::Result<()> {
-    with_settings_lock(path, || write_settings_raw(path, settings))
+/// Reads the settings file, lets `edit` change it, and writes it back, all under the
+/// lock, so an edit never rests on a read another writer has since changed.
+pub(crate) fn edit_settings<T>(
+    path: &Path,
+    edit: impl FnOnce(&mut Map<String, Value>) -> io::Result<T>,
+) -> io::Result<T> {
+    with_settings_lock(path, || {
+        let mut settings = read_settings(path)?;
+        let kept = edit(&mut settings)?;
+        write_settings_raw(path, &settings)?;
+        Ok(kept)
+    })
 }
 
 fn folders(env: &Map<String, Value>) -> Vec<String> {
@@ -125,26 +135,28 @@ pub fn install_claude(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     let file = config_dir(&var).ok_or_else(missing)?.join("settings.json");
     let folder = crate::plugin::folder(&var).ok_or_else(missing)?;
     // Before the plugin is written, so a settings file that can't be read stops it all.
-    let mut settings = read_settings(&file)?;
+    read_settings(&file)?;
     crate::plugin::write_to(&folder)?;
-    let env = settings.entry("env").or_insert_with(|| json!({}));
-    let Value::Object(env) = env else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the env block of Claude Code's settings isn't an object",
-        ));
-    };
-    let mut listed = folders(env);
-    let ours = folder.display().to_string();
-    if !listed.contains(&ours) {
-        listed.push(ours);
-    }
-    env.insert(PLUGIN_DIRS.to_string(), json!(listed.join(LIST)));
-    env.insert(AUTO_CONNECT.to_string(), json!("1"));
-    if let Some(bin) = cellix_bin(&var) {
-        env.insert(CELLIX_BIN.to_string(), json!(bin.display().to_string()));
-    }
-    write_settings(&file, &settings)?;
+    edit_settings(&file, |settings| {
+        let env = settings.entry("env").or_insert_with(|| json!({}));
+        let Value::Object(env) = env else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the env block of Claude Code's settings isn't an object",
+            ));
+        };
+        let mut listed = folders(env);
+        let ours = folder.display().to_string();
+        if !listed.contains(&ours) {
+            listed.push(ours);
+        }
+        env.insert(PLUGIN_DIRS.to_string(), json!(listed.join(LIST)));
+        env.insert(AUTO_CONNECT.to_string(), json!("1"));
+        if let Some(bin) = cellix_bin(&var) {
+            env.insert(CELLIX_BIN.to_string(), json!(bin.display().to_string()));
+        }
+        Ok(())
+    })?;
     if on_path("tmux", &var) {
         add_tmux_lines(&var)?;
     }
@@ -252,23 +264,24 @@ pub fn remove_claude(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     let missing = || io::Error::new(io::ErrorKind::NotFound, "no home folder");
     let file = config_dir(&var).ok_or_else(missing)?.join("settings.json");
     let folder = crate::plugin::folder(&var).ok_or_else(missing)?;
-    let mut settings = read_settings(&file)?;
-    let Some(Value::Object(env)) = settings.get_mut("env") else {
-        return Ok(());
-    };
-    let ours = folder.display().to_string();
-    let left: Vec<String> = folders(env).into_iter().filter(|d| *d != ours).collect();
-    if left.is_empty() {
-        env.remove(PLUGIN_DIRS);
-    } else {
-        env.insert(PLUGIN_DIRS.to_string(), json!(left.join(LIST)));
-    }
-    env.remove(AUTO_CONNECT);
-    env.remove(CELLIX_BIN);
-    if env.is_empty() {
-        settings.remove("env");
-    }
-    write_settings(&file, &settings)?;
+    edit_settings(&file, |settings| {
+        let Some(Value::Object(env)) = settings.get_mut("env") else {
+            return Ok(());
+        };
+        let ours = folder.display().to_string();
+        let left: Vec<String> = folders(env).into_iter().filter(|d| *d != ours).collect();
+        if left.is_empty() {
+            env.remove(PLUGIN_DIRS);
+        } else {
+            env.insert(PLUGIN_DIRS.to_string(), json!(left.join(LIST)));
+        }
+        env.remove(AUTO_CONNECT);
+        env.remove(CELLIX_BIN);
+        if env.is_empty() {
+            settings.remove("env");
+        }
+        Ok(())
+    })?;
     remove_tmux_lines(&var)
 }
 
@@ -442,29 +455,30 @@ pub fn cursor_installed(var: impl Fn(&str) -> Option<String>) -> bool {
 pub fn install_cursor(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     let missing = || io::Error::new(io::ErrorKind::NotFound, "no home folder");
     let file = cursor_hooks(&var).ok_or_else(missing)?;
-    let mut settings = read_settings(&file)?;
-    let wanted: Value =
-        serde_json::from_str(&crate::plugin::cursor_hooks()).map_err(io::Error::other)?;
-    settings.entry("version").or_insert(json!(1));
-    let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
-    let Value::Object(hooks) = hooks else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the hooks in Cursor's hooks.json aren't an object",
-        ));
-    };
-    for (event, entries) in wanted["hooks"].as_object().into_iter().flatten() {
-        let list = hooks.entry(event.clone()).or_insert_with(|| json!([]));
-        let Value::Array(list) = list else {
+    edit_settings(&file, |settings| {
+        let wanted: Value =
+            serde_json::from_str(&crate::plugin::cursor_hooks()).map_err(io::Error::other)?;
+        settings.entry("version").or_insert(json!(1));
+        let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
+        let Value::Object(hooks) = hooks else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("{event} in Cursor's hooks.json isn't a list"),
+                "the hooks in Cursor's hooks.json aren't an object",
             ));
         };
-        list.retain(|entry| !ours(entry));
-        list.extend(entries.as_array().into_iter().flatten().cloned());
-    }
-    write_settings(&file, &settings)
+        for (event, entries) in wanted["hooks"].as_object().into_iter().flatten() {
+            let list = hooks.entry(event.clone()).or_insert_with(|| json!([]));
+            let Value::Array(list) = list else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{event} in Cursor's hooks.json isn't a list"),
+                ));
+            };
+            list.retain(|entry| !ours(entry));
+            list.extend(entries.as_array().into_iter().flatten().cloned());
+        }
+        Ok(())
+    })
 }
 
 /// Takes back exactly the hooks `install_cursor` added. A file left with nothing else in it
@@ -475,26 +489,29 @@ pub fn remove_cursor(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     if !file.exists() {
         return Ok(());
     }
-    let mut settings = read_settings(&file)?;
-    if let Some(Value::Object(hooks)) = settings.get_mut("hooks") {
-        for list in hooks.values_mut() {
-            if let Value::Array(list) = list {
-                list.retain(|entry| !ours(entry));
+    with_settings_lock(&file, || {
+        let mut settings = read_settings(&file)?;
+        if let Some(Value::Object(hooks)) = settings.get_mut("hooks") {
+            for list in hooks.values_mut() {
+                if let Value::Array(list) = list {
+                    list.retain(|entry| !ours(entry));
+                }
             }
+            hooks.retain(|_, list| list.as_array().is_none_or(|l| !l.is_empty()));
         }
-        hooks.retain(|_, list| list.as_array().is_none_or(|l| !l.is_empty()));
-    }
-    let empty = settings
-        .get("hooks")
-        .is_none_or(|h| h.as_object().is_some_and(Map::is_empty));
-    if empty
-        && settings
-            .keys()
-            .all(|key| key == "hooks" || key == "version")
-    {
-        return fs::remove_file(&file);
-    }
-    write_settings(&file, &settings)
+        let empty = settings
+            .get("hooks")
+            .is_none_or(|h| h.as_object().is_some_and(Map::is_empty));
+        if empty
+            && settings
+                .keys()
+                .all(|key| key == "hooks" || key == "version")
+        {
+            fs::remove_file(&file)
+        } else {
+            write_settings_raw(&file, &settings)
+        }
+    })
 }
 
 /// How long `kiro-cli --version` may take before setup goes on without knowing.

@@ -2280,7 +2280,7 @@ def compass_scenes(scratch):
     shoot("221-compass-runs-chart", runs_tab, cwd=lumen, size="170x48", expect="Step 5 · loss 0.5")
     compass_home(tracked)
     shoot("222-compass-runs-pinned",
-          [*runs_tab, ["move", *ON("1 Dec")], ["until", "Pin"], ["click", *ON("Pin")],
+          [*runs_tab, ["move", *ON("Done", 1, 0, 1)], ["until", "Pin"], ["click", *ON("Pin")],
            ["keys", "\\e[D\\e[D"], ["until", "Our item text 1.6"], ["wait", 1.0]],
           cwd=lumen, size="170x48", expect="Our item text 1.6")
     compass_home(tracked)

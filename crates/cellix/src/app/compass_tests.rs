@@ -1143,6 +1143,79 @@ fn a_pinned_run_without_the_charted_metric_says_so() {
     });
 }
 
+/// The charted metric's own comparison stands first, even when another metric is
+/// best: the run's loss is behind a published number while its recall leads.
+#[test]
+fn the_charted_metrics_comparison_stands_first() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/reference.json",
+        r#"[{"name": "SASRec", "source": "Kang and McAuley 2018", "metrics": {"Recall@10": 0.0605, "loss": 0.9}}]"#,
+    );
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (170, 48));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    let text = until(&mut app, "the status", |t| {
+        t.contains("loss 1.25 behind SASRec's 0.9")
+    })
+    .text();
+    assert!(
+        text.find("loss 1.25 behind SASRec's 0.9") < text.find("Recall@10 0.0701 best"),
+        "the charted metric's comparison leads the rest:\n{text}"
+    );
+}
+
+/// A run name longer than the row still leaves the tail whole: clauses that wrap are
+/// re-checked against the row they land on.
+#[test]
+fn a_long_run_name_still_leaves_the_tail_whole() {
+    let dir = research_project();
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "runs/a-tiger/results.json",
+        r#"{"method": "A run whose name goes on and on and on and on and on", "status": "done", "metrics": {"Recall@10": 0.0701, "NDCG@10": 0.0350, "loss": 1.25}, "note": "three numbers per ID"}"#,
+    );
+    write(
+        "runs/a-tiger/history.jsonl",
+        concat!(
+            "{\"step\": 1, \"metrics\": {\"loss\": 1.0}}\n",
+            "{\"step\": 5, \"metrics\": {\"loss\": 0.5}}\n",
+        ),
+    );
+    let mut app = App::new(dir.path().to_path_buf(), (80, 44));
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    let grid = until(&mut app, "the status", |t| t.contains("loss falls 1 → 0.5"));
+    let text = grid.text();
+    let tail_row = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("+"))
+        .unwrap_or_else(|| panic!("the +N more tail isn't drawn:\n{text}"));
+    let said = grid.row_text(tail_row);
+    let row = said.trim_end();
+    assert!(
+        row.ends_with("more"),
+        "the tail says itself whole even under a long name:\n{row}\n{text}"
+    );
+}
+
 /// A page scrolled past the chart's top still draws the chart's foot: the rows and
 /// the readout stay, however the page moved.
 #[test]
