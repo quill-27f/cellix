@@ -1571,3 +1571,642 @@ fn compass_tracks_projects_and_holds_agents_notes_for_the_person() {
     let again = run(&["compass", "untrack", &paper_dir], None, &root);
     assert!(!again.status.success(), "no longer tracked");
 }
+
+#[test]
+fn harness_preview_composes_pinned_modules_and_validates_their_gates() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let args = [
+        "preview",
+        "--objective",
+        "Evaluate retrieval",
+        "--module",
+        "publication",
+        "--module",
+        "production",
+        "--module",
+        "ui",
+        "--criterion",
+        "Recall above baseline",
+        "--lead",
+        "custom-runner",
+    ];
+    let result = run(&args);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert_eq!(result.stdout, run(&args).stdout);
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    let mut proposal: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let modules = proposal["contract"]["modules"].as_array().unwrap();
+    let ids: Vec<_> = modules.iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        ["engineering", "ui", "science", "publication", "production"]
+    );
+    assert!(modules.iter().all(|m| m["version"] == 1));
+    assert_eq!(
+        proposal["contract"]["acceptance_criteria"][0],
+        "Recall above baseline"
+    );
+    assert_eq!(proposal["strategy"]["preferred_lead"], "custom-runner");
+    let file = dir.path().join("proposal.json");
+    std::fs::write(&file, result.stdout).unwrap();
+    assert!(run(&["validate", "proposal.json"]).status.success());
+    proposal["strategy"]["shell"] = "run something".into();
+    std::fs::write(&file, proposal.to_string()).unwrap();
+    assert!(!run(&["validate", "proposal.json"]).status.success());
+    proposal["strategy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("shell");
+    proposal["contract"]["required_gates"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    std::fs::write(&file, proposal.to_string()).unwrap();
+    assert!(!run(&["validate", "proposal.json"]).status.success());
+    let production: serde_json::Value = serde_json::from_slice(
+        &run(&[
+            "preview",
+            "--objective",
+            "Serve retrieval",
+            "--module",
+            "production",
+        ])
+        .stdout,
+    )
+    .unwrap();
+    assert!(
+        production["contract"]["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != "publication")
+    );
+    assert!(
+        !run(&["preview", "--objective", "A", "--module", "unknown"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn harness_save_publishes_once_and_preserves_a_different_proposal() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("existing");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::write(workspace.join("AGENTS.md"), "Existing guidance").unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        cmd.arg("harness").args(args).current_dir(dir.path());
+        cmd
+    };
+    for name in ["first", "second"] {
+        let output = run(&["preview", "--objective", name]).output().unwrap();
+        assert!(output.status.success());
+        std::fs::write(dir.path().join(name), output.stdout).unwrap();
+    }
+    let writers: Vec<_> = ["first", "second"]
+        .iter()
+        .map(|name| {
+            run(&["save", name, "existing"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let statuses: Vec<_> = writers
+        .into_iter()
+        .map(|mut c| c.wait().unwrap().success())
+        .collect();
+    assert_ne!(statuses[0], statuses[1]);
+    let winner = if statuses[0] { "first" } else { "second" };
+    let saved = workspace.join("cellix-harness.json");
+    let proposal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(proposal["contract"]["objective"], winner);
+    let compact = serde_json::to_string(&proposal).unwrap();
+    std::fs::write(&saved, &compact).unwrap();
+    assert!(
+        run(&["save", winner, "existing"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(std::fs::read_to_string(saved).unwrap(), compact);
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("AGENTS.md")).unwrap(),
+        "Existing guidance"
+    );
+    assert_eq!(workspace.read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn harness_survey_asks_about_scientific_deliverables_only_when_relevant() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let survey = |answers: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "survey"])
+            .current_dir(dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let plain = survey("Build an editor\n\n\n");
+    assert!(plain.status.success());
+    assert!(!String::from_utf8_lossy(&plain.stderr).contains("scientific deliverable"));
+    let plain: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert_eq!(plain["contract"]["modules"].as_array().unwrap().len(), 1);
+    let hybrid = survey("Evaluate retrieval\nui, science\nboth\nReach the agreed target recall\n");
+    assert!(hybrid.status.success());
+    assert!(String::from_utf8_lossy(&hybrid.stderr).contains("scientific deliverable"));
+    let proposal: serde_json::Value = serde_json::from_slice(&hybrid.stdout).unwrap();
+    let ids: Vec<_> = proposal["contract"]["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["engineering", "ui", "science", "publication", "production"]
+    );
+    assert_eq!(
+        proposal["contract"]["acceptance_criteria"][0],
+        "Reach the agreed target recall"
+    );
+    for answers in ["Only one answer\n", ":cancel\n"] {
+        let cancelled = survey(answers);
+        assert!(!cancelled.status.success());
+        assert!(cancelled.stdout.is_empty());
+    }
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn harness_registry_pins_a_new_model_with_capability_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("harness")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let registry = serde_json::json!({"schema_version":1,"providers":[{
+        "id":"future","runner":"custom-native","models":[{
+            "id":"novel-23","capabilities":["coding"],"reasoning_efforts":["careful"],
+            "source":"user-configured","reference":"Maintainer declaration for this fixture"
+        }]
+    }]});
+    let file = dir.path().join("registry.json");
+    std::fs::write(&file, registry.to_string()).unwrap();
+    let shown = run(&["providers", "registry.json"]);
+    assert!(shown.status.success());
+    assert_eq!(
+        registry,
+        serde_json::from_slice::<serde_json::Value>(&shown.stdout).unwrap()
+    );
+    let args = [
+        "preview",
+        "--objective",
+        "Implement search",
+        "--registry",
+        "registry.json",
+        "--provider",
+        "future",
+        "--model",
+        "novel-23",
+    ];
+    let result = run(&[args.as_slice(), &["--effort", "careful"]].concat());
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let mut proposal: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let pin = &proposal["strategy"]["recommended_model"];
+    assert_eq!(pin["provider"], "future");
+    assert_eq!(pin["runner"], "custom-native");
+    assert_eq!(pin["model"], registry["providers"][0]["models"][0]);
+    assert_eq!(pin["reasoning_effort"], "careful");
+    let saved = dir.path().join("p.json");
+    std::fs::write(&saved, result.stdout).unwrap();
+    assert!(run(&["validate", "p.json"]).status.success());
+    for flags in [
+        &["--effort", "highest"],
+        &["--module", "ui"],
+        &["--lead", "other"],
+    ] {
+        assert!(!run(&[args.as_slice(), flags].concat()).status.success());
+    }
+    let mut unknown_model = args;
+    unknown_model[8] = "unknown";
+    assert!(!run(&unknown_model).status.success());
+    proposal["strategy"]["recommended_model"]["model"]["capabilities"] = serde_json::json!([]);
+    std::fs::write(saved, proposal.to_string()).unwrap();
+    assert!(!run(&["validate", "p.json"]).status.success());
+    let mut invalid = registry;
+    invalid["providers"][0]["runner"] = "/bin/sh".into();
+    std::fs::write(file, invalid.to_string()).unwrap();
+    assert!(!run(&["providers", "registry.json"]).status.success());
+}
+
+#[test]
+fn harness_assessment_separates_existing_artifacts_from_acceptance() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let assess = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "assess"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let empty = assess();
+    assert_eq!(empty["observed_paths"], serde_json::json!([]));
+    assert_eq!(empty["inferred_modules"], serde_json::json!([]));
+    assert_eq!(empty["existing_proposal"], "absent");
+    assert_eq!(root.read_dir().unwrap().count(), 0);
+
+    git(root, &["init", "-q"]);
+    std::fs::write(root.join("AGENTS.md"), "Before").unwrap();
+    git(root, &["add", "AGENTS.md"]);
+    std::fs::write(root.join("AGENTS.md"), "Uncommitted instructions").unwrap();
+    std::fs::create_dir(root.join("runs")).unwrap();
+    let science = assess();
+    assert_eq!(science["inferred_modules"][0]["module"], "science");
+    std::fs::create_dir(root.join("paper")).unwrap();
+    std::fs::write(root.join("paper/main.tex"), "Confidential manuscript").unwrap();
+    let preview = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "preview", "--objective", "Private objective"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(preview.status.success());
+    std::fs::write(root.join("cellix-harness.json"), preview.stdout).unwrap();
+    let before = git(root, &["status", "--porcelain"]);
+    let report = assess();
+    assert_eq!(report["existing_proposal"], "valid");
+    assert_eq!(report["inferred_modules"][0]["module"], "publication");
+    assert!(
+        report["unknown"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u == "outcomes accepted against evidence")
+    );
+    assert!(
+        report["observed_paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "paper/main.tex")
+    );
+    let json = report.to_string();
+    for secret in [
+        "Uncommitted instructions",
+        "Confidential manuscript",
+        "Private objective",
+    ] {
+        assert!(!json.contains(secret));
+    }
+    assert_eq!(git(root, &["status", "--porcelain"]), before);
+    assert_eq!(
+        std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+        "Uncommitted instructions"
+    );
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("PLAN.md"), "Elsewhere").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+        let report = assess();
+        assert!(
+            report["unavailable_paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "docs/PLAN.md")
+        );
+        assert!(
+            !report["observed_paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "docs/PLAN.md")
+        );
+    }
+}
+
+#[test]
+fn harness_tracking_preserves_compass_history_and_requires_a_valid_proposal() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut_file = root.join("cellix-harness.json");
+    let settings = home.path().join(".config/cellix/settings.json");
+    let cli = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        cmd.current_dir(&root)
+            .env("HOME", home.path())
+            .arg("harness")
+            .args(args);
+        cmd
+    };
+    let get = || -> Value { serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap() };
+    assert!(!cli(&["track"]).output().unwrap().status.success());
+    assert!(!settings.exists());
+    let write = |module: &str| {
+        let out = cli(&[
+            "preview",
+            "--objective",
+            "Test enrollment",
+            "--module",
+            module,
+        ])
+        .output()
+        .unwrap();
+        assert!(out.status.success());
+        std::fs::write(&mut_file, out.stdout).unwrap();
+    };
+    write("engineering");
+    assert!(
+        cli(&["track", root.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(get()["compass"]["tracked"][0]["kind"], "product");
+
+    let mut data = get();
+    data["compass"]["tracked"][0]["finished"] = true.into();
+    data["compass"]["seen"] = json!({(root.to_str().unwrap()): 12345});
+    data["other_setting"] = "untouched".into();
+    std::fs::write(&settings, data.to_string()).unwrap();
+    write("publication");
+    let mut child = cli(&["setup"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"yes\n").unwrap();
+    let tracked = child.wait_with_output().unwrap();
+    assert!(tracked.status.success(), "{:?}", tracked.stderr);
+    data["compass"]["tracked"][0]["kind"] = "research".into();
+    assert_eq!(get(), data);
+    write("engineering");
+    assert!(cli(&["track"]).output().unwrap().status.success());
+    assert_eq!(get(), data);
+    let before = std::fs::read(&settings).unwrap();
+    std::fs::write(&mut_file, "broken proposal").unwrap();
+    assert!(!cli(&["track"]).output().unwrap().status.success());
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
+}
+
+#[test]
+fn harness_setup_previews_inferred_modules_before_saving_and_reopens_existing_work() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("paper")).unwrap();
+    std::fs::write(root.join("paper/main.tex"), "Uncommitted manuscript").unwrap();
+    let setup = |answers: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "setup"])
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let proposal = root.join("cellix-harness.json");
+    let answers = "Reproduce a finding\n\n\nMatch the reported baseline\n";
+    for cancelled in [
+        answers.to_string(),
+        format!("{answers}no\n"),
+        format!("{answers}:cancel\n"),
+    ] {
+        let result = setup(&cancelled);
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Type yes to save"));
+        assert!(!proposal.exists());
+    }
+    let saved = setup(&format!("{answers}yes\n"));
+    assert!(saved.status.success(), "{:?}", saved.stderr);
+    let bytes = std::fs::read(&proposal).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let transcript = String::from_utf8(saved.stderr).unwrap();
+    assert!(transcript.contains("paper/main.tex"));
+    assert!(transcript.contains(String::from_utf8_lossy(&bytes).trim_end()));
+    assert_eq!(json["contract"]["modules"][1]["id"], "publication");
+    let existing = setup("");
+    assert!(existing.status.success());
+    assert_eq!(
+        json,
+        serde_json::from_slice::<serde_json::Value>(&existing.stdout).unwrap()
+    );
+    assert_eq!(std::fs::read(&proposal).unwrap(), bytes);
+    std::fs::write(&proposal, "unrelated existing document").unwrap();
+    assert!(!setup("").status.success());
+    assert_eq!(
+        std::fs::read_to_string(proposal).unwrap(),
+        "unrelated existing document"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("paper/main.tex")).unwrap(),
+        "Uncommitted manuscript"
+    );
+}
+
+#[test]
+fn harness_brief_carries_the_authoritative_todo_without_claiming_acceptance() {
+    use cellix_review::todos;
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let proposal = cellix::harness::preview(
+        "Measure latency",
+        &["engineering"],
+        &["p95 below 20 ms"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let id = todos::add(root, "Benchmark the prototype", "you", "you", None, "").unwrap();
+    todos::set(root, &id, todos::State::Done).unwrap();
+    let call = |key| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "brief", key])
+            .arg(root)
+            .output()
+            .unwrap()
+    };
+    let output = call("#1");
+    assert!(output.status.success());
+    let brief: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(brief["todo"]["id"], id);
+    assert_eq!(brief["todo"]["effective"], "done");
+    assert_eq!(
+        brief["proposal"]["contract"]["acceptance_criteria"][0],
+        "p95 below 20 ms"
+    );
+    assert_eq!(brief["acceptance"], "unverified");
+    todos::remove(root, &id).unwrap();
+    assert!(!call("#1").status.success());
+}
+
+#[test]
+fn compass_json_reports_only_validated_harness_requirements() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", home.path())
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run(&["compass", "track"]);
+    let report = || -> serde_json::Value {
+        serde_json::from_slice::<Vec<serde_json::Value>>(&run(&["compass", "--json"]))
+            .unwrap()
+            .remove(0)
+    };
+    assert!(report().get("harness").is_none());
+    let proposal = cellix::harness::preview(
+        "Ship offline maps",
+        &["ui"],
+        &["Open a route offline."],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(dir.path(), &proposal).unwrap();
+    let read = report();
+    assert_eq!(
+        read["harness"],
+        serde_json::json!({
+            "state": "proposed",
+            "objective": proposal.contract.objective,
+            "acceptance_criteria": proposal.contract.acceptance_criteria,
+            "required_gates": proposal.contract.required_gates,
+        })
+    );
+    let mut invalid = serde_json::to_value(proposal).unwrap();
+    invalid["contract"]["required_gates"] = serde_json::json!([]);
+    std::fs::write(
+        dir.path().join(cellix::harness::FILE_NAME),
+        invalid.to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        report()["harness"],
+        serde_json::json!({"state": "unavailable"})
+    );
+}
+
+#[test]
+fn harness_diff_separates_contract_gates_from_model_and_effort_changes() {
+    use serde_json::{Value, json};
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "diff", "current.json", "candidate.json"])
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+    let current_file = root.join("current.json");
+    let candidate_file = root.join("candidate.json");
+    let p = cellix::harness::preview("Measure latency", &["engineering"], &["p95 < 100ms"], None)
+        .unwrap();
+    let mut current = serde_json::to_value(p).unwrap();
+    current["strategy"]["recommended_model"] = json!({
+        "provider":"sample","runner":"native","model":{
+            "id":"first","capabilities":["coding"],"reasoning_efforts":["low","high"],
+            "source":"user-configured","reference":"Fixture declaration"
+        },"reasoning_effort":"low"
+    });
+    let original = serde_json::to_string_pretty(&current).unwrap();
+    std::fs::write(&current_file, &original).unwrap();
+    std::fs::write(&candidate_file, current.to_string()).unwrap();
+    let equal = run();
+    assert!(equal.status.success(), "{:?}", equal.stderr);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&equal.stdout).unwrap(),
+        json!({"contract":[], "strategy":[]})
+    );
+
+    let mut candidate = current.clone();
+    let gates = candidate["contract"]["required_gates"]
+        .as_array_mut()
+        .unwrap();
+    gates.push(json!("  Verify the 99th percentile ≤ 25 ms  "));
+    candidate["strategy"]["recommended_model"]["model"]["id"] = "second".into();
+    candidate["strategy"]["recommended_model"]["reasoning_effort"] = "high".into();
+    let modified = candidate.to_string();
+    std::fs::write(&candidate_file, &modified).unwrap();
+    let result = run();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    let diff: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        diff["contract"],
+        json!([{"field":"required_gates","old":current["contract"]["required_gates"],"new":candidate["contract"]["required_gates"]}])
+    );
+    assert_eq!(
+        diff["strategy"],
+        json!([
+            {"field":"recommended_model.model.id","old":"first","new":"second"},
+            {"field":"recommended_model.reasoning_effort","old":"low","new":"high"}
+        ])
+    );
+    assert_eq!(std::fs::read_to_string(&current_file).unwrap(), original);
+    assert_eq!(std::fs::read_to_string(&candidate_file).unwrap(), modified);
+    candidate["contract"]["required_gates"] = json!([]);
+    std::fs::write(candidate_file, candidate.to_string()).unwrap();
+    let invalid = run();
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
+}

@@ -684,6 +684,46 @@ fn pty_ctrl_shift_p_and_cmd_p_work_as_in_vs_code() {
     screen.wait_exit();
 }
 
+#[test]
+#[cfg(unix)]
+fn pty_harness_setup_from_the_palette_saves_in_the_open_workspace() {
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let root = dir.path().join("study $one");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("hello.txt"), "hello from the workspace").unwrap();
+    let mut screen = Screen::start_with(&root, &["hello.txt"], &[("HOME", home.path())]);
+    screen.wait_for("hello from the workspace");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Set up project");
+    screen.wait_for("Harness: Set up project");
+    screen.send(b"\r");
+    screen.wait_for("What outcome");
+    screen.send(b"Track calibration drift\r");
+    screen.wait_for("Which kinds");
+    screen.send(b"engineering\r");
+    screen.wait_for("What measurable");
+    screen.send(b"Three passing checks\r");
+    screen.wait_for("Save this proposal");
+    let file = root.join("cellix-harness.json");
+    assert!(!file.exists());
+    screen.send(b"yes\r");
+    screen.wait_for("Saved cellix-harness.json");
+    screen.wait_for("Track this workspace");
+    screen.send(b"yes\r");
+    screen.wait_for("Compass tracks");
+    let proposal = cellix::harness::read_file(&file).unwrap();
+    assert_eq!(proposal.contract.objective, "Track calibration drift");
+    assert_eq!(
+        proposal.contract.acceptance_criteria,
+        ["Three passing checks"]
+    );
+    assert!(!dir.path().join("cellix-harness.json").exists());
+    screen.close();
+    screen.wait_exit();
+}
+
 /// Windows has no Cmd key, nor the Kitty keyboard protocol that carries it.
 #[test]
 #[cfg(unix)]

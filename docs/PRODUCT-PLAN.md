@@ -174,3 +174,50 @@ No publication is made from this branch until every line below is reconciled. Th
 | Embedded browser PDF toolbar end to end | Cellix's pixel-mouse protocol tests; terminal-browser's missing `pixel.node` restored by a reinstall on 29 Nov | a person's clicks in a live Ghostty (typing into a terminal isn't open to an agent here) | blocker removed; live clicks are the person's |
 | Targeted tour and independent ui-expert review | scenes q1-ask-*, 171–173, 164, 153, 132 retaken in three rounds, all passing at the third; `cf679261` | none | closed for these scenes |
 | Publication | released as 0.19.0 on the user's word of 29 Nov ("Go ahead with open items autonomously … and release a new version"), with every line above reconciled to closed, decided, or the person's own live check | none | released |
+
+## Adaptive project harnesses
+
+This work starts from 0.26.0. The Runs tab and OS-locked settings updates from
+the Compass work are already on main. Extend the existing readers and broker.
+The design recorded under Compass in DESIGN.md and the board 6 review in
+PROGRESS.md are the checked-in references for Compass fidelity.
+
+| Owner today | Reuse | Extension needed |
+|---|---|---|
+| Workspace broker and held native sessions | Dispatch, messages, reconnect, role and worktree identities | Persist an intent and a fenced ownership generation before dispatch; reconcile uncertain delivery before retry |
+| To-dos and Agent Task | Stable work item IDs, human plans, agent turns and test observations | Attach attempts, dependency edges and independent evidence to the same work item |
+| Compass | Project map, decisions, Catch-up, research results, history series, manuscript sections, reviewable notes | Project contract and acceptance projections, linked evidence, revision and provider events; invalidate both worker and read caches |
+| Settings and repository files | OS-locked settings transactions and portable project sources | Pin approved contract and resource grants outside the agent-editable proposal; use immutable revision IDs for active attempts |
+| Native agent integrations | Native launches, hooks, installed runners, native sandbox and permissions | Match evidenced capabilities to roles and explain substitutions; treat absent telemetry as unknown |
+| MCP | Dedicated local stdio process bound to one directory | Add scoped broker operations after broker authorization, idempotency and recovery are proven |
+
+### Dependency order and acceptance matrix
+
+The scenario numbers refer to the platform brief. Each row describes the evidence needed to close it. A preview or successful connection covers only the behavior it exercises.
+
+| Sequence | Depends on | Outcome and required evidence | Scenarios |
+|---|---|---|---|
+| 1. Portable proposal | Existing native workspace | CLI survey, deterministic module composition, strict import and no-clobber save; standard workspace works with no file | 1–9, 41–44 in part |
+| 2. Approval and adoption | 1 | Wizard and Catch-up preview preserve existing instruction files, worktrees, sessions and To-do IDs; cancel or kill and repeat each write boundary | 1–9, 31–32, 43 |
+| 3. Durable execution | 2 | Headless broker owns attempts against stable To-do IDs; fenced leases and deduplicated dispatch; inject crash before send and after receipt. Independent evidence satisfies the pinned contract | 10–16, 20–22, 48, 55–56 |
+| 4. Leadership and routing | 3 | Both real native lead directions plus deterministic outage simulations. Takeover preserves dirty trees and approved budget. Returned availability alone leaves leadership intact | 17–23, 40, 49 |
+| 5. External participants | 2 for discovery, 3 for mutations | Isolated stdio handshake, URI denial, scoped task pull, review, handoff and audit; exercise Desktop chat and its coding environment independently | 24–30, 54 |
+| 6. Compass projections | 2 for requirements, 3 for lifecycle | Show authoritative objectives, evidence and freshness after transitions. Validate against run files, manuscripts, screenshots and review records; production and publication have distinct gates | 31–39, 46, 56 |
+| 7. Evolution | 3, 4, 6 | Evaluate comparable tasks by accepted outcome, tie observations to revisions and pins, inspect a diff and roll back at a safe boundary | 40–49 |
+| 8. Compatibility | Each change above | App and PTY tests, narrow and cell layouts, targeted tours, independent image review, real supported client checks | 50–56 |
+
+The first external read can ship before scheduling as it requires no execution grant.
+The broker's current lifetime follows attached windows and live jobs. Recovery must also
+account for a pending queue with neither. A hook reporting a completed turn supplies an
+observation. Acceptance needs a verdict tied to the criterion, artifact, attempt and
+reviewer. An unreadable, missing or failed run can remain visible with its recorded
+measurements. It supplies no successful-execution evidence.
+
+### Compass design follow-through
+
+Board 6 calls for a manuscript-level open action, discoverable pressable rows,
+a results header that remains visible during scrolling and an architecture figure
+derived from the project's configuration. Verify these against rendered scenes.
+The Runs charts now complement the comparison table. Comparisons across datasets,
+protocols or budgets need explicit comparability before they can support scientific
+claims. Retain the original observations when a comparison is unavailable.

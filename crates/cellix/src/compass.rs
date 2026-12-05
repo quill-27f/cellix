@@ -45,6 +45,29 @@ pub fn track_cli(folder: &Path, kind: Kind, finished: bool) -> io::Result<()> {
     })
 }
 
+/// Enroll a saved project in Compass, preserving the person's existing tracking
+/// choices. Scientific modules also enable the existing research reports.
+pub fn track_harness(folder: &Path, scientific: bool) -> io::Result<()> {
+    let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
+    edit_file(&file, |latest| {
+        if let Some(project) = latest.tracked.iter_mut().find(|t| t.folder == folder) {
+            if scientific {
+                project.kind = Kind::Research;
+            }
+        } else {
+            latest.track(Tracked {
+                folder: folder.to_path_buf(),
+                kind: if scientific {
+                    Kind::Research
+                } else {
+                    Kind::Product
+                },
+                finished: false,
+            });
+        }
+    })
+}
+
 /// Stops tracking `folder` in the shared record, as `track_cli` does.
 pub fn untrack_cli(folder: &Path) -> io::Result<bool> {
     let file = Settings::user_file().ok_or(io::ErrorKind::NotFound)?;
@@ -181,10 +204,13 @@ fn merge_seen(
 /// never lose each other, however they interleave.
 fn edit_file(file: &Path, edit: impl FnOnce(&mut Tracking)) -> io::Result<()> {
     crate::integrations::with_settings_lock(file, || {
-        let mut latest = Tracking::from_settings(file);
+        let mut settings = crate::integrations::read_settings(file)?;
+        let mut latest = match settings.remove(SETTINGS_KEY) {
+            Some(value) => serde_json::from_value(value).map_err(io::Error::other)?,
+            None => Tracking::default(),
+        };
         edit(&mut latest);
         let value = serde_json::to_value(&latest).map_err(io::Error::other)?;
-        let mut settings = crate::integrations::read_settings(file)?;
         settings.insert(SETTINGS_KEY.to_string(), value);
         crate::integrations::write_settings_raw(file, &settings)
     })
@@ -251,6 +277,7 @@ fn sign_of(tracking: &Tracking) -> Sign {
     let mut sign = Vec::new();
     for tracked in &tracking.tracked {
         let git = git_dir(&tracked.folder);
+        sign.push(model::harness_stamp(&tracked.folder));
         sign.push(stamp(&model::log_file(&tracked.folder)));
         sign.push(stamp(&git.join("HEAD")));
         sign.push(stamp(&git.join("logs/HEAD")));

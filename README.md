@@ -292,6 +292,61 @@ cellix compass note --kind dropped "Dropped syncing over SSH" --at 3f2a91c   # f
 What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,
 which git ignores.
 
+## Preview a project harness
+
+Open the command palette and choose **Harness: Set up project**, or run
+`cellix harness setup` from the project directory. Review the proposed configuration
+and type `yes` to save it. A separate prompt offers to track the project in Compass.
+
+For a JSON preview, run `cellix harness survey` to describe an outcome and choose engineering, UI
+or scientific work. Scientific projects can target experiments, publication,
+production or both. Questions go to the terminal and the proposal goes to stdout.
+
+```sh
+cellix harness survey > proposal.json
+cellix harness validate proposal.json
+cellix harness save proposal.json .
+```
+
+Saving creates a portable `cellix-harness.json`. An equivalent file can be
+saved again. A different existing proposal is preserved and reported as a
+conflict. Review the JSON before saving. For scripting, use
+`cellix harness --help`.
+
+To enable reporting later, run `cellix harness track .`. To prepare context for
+one work item, `cellix harness brief '#1' .` includes the validated proposal
+and the To-do with its stable ID and current state.
+
+For an existing repository, `cellix harness assess .` lists the project markers
+it could observe and the modules they suggest. Use those suggestions in the
+survey or pass them to `preview --module`. Add project-specific acceptance
+criteria with `--criterion`. `cellix harness modules` prints the catalog.
+
+To pin a preferred model, supply a version 1 registry such as the following.
+Use the runner and model IDs supported by your installation and record the
+source of each capability declaration.
+
+```json
+{
+  "schema_version": 1,
+  "providers": [{
+    "id": "local",
+    "runner": "custom-native",
+    "models": [{
+      "id": "example-model",
+      "capabilities": ["coding"],
+      "reasoning_efforts": ["high"],
+      "source": "user-configured",
+      "reference": "Maintainer's local configuration"
+    }]
+  }]
+}
+```
+
+`cellix harness providers registry.json` validates the registry. Pass
+`--registry registry.json --provider local --model example-model --effort high`
+to `cellix harness preview` to include the pin in a proposal.
+
 ## On its own
 
 Cellix is also a full editor you can run alone: `cellix` in a project, or `cellix src/lib.rs` for a

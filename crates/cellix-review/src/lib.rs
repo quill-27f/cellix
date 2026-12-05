@@ -4,6 +4,7 @@ pub mod compass;
 pub mod conflict;
 mod diff;
 mod git;
+pub mod harness;
 mod history;
 mod log;
 mod stash;

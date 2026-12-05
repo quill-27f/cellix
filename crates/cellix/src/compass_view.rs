@@ -2965,6 +2965,46 @@ fn plan(
     let quiet = theme.secondary_words();
     let text = theme.text.fg;
     let mut r = r;
+    if let Some(report) = &project.harness {
+        pen.words((x, r), "Harness proposal", (text, true, 105), right);
+        r += 1;
+        match report {
+            cellix_review::compass::HarnessReport::Proposed {
+                objective,
+                acceptance_criteria,
+                required_gates,
+            } => {
+                r += pen.para((x, r), objective, (text, 100), right.min(x + READING));
+                for (title, items) in [
+                    ("Acceptance criteria", acceptance_criteria),
+                    ("Required gates", required_gates),
+                ] {
+                    r += 1;
+                    pen.words((x, r), title, (text, true, NOTE), right);
+                    r += 1;
+                    if items.is_empty() {
+                        pen.words((x, r), "None specified.", (quiet, false, NOTE), right);
+                        r += 1;
+                    }
+                    for item in items {
+                        pen.words((x, r), "•", (quiet, false, NOTE), right);
+                        r += pen.para((x + 2, r), item, (text, NOTE), right.min(x + READING));
+                    }
+                }
+            }
+            cellix_review::compass::HarnessReport::Unavailable => {
+                r += pen.para(
+                    (x, r),
+                    "Compass could not read a valid harness proposal.",
+                    (theme.attention, NOTE),
+                    right,
+                );
+            }
+        }
+        let source = cellix_review::harness::FILE_NAME;
+        pen.words((x, r), source, (quiet, false, NOTE), right);
+        r += 2;
+    }
     // The point it's compared from.
     pen.words((x, r), "Compare", (quiet, false, NOTE), x + 9);
     let mut at = x + 9;

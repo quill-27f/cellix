@@ -220,3 +220,14 @@ lands on the control under the pointer.
 - Ghostty, tmux and Zellij file transfer (unavailable by the `TERM` gate and untested).
 - TeX Live (CI's tex job runs the ignored build and export tests; Tectonic was exercised
   locally on the multi-file citation fixture).
+
+## Native provider catalog declarations
+
+On this machine Codex CLI 0.174.0's `debug models --bundled` listed
+`gpt-6.2-astra` and `gpt-6.2-sol` with high and xhigh among their efforts,
+and `gpt-6-luna` with low through max. Claude Code help listed opus, sonnet
+and fable aliases and low, medium, high, xhigh and max efforts. These are local
+CLI declarations. Per-account access, scientific performance and available
+quota were unmeasured. Codex documents subscription access through ChatGPT
+sign-in and separately billed API-key access. The proposal and stdio tests
+require neither. [Codex authentication](https://developers.openai.com/codex/auth/)

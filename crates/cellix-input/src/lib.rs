@@ -277,6 +277,8 @@ pub enum Command {
     /// Starts an agent reading this workspace's history for the reasons nobody recorded,
     /// tracking it first where it isn't.
     CompassCatchUp,
+    /// Opens the project harness survey in this workspace.
+    SetupProjectHarness,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,
     /// Starts another terminal in the pane.

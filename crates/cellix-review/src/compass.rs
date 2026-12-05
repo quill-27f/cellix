@@ -768,7 +768,7 @@ pub fn recount_catch_ups(project: &mut Project) {
     }
     project.needs_you.sort_by_key(|need| need.at);
     if !project.stands_read {
-        project.where_it_stands = stands_on_notes(&project.events);
+        project.where_it_stands = recorded_summary(project);
     }
 }
 
@@ -1222,6 +1222,36 @@ pub fn lower_is_better(metric: &str) -> bool {
     })
 }
 
+/// Project requirements read from a validated, saved harness proposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HarnessReport {
+    Proposed {
+        objective: String,
+        acceptance_criteria: Vec<String>,
+        required_gates: Vec<String>,
+    },
+    Unavailable,
+}
+
+fn harness_report(root: &Path) -> Option<HarnessReport> {
+    match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
+        Ok(proposal) => Some(HarnessReport::Proposed {
+            objective: proposal.contract.objective,
+            acceptance_criteria: proposal.contract.acceptance_criteria,
+            required_gates: proposal.contract.required_gates,
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => Some(HarnessReport::Unavailable),
+    }
+}
+
+/// A signature for the saved proposal itself, including replacement by a symlink.
+pub fn harness_stamp(root: &Path) -> Option<(SystemTime, u64)> {
+    let meta = fs::symlink_metadata(root.join(crate::harness::FILE_NAME)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 /// One project, as Compass reads it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Project {
@@ -1232,7 +1262,7 @@ pub struct Project {
     /// One plain sentence.
     pub where_it_stands: String,
     /// Whether where it stands was read from a release, the progress file or a commit. If not,
-    /// it's said from the decisions and notes (`stands_on_notes`), and again as they're answered.
+    /// decisions, notes and runs supply the summary, refreshed as notes are answered.
     #[serde(skip)]
     pub stands_read: bool,
     pub needs_you: Vec<Need>,
@@ -1248,6 +1278,8 @@ pub struct Project {
     pub todos: TodoCount,
     pub flags: Vec<Flag>,
     pub research: Option<Research>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<HarnessReport>,
     /// Agents' readings of its history, and whether one is worth offering.
     pub catch_ups: CatchUps,
     /// Every commit's time, newest first, for `since`.
@@ -1686,6 +1718,7 @@ fn build(tracked: &Tracked, now: u64, history: &History) -> Project {
         side_paths,
         todos: count,
         flags,
+        harness: harness_report(root),
         research,
         catch_ups,
         commit_times: history.commits.iter().map(|c| c.at).collect(),
@@ -1715,7 +1748,7 @@ pub fn status_of(finished: bool, needs: &[Need], last_commit: Option<u64>, now: 
 
 /// The latest release's summary while the work hasn't gone far past it, else the latest
 /// progress entry, else the last commit's subject: one sentence. None with none of them, for
-/// `stands_on_notes` to say.
+/// the recorded notes or experiments to supply the summary.
 fn where_it_stands(
     releases: &[Release],
     progress: Option<(u64, String)>,
@@ -1742,9 +1775,9 @@ fn where_it_stands(
 
 /// Where a project with no release, progress or commit to read stands, by what's recorded in
 /// it, the takeaway first: what waits for the person's yes ("21 decisions and changes from the
-/// catch-up wait for your yes."), else the latest decision or change, else nothing. Said
-/// "Nothing recorded yet." over a catch-up's 21 notes (the report on 0.25.3).
-fn stands_on_notes(events: &[Event]) -> String {
+/// catch-up wait for your yes."), then the latest decision or change, then recorded runs.
+fn recorded_summary(project: &Project) -> String {
+    let events = &project.events;
     let waiting: Vec<&Event> = events.iter().filter(|e| !e.confirmed).collect();
     if !waiting.is_empty() {
         let n = waiting.len();
@@ -1767,14 +1800,25 @@ fn stands_on_notes(events: &[Event]) -> String {
         let verb = if n == 1 { "waits" } else { "wait" };
         return format!("{n} {what}{from} {verb} for your yes.");
     }
-    events
+    if let Some(event) = events
         .iter()
         .filter(|e| e.kind.is_change())
         .max_by_key(|e| e.at)
-        .map_or_else(
-            || "Nothing recorded yet.".to_string(),
-            |e| sentence(&e.title),
-        )
+    {
+        return sentence(&event.title);
+    }
+    if let Some(research) = &project.research
+        && !research.runs.is_empty()
+    {
+        let n = research.runs.len();
+        let runs = if n == 1 { "run" } else { "runs" };
+        let done = research.runs.iter().filter(|run| run.completed()).count();
+        return format!("{n} {runs} recorded, {done} completed.");
+    }
+    if matches!(project.harness, Some(HarnessReport::Proposed { .. })) {
+        return "Proposal saved. No progress recorded yet.".to_string();
+    }
+    "Nothing recorded yet.".to_string()
 }
 
 /// A commit's subject without the identifiers it ends with, which belong to the evidence:
@@ -2852,6 +2896,7 @@ fn heading_key(heading: &str) -> String {
 /// What a read depends on: HEAD, the refs, the files read, and the hour (status counts days).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
+    harness: Option<(SystemTime, u64)>,
     head: Option<String>,
     times: Vec<Option<(SystemTime, u64)>>,
     hour: u64,
@@ -2902,6 +2947,7 @@ impl Stamp {
             paths.extend(paper_files(root));
         }
         Self {
+            harness: harness_stamp(root),
             head,
             times: paths.iter().map(|p| stamp_of(p)).collect(),
             hour: now / 3_600_000,
@@ -3624,6 +3670,40 @@ mod tests {
             project.where_it_stands,
             "2 decisions and changes wait for your yes."
         );
+    }
+
+    #[test]
+    fn an_experiment_only_overview_counts_recorded_and_completed_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let tracked = Tracked::new(root, Kind::Research);
+        let summary = || read(&tracked, ms("2026-12-05")).where_it_stands;
+        let add_run = |name, record| {
+            let folder = root.join("runs").join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("results.json"), record).unwrap();
+        };
+        assert_eq!(summary(), "Nothing recorded yet.");
+        add_run("baseline", r#"{"status":"finished"}"#);
+        assert_eq!(summary(), "1 run recorded, 1 completed.");
+        add_run("interrupted", r#"{"status":"failed"}"#);
+        add_run("no-status", r#"{"progress":100}"#);
+        add_run("incomplete-file", "{");
+        assert_eq!(summary(), "3 runs recorded, 1 completed.");
+
+        let id = note(
+            root,
+            NoteKind::Decision,
+            NewNote {
+                title: "Keep the original baseline".into(),
+                by: "Researcher".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(summary(), "1 decision or change waits for your yes.");
+        confirm(root, &id).unwrap();
+        assert_eq!(summary(), "Decided: keep the original baseline.");
     }
 
     /// What changed since a time: commits counted, releases as a range, the milestone, the

@@ -9637,5 +9637,96 @@
     "title": "Open the manuscript from the Research view",
     "test": "compass_opens_the_manuscript_source_from_the_research_view",
     "passes": true
+  },
+  {
+    "id": "harness-proposal",
+    "milestone": 22,
+    "title": "Compose and validate portable project harness proposals",
+    "test": "harness_preview_composes_pinned_modules_and_validates_their_gates",
+    "passes": true
+  },
+  {
+    "id": "harness-survey",
+    "milestone": 22,
+    "title": "Answer a short adaptive project survey",
+    "test": "harness_survey_asks_about_scientific_deliverables_only_when_relevant",
+    "passes": true
+  },
+  {
+    "id": "harness-save",
+    "milestone": 22,
+    "title": "Save a project proposal once across concurrent adoptions",
+    "test": "harness_save_publishes_once_and_preserves_a_different_proposal",
+    "passes": true
+  },
+  {
+    "id": "harness-model-registry",
+    "milestone": 22,
+    "title": "Pin a model with capability provenance",
+    "test": "harness_registry_pins_a_new_model_with_capability_evidence",
+    "passes": true
+  },
+  {
+    "id": "harness-assess",
+    "milestone": 22,
+    "title": "Assess an existing workspace before adoption",
+    "test": "harness_assessment_separates_existing_artifacts_from_acceptance",
+    "passes": true
+  },
+  {
+    "id": "compass-run-overview",
+    "milestone": 22,
+    "title": "Summarize experiment-only workspaces from recorded runs",
+    "test": "an_experiment_only_overview_counts_recorded_and_completed_runs",
+    "passes": true
+  },
+  {
+    "id": "harness-setup",
+    "milestone": 22,
+    "title": "Inspect and explicitly save a project-specific proposal",
+    "test": "harness_setup_previews_inferred_modules_before_saving_and_reopens_existing_work",
+    "passes": true
+  },
+  {
+    "id": "harness-compass-track",
+    "milestone": 22,
+    "title": "Enable Compass reporting while preserving prior project tracking",
+    "test": "harness_tracking_preserves_compass_history_and_requires_a_valid_proposal",
+    "passes": true
+  },
+  {
+    "id": "harness-workspace-setup",
+    "milestone": 22,
+    "title": "Set up a harness from the workspace command palette",
+    "test": "pty_harness_setup_from_the_palette_saves_in_the_open_workspace",
+    "passes": true
+  },
+  {
+    "id": "harness-compass-plan",
+    "milestone": 22,
+    "title": "Refresh the project requirements in Compass when a proposal changes",
+    "test": "compass_plan_refreshes_when_a_saved_harness_appears_or_changes",
+    "passes": true
+  },
+  {
+    "id": "harness-brief",
+    "milestone": 22,
+    "title": "Prepare a task brief from an existing To-do and the saved contract",
+    "test": "harness_brief_carries_the_authoritative_todo_without_claiming_acceptance",
+    "passes": true
+  },
+  {
+    "id": "harness-diff",
+    "milestone": 22,
+    "title": "Inspect changes to a project contract and execution strategy",
+    "test": "harness_diff_separates_contract_gates_from_model_and_effort_changes",
+    "passes": true
+  },
+  {
+    "id": "harness-approve-revision",
+    "milestone": 23,
+    "title": "Approve a workspace-scoped contract revision before broker dispatch",
+    "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
+    "passes": false
   }
 ]

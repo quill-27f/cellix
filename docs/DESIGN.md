@@ -4138,3 +4138,23 @@ measured once and wrapped from that (`threads::wrap`), and the rows are kept unt
 laid out from changes (`threads::Laid`, by a hash of the comments, the one being written, the view
 and the width, so nothing has to remember to say a comment changed). A notch is 0.4 ms at 300
 comments. `harness/guard.sh -- cargo run --release -p cellix --example wheel <project> <file>` times it on any project, and `harness/many_comments.py` makes one with as many comments as asked for.
+
+## Project harness proposals and external readers
+
+A project may keep a portable, versioned proposal in `cellix-harness.json` at
+its root. Saving the proposal is independent of starting a worker or tracking
+the folder. The contract records the objective, measurable criteria, required
+module versions, gates and authorization policy. The strategy records how the
+work could be assigned. The built-in catalog composes prerequisites, so a
+publication and a production deliverable share a single scientific foundation.
+Validation rejects an unsupported schema or a missing mandatory module gate.
+The proposal is editable project content. Activation will require a separately
+approved snapshot. The broker will enforce that snapshot on every dispatch and
+acceptance, including requests from a native client.
+
+The command palette opens the survey in the active workspace's terminal using
+the executable and separate arguments. The ordinary workspace path stays
+available. Compass enrollment uses its existing locked settings transaction.
+Plan then and now reads a validated proposal and presents its objective,
+criteria and required gates. `compass --json` exposes the same projection.
+The worker checks the proposal's stamp along with its other project inputs.

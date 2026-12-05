@@ -1,3 +1,5 @@
+mod harness_cli;
+
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -147,6 +149,7 @@ Usage: cellix [--wait] [files]
                             What it's about, as Markdown; N is its number, 12 or #12
   cellix todo list [--json]
                             What is left, as words or JSON
+  cellix harness --help     Preview and validate a project harness
   cellix compass [--json]   Where each tracked project stands, and what needs you
   cellix compass track [<folder>] [--research]
                             Tracks a project; untrack stops
@@ -1100,6 +1103,7 @@ fn main() -> ExitCode {
         }
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),
+        ["harness", rest @ ..] => return harness_cli::command(rest),
         ["todo", rest @ ..] => return todo(rest),
         ["compass", rest @ ..] => return compass(rest),
         ["ls"] => return list(),

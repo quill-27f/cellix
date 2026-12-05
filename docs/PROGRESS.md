@@ -6028,3 +6028,33 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   failed, unknown and 100%-progress-only runs. The visual review found truncated
   backing text for status and manuscript controls; the heading and run status
   now give their backing text room.
+
+## Project harness preview and Compass research evidence (2026-12-05)
+
+- The adaptive survey and preview compose versioned modules from a catalog.
+  Save publishes a reviewed proposal without overwriting an existing file.
+  A read-only assessment inventories project markers. The CLI accepts a user
+  registry and a model/effort pin, with the declaration's source recorded.
+- Compass uses successful completion for run counts and final comparisons.
+  Failed, unknown and 100%-progress-only runs retain their measurements. The
+  Research page opens a manuscript from its heading. Its sidebar labels the
+  completed count.
+- The architecture review identified durable delivery reconciliation, grants
+  outside project files and independently verified acceptance as prerequisites
+  to execution. PRODUCT-PLAN.md maps remaining dependencies to the brief's
+  acceptance scenarios. Native wizard activation, headless scheduling, external
+  writes and provider takeover remain open.
+- Workspace users can reach the setup survey from the palette, save after a
+  full preview and enroll the project in existing Compass tracking. Plan then
+  and now and the JSON projection read the same validated requirements.
+  A task brief binds these requirements to an existing To-do. A read-only
+  diff identifies changes to the contract and the proposed execution strategy.
+- Verified the real palette-to-save-to-Compass route in a PTY with an isolated
+  home, live requirement refresh in an App test and the experiment-only summary
+  in a reader test. Proposal-only projects say that progress is unrecorded.
+- The existing file-transfer PTY test
+  `a_received_file_already_there_is_kept_both` received 8,322 of 12,418 bytes
+  in one full run. It passed unchanged in isolation. Its cause is unresolved.
+- Corrected the existing catch-up delivery test after it observed a send
+  acknowledgement before the child printed its second note report. It now
+  polls the PTY for both reports within the original deadline.

@@ -11573,6 +11573,7 @@ impl App {
             }
             Command::CompassUntrack => self.untrack_workspace(),
             Command::CompassCatchUp => self.catch_up_workspace(),
+            Command::SetupProjectHarness => self.setup_project_harness(),
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }
@@ -11944,19 +11945,46 @@ impl App {
         }
     }
 
+    /// Runs the interactive CLI in the workspace terminal. Its result stays in the pane
+    /// after exit, like a project command, and the survey has no agent identity.
+    fn setup_project_harness(&mut self) {
+        let name = "Harness setup";
+        let result = crate::hold::own_program().and_then(|program| {
+            let program = program.into_os_string().into_string().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Cellix's executable path isn't UTF-8",
+                )
+            })?;
+            let argv = [program, "harness".into(), "setup".into()];
+            let root = self.workspace.root().to_path_buf();
+            self.dock.open = true;
+            self.spawn_session(name, &argv, &[], &root, None)
+        });
+        match result {
+            Ok(index) => {
+                self.dock.sessions[index].printed = Some(Vec::new());
+                self.show_started_session(name, index);
+            }
+            Err(error) => self.say(format!("Could not start {name}: {error}")),
+        }
+    }
+
+    fn show_started_session(&mut self, name: &str, index: usize) {
+        self.dock.active = Some(index);
+        self.dock.focused = true;
+        self.dock.front = Front::Session;
+        self.dock.agents_tab = false;
+        if name != BROWSER {
+            self.explain_pane(name);
+        }
+    }
+
     fn start_session(&mut self, name: &str, argv: &[String], env: &[String], folder: &Path) {
         self.dock.open = true;
         let member = self.member_for(name, argv);
         match self.spawn_session(name, argv, env, folder, member) {
-            Ok(index) => {
-                self.dock.active = Some(index);
-                self.dock.focused = true;
-                self.dock.front = Front::Session;
-                self.dock.agents_tab = false;
-                if name != BROWSER {
-                    self.explain_pane(name);
-                }
-            }
+            Ok(index) => self.show_started_session(name, index),
             Err(e) => self.say(format!("Could not start {name}: {e}")),
         }
     }

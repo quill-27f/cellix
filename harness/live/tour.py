@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 431
+SCENES_IN_ALL = 433
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2220,7 +2220,7 @@ def compass_scenes(scratch):
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
-             "229-compass-research-completion", *MANY_SCENES]
+             "229-compass-research-completion", "231-compass-project-harness", *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2297,9 +2297,22 @@ def compass_scenes(scratch):
             json.dump(record, results)
     compass_home([calibration])
     shoot("229-compass-research-completion",
-          [*side, ["click", *ON("1 of 4 runs done")], ["until", "Status unknown"],
+          [*side, ["click", *ON("1 of 4 runs done")], ["until", "4 runs recorded, 1 completed."],
+           ["until", "Status unknown"],
            ["until", "Running · 100%"], ["until", "Failed"]],
           cwd=calibration, size="150x44", expect="YOUR RUNS")
+    if not only or "231-compass-project-harness" in only.split(","):
+        fieldwork = f"{scratch}/fieldwork"
+        os.makedirs(fieldwork)
+        with open(f"{fieldwork}/cellix-harness.json", "wb") as target:
+            subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
+                            "--module", "ui", "--criterion", "Open a saved sample in airplane mode."],
+                           stdout=target, check=True)
+        compass_home([fieldwork])
+        shoot("231-compass-project-harness",
+              [*side, ["click", *ON("Plan then and now")], ["until", "Review samples offline"],
+               ["until", "Required gates"]],
+              cwd=fieldwork, size="140x44", expect="Open a saved sample in airplane mode.")
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
@@ -3702,6 +3715,8 @@ with tempfile.TemporaryDirectory() as made:
            *command("agent task"), ["until", "Accepted the rewrite"], ["wait", 0.6]],
           size="150x46")
 
+    shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", "What outcome"]],
+          CODE_FILE, cwd=ROOT, size="150x44", expect="What outcome")
     compass_scenes(scratch)
 
 if FAILED:

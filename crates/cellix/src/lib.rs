@@ -28,6 +28,7 @@ mod fold;
 mod folders;
 mod graph;
 mod guide;
+pub use cellix_review::harness;
 pub mod hold;
 mod inbox;
 mod install;

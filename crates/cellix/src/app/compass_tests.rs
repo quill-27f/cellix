@@ -497,6 +497,52 @@ fn an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you() {
     assert!(model::notes(dir.path()).iter().all(|n| n.id != second));
 }
 
+#[test]
+fn compass_plan_refreshes_when_a_saved_harness_appears_or_changes() {
+    let dir = project();
+    let mut app = App::new(dir.path().to_path_buf(), (110, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "tracked project's links", |t| {
+        t.contains("THIS PROJECT")
+    });
+    click(&mut app, place(&grid, "Plan then and now", false));
+    let grid = until(&mut app, "compared the plan", |t| t.contains("ADDED"));
+    assert!(!grid.text().contains("Harness proposal"));
+
+    let proposal = crate::harness::preview(
+        "Ship the offline map",
+        &["engineering"],
+        &["Routes open in airplane mode."],
+        None,
+    )
+    .unwrap();
+    crate::harness::save(dir.path(), &proposal).unwrap();
+    let grid = until(&mut app, "observed the new proposal", |t| {
+        t.contains("Ship the offline map")
+    });
+    for words in [
+        "Harness proposal",
+        "Acceptance criteria",
+        "Routes open in airplane mode.",
+        "Required gates",
+        "Exercise the changed behavior",
+        crate::harness::FILE_NAME,
+    ] {
+        assert!(
+            grid.text().contains(words),
+            "{words} missing: {}",
+            grid.text()
+        );
+    }
+
+    let path = dir.path().join(crate::harness::FILE_NAME);
+    fs::write(&path, "invalid").unwrap();
+    let grid = until(&mut app, "reported the invalid proposal", |t| {
+        t.contains("could not read a valid harness")
+    });
+    assert!(!grid.text().contains("Ship the offline map"));
+}
+
 /// The plan then and now: the plan as first committed against the file now, its headings
 /// added, gone and kept, the line that sums it up, and the changes between with reasons.
 #[test]
@@ -2451,12 +2497,20 @@ fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_g
     }
     // The whole prompt was typed in, and the stand-in wrote its notes again: the screen
     // holds both its first word's echo and a second "noted two".
-    let screen = agent_screen(&app);
-    assert!(
-        screen.matches("noted two").count() >= 2,
-        "the work sent again wrote the notes again:
-{screen}"
-    );
+    // Delivery can be acknowledged before the child writes and the PTY renders
+    // its output. Wait for the second observation within the same deadline.
+    loop {
+        app.poll();
+        let screen = agent_screen(&app);
+        if screen.matches("noted two").count() >= 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing second note report:\n{screen}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     drop(keep);
 }
 
