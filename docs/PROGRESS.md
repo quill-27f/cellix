@@ -6089,3 +6089,17 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - The Unix workspace approval record now preserves operator-reported leadership changes and provider availability. The CLI and live broker can read the same approved contract, current lead, coordination sequence, pinned work and blockers. A retry retrieves its original handoff. Marking a provider available leaves the lead unchanged.
 - The real CLI/PTY test `manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback` passed using deterministic provider labels. It exercises both transfer directions, stale and competing requests, an unavailable provider, edited work, original receipts and a real broker restart. `handoff_keeps_live_work_visible_among_retired_pins` passed with 70 retired pins and open, in-progress and legacy mirrored work. The approved-contract PTY also passed its new cross-source collision and hard-linked journal checks.
 - Independent review led to work ordering that keeps in-progress items ahead of retired pins. Historical receipts resolve their pinned proposal even after a repository edit. These checks cover logical coordination and recovery. No provider session received a task, no account was billed, and native worker authorization remains pending.
+
+## Read-only native provider discovery (2026-12-05)
+
+`cellix harness discover` now reports supported account modes and model declarations
+with their sources. `--limits` explicitly requests available ChatGPT rate-limit
+windows. The fixture passed through the real CLI, including pagination, rejected
+workspace executables, private-field filtering, missing and oversized responses,
+and descendant cleanup. Independent review identified a nested-workspace PATH hole
+and a surviving helper on successful exit. Both have regression coverage.
+
+The installed Codex and Claude clients answered the guarded metadata smoke test.
+Codex reported ChatGPT authentication, eight model entries and capacity windows.
+Claude reported `loggedIn: true` and claude.ai authentication. These probes made no model turn. Live
+task execution, enforced billing and Desktop participation require separate evidence.

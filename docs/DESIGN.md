@@ -4225,3 +4225,23 @@ the contract and strategy from its exact approved revision.
 The CLI writes under the existing settings lock. Both it and the broker read the same
 atomically replaced record. Legacy mirrored tasks with read-time IDs use their To-do
 number in the handoff.
+
+### Explicit native provider discovery
+
+`cellix harness discover` emits a versioned observation to stdout on request. Codex
+uses a local stdio app-server with Cellix client identification. It initializes the
+connection, reads the account without requesting a token refresh, and pages the visible model
+catalog. An explicit limits option requests the main ChatGPT rate-limit bucket when
+the client reports a ChatGPT account. The report retains declared model IDs and reasoning
+efforts, capacity percentages, window durations and reset times. Each field names the
+supplying method and distinguishes reported values, partial results and unavailable
+information. Authentication and picker membership do not prove billing, task fitness or
+remaining paid budget. [Codex app-server](https://developers.openai.com/codex/app-server/)
+
+Claude uses the documented JSON authentication status and its exit code. This interface
+does not measure model availability or capacity. Both probes discard raw diagnostics,
+identity fields, provider descriptions and credentials. They use absolute native program
+lookup outside project directories, a disposable working directory, bounded replies and
+a time limit per client. On macOS and Linux cleanup includes the probe's process group.
+Other platforms guarantee cleanup of the immediate native process. Discovery makes no login,
+thread, turn, credit or scheduling request. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference)

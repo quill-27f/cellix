@@ -28,6 +28,7 @@ mod fold;
 mod folders;
 mod graph;
 mod guide;
+pub mod harness_discovery;
 pub use cellix_review::harness;
 #[cfg(unix)]
 pub mod harness_revisions;

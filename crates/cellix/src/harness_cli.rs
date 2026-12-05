@@ -9,6 +9,7 @@ const HARNESS_HELP: &str = "Usage: cellix harness setup
        cellix harness assess [WORKSPACE]
        cellix harness brief TODO [WORKSPACE]
        cellix harness providers FILE
+       cellix harness discover [codex|claude] [--limits]
        cellix harness preview --objective TEXT [--module ID]… [--criterion TEXT]…
                               [--lead NAME | --registry FILE --provider ID --model ID [--effort ID]]
        cellix harness diff CURRENT CANDIDATE
@@ -102,6 +103,21 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
                 std::env::set_current_dir(root).map_err(|e| e.to_string())?;
                 let report = cellix::harness::assessment::assess(Path::new("."));
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+            }
+            ["discover", options @ ..] => {
+                use cellix::ask::Cli;
+                let (selection, limits) = options
+                    .strip_suffix(&["--limits"])
+                    .map_or((options, false), |rest| (rest, true));
+                let providers: &[Cli] = match selection {
+                    [] => &[Cli::Codex, Cli::Claude],
+                    ["codex"] => &[Cli::Codex],
+                    ["claude"] => &[Cli::Claude],
+                    _ => return Err(HARNESS_HELP.into()),
+                };
+                let report = cellix::harness_discovery::discover(providers, limits)
+                    .map_err(|e| e.to_string())?;
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
             }
             ["providers", path] => serde_json::to_string_pretty(&Registry::read(Path::new(path))?)

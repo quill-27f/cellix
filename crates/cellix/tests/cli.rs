@@ -2210,3 +2210,222 @@ fn harness_diff_separates_contract_gates_from_model_and_effort_changes() {
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
 }
+
+#[test]
+#[cfg(unix)]
+fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    let nested = workspace.join("nested");
+    std::fs::create_dir_all(nested.join(".cellix")).unwrap();
+    let escaped_child = temp.path().join("surviving-helper");
+    let release_child = temp.path().join("release-helper");
+    let bin = temp.path().join("installed");
+    std::fs::create_dir_all(workspace.join(".git")).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let trace = temp.path().join("requests");
+    let executable = |path: &std::path::Path, body: &str| {
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable(
+        &bin.join("codex"),
+        r#"#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1:] == ["app-server","--listen","stdio://"]
+assert not os.path.exists("cellix-harness.json")
+assert os.path.realpath(os.getcwd()) != os.path.realpath(os.environ["CELLIX_TEST_PROJECT"])
+for line in sys.stdin:
+    r = json.loads(line)
+    method = r["method"]
+    with open(os.environ["CELLIX_TEST_TRACE"],"a") as out: print(method,file=out)
+    if method == "initialized": continue
+    if method == "initialize":
+        assert r["params"]["clientInfo"]["name"] == "cellix"
+        result = {"userAgent":"private-account-identifier"}
+    elif method == "account/read":
+        assert r["params"] == {"refreshToken":False}
+        mode = "apiKey" if os.environ.get("CELLIX_TEST_MODE") == "api_key" else "chatgpt"
+        result = {"account":{"type":mode,"email":"a@example.invalid","token":"private-secret"},"requiresOpenaiAuth":True}
+    elif method == "model/list":
+        assert not r["params"]["includeHidden"]
+        if os.environ.get("CELLIX_TEST_MODE") == "oversize":
+            print("x" * (512 * 1024 + 1),flush=True); continue
+        if os.environ.get("CELLIX_TEST_MODE") == "unsupported":
+            print(json.dumps({"id":r["id"],"error":{"message":"private-secret"}}),flush=True); continue
+        if not r["params"].get("cursor"):
+            result = {"data":[{"id":"model.1","model":"model.1","displayName":"private-secret","supportedReasoningEfforts":[{"reasoningEffort":"high","description":"private-secret"}]}],"nextCursor":"private-cursor"}
+        else:
+            assert r["params"]["cursor"] == "private-cursor"
+            result = {"data":[{"id":"model.2","supportedReasoningEfforts":[]}],"nextCursor":None}
+    elif method == "account/rateLimits/read":
+        result = {"rateLimits":{"limitId":"codex","primary":{"usedPercent":35,"resetsAt":111,"windowDurationMins":300},"secondary":None,"credits":{"balance":"private-secret"}}}
+    else: raise Exception("unexpected native call")
+    print(json.dumps({"id":r["id"],"result":result}),flush=True)
+"#,
+    );
+    executable(
+        &bin.join("claude"),
+        r#"#!/bin/sh
+test "$*" = "auth status" || exit 3
+(
+  i=0
+  while [ "$i" -lt 200 ]; do
+    if [ -f "$CELLIX_TEST_RELEASE" ]; then touch "$CELLIX_TEST_ESCAPED"; exit; fi
+    sleep 0.05
+    i=$((i + 1))
+  done
+) </dev/null >/dev/null 2>&1 &
+printf '%s\n' '{"loggedIn":false,"authMethod":"none","email":"b@example.invalid","configDirectory":"/private-secret"}'
+exit 1
+"#,
+    );
+    executable(&workspace.join("codex"), "#!/bin/sh\nexit 9\n");
+    let linked_bin = temp.path().join("linked-bin");
+    std::fs::create_dir(&linked_bin).unwrap();
+    std::os::unix::fs::symlink(workspace.join("codex"), linked_bin.join("codex")).unwrap();
+    let path = std::env::join_paths([
+        workspace.as_path(),
+        linked_bin.as_path(),
+        bin.as_path(),
+        std::path::Path::new("/usr/bin"),
+        std::path::Path::new("/bin"),
+    ])
+    .unwrap();
+    let call = |args: &[&str], mode: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .args(["harness", "discover"])
+            .args(args)
+            .current_dir(&nested)
+            .env("PATH", &path)
+            .env("CELLIX_TEST_PROJECT", &nested)
+            .env("CELLIX_TEST_ESCAPED", &escaped_child)
+            .env("CELLIX_TEST_RELEASE", &release_child)
+            .env("CELLIX_TEST_TRACE", &trace);
+        command.env("CELLIX_TEST_MODE", mode);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let words = String::from_utf8(output.stdout).unwrap();
+        for secret in [
+            "@example.invalid",
+            "private-secret",
+            "private-cursor",
+            "private-account-identifier",
+            "configDirectory",
+        ] {
+            assert!(!words.contains(secret), "unexpected private field");
+        }
+        serde_json::from_str::<Value>(&words).unwrap()
+    };
+    let initial = call(&[], "ok");
+    assert_eq!(
+        initial["providers"][0]["capacity"]["status"],
+        "not_requested"
+    );
+    assert!(
+        !std::fs::read_to_string(&trace)
+            .unwrap()
+            .contains("rateLimits")
+    );
+    let full = call(&["--limits"], "ok");
+    let codex = &full["providers"][0];
+    assert_eq!(codex["account"]["value"]["mode"], "chatgpt");
+    assert_eq!(codex["billing"], "unverified");
+    assert_eq!(codex["models"]["status"], "declared");
+    assert_eq!(codex["models"]["value"][0]["reasoning_efforts"][0], "high");
+    assert_eq!(codex["models"]["value"][1]["id"], "model.2");
+    assert_eq!(codex["capacity"]["value"]["primary"]["used_percent"], 35.0);
+    assert_eq!(full["providers"][1]["account"]["value"]["logged_in"], false);
+    assert_eq!(full["providers"][1]["models"]["status"], "not_exposed");
+    let unavailable = call(&["codex"], "unsupported");
+    assert_eq!(
+        unavailable["providers"][0]["models"]["status"],
+        "method_unavailable"
+    );
+    assert_eq!(
+        unavailable["providers"][0]["account"]["value"]["mode"],
+        "chatgpt"
+    );
+    let oversized = call(&["codex"], "oversize");
+    assert_eq!(
+        oversized["providers"][0]["models"]["status"],
+        "response_limit"
+    );
+    let api = call(&["codex", "--limits"], "api_key");
+    assert_eq!(api["providers"][0]["account"]["value"]["mode"], "apiKey");
+    assert_eq!(
+        api["providers"][0]["capacity"]["status"],
+        "account_ineligible_or_unknown"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .filter(|m| *m == "account/rateLimits/read")
+            .count(),
+        1
+    );
+    assert!(!workspace.join(".cellix").exists());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        std::fs::write(&release_child, b"").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        assert!(
+            !escaped_child.exists(),
+            "a native probe helper outlived its process group"
+        );
+    }
+    let methods = std::fs::read_to_string(trace).unwrap();
+    assert!(methods.lines().all(|m| matches!(
+        m,
+        "initialize" | "initialized" | "account/read" | "model/list" | "account/rateLimits/read"
+    )));
+}
+
+#[test]
+#[ignore = "explicit diagnostic using installed native clients and the current account; no model turns"]
+fn installed_native_provider_metadata_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "discover", "--limits"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let providers = report["providers"].as_array().unwrap();
+    for p in providers {
+        println!(
+            "{} probe={} account={} mode={} logged_in={} models={} model_count={} capacity={}",
+            p["provider"],
+            p["native_probe"],
+            p["account"]["status"],
+            p["account"]["value"]["mode"],
+            p["account"]["value"]["logged_in"],
+            p["models"]["status"],
+            p["models"]["value"].as_array().map_or(0, Vec::len),
+            p["capacity"]["status"]
+        );
+        if let Some(models) = p["models"]["value"].as_array() {
+            for model in models {
+                println!(
+                    "catalog id={} efforts={}",
+                    model["id"], model["reasoning_efforts"]
+                );
+            }
+        }
+    }
+    assert!(
+        providers
+            .iter()
+            .any(|p| p["account"]["status"] == "reported" || p["models"]["status"] == "declared"),
+        "installed clients supplied no verifiable metadata"
+    );
+}

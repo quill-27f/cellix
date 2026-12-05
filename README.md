@@ -355,6 +355,14 @@ it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance
 criteria with `--criterion`. `cellix harness modules` prints the catalog.
 
+Run `cellix harness discover` to print a timestamped JSON snapshot of the installed
+Codex and Claude clients. Select one with `discover codex` or `discover claude`.
+Codex returns its current account mode and the model IDs and reasoning efforts in its
+picker. Add `--limits` to request the reported primary and secondary ChatGPT usage
+windows. Claude reports its local authentication status. Unavailable fields carry a
+status and source. These observations can inform the provider preferences in a proposal.
+Discovery leaves project settings, leadership and task assignments in place.
+
 To pin a preferred model, supply a version 1 registry such as the following.
 Use the runner and model IDs supported by your installation and record the
 source of each capability declaration.

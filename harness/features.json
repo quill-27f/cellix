@@ -9777,5 +9777,12 @@
     "title": "Transfer logical leadership with an approved handoff and independent provider status",
     "test": "manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback",
     "passes": true
+  },
+  {
+    "id": "harness-observe-native-providers",
+    "milestone": 24,
+    "title": "Discover native account modes, model declarations and reported capacity",
+    "test": "harness_discovers_only_native_metadata_and_keeps_account_identity_private",
+    "passes": true
   }
 ]
