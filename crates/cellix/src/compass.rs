@@ -803,15 +803,28 @@ mod tests {
         assert_eq!(saved.seen(&atlas), None);
     }
 
-    /// A writer paused mid-transaction blocks the next, and both writes land: the
-    /// lock is never stolen by a timeout.
+    /// A writer paused mid-transaction keeps the lock however long it pauses: the next
+    /// writer stays out past any timeout, and both writes land once it lets go.
     #[test]
-    fn a_paused_writer_blocks_and_both_writes_land() {
+    fn a_paused_writer_stays_exclusive_beyond_any_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("cellix/settings.json");
+        let (owns, owns_rx) = std::sync::mpsc::channel::<()>();
+        let (release, release_rx) = std::sync::mpsc::channel::<()>();
+        let file_for_holder = file.clone();
+        let holder = std::thread::spawn(move || {
+            crate::integrations::with_settings_lock(&file_for_holder, || {
+                owns.send(()).unwrap();
+                release_rx.recv().unwrap();
+                let mut settings =
+                    crate::integrations::read_settings(&file_for_holder).unwrap_or_default();
+                settings.insert("first".to_string(), serde_json::json!("one"));
+                crate::integrations::write_settings_raw(&file_for_holder, &settings)
+            })
+        });
+        owns_rx.recv().unwrap();
         let file_for_second = file.clone();
         let second = std::thread::spawn(move || {
-            // Begun while the first writer holds the lock; it waits, then writes.
             crate::integrations::with_settings_lock(&file_for_second, || {
                 let mut settings =
                     crate::integrations::read_settings(&file_for_second).unwrap_or_default();
@@ -819,15 +832,20 @@ mod tests {
                 crate::integrations::write_settings_raw(&file_for_second, &settings)
             })
         });
-        // The first writer holds the lock a while, writing its key.
-        crate::integrations::with_settings_lock(&file, || {
-            let mut settings = crate::integrations::read_settings(&file).unwrap_or_default();
-            settings.insert("first".to_string(), serde_json::json!("one"));
-            crate::integrations::write_settings_raw(&file, &settings)?;
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            Ok(())
-        })
-        .unwrap();
+        // Well past the old five-second timeout, the holder still owns the lock and
+        // the contender is still out.
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let settings = crate::integrations::read_settings(&file).unwrap_or_default();
+        assert!(
+            settings.get("first").is_none(),
+            "the holder still owns the lock: {settings:?}"
+        );
+        assert!(
+            settings.get("second").is_none(),
+            "the contender never entered: {settings:?}"
+        );
+        release.send(()).unwrap();
+        holder.join().unwrap().unwrap();
         second.join().unwrap().unwrap();
         let settings = crate::integrations::read_settings(&file).unwrap();
         assert_eq!(
@@ -859,7 +877,9 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&child.stderr)
         );
-        // The parent acquires at once: the child's lock died with it.
+        // The same sibling remains, and the parent acquires it at once: the child's
+        // lock died with it, and nothing removed the file.
+        assert!(file.with_extension("lock").exists());
         crate::integrations::with_settings_lock(&file, || {
             let mut settings = crate::integrations::read_settings(&file).unwrap_or_default();
             settings.insert("after".to_string(), serde_json::json!("the exit"));
@@ -873,24 +893,17 @@ mod tests {
         );
     }
 
-    /// The child of `a_writer_that_exits_releases_the_lock`: it locks the given file and
-    /// exits with the lock held.
+    /// The child of `a_writer_that_exits_releases_the_lock`: it locks the given file
+    /// with the production helper and exits from inside its write closure.
     #[test]
     fn lock_helper_exits() {
         let Some(file) = std::env::var_os("LOCK_HELPER") else {
             return;
         };
         let file = std::path::PathBuf::from(file);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(file.with_extension("lock"))
-            .unwrap();
-        lock.lock().unwrap();
-        // Exits with the lock held: the operating system releases it.
-        std::process::exit(0);
+        let _: std::io::Result<()> = crate::integrations::with_settings_lock(&file, || {
+            std::process::exit(0);
+        });
     }
 
     /// Overlapping writers on one settings file: the lock serializes the reads and

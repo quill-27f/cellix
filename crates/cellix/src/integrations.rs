@@ -55,8 +55,9 @@ pub(crate) fn read_settings(path: &Path) -> io::Result<Map<String, Value>> {
 
 /// Written beside the file and moved over it, so a failure can't leave half a file.
 /// Runs `write` with the settings file locked against the other Cellixes: the lock is
-/// a file beside it, claimed by creating it and released by removing it, so it works on
-/// every platform. A lock left by a crash is taken over after a bounded wait.
+/// a persistent file beside it, held with the operating system's own file lock across
+/// the whole transaction and never removed, so a paused writer's lock is never stolen,
+/// and a writer that exits releases it as its process ends.
 pub(crate) fn with_settings_lock<T>(
     path: &Path,
     write: impl FnOnce() -> io::Result<T>,
@@ -65,26 +66,14 @@ pub(crate) fn with_settings_lock<T>(
         fs::create_dir_all(parent)?;
     }
     let lock_path = path.with_extension("lock");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(_claimed) => break,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = fs::remove_file(&lock_path);
-                    continue;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            Err(e) => return Err(e),
-        }
-    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)?;
+    lock.lock()?;
     let result = write();
-    let _ = fs::remove_file(&lock_path);
+    let _ = lock.unlock();
     result
 }
 
@@ -486,10 +475,11 @@ pub fn install_cursor(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
 pub fn remove_cursor(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     let missing = || io::Error::new(io::ErrorKind::NotFound, "no home folder");
     let file = cursor_hooks(&var).ok_or_else(missing)?;
-    if !file.exists() {
-        return Ok(());
-    }
     with_settings_lock(&file, || {
+        // The check lives inside the lock: two removers can't both pass it.
+        if !file.exists() {
+            return Ok(());
+        }
         let mut settings = read_settings(&file)?;
         if let Some(Value::Object(hooks)) = settings.get_mut("hooks") {
             for list in hooks.values_mut() {
@@ -507,7 +497,13 @@ pub fn remove_cursor(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
                 .keys()
                 .all(|key| key == "hooks" || key == "version")
         {
-            fs::remove_file(&file)
+            fs::remove_file(&file).or_else(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
         } else {
             write_settings_raw(&file, &settings)
         }

@@ -5994,3 +5994,16 @@ The product plan's section 1, and its to-do parts of section 3, after the review
     room, so a long run name still leaves the "+N more" tail whole (tested), and the
     charted metric's own comparison — best or behind — leads the rest, so a selected
     metric behind a reference isn't pushed aside by another metric's best (tested).
+
+## The Runs tab, through Codex's eighth review (2026-12-05)
+
+- Codex's eighth review found that the OS-lock change the seventh had asked for never
+  landed (a blocked script was never re-applied): the committed helper still claimed
+  the lock by creating a file and stole it after five seconds. This slice lands it:
+  `with_settings_lock` holds the operating system's own file lock on a persistent
+  sibling across the whole transaction, never removes the file, and a writer that
+  exits releases it as its process ends. The tests now prove the mechanism: a holder
+  paused past the old timeout keeps the contender out, coordinated by channels, and a
+  child exiting from inside the production helper leaves the same sibling,
+  immediately acquirable. Cursor's remove checks existence and deletes under the
+  lock, accepting the other remover's NotFound.
