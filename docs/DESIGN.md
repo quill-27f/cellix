@@ -4245,3 +4245,11 @@ lookup outside project directories, a disposable working directory, bounded repl
 a time limit per client. On macOS and Linux cleanup includes the probe's process group.
 Other platforms guarantee cleanup of the immediate native process. Discovery makes no login,
 thread, turn, credit or scheduling request. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference)
+
+
+The native executable resolver also checks the effective provider configuration
+directory, home and configured XDG directory, including symlinks and missing
+leaves. A project-local override leaves discovery unavailable before the
+provider starts. Native configuration outside the workspace is trusted by
+the local operator. The launcher can reuse the same absolute executable and
+sanitized helper search path.

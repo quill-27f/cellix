@@ -2429,3 +2429,75 @@ fn installed_native_provider_metadata_smoke() {
         "installed clients supplied no verifiable metadata"
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn project_provider_config_directories_never_start_a_native_probe() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let outer = temp.path().join("project");
+    let inner = outer.join("nested");
+    let bin = temp.path().join("installed");
+    let trusted = temp.path().join("home");
+    let alias = temp.path().join("alias");
+    for dir in [
+        outer.join(".git"),
+        inner.join(".cellix"),
+        bin.clone(),
+        trusted.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    symlink(&outer, &alias).unwrap();
+    let marker = temp.path().join("started");
+    for name in ["codex", "claude"] {
+        let file = bin.join(name);
+        std::fs::write(
+            &file,
+            b"#!/bin/sh\nprintf invoked >> \"$CELLIX_TEST_MARKER\"\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let probe = |provider: &str, var: &str, location: &std::path::Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "discover", provider])
+            .current_dir(&inner)
+            .env("HOME", &trusted)
+            .env("PATH", &bin)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("CELLIX_TEST_MARKER", &marker)
+            .env(var, location)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["providers"][0]["native_probe"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    for (provider, var, path) in [
+        ("codex", "CODEX_HOME", outer.join("codex")),
+        ("claude", "CLAUDE_CONFIG_DIR", alias.join("uncreated")),
+        (
+            "codex",
+            "XDG_CONFIG_HOME",
+            std::path::PathBuf::from("../config"),
+        ),
+        ("claude", "HOME", alias.clone()),
+    ] {
+        assert_eq!(
+            probe(provider, var, &path),
+            "native_config_location_untrusted"
+        );
+    }
+    assert!(!marker.exists());
+    assert_ne!(
+        probe("codex", "CODEX_HOME", &trusted.join("custom")),
+        "native_config_location_untrusted"
+    );
+    assert_eq!(std::fs::read(marker).unwrap(), b"invoked");
+}

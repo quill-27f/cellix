@@ -6103,3 +6103,18 @@ The installed Codex and Claude clients answered the guarded metadata smoke test.
 Codex reported ChatGPT authentication, eight model entries and capacity windows.
 Claude reported `loggedIn: true` and claude.ai authentication. These probes made no model turn. Live
 task execution, enforced billing and Desktop participation require separate evidence.
+
+## Native provider configuration boundaries (2026-12-05)
+
+Metadata probes now check the native config location as well as their executable
+and working directory. An override inside the project, a symlink into it or a
+relative override returns an unavailable observation before the native process
+starts. The reusable resolver returns the absolute installed executable and the
+helper search path to callers. It assumes the user trusts native configuration
+kept outside this workspace.
+
+Three guarded CLI checks passed, covering project-local and valid config paths,
+the existing bounded protocol/privacy fixture and both installed providers.
+Codex again reported ChatGPT authentication, eight catalog entries and rate-limit
+windows. Claude reported `loggedIn: true` and `authMethod: claude.ai`. No provider
+turn ran.

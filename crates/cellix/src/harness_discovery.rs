@@ -442,6 +442,85 @@ fn search_path(cwd: &Path) -> io::Result<(OsString, Option<PathBuf>)> {
     ))
 }
 
+/// A system-installed native executable and the search path its helpers may use.
+pub struct NativeProgram {
+    pub executable: PathBuf,
+    pub search_path: OsString,
+}
+
+fn outside_workspace(path: &Path, excluded: Option<&Path>) -> bool {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    // An override need not exist yet. Resolve the nearest existing ancestor,
+    // including symlinks, before allowing its provider to create missing files.
+    for parent in path.ancestors() {
+        match std::fs::symlink_metadata(parent) {
+            Ok(_) => {
+                return dunce::canonicalize(parent).is_ok_and(|actual| {
+                    excluded.is_none_or(|project| !actual.starts_with(project))
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn native_program(cli: Cli, path: &OsString, excluded: Option<&Path>) -> ProbeResult<PathBuf> {
+    let (variable, default) = match cli {
+        Cli::Codex => ("CODEX_HOME", ".codex"),
+        Cli::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+        Cli::Gemini => return Err("unsupported_native_provider"),
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let config = std::env::var_os(variable)
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|dir| dir.join(default)));
+    let config_root = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let claude_settings = (cli == Cli::Claude)
+        .then(|| home.as_ref().map(|dir| dir.join(".claude.json")))
+        .flatten();
+    for dir in [home, config, config_root, claude_settings]
+        .iter()
+        .flatten()
+    {
+        if !outside_workspace(dir, excluded) {
+            return Err("native_config_location_untrusted");
+        }
+    }
+    std::env::split_paths(path)
+        .find_map(|dir| {
+            let entry = ask::find(cli.program(), &dir.into_os_string())?;
+            let target = dunce::canonicalize(entry).ok()?;
+            excluded
+                .is_none_or(|root| !target.starts_with(root))
+                .then_some(target)
+        })
+        .ok_or("native_cli_unavailable")
+}
+
+/// Resolve in the environment that will actually invoke the client. This checks
+/// its executable and configuration location; native user configuration itself
+/// remains an operator trust boundary.
+pub fn resolve(cli: Cli, workspace: &Path) -> io::Result<NativeProgram> {
+    let root = dunce::canonicalize(workspace)?;
+    let (search_path, excluded) = search_path(&root)?;
+    let executable =
+        native_program(cli, &search_path, excluded.as_deref()).map_err(io::Error::other)?;
+    Ok(NativeProgram {
+        executable,
+        search_path,
+    })
+}
+
 const CODEX_ACCOUNT: &str = "codex app-server account/read";
 const CODEX_MODELS: &str = "codex app-server model/list";
 const CODEX_CAPACITY: &str = "codex app-server account/rateLimits/read";
@@ -494,19 +573,12 @@ pub fn discover(clis: &[Cli], limits: bool) -> io::Result<Value> {
     let mut providers = Vec::new();
     for &cli in clis {
         let mut report = initial_report(cli, limits)?;
-        let program = std::env::split_paths(&path).find_map(|dir| {
-            let entry = ask::find(cli.program(), &dir.into_os_string())?;
-            let target = dunce::canonicalize(&entry).ok()?;
-            (!excluded
-                .as_ref()
-                .is_some_and(|root| target.starts_with(root)))
-            .then_some(entry)
-        });
-        let result = match (cli, program) {
-            (Cli::Codex, Some(p)) => codex(&mut report, &p, &path, &probe_dir, limits),
-            (Cli::Claude, Some(p)) => claude(&mut report, &p, &path, &probe_dir),
-            _ => Err("native_cli_unavailable"),
-        };
+        let result =
+            native_program(cli, &path, excluded.as_deref()).and_then(|program| match cli {
+                Cli::Codex => codex(&mut report, &program, &path, &probe_dir, limits),
+                Cli::Claude => claude(&mut report, &program, &path, &probe_dir),
+                Cli::Gemini => Err("unsupported_native_provider"),
+            });
         report["native_probe"] = result.err().unwrap_or("responded").into();
         providers.push(report);
     }

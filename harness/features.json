@@ -9784,5 +9784,12 @@
     "title": "Discover native account modes, model declarations and reported capacity",
     "test": "harness_discovers_only_native_metadata_and_keeps_account_identity_private",
     "passes": true
+  },
+  {
+    "id": "harness-native-config-boundary",
+    "milestone": 24,
+    "title": "Keep repository-local native account configuration out of metadata probes",
+    "test": "project_provider_config_directories_never_start_a_native_probe",
+    "passes": true
   }
 ]
