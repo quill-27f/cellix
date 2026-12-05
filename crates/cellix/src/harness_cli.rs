@@ -21,6 +21,7 @@ Unix approval records:
        cellix harness revisions
        cellix harness revision ID
        cellix harness rollback REVISION [--preview]
+       cellix harness activate-strategy CANDIDATE [--base REVISION] [--preview]
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
        cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT [--share-artifact]
@@ -46,7 +47,8 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             #[cfg(unix)]
             [
-                "rollback" | "approve" | "revisions" | "revision" | "pin" | "preflight" | "review",
+                "activate-strategy" | "rollback" | "approve" | "revisions" | "revision" | "pin"
+                | "preflight" | "review",
                 ..,
             ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
@@ -237,27 +239,46 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             let id = revisions::approve(&root, &history, proposal).map_err(|e| e.to_string())?;
             serde_json::json!({"workspace":root,"revision":id})
         }
-        ["rollback", target, opts @ ..] if matches!(opts, [] | ["--preview"]) => {
+        [verb @ ("rollback" | "activate-strategy"), target, opts @ ..] => {
+            use revisions::StrategySource;
+            let (base, flags) = match opts {
+                ["--base", base, rest @ ..] if *verb == "activate-strategy" => (Some(*base), rest),
+                _ => (None, opts),
+            };
+            if !matches!(flags, [] | ["--preview"]) {
+                return Err(HARNESS_HELP.into());
+            }
             let history = History::read(&root).map_err(|e| e.to_string())?;
             let active = history
                 .revisions
                 .last()
                 .ok_or("no active project contract")?;
-            let proposed = revisions::restoration(&history, target).map_err(|e| e.to_string())?;
+            if base.is_some_and(|id| id != active.id) {
+                return Err("the candidate's base is no longer active".into());
+            }
+            let (source, confirm) = if *verb == "rollback" {
+                (StrategySource::Revision(target), "restore")
+            } else {
+                (
+                    StrategySource::Candidate(std::path::Path::new(target)),
+                    "activate",
+                )
+            };
+            let proposed = source.preview(&history).map_err(|e| e.to_string())?;
             let diff: serde_json::Value =
                 serde_json::from_str(&diff_values(&active.proposal, &proposed)?)
                     .map_err(|e| e.to_string())?;
             let preview = serde_json::json!({"workspace":root,"head":active.id,"strategy_from":target,"changes":diff,"proposal":proposed});
-            if !opts.is_empty() {
+            if !flags.is_empty() {
                 preview
             } else {
                 if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-                    return Err("review and confirm the rollback in an interactive terminal".into());
+                    return Err("review and confirm the strategy in an interactive terminal".into());
                 }
                 let mut err = std::io::stderr().lock();
                 writeln!(
                     err,
-                    "{}\nType restore to use this strategy for newly pinned work.",
+                    "{}\nType {confirm} to use this strategy for newly pinned work.",
                     serde_json::to_string_pretty(&preview).map_err(|e| e.to_string())?
                 )
                 .and_then(|()| err.flush())
@@ -268,10 +289,10 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
                     .take(32)
                     .read_line(&mut answer)
                     .map_err(|e| e.to_string())?;
-                if answer.trim_end_matches(['\r', '\n']) != "restore" {
-                    return Err("rollback cancelled".into());
+                if answer.trim_end_matches(['\r', '\n']) != confirm {
+                    return Err("strategy selection cancelled".into());
                 }
-                let id = revisions::restore_strategy(&root, &history, target, proposed)
+                let id = revisions::select_strategy(&root, &history, source, proposed)
                     .map_err(|e| e.to_string())?;
                 serde_json::json!({"head":id,"strategy_from":target})
             }

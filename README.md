@@ -1064,3 +1064,10 @@ A report keeps its attribution and verdict. Acceptance is a separate decision.
 Use `cellix harness rollback REVISION --preview` to see how an earlier strategy
 would apply to the current contract. Running the command without `--preview`
 lets you confirm it for new work. The revision list records its source.
+
+### Activate a candidate execution strategy
+
+Use `cellix harness activate-strategy FILE --preview` to inspect a proposed
+strategy against the approved contract. To activate it, omit `--preview` and
+confirm in the terminal. Add `--base REVISION` to require the exact head used
+during review. Previously pinned work retains its assigned revision.

@@ -4262,3 +4262,112 @@ fn restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins() {
     assert_eq!(restore(), result);
     assert_eq!(std::fs::read(path).unwrap(), portable);
 }
+
+#[test]
+#[cfg(unix)]
+fn activating_a_strategy_candidate_preserves_all_approved_gates_and_rechecks_the_file() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let original = cellix::harness::preview(
+        "Measure serving latency",
+        &["production"],
+        &["Meet the latency target"],
+        Some("claude"),
+    )
+    .unwrap();
+    cellix::harness::save(root, &original).unwrap();
+    let mut approve = open(&["harness", "approve"]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let before = read(&["harness", "revisions"]);
+    let id = before["head"].as_str().unwrap();
+    let path = root.join("candidate.json");
+    let store = |objective, modules: &[&str], lead| {
+        let p =
+            cellix::harness::preview(objective, modules, &["Meet the latency target"], Some(lead))
+                .unwrap();
+        std::fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+    };
+    let args = [
+        "harness",
+        "activate-strategy",
+        "candidate.json",
+        "--base",
+        id,
+    ];
+    store("Measure serving latency", &["engineering"], "codex");
+    assert!(!open(&args).wait_end().success());
+    store("Weakened objective", &["production"], "codex");
+    assert!(
+        !cli(&[
+            "harness",
+            "activate-strategy",
+            "candidate.json",
+            "--preview"
+        ])
+        .status
+        .success()
+    );
+    store("Measure serving latency", &["production"], "codex");
+    let preview = read(&[
+        "harness",
+        "activate-strategy",
+        "candidate.json",
+        "--base",
+        id,
+        "--preview",
+    ]);
+    assert_eq!(preview["changes"]["contract"], serde_json::json!([]));
+    let mut changed = open(&args);
+    changed.wait_for("Type activate");
+    store("Measure serving latency", &["production"], "other");
+    changed.send(b"activate\r");
+    assert!(!changed.wait_end().success());
+    assert_eq!(read(&["harness", "revisions"]), before);
+    store("Measure serving latency", &["production"], "codex");
+    let mut valid = open(&args);
+    valid.wait_for("Type activate");
+    valid.send(b"activate\r");
+    valid.wait_exit();
+    let after = read(&["harness", "revisions"]);
+    let head = after["head"].as_str().unwrap();
+    let active = read(&["harness", "revision", head]);
+    assert_eq!(
+        active["proposal"]["contract"],
+        serde_json::to_value(&original.contract).unwrap()
+    );
+    assert_eq!(active["proposal"]["strategy"]["preferred_lead"], "codex");
+    assert!(
+        !cli(&[
+            "harness",
+            "activate-strategy",
+            "candidate.json",
+            "--base",
+            id,
+            "--preview"
+        ])
+        .status
+        .success()
+    );
+}

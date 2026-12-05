@@ -4219,3 +4219,10 @@ apply to the combination. Restoring it records a new active revision with its
 source identity in the revision digest. Concurrent changes to the approval head
 require a fresh preview. Work already pinned keeps its original revision.
 The portable proposal remains a separately reviewable source for future changes.
+
+### Activate a candidate execution strategy
+
+Strategy activation verifies that the complete candidate contract equals
+the current approved contract. It rereads the candidate during confirmation
+and compares the current head inside the existing history lock. The portable
+proposal remains a separately editable project artifact.

@@ -9784,5 +9784,12 @@
     "title": "Restore an earlier execution strategy while retaining the current approval contract and work pins",
     "test": "restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins",
     "passes": true
+  },
+  {
+    "id": "harness-activate-strategy",
+    "milestone": 27,
+    "title": "Approve a candidate execution strategy while retaining the current contract and existing work pins",
+    "test": "activating_a_strategy_candidate_preserves_all_approved_gates_and_rechecks_the_file",
+    "passes": true
   }
 ]

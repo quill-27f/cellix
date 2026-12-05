@@ -312,10 +312,37 @@ pub fn restoration(history: &History, target: &str) -> io::Result<Proposal> {
     harness::parse(&serde_json::to_vec(&data)?).map_err(invalid)
 }
 
-pub fn restore_strategy(
+#[derive(Clone, Copy)]
+pub enum StrategySource<'a> {
+    Revision(&'a str),
+    Candidate(&'a Path),
+}
+
+impl StrategySource<'_> {
+    pub fn preview(self, history: &History) -> io::Result<Proposal> {
+        match self {
+            Self::Revision(target) => restoration(history, target),
+            Self::Candidate(path) => {
+                let current = history
+                    .revisions
+                    .last()
+                    .ok_or_else(|| invalid("no active project contract"))?;
+                let candidate = harness::read_file(path)?;
+                if candidate.contract != current.proposal.contract {
+                    return Err(invalid(
+                        "a strategy candidate must retain the full active contract",
+                    ));
+                }
+                Ok(candidate)
+            }
+        }
+    }
+}
+
+pub fn select_strategy(
     root: &Path,
     expected: &History,
-    target: &str,
+    source: StrategySource<'_>,
     shown: Proposal,
 ) -> io::Result<String> {
     let mut id = String::new();
@@ -327,8 +354,16 @@ pub fn restore_strategy(
             .revisions
             .last()
             .ok_or_else(|| invalid("no active project contract"))?;
+        let restored = match source {
+            StrategySource::Revision(target) => Some(target),
+            StrategySource::Candidate(_) => None,
+        };
+        let proposal = source.preview(record)?;
+        if proposal != shown {
+            return Err(invalid("the proposed strategy changed during review"));
+        }
         if expected.head() != Some(current.id.as_str()) {
-            if current.strategy_from.as_deref() == Some(target)
+            if current.strategy_from.as_deref() == restored
                 && current.proposal == shown
                 && record.revisions.iter().rev().nth(1).map(|r| r.id.as_str()) == expected.head()
             {
@@ -337,21 +372,19 @@ pub fn restore_strategy(
             }
             return Err(invalid("the active revision changed during review"));
         }
-        let proposal = restoration(record, target)?;
-        if proposal != shown {
-            return Err(invalid("the proposed strategy changed during review"));
-        }
         if current.proposal == proposal {
             id = current.id.clone();
             return Ok(false);
         }
-        id = revision_id(&record.workspace, record.head(), &proposal, Some(target))?;
+        id = revision_id(&record.workspace, record.head(), &proposal, restored)?;
         record.revisions.push(Revision {
             id: id.clone(),
-            strategy_from: Some(target.to_owned()),
+            strategy_from: restored.map(str::to_owned),
             proposal,
         });
-        record.schema_version = record.schema_version.max(5);
+        if restored.is_some() {
+            record.schema_version = record.schema_version.max(5);
+        }
         Ok(true)
     })?;
     Ok(id)

@@ -6100,3 +6100,10 @@ The terminal previews and restores an earlier strategy against the active
 contract. The guarded PTY regression passed with a changed project objective,
 an already pinned task, a concurrent approval during review, and a repeated
 restoration. It also checked that the portable proposal retained its bytes.
+
+## Activate a candidate execution strategy
+
+A real terminal test rejected a changed objective, a missing methodology
+gate, a stale base and a candidate edited during confirmation. A reviewed
+provider preference activated with the original acceptance criteria. The
+rollback regression exercised existing work pins and restoration races.
