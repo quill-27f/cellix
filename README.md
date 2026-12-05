@@ -1060,3 +1060,7 @@ one with a reusable claim key, read the explicitly shared evidence, and submit
 a finding about the original digest. The local operator can inspect or cancel it
 with `cellix harness review show KEY` or `cellix harness review cancel KEY`.
 A report keeps its attribution and verdict. Acceptance is a separate decision.
+
+Use `cellix harness rollback REVISION --preview` to see how an earlier strategy
+would apply to the current contract. Running the command without `--preview`
+lets you confirm it for new work. The revision list records its source.

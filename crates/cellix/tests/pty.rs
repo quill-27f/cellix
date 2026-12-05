@@ -4177,3 +4177,88 @@ fn an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identit
         assert_eq!(rpc("scientist", json!({"action":"list"}))["isError"], true);
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let home = tempfile::tempdir().unwrap();
+    let open = |args: &[&str]| Screen::start_with(root, args, &[("HOME", home.path())]);
+    let read = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let approve = |objective, lead| {
+        let draft = cellix::harness::preview(objective, &[], &[objective], Some(lead)).unwrap();
+        std::fs::write(
+            root.join(cellix::harness::FILE_NAME),
+            serde_json::to_vec(&draft).unwrap(),
+        )
+        .unwrap();
+        let mut screen = open(&["harness", "approve"]);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        screen.wait_exit();
+        read(&["harness", "revisions"])["head"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let earlier = approve("Prototype objective", "codex");
+    let active = approve("Accepted production threshold", "claude");
+    let pinned =
+        cellix_review::todos::add(root, "Measure the customer journey", "you", "you", None, "")
+            .unwrap();
+    read(&["harness", "pin", &pinned, &active]);
+    let args = ["harness", "rollback", earlier.as_str()];
+    let preview = read(&["harness", "rollback", &earlier, "--preview"]);
+    assert_eq!(preview["changes"]["contract"], serde_json::json!([]));
+    assert_eq!(
+        preview["proposal"]["contract"]["objective"],
+        "Accepted production threshold"
+    );
+    assert_eq!(preview["proposal"]["strategy"]["preferred_lead"], "codex");
+    let mut stale = open(&args);
+    stale.wait_for("Type restore");
+    let advanced = approve("Current production threshold", "claude");
+    stale.send(b"restore\r");
+    assert!(!stale.wait_end().success());
+    assert_eq!(read(&["harness", "revisions"])["head"], advanced);
+    // A user may be preparing a different portable proposal while choosing the
+    // active strategy. Restoration works entirely on approved local revisions.
+    let path = root.join(cellix::harness::FILE_NAME);
+    let portable = std::fs::read(&path).unwrap();
+    let restore = || {
+        let mut screen = open(&args);
+        screen.wait_for("Type restore");
+        screen.send(b"restore\r");
+        screen.wait_exit();
+        read(&["harness", "revisions"])
+    };
+    let result = restore();
+    let id = result["head"].as_str().unwrap();
+    assert_ne!(id, earlier);
+    assert_ne!(id, advanced);
+    let revision = read(&["harness", "revision", id]);
+    assert_eq!(
+        revision["proposal"]["contract"]["objective"],
+        "Current production threshold"
+    );
+    assert_eq!(revision["strategy_from"], earlier);
+    assert_eq!(revision["proposal"]["strategy"]["preferred_lead"], "codex");
+    assert_eq!(result["pins"][&pinned], active);
+    assert_eq!(restore(), result);
+    assert_eq!(std::fs::read(path).unwrap(), portable);
+}

@@ -6093,3 +6093,10 @@ test passed for a wrong actor, a concurrent claim, retry after reconnect,
 changed evidence, a native To-do marked done and cancellation. The reported
 finding stayed unverified as an acceptance judgment. The fixture used a protocol
 client. It did not use a paid provider or an authenticated Claude Desktop chat.
+
+## Roll back an approved harness strategy (2026-12-05)
+
+The terminal previews and restores an earlier strategy against the active
+contract. The guarded PTY regression passed with a changed project objective,
+an already pinned task, a concurrent approval during review, and a repeated
+restoration. It also checked that the portable proposal retained its bytes.

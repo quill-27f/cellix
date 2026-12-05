@@ -20,6 +20,7 @@ Unix approval records:
        cellix harness approve
        cellix harness revisions
        cellix harness revision ID
+       cellix harness rollback REVISION [--preview]
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
        cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT [--share-artifact]
@@ -45,7 +46,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             #[cfg(unix)]
             [
-                "approve" | "revisions" | "revision" | "pin" | "preflight" | "review",
+                "rollback" | "approve" | "revisions" | "revision" | "pin" | "preflight" | "review",
                 ..,
             ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
@@ -236,12 +237,51 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             let id = revisions::approve(&root, &history, proposal).map_err(|e| e.to_string())?;
             serde_json::json!({"workspace":root,"revision":id})
         }
+        ["rollback", target, opts @ ..] if matches!(opts, [] | ["--preview"]) => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            let active = history
+                .revisions
+                .last()
+                .ok_or("no active project contract")?;
+            let proposed = revisions::restoration(&history, target).map_err(|e| e.to_string())?;
+            let diff: serde_json::Value =
+                serde_json::from_str(&diff_values(&active.proposal, &proposed)?)
+                    .map_err(|e| e.to_string())?;
+            let preview = serde_json::json!({"workspace":root,"head":active.id,"strategy_from":target,"changes":diff,"proposal":proposed});
+            if !opts.is_empty() {
+                preview
+            } else {
+                if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                    return Err("review and confirm the rollback in an interactive terminal".into());
+                }
+                let mut err = std::io::stderr().lock();
+                writeln!(
+                    err,
+                    "{}\nType restore to use this strategy for newly pinned work.",
+                    serde_json::to_string_pretty(&preview).map_err(|e| e.to_string())?
+                )
+                .and_then(|()| err.flush())
+                .map_err(|e| e.to_string())?;
+                let mut answer = String::new();
+                std::io::stdin()
+                    .lock()
+                    .take(32)
+                    .read_line(&mut answer)
+                    .map_err(|e| e.to_string())?;
+                if answer.trim_end_matches(['\r', '\n']) != "restore" {
+                    return Err("rollback cancelled".into());
+                }
+                let id = revisions::restore_strategy(&root, &history, target, proposed)
+                    .map_err(|e| e.to_string())?;
+                serde_json::json!({"head":id,"strategy_from":target})
+            }
+        }
         ["revisions"] => {
             let history = History::read(&root).map_err(|e| e.to_string())?;
             let revisions: Vec<_> = history
                 .revisions
                 .iter()
-                .map(|r| serde_json::json!({"id":r.id,"objective":r.proposal.contract.objective}))
+                .map(|r| serde_json::json!({"id":r.id,"objective":r.proposal.contract.objective,"strategy_from":r.strategy_from}))
                 .collect();
             let pins: std::collections::BTreeMap<_, _> = history
                 .pins

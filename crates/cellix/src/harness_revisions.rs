@@ -40,6 +40,8 @@ impl Workspace {
 #[serde(deny_unknown_fields)]
 pub struct Revision {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_from: Option<String>,
     pub proposal: Proposal,
 }
 
@@ -72,8 +74,12 @@ fn revision_id(
     root: &Workspace,
     previous: Option<&str>,
     proposal: &Proposal,
+    strategy_from: Option<&str>,
 ) -> io::Result<String> {
-    let mut value = serde_json::to_value((1, root, previous, proposal))?;
+    let mut value = match strategy_from {
+        Some(source) => serde_json::to_value((2, root, previous, proposal, source))?,
+        None => serde_json::to_value((1, root, previous, proposal))?,
+    };
     value.sort_all_objects();
     let bytes = serde_json::to_vec(&value)?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -190,7 +196,7 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1 | 3)
+        if !matches!(history.schema_version, 1 | 3 | 5)
             || history.workspace != workspace
             || history.schema_version == 1 && !history.reviews.is_empty()
         {
@@ -199,9 +205,26 @@ impl History {
             ));
         }
         let mut previous = None;
+        let mut seen = BTreeMap::new();
+        let mut previous_contract = None;
         for revision in &history.revisions {
+            if let Some(source) = &revision.strategy_from
+                && (history.schema_version < 5
+                    || seen.get(source.as_str()).copied() != Some(&revision.proposal.strategy)
+                    || previous_contract != Some(&revision.proposal.contract))
+            {
+                return Err(invalid("invalid restored strategy or changed contract"));
+            }
+            seen.insert(revision.id.as_str(), &revision.proposal.strategy);
+            previous_contract = Some(&revision.proposal.contract);
             harness::parse(&serde_json::to_vec(&revision.proposal)?).map_err(invalid)?;
-            if revision_id(&workspace, previous, &revision.proposal)? != revision.id {
+            if revision_id(
+                &workspace,
+                previous,
+                &revision.proposal,
+                revision.strategy_from.as_deref(),
+            )? != revision.id
+            {
                 return Err(invalid(
                     "approval record has an inconsistent revision history",
                 ));
@@ -265,11 +288,70 @@ pub fn approve(root: &Path, expected: &History, proposal: Proposal) -> io::Resul
         if record.head() != expected.head() {
             return Err(invalid("the approved revision changed during review"));
         }
-        id = revision_id(&record.workspace, record.head(), &proposal)?;
+        id = revision_id(&record.workspace, record.head(), &proposal, None)?;
         record.revisions.push(Revision {
+            strategy_from: None,
             id: id.clone(),
             proposal,
         });
+        Ok(true)
+    })?;
+    Ok(id)
+}
+
+/// Reconstruct only the earlier execution strategy. The active contract supplies
+/// the requirements and resource boundary and the usual parser checks compatibility.
+pub fn restoration(history: &History, target: &str) -> io::Result<Proposal> {
+    let current = history
+        .revisions
+        .last()
+        .ok_or_else(|| invalid("no active project contract"))?;
+    let previous = history.revision(target)?;
+    let mut data = serde_json::to_value(&current.proposal)?;
+    data["strategy"] = serde_json::to_value(&previous.proposal.strategy)?;
+    harness::parse(&serde_json::to_vec(&data)?).map_err(invalid)
+}
+
+pub fn restore_strategy(
+    root: &Path,
+    expected: &History,
+    target: &str,
+    shown: Proposal,
+) -> io::Result<String> {
+    let mut id = String::new();
+    update(root, |record| {
+        if record.workspace != expected.workspace {
+            return Err(invalid("workspace changed during review"));
+        }
+        let current = record
+            .revisions
+            .last()
+            .ok_or_else(|| invalid("no active project contract"))?;
+        if expected.head() != Some(current.id.as_str()) {
+            if current.strategy_from.as_deref() == Some(target)
+                && current.proposal == shown
+                && record.revisions.iter().rev().nth(1).map(|r| r.id.as_str()) == expected.head()
+            {
+                id = current.id.clone();
+                return Ok(false);
+            }
+            return Err(invalid("the active revision changed during review"));
+        }
+        let proposal = restoration(record, target)?;
+        if proposal != shown {
+            return Err(invalid("the proposed strategy changed during review"));
+        }
+        if current.proposal == proposal {
+            id = current.id.clone();
+            return Ok(false);
+        }
+        id = revision_id(&record.workspace, record.head(), &proposal, Some(target))?;
+        record.revisions.push(Revision {
+            id: id.clone(),
+            strategy_from: Some(target.to_owned()),
+            proposal,
+        });
+        record.schema_version = record.schema_version.max(5);
         Ok(true)
     })?;
     Ok(id)

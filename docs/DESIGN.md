@@ -4210,3 +4210,12 @@ The task scope and artifact are checked again at report time. A To-do marked
 done can still receive review. An explicit share grants only the assigned bytes,
 opened component by component inside the pinned workspace. Uploads and shell
 commands have no role in this protocol.
+
+### Restoring a strategy
+
+An operator can select the strategy from any previously approved revision and
+preview it against the current contract. The usual schema and capability checks
+apply to the combination. Restoring it records a new active revision with its
+source identity in the revision digest. Concurrent changes to the approval head
+require a fresh preview. Work already pinned keeps its original revision.
+The portable proposal remains a separately reviewable source for future changes.

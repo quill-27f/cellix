@@ -9777,5 +9777,12 @@
     "title": "Pull an assigned review and return findings on the exact pinned artifact",
     "test": "an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity",
     "passes": true
+  },
+  {
+    "id": "harness-restore-approved-strategy",
+    "milestone": 27,
+    "title": "Restore an earlier execution strategy while retaining the current approval contract and work pins",
+    "test": "restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins",
+    "passes": true
   }
 ]
