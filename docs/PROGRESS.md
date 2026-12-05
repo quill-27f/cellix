@@ -6007,3 +6007,13 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   child exiting from inside the production helper leaves the same sibling,
   immediately acquirable. Cursor's remove checks existence and deletes under the
   lock, accepting the other remover's NotFound.
+
+## The gate cleared, and one precision fix (2026-12-05)
+
+- Codex cleared the seventh round's gate on b9031b2, asking one test precision: the
+  parent now `try_lock`s the sibling immediately after the child exits, proving the
+  lock is free at once rather than eventually, and the helper child exits 1 when
+  taking the lock fails, so an early failure is never reported as success.
+- One flake: `an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation` failed
+  once under the full suite's load and passed alone and on the re-run; the tree is
+  unchanged.
