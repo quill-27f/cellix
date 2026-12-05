@@ -49,7 +49,7 @@ pub(super) struct Pin {
     reasoning_effort: Option<String>,
 }
 
-fn check_id(id: &str) -> Result<(), String> {
+pub fn check_id(id: &str) -> Result<(), String> {
     if id.len() > 128
         || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
         || !id

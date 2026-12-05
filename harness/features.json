@@ -9825,13 +9825,48 @@
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
-    "passes": false
+    "passes": true
   },
   {
     "id": "harness-portable-methodology-catalog",
     "milestone": 24,
     "title": "Import a reusable methodology with pinned gates and capabilities",
     "test": "an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces",
+    "passes": true
+  },
+  {
+    "id": "harness-manual-leadership",
+    "milestone": 24,
+    "title": "Transfer logical leadership with an approved handoff and independent provider status",
+    "test": "manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback",
+    "passes": true
+  },
+  {
+    "id": "harness-external-review",
+    "milestone": 24,
+    "title": "Pull an assigned review and return findings on the exact pinned artifact",
+    "test": "an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity",
+    "passes": true
+  },
+  {
+    "id": "harness-methodology-evidence-kinds",
+    "milestone": 24,
+    "title": "Identify independent-review and executed-experiment evidence for each selected gate",
+    "test": "selected_methodologies_declare_the_evidence_each_gate_requires",
+    "passes": true
+  },
+  {
+    "id": "harness-pinned-outcome",
+    "milestone": 25,
+    "title": "Record operator acceptance against every pinned criterion and recheck changed work",
+    "test": "accepting_pinned_work_rechecks_each_criterion_and_detects_changed_evidence",
+    "passes": true
+  },
+  {
+    "id": "harness-scientific-acceptance",
+    "milestone": 25,
+    "title": "Require recorded experiment provenance and independent scoped scientific findings",
+    "test": "scientific_acceptance_requires_a_completed_compass_run_and_separate_reviews_of_its_gates",
     "passes": true
   }
 ]

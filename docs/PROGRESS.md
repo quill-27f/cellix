@@ -6105,3 +6105,41 @@ imported modules with the scientific foundation. It checked save and validate
 after removing the catalog, imported module discovery, a separately opened workspace’s
 Compass projection, missing gates, insufficient model capabilities,
 duplicate IDs, cycles and unknown prerequisites. It did not launch a provider.
+
+## Approved project harness revisions (2026-12-05)
+
+- Unix users can review and approve the saved contract and strategy, inspect earlier revisions, and pin a workspace To-do to its reviewed scope. The existing broker reads the local revision after restart. A changed or closed pinned task cannot produce a worker brief.
+- The real CLI/PTY test `active_work_keeps_its_approved_contract_when_a_proposal_is_edited` passed. It covers stale confirmation, repeat approval, separate workspaces, task edits, removal and recreation, journal rewrites, sequence overflow, symlink rejection, and persistent dispatch blockers after a broker restart. An independent review checked the store, broker and regression controls.
+- Corrected the late-terminal-reply PTY test's clean-tab assertion. It now checks the close mark on the actual file tab. Compass can legitimately display a pending-work dot elsewhere in the frame. The caret, saved content and terminal reply checks remain in the test.
+- The transfer PTY fixture uses its temporary account home so personal Compass notification counts cannot truncate its transfer status. The file-name, content and packet checks still exercise the real binary.
+- Worker isolation, provider account and billing attestation, native execution and Windows approval storage remain unverified. The broker denies every harness dispatch. Adoption and task binding confer no execution permission.
+
+## Manual project leadership and handoff (2026-12-05)
+
+- The Unix workspace approval record now preserves operator-reported leadership changes and provider availability. The CLI and live broker can read the same approved contract, current lead, coordination sequence, pinned work and blockers. A retry retrieves its original handoff. Marking a provider available leaves the lead unchanged.
+- The real CLI/PTY test `manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_failback` passed using deterministic provider labels. It exercises both transfer directions, stale and competing requests, an unavailable provider, edited work, original receipts and a real broker restart. `handoff_keeps_live_work_visible_among_retired_pins` passed with 70 retired pins and open, in-progress and legacy mirrored work. The approved-contract PTY also passed its new cross-source collision and hard-linked journal checks.
+- Independent review led to work ordering that keeps in-progress items ahead of retired pins. Historical receipts resolve their pinned proposal even after a repository edit. These checks cover logical coordination and recovery. No provider session received a task, no account was billed, and native worker authorization remains pending.
+
+## External review of a pinned work item (2026-12-05)
+
+A local operator can assign a review of a pinned workspace To-do to a named
+external participant. A real Cellix binary on a PTY approved the fixture, and
+separate stdio processes claimed, retrieved and reported on its evidence. The
+test passed for a wrong actor, a concurrent claim, retry after reconnect,
+changed evidence, a native To-do marked done and cancellation. The reported
+finding stayed unverified as an acceptance judgment. The fixture used a protocol
+client. It did not use a paid provider or an authenticated Claude Desktop chat.
+
+## Acceptance evidence on pinned To-dos (2026-12-05)
+
+The terminal now collects evidence against the exact task, contract criteria and
+methodological gates. Work completion, external review, and operator acceptance
+remain distinct. Reviews declare their scope. Changes requested or inconclusive
+findings require explicit follow-up, and the proof includes those findings.
+Reopening the work or changing a file triggers revalidation.
+
+The guarded engineering, publication and external-review PTY cases passed through
+real local CLI and stdio processes. Scientific inputs were deterministic fixtures.
+The scenarios covered changed files during confirmation, missing independent
+review, review by the implementer, wrong gate, pending and adverse findings,
+and idempotent approval. The larger integration still requires its release gate.

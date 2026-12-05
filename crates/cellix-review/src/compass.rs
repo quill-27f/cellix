@@ -2168,7 +2168,7 @@ fn side_paths(root: &Path, repository: bool) -> Vec<SidePath> {
 
 /// The most runs read, and the largest results file: enough for a study, a bound on a sweep.
 const MOST_RUNS: usize = 200;
-const MOST_RESULTS_BYTES: u64 = 1_000_000;
+pub const MOST_RESULTS_BYTES: u64 = 1_000_000;
 /// Numbers in a results file that say where a run is, not how it did.
 const NOT_METRICS: [&str; 10] = [
     "progress", "started", "finished", "start", "end", "epoch", "epochs", "step", "steps", "seed",
@@ -2258,6 +2258,67 @@ fn research(root: &Path) -> Research {
         paper,
         out_of_date: Vec::new(),
     }
+}
+
+/// Files underlying an operator-reviewed experiment. The result uses the same
+/// reader as Compass charts. Filenames are relative to its run directory.
+pub struct RunEvidence {
+    pub config: String,
+    pub trace: String,
+}
+
+pub fn executed_run_record(path: &str, bytes: &[u8]) -> Option<RunEvidence> {
+    let parts: Vec<_> = path.split('/').collect();
+    let ["runs", folder, "results.json"] = parts.as_slice() else {
+        return None;
+    };
+    if folder.is_empty() || folder.starts_with('.') || bytes.len() as u64 > MOST_RESULTS_BYTES {
+        return None;
+    }
+    let fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    // Relative filenames keep references with their experiment when moved.
+    let reference = |key: &str, fallback: &str| {
+        let name = match fields.get(key) {
+            Some(v) => v.as_str()?,
+            None => fallback,
+        };
+        (!name.is_empty()
+            && name.len() <= 256
+            && !name.starts_with('.')
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control)
+            && name != "results.json")
+            .then(|| format!("runs/{folder}/{name}"))
+    };
+    let config = reference("config_file", "config.json")?;
+    let trace = reference("execution_log", "history.jsonl")?;
+    if config == trace {
+        return None;
+    }
+    let run = parse_run(fields, (*folder).into(), path.into(), 0);
+    let known = |text: &Option<String>| text.as_ref().is_some_and(|s| !s.trim().is_empty());
+    (run.completed()
+        && !run.status_inferred
+        && known(&run.dataset)
+        && known(&run.evaluation_protocol)
+        && (!run.metrics.is_empty() || !run.note.trim().is_empty()))
+    .then_some(RunEvidence { config, trace })
+}
+
+/// Apply the chart reader's history semantics to bytes already opened within the
+/// workspace. Other explicitly linked execution logs are read by the operator.
+pub fn recorded_trace(path: &str, bytes: &[u8]) -> bool {
+    if path.ends_with("/history.jsonl") {
+        return String::from_utf8_lossy(bytes).lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()
+                .is_some_and(|value| {
+                    history_step(&value)
+                        .is_some_and(|(_, metrics)| metrics.values().any(|n| n.as_f64().is_some()))
+                })
+        });
+    }
+    !bytes.is_empty() && bytes.iter().any(|b| !b.is_ascii_whitespace())
 }
 
 /// A run from its results file, taking what's there in the shapes people write: its metrics
@@ -4244,13 +4305,23 @@ pub fn read_history(path: &Path) -> RunHistory {
             None => bytes.clear(),
         }
     }
+    history_series(&bytes)
+}
+
+fn history_step(
+    value: &serde_json::Value,
+) -> Option<(f64, &serde_json::Map<String, serde_json::Value>)> {
+    Some((value["step"].as_f64()?, value["metrics"].as_object()?))
+}
+
+fn history_series(bytes: &[u8]) -> RunHistory {
     // Each metric keeps its first appearance's place, so the legend follows the file.
     let mut order: Vec<String> = Vec::new();
     // (step's bits, metric's name) -> value, the last line winning, folded in file order.
     let mut seen: std::collections::HashMap<(u64, String), f64> = std::collections::HashMap::new();
     // The latest complete lines: the file grows by append, and a final line without a
     // trailing newline counts once it's whole.
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(bytes);
     let mut lines: Vec<&str> = text.lines().collect();
     if lines.len() > MOST_HISTORY_LINES {
         lines.drain(..lines.len() - MOST_HISTORY_LINES);
@@ -4259,10 +4330,7 @@ pub fn read_history(path: &Path) -> RunHistory {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        let Some(step) = value["step"].as_f64() else {
-            continue;
-        };
-        let Some(metrics) = value["metrics"].as_object() else {
+        let Some((step, metrics)) = history_step(&value) else {
             continue;
         };
         for (name, number) in metrics {

@@ -341,6 +341,28 @@ To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.
 
+On Unix, `cellix harness approve` reviews the saved proposal and records an immutable local
+revision. Copy its full revision ID to `cellix harness pin '#1' REVISION_ID`. That To-do's
+brief will keep the reviewed contract and strategy across subsequent edits. Inspect the
+history with `cellix harness revisions` or read a full snapshot with `cellix harness revision ID`.
+With the workspace broker running, `cellix harness preflight TODO_ID` reports the execution
+blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
+and provider account support.
+
+To name or transfer the project lead, read `cellix harness leadership`. Use the reported
+sequence and approved revision with
+`cellix harness transfer SEQUENCE REVISION REQUEST_ID PROVIDER "Reason"` and confirm
+in the terminal. Use a fresh request ID for each change. Repeating the exact command
+recovers its original receipt. The receipt names the previous lead and captures the
+pending work, blocked work and pinned revisions for the incoming lead.
+
+Report provider status independently with
+`cellix harness availability SEQUENCE REVISION REQUEST_ID PROVIDER unavailable "Reason"`.
+The other supported states are `available` and `unknown`. Updating availability leaves
+leadership and task ownership in place. `cellix harness leadership REQUEST_ID` retrieves
+a saved handoff. `cellix harness leadership --broker` reads current state from the live
+workspace broker. Approved contracts can be inspected with `cellix harness revision ID`.
+
 For an existing repository, `cellix harness assess .` lists the project markers
 it could observe and the modules they suggest. Use those suggestions in the
 survey or pass them to `preview --module`. Add project-specific acceptance
@@ -1067,3 +1089,27 @@ Open Font License, and [Twemoji](crates/cellix-render/fonts/LICENSE-Twemoji.txt)
 Mozilla ([twemoji-colr](https://github.com/mozilla/twemoji-colr) 0.7.0, unchanged): the emoji are
 by Twitter and other contributors, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 and the font's build is under the Apache 2.0 license.
+
+### Review a pinned task from an external client
+
+After a task has an approved revision, assign a review from that workspace using
+`cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT`. The assignment
+records the artifact's path and SHA-256. Add `--share-artifact` to share that
+specific file's bytes through MCP (24 KiB maximum). Otherwise the reviewer needs
+its own access to the named workspace file.
+
+Start the local stdio server with `--allow-reviews REVIEWER`. The
+`review_assignment` tool can list that reviewer's pending assignments, claim
+one with a reusable claim key, read the explicitly shared evidence, and submit
+a finding about the original digest. The local operator can inspect or cancel it
+with `cellix harness review show KEY` or `cellix harness review cancel KEY`.
+A report keeps its attribution and verdict. Acceptance is a separate decision.
+
+To validate completed harness work, run `cellix harness acceptance checklist TODO_ID`
+and save the JSON. For each criterion, record the observed result, its
+workspace-relative evidence file and any required review key. With a completed
+To-do, `cellix harness accept TODO_ID --evidence checklist.json` displays the
+receipts for confirmation. `cellix harness acceptance show TODO_ID` checks the
+current files against the recorded decision. For an independent gate, use
+`cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT --gate "exact gate text"`.
+A follow-up review can identify the finding it resolves with `--resolves KEY`.

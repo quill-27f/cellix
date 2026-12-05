@@ -368,6 +368,32 @@ pub fn replay(events: &[Event]) -> (Vec<Item>, u64) {
     (items, next)
 }
 
+/// Validate explicit sequence numbers before replaying an untrusted journal.
+pub fn checked_replay(events: &[Event]) -> io::Result<(Vec<Item>, u64)> {
+    let mut largest = 0;
+    let mut additions = 0u64;
+    for event in events {
+        match event {
+            Event::Add { number, .. } => {
+                largest = largest.max(number.unwrap_or(0));
+                additions += 1;
+            }
+            Event::Number { numbers, .. } => {
+                largest = largest.max(numbers.iter().map(|n| n.number).max().unwrap_or(0));
+            }
+            Event::Replace { items, .. } => {
+                largest = largest.max(items.iter().filter_map(|i| i.number).max().unwrap_or(0));
+                additions += items.len() as u64;
+            }
+            _ => {}
+        }
+    }
+    if largest > u64::MAX - additions - 2 {
+        return Err(io::Error::other("Work log numbers need local review."));
+    }
+    Ok(replay(events))
+}
+
 /// The number `wanted` stands for once the sequence has reached `next`: itself when no
 /// number at or past it was given yet, the next free one when another writer took it first.
 fn take_number(next: &mut u64, wanted: Option<u64>) -> u64 {

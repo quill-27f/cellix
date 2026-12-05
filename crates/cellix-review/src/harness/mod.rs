@@ -21,6 +21,10 @@ pub struct Module {
     requires: Vec<String>,
     required_capabilities: Vec<String>,
     gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    independent_gates: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    executed_run_gates: Vec<String>,
 }
 
 pub fn modules() -> Vec<Module> {
@@ -52,6 +56,31 @@ pub struct Contract {
 pub struct ModuleRef {
     pub id: String,
     pub version: u16,
+}
+
+impl Contract {
+    /// Gates that require findings from an independent review.
+    pub fn independent_gates(&self) -> BTreeSet<String> {
+        self.evidence_gates(|module| &module.independent_gates)
+    }
+
+    /// Gates that require evidence from an executed experiment.
+    pub fn executed_run_gates(&self) -> BTreeSet<String> {
+        self.evidence_gates(|module| &module.executed_run_gates)
+    }
+
+    fn evidence_gates(&self, select: fn(&Module) -> &[String]) -> BTreeSet<String> {
+        modules()
+            .iter()
+            .chain(&self.extensions)
+            .filter(|module| {
+                self.modules
+                    .iter()
+                    .any(|pin| pin.id == module.id && pin.version == module.version)
+            })
+            .flat_map(|module| select(module).iter().cloned())
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]

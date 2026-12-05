@@ -1,5 +1,7 @@
 //! Read-only MCP resources. The launcher selects the workspace and what to share.
 //! No request can select a file path or dispatch a broker operation.
+#[cfg(unix)]
+mod reviews;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -9,15 +11,16 @@ use serde_json::{Value, json};
 const WORKSPACE: &str = "cellix://workspace/identity";
 const PREVIEW: &str = "cellix://workspace/harness-preview";
 const FRAME_LIMIT: usize = 64 * 1024;
-const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview]\ncellix mcp config NAME --workspace DIR [--share-preview]";
+const USAGE: &str = "cellix mcp serve --workspace DIR [--share-preview] [--allow-reviews NAME]\ncellix mcp config NAME --workspace DIR [--share-preview] [--allow-reviews NAME]";
 
 struct Resources {
     identity: String,
     share_preview: bool,
+    reviewer: Option<String>,
 }
 
 impl Resources {
-    fn open(root: &Path, share: bool) -> io::Result<Self> {
+    fn open(root: &Path, share: bool, reviewer: Option<&str>) -> io::Result<Self> {
         // A stdio server has its own process. Relative opens stay anchored to this
         // directory even if it is renamed while a client connects.
         std::env::set_current_dir(root)?;
@@ -29,8 +32,13 @@ impl Resources {
             Self::read_preview()?;
         }
         Ok(Self {
-            identity: json!({"workspace": root, "access": "read-only"}).to_string(),
+            identity: match reviewer {
+                Some(name) => json!({"workspace":root,"access":"assigned-reviews","reviewer":name}),
+                None => json!({"workspace":root,"access":"read-only"}),
+            }
+            .to_string(),
             share_preview: share,
+            reviewer: reviewer.map(str::to_string),
         })
     }
 
@@ -86,11 +94,25 @@ fn answer(msg: &Value, phase: &mut Phase, resources: &Resources) -> Option<Value
                 return Some(error(id, -32602, "Invalid initialization parameters"));
             }
             *phase = Phase::Initializing;
-            json!({"protocolVersion":"2025-11-25","capabilities":{"resources":{}},
+            json!({"protocolVersion":"2025-11-25","capabilities":if resources.reviewer.is_some(){json!({"resources":{},"tools":{}})}else{json!({"resources":{}})},
                 "serverInfo":{"name":"cellix","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
         _ if *phase != Phase::Ready => return Some(error(id, -32002, "Initialization required")),
+        #[cfg(unix)]
+        "tools/list" if resources.reviewer.is_some() => json!({"tools":[reviews::tool()]}),
+        #[cfg(unix)]
+        "tools/call" if resources.reviewer.is_some() => {
+            if params["name"] != "review_assignment" {
+                return Some(error(id, -32602, "Unknown review tool"));
+            }
+            match reviews::call(resources.reviewer.as_deref()?, &params["arguments"]) {
+                Ok(value) => {
+                    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
+                }
+                Err(e) => json!({"isError":true,"content":[{"type":"text","text":e.to_string()}]}),
+            }
+        }
         "resources/list" => resources.list(),
         "resources/read" => {
             let Some(uri) = params["uri"].as_str() else {
@@ -139,7 +161,7 @@ fn serve(resources: Resources, mut input: impl BufRead, mut out: impl Write) -> 
 
 /// A configuration fragment is printable even when the Desktop application is closed.
 /// The user chooses the entry name, so several projects can coexist in one client.
-fn client_config(name: &str, root: &str, share: bool) -> io::Result<Value> {
+fn client_config(name: &str, root: &str, flags: &[&str]) -> io::Result<Value> {
     if name.is_empty()
         || name.len() > 80
         || !name
@@ -161,9 +183,7 @@ fn client_config(name: &str, root: &str, share: bool) -> io::Result<Value> {
         root.to_str()
             .ok_or_else(|| io::Error::other("workspace path must be UTF-8"))?,
     ];
-    if share {
-        args.push("--share-preview");
-    }
+    args.extend_from_slice(flags);
     let program = cellix::hold::own_program()?;
     let program = program
         .to_str()
@@ -176,12 +196,41 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if let ["config", name, "--workspace", root, options @ ..] = args
-        && matches!(options, [] | ["--share-preview"])
-    {
-        return match client_config(name, root, !options.is_empty()) {
-            Ok(config) => {
-                println!("{config:#}");
+    let (root, flags, config) = match args {
+        ["config", name, "--workspace", root, flags @ ..] => (*root, flags, Some(*name)),
+        ["serve", "--workspace", root, flags @ ..] => (*root, flags, None),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut share = false;
+    let mut reviewer = None;
+    let mut options = flags.iter().copied();
+    while let Some(flag) = options.next() {
+        match flag {
+            "--share-preview" if !share => share = true,
+            #[cfg(unix)]
+            "--allow-reviews" if reviewer.is_none() => {
+                let Some(name) = options
+                    .next()
+                    .filter(|n| cellix::harness_revisions::reviews::name(n))
+                else {
+                    eprintln!("Select a named reviewer.");
+                    return ExitCode::FAILURE;
+                };
+                reviewer = Some(name);
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(name) = config {
+        return match client_config(name, root, flags) {
+            Ok(value) => {
+                println!("{value:#}");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -190,15 +239,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
         };
     }
-    let (root, share) = match args {
-        ["serve", "--workspace", root] => (*root, false),
-        ["serve", "--workspace", root, "--share-preview"] => (*root, true),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match Resources::open(Path::new(root), share)
+    match Resources::open(Path::new(root), share, reviewer)
         .and_then(|resources| serve(resources, io::stdin().lock(), io::stdout().lock()))
     {
         Ok(()) => ExitCode::SUCCESS,

@@ -4204,3 +4204,94 @@ Catalog inspection uses the same ordering and validation as preview. Opening a
 previously saved proposal requires no external catalog. Built-in IDs
 are reserved. Unknown dependencies, cycles, unsupported versions, or missing
 required gates prevent activation. Capability checks cover every selected module.
+
+### Approved revisions and pinned work
+
+On Unix, `cellix harness approve` shows the saved proposal and changes from the current
+approved revision. The user confirms in an interactive terminal. Under the existing
+settings lock, Cellix checks the proposal and prior head again. Simultaneous edits
+require a new review. Repeating approval of the current revision returns its existing ID.
+
+Each workspace has a private record under `~/.config/cellix/harness-revisions/`, keyed
+by a versioned SHA-256 digest of its canonical path bytes. The record includes the canonical workspace path, device and
+directory inode. Replacing the directory invalidates the association. An update syncs
+a complete replacement file, renames it and syncs its directory. A revision ID is the
+SHA-256 of the versioned, sorted-key JSON encoding of the workspace identity, parent
+revision and validated proposal. History preserves each approved contract and strategy.
+
+`cellix harness pin TODO REVISION_ID` pins the stable To-do ID, its outcome and its
+description to the current approved revision. Each pin retains the digest and byte length
+of the journal observed during binding. Replay checks that history still matches and the
+same item survived subsequent removals, list replacements and group clearing. The To-do log owns current
+task state. Repeating the same binding is safe. `harness brief` includes the pinned
+proposal even if the repository proposal is edited or replaced. Preparing a pinned work
+brief requires a complete, confined To-do log and an open item with its pinned scope. `harness revisions`
+lists the head, history and work bindings. `harness revision ID` shows a complete snapshot.
+
+`cellix harness preflight TODO_ID` asks the existing workspace broker to check its own
+approval record. Its JSON describes the pinned revision, removed or changed work and
+unavailable execution guarantees. Blocked preflight exits unsuccessfully. This release
+cannot attest an isolated worker or a subscription-backed account, so the broker grants
+no harness dispatch. The approval digest detects inconsistency. It cannot authenticate
+a person against another process running as the same local account.
+
+### Manual leadership and provider status
+
+The first manual coordination change promotes a version 1 local approval record to
+version 2 in the same atomic replacement, preserving its revision IDs and pins. Older
+binaries reject version 2. A workspace approval record owns its operator-reported
+coordination sequence. Each
+transition carries an idempotency key, the observed sequence and approved revision, the
+prior lead and target provider status, a reason and a timestamp. A retry of the original
+request returns its original receipt even after later changes. A different request with
+a stale sequence or revision fails. Recording a provider status leaves the current lead
+and work pins in place. A transfer to a provider reported unavailable is refused.
+
+A transfer captures local To-do and approval state at the recorded transition. The
+handoff includes up to 64 items, with live in-progress and pending work first. Counts
+identify any omitted items and observed closed or missing pins. Pinned
+items preserve their original outcomes, revisions and blockers. A missing or unreadable
+journal carries an explicit state. Doing items need an ownership check. No transfer
+starts a worker, changes a To-do, moves a worktree or asserts that an external client
+received the handoff. The current report includes the approved proposal. Reading a historical receipt resolves
+the contract and strategy from its exact approved revision.
+The CLI writes under the existing settings lock. Both it and the broker read the same
+atomically replaced record. Legacy mirrored tasks with read-time IDs use their To-do
+number in the handoff.
+
+An external review belongs to one workspace, existing To-do, approved task
+revision, launcher-granted reviewer identity and artifact digest. The approval
+history stores the assignment, claim key and result. An interrupted stdio
+connection recovers its existing claim. Concurrent claim keys cannot take it.
+The task scope and artifact are checked again at report time. A To-do marked
+done can still receive review. An explicit share grants only the assigned bytes,
+opened component by component inside the pinned workspace. Uploads and shell
+commands have no role in this protocol.
+
+### Accepting an outcome
+
+A pinned To-do can finish implementation and still await acceptance. The local
+approval record retains the operator's checklist, work history fingerprint,
+artifact digests, relevant independent findings and decision time. The checklist
+contains the outcome and every criterion and gate from the approved revision.
+Cellix shows this evidence and recomputes it under the approval lock at
+confirmation. A later change to the work or evidence requires revalidation.
+Accepted receipts remain available as historical decisions.
+
+Scientific and publication modules declare which gates require separate reviews.
+An assigned reviewer pulls the named evidence and its requested criteria.
+Outstanding reviews and adverse findings must be resolved. A correction cites the
+previous finding when assigned, so ordering survives a clock adjustment.
+Subject and reviewer identities use local workspace grants and recorded To-do
+ownership. Shared accounts and external aliases depend on the operator's
+knowledge of who controls them.
+
+The experiment gate checks the existing Compass run record, its explicit
+completion status, dataset, evaluation protocol and reported result. A negative
+or inconclusive result can be described in the run's notes. The run's JSON
+configuration and execution trace are also hashed. The defaults are
+`config.json` and `history.jsonl` in the run directory. Optional
+`config_file` and `execution_log` fields select other local filenames.
+A training history must contain a step with a measured series. These records
+are reported execution evidence. The decision also requires the scientific
+reviews declared by the methodology.
