@@ -9826,5 +9826,19 @@
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
     "passes": false
+  },
+  {
+    "id": "mcp-work-requests",
+    "milestone": 22,
+    "title": "Request reviewable work from an authorized external participant",
+    "test": "an_external_work_request_is_scoped_idempotent_and_visible_in_native_todos",
+    "passes": true
+  },
+  {
+    "id": "mcp-work-boundary",
+    "milestone": 22,
+    "title": "Keep externally requested work in its authorized workspace journal",
+    "test": "mcp_work_requests_reject_redirected_metadata_and_shared_file_links",
+    "passes": true
   }
 ]

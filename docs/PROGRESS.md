@@ -6095,3 +6095,18 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   incompatible scientific records, task deletion, and workspace evidence bounds. Reviewed
   actual terminal renders of engineering, research and 100-column navigation in scenes
   235–237. Scientific values in those captures belong to synthetic fixtures.
+
+## External work requests and their receipts (2026-12-05)
+
+A local MCP launcher can grant one named participant permission to request reviewable
+work in one workspace. A retry resolves to the same native To-do. Receipts show when
+the user edits the requested scope or retires the task. This path grants no worker
+launch or spending authority. The external writer checks its journal limit before
+appending and checks metadata ownership and links on the opened files. The attached
+preview reader also checks the opened proposal's link count.
+
+A real local stdio smoke created one To-do for two identical requests. The integration
+fixtures cover a second participant, a reopened process, modified acceptance criteria,
+retired and reused IDs, the pending limit, a nearly full journal, and linked metadata.
+Live external agent dispatch, independent evidence submission, and paid-resource
+authorization remain separate milestones.

@@ -4181,12 +4181,21 @@ The proposal is editable project content. Activation will require a separately
 approved snapshot. The broker will enforce that snapshot on every dispatch and
 acceptance, including requests from a native client.
 
-The read-only MCP process takes its workspace from the launch arguments and
+The MCP process takes its workspace from the launch arguments and
 uses local stdio. Its resource list exposes the workspace identity. With
 `--share-preview` it also exposes the current proposal. Every read validates
 the bounded regular file at the fixed workspace-relative name. Repository text
 remains untrusted. An invalid edit makes that resource unavailable until repaired. Remote workspaces
 require a separately authorized transport on the machine that owns the folder.
+
+A local Unix launcher may separately grant a named participant two work-request
+operations. Cellix maps its request key to a stable, participant-scoped To-do
+identifier and records the outcome and acceptance criteria in the existing journal.
+External status reads return only that item’s identifier and lifecycle state.
+The service opens the journal relative to held workspace and metadata directory
+descriptors, refuses redirected or multiply linked logs, and serializes external
+writers while checking the original request for retries. Execution and human
+acceptance remain under the project's own controls.
 
 The command palette opens the survey in the active workspace's terminal using
 the executable and separate arguments. The ordinary workspace path stays

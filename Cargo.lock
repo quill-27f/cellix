@@ -981,10 +981,12 @@ name = "cellix-review"
 version = "0.26.0"
 dependencies = [
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "similar",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

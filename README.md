@@ -337,6 +337,17 @@ workspace identity and the explicitly shared preview. A new resource read picks 
 the integration. The commands in this section configure a proposal and start
 no agent sessions.
 
+On macOS and Linux, the launcher can also grant a named participant the ability
+to request work. Add `--allow-work-requests desktop-designer` to the server
+arguments or the configuration command. `request_work` takes a stable request
+key, an outcome, and acceptance criteria. The item appears in the workspace’s
+To-dos for review. The same key recovers the original item on retry.
+`work_status` reads that participant’s item by key. Each participant can have
+up to five open requests. A changed outcome or acceptance criterion returns
+`scope_changed`. A deleted task returns `removed`, even if its ID is reused.
+When the shared journal reaches 8 MiB, new external writes require local review.
+Worker launch and spending have separate permissions.
+
 To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.

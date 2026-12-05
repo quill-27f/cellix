@@ -5,11 +5,18 @@ use std::process::{Command, Output, Stdio};
 use serde_json::{Value, json};
 
 fn exchange(root: &Path, share: bool, messages: &[Value]) -> Output {
+    exchange_with(
+        root,
+        if share { &["--share-preview"] } else { &[] },
+        messages,
+    )
+}
+
+fn exchange_with(root: &Path, flags: &[&str], messages: &[Value]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cellix"));
-    cmd.args(["mcp", "serve", "--workspace"]).arg(root);
-    if share {
-        cmd.arg("--share-preview");
-    }
+    cmd.args(["mcp", "serve", "--workspace"])
+        .arg(root)
+        .args(flags);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -106,8 +113,13 @@ fn stdio_client_can_only_read_explicitly_shared_workspace_resources() {
 fn a_linked_harness_preview_is_refused_before_mcp_initializes() {
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::NamedTempFile::new().unwrap();
-    std::os::unix::fs::symlink(outside.path(), dir.path().join(cellix::harness::FILE_NAME))
-        .unwrap();
+    let candidate = cellix::harness::preview("Private objective", &[], &[], None).unwrap();
+    std::fs::write(outside.path(), serde_json::to_vec(&candidate).unwrap()).unwrap();
+    let proposal = dir.path().join(cellix::harness::FILE_NAME);
+    std::fs::hard_link(outside.path(), &proposal).unwrap();
+    assert!(!exchange(dir.path(), true, &[]).status.success());
+    std::fs::remove_file(&proposal).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &proposal).unwrap();
     assert!(!exchange(dir.path(), true, &[]).status.success());
     assert!(exchange(dir.path(), false, &[]).status.success());
 }
@@ -184,8 +196,172 @@ fn an_attached_mcp_reader_picks_up_valid_edits_and_rejects_an_invalid_revision()
     assert_eq!(objective(read(2)), "First objective");
     save("Revised objective");
     assert_eq!(objective(read(3)), "Revised objective");
-    std::fs::write(path, "invalid").unwrap();
+    std::fs::write(&path, "invalid").unwrap();
     assert!(read(4)["error"].is_object());
+    let other = tempfile::tempdir().unwrap();
+    let private = other.path().join(cellix::harness::FILE_NAME);
+    let unrelated = cellix::harness::preview("Unshared objective", &[], &[], None).unwrap();
+    std::fs::write(&private, serde_json::to_vec(&unrelated).unwrap()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::hard_link(&private, &path).unwrap();
+    assert!(read(5)["error"].is_object());
     drop(input);
     assert!(child.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_external_work_request_is_scoped_idempotent_and_visible_in_native_todos() {
+    use cellix_review::todos;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let call = |name: &str, args: Value| json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let ask = |participant: &str, messages: &[Value]| {
+        let mut rpc = vec![
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"client-supplied-name","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        ];
+        rpc.extend_from_slice(messages);
+        let output = exchange_with(root, &["--allow-work-requests", participant], &rpc);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let request = call(
+        "request_work",
+        json!({"key":"contrast","outcome":"Improve chart contrast","acceptance":["Check the selected chart in light and dark themes."]}),
+    );
+    let status = call("work_status", json!({"key":"contrast"}));
+    let results = ask(
+        "designer",
+        &[request.clone(), request.clone(), status.clone()],
+    );
+    assert!(results[0]["result"]["capabilities"]["tools"].is_object());
+    assert_eq!(results[1]["result"], results[2]["result"]);
+    let parse = |v: &Value| {
+        serde_json::from_str::<Value>(v["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(parse(&results[3])["status"], "awaiting_approval");
+    let items = todos::list(root);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].description.contains("light and dark"));
+    assert_eq!(items[0].source, "mcp:designer");
+    let forbidden = ask("scientist", std::slice::from_ref(&status));
+    assert_eq!(forbidden[1]["result"]["isError"], true);
+    let collision = ask(
+        "designer",
+        &[call(
+            "request_work",
+            json!({"key":"contrast","outcome":"Something else","acceptance":["Check it"]}),
+        )],
+    );
+    assert_eq!(collision[1]["result"]["isError"], true);
+    todos::set(root, &items[0].id, todos::State::Done).unwrap();
+    assert_eq!(
+        parse(&ask("designer", std::slice::from_ref(&status))[1])["status"],
+        "awaiting_validation"
+    );
+    todos::describe(root, &items[0].id, "Revised acceptance").unwrap();
+    assert_eq!(
+        parse(&ask("designer", std::slice::from_ref(&status))[1])["status"],
+        "scope_changed"
+    );
+    todos::remove(root, &items[0].id).unwrap();
+    assert_eq!(parse(&ask("designer", &[request])[1])["status"], "removed");
+    assert!(todos::list(root).is_empty());
+    todos::add_as(
+        root,
+        &items[0].id,
+        todos::New {
+            text: "Private replacement",
+            source: "native",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let receipt = parse(&ask("designer", &[status])[1]);
+    assert_eq!(receipt["status"], "removed");
+    assert!(!receipt.to_string().contains("replacement"));
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_work_requests_reject_redirected_metadata_and_shared_file_links() {
+    use cellix_review::todos::external::Participant;
+    use std::{fs, os::unix::fs::symlink};
+    let project = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let metadata = project.path().join(".cellix");
+    let private = elsewhere.path().join("unrelated");
+    fs::write(&private, "").unwrap();
+    let participant = Participant::new(project.path(), "reviewer").unwrap();
+    let ask = || {
+        participant.task(
+            "review",
+            Some(("Check the controls", &["Verify focus order".into()])),
+        )
+    };
+    symlink(elsewhere.path(), &metadata).unwrap();
+    assert!(ask().is_err());
+    fs::remove_file(&metadata).unwrap();
+    fs::create_dir(&metadata).unwrap();
+    fs::hard_link(&private, metadata.join("todos.jsonl")).unwrap();
+    assert!(ask().is_err());
+    assert_eq!(fs::read_to_string(&private).unwrap(), "");
+    fs::remove_file(metadata.join("todos.jsonl")).unwrap();
+    fs::remove_file(metadata.join(".gitignore")).unwrap();
+    fs::hard_link(&private, metadata.join(".gitignore")).unwrap();
+    assert!(ask().is_err());
+    assert_eq!(fs::read_to_string(&private).unwrap(), "");
+    fs::remove_file(metadata.join(".gitignore")).unwrap();
+    assert_eq!(ask().unwrap().status, "awaiting_approval");
+    assert!(!elsewhere.path().join(".gitignore").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn external_work_can_be_recovered_at_the_journal_and_pending_limits() {
+    use cellix_review::todos::external::Participant;
+    let project = tempfile::tempdir().unwrap();
+    let criteria = vec!["Review evidence".into()];
+    let client = Participant::new(project.path(), "reviewer").unwrap();
+    for key in ["one", "two", "three", "four", "five"] {
+        client
+            .task(key, Some(("Review output", &criteria)))
+            .unwrap();
+    }
+    assert!(
+        client
+            .task("six", Some(("Review output", &criteria)))
+            .is_err()
+    );
+    let file = project.path().join(".cellix/todos.jsonl");
+    // Leading JSON whitespace leaves every event valid, and one byte free.
+    let mut bytes = std::fs::read(&file).unwrap();
+    let padding = 8 * 1024 * 1024 - bytes.len() - 1;
+    let mut padded = vec![b' '; padding];
+    padded.append(&mut bytes);
+    std::fs::write(&file, &padded).unwrap();
+    let second = Participant::new(project.path(), "second").unwrap();
+    assert!(
+        second
+            .task("new", Some(("Review output", &criteria)))
+            .is_err()
+    );
+    let reopened = Participant::new(project.path(), "reviewer").unwrap();
+    assert_eq!(
+        reopened
+            .task("one", Some(("Review output", &criteria)))
+            .unwrap()
+            .status,
+        "awaiting_approval"
+    );
+    assert_eq!(std::fs::read(file).unwrap(), padded);
 }

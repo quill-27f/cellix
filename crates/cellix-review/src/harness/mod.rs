@@ -236,8 +236,40 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+/// Only a proposal with a unique workspace file may be shared with a client.
+pub fn read_shared_file(path: &Path) -> io::Result<Proposal> {
     let file = open_regular(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.nlink() != 1 {
+            return Err(io::Error::other("Shared proposal must have a single link."));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // The handle is borrowed from the live File and the output has the API's exact layout.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A successful call initialized the output structure.
+        if unsafe { info.assume_init() }.nNumberOfLinks != 1 {
+            return Err(io::Error::other("Shared proposal must have a single link."));
+        }
+    }
+    parse(&read_bounded(file)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    read_bounded(open_regular(path)?)
+}
+
+fn read_bounded(file: std::fs::File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_BYTES {

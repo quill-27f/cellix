@@ -3,6 +3,9 @@
 //! writers need to agree. One level of sub-tasks: a parent's state follows its children's.
 //! Times are milliseconds since the epoch.
 
+#[cfg(unix)]
+pub mod external;
+
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -366,6 +369,32 @@ pub fn replay(events: &[Event]) -> (Vec<Item>, u64) {
     let mut next = 1;
     apply_to(&mut items, &mut next, events);
     (items, next)
+}
+
+/// Validate explicit sequence numbers before replaying an untrusted journal.
+pub fn checked_replay(events: &[Event]) -> io::Result<(Vec<Item>, u64)> {
+    let mut largest = 0;
+    let mut additions = 0u64;
+    for event in events {
+        match event {
+            Event::Add { number, .. } => {
+                largest = largest.max(number.unwrap_or(0));
+                additions += 1;
+            }
+            Event::Number { numbers, .. } => {
+                largest = largest.max(numbers.iter().map(|n| n.number).max().unwrap_or(0));
+            }
+            Event::Replace { items, .. } => {
+                largest = largest.max(items.iter().filter_map(|i| i.number).max().unwrap_or(0));
+                additions += items.len() as u64;
+            }
+            _ => {}
+        }
+    }
+    if largest > u64::MAX - additions - 2 {
+        return Err(io::Error::other("Work log numbers need local review."));
+    }
+    Ok(replay(events))
 }
 
 /// The number `wanted` stands for once the sequence has reached `next`: itself when no
@@ -912,16 +941,6 @@ pub fn add_new(root: &Path, new: New) -> io::Result<String> {
 /// `add_new`, under an id the caller chose: one an agent's own task id gives, so its later
 /// updates find the item without a map of their own.
 pub fn add_as(root: &Path, id: &str, new: New) -> io::Result<String> {
-    let New {
-        text,
-        owner,
-        source,
-        parent,
-        active,
-        description,
-        comment,
-        priority,
-    } = new;
     // A child written under a parent that's gone would come back as a top-level row when the
     // log is read, so the write is refused instead. The read and the append aren't one step:
     // a parent removed between them is still missed, and the next read shows the child at the
@@ -929,7 +948,7 @@ pub fn add_as(root: &Path, id: &str, new: New) -> io::Result<String> {
     // the next number; another writer's add between them takes it first, and this one is
     // read as the next free number after it.
     let (items, next) = replay(&load(root));
-    if let Some(parent) = parent {
+    if let Some(parent) = new.parent {
         match items.into_iter().find(|item| item.id == parent) {
             Some(item) if item.parent.is_none() => {}
             Some(_) => {
@@ -946,22 +965,36 @@ pub fn add_as(root: &Path, id: &str, new: New) -> io::Result<String> {
             }
         }
     }
-    let id = id.to_string();
-    let event = Event::Add {
-        at: now(),
-        id: id.clone(),
-        text: clip(text),
-        owner: owner.to_string(),
-        source: source.to_string(),
-        parent: parent.map(str::to_string),
-        active: clip(active),
-        description: clip_to(description, DESCRIPTION_LENGTH),
-        comment,
-        number: Some(next),
-        priority,
-    };
-    record(root, &event)?;
-    Ok(id)
+    record(root, &new.event(id, next))?;
+    Ok(id.to_owned())
+}
+
+impl New<'_> {
+    fn event(self, id: &str, next: u64) -> Event {
+        let New {
+            text,
+            owner,
+            source,
+            parent,
+            active,
+            description,
+            comment,
+            priority,
+        } = self;
+        Event::Add {
+            at: now(),
+            id: id.to_owned(),
+            text: clip(text),
+            owner: owner.to_string(),
+            source: source.to_string(),
+            parent: parent.map(str::to_string),
+            active: clip(active),
+            description: clip_to(description, DESCRIPTION_LENGTH),
+            comment,
+            number: Some(next),
+            priority,
+        }
+    }
 }
 
 /// The number the log gives the to-do `id`, as it reads now: what `add` says it made.
