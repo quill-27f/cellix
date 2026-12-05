@@ -3997,3 +3997,183 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
             .contains("numbers need local review")
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity() {
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .env("HOME", home.path())
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let proposal =
+        cellix::harness::preview("Check retrieval", &[], &["Verify the held-out split"], None)
+            .unwrap();
+    cellix::harness::save(root, &proposal).unwrap();
+    let task = cellix_review::todos::add(root, "Validate measured recall", "you", "you", None, "")
+        .unwrap();
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let history: Value = serde_json::from_slice(&cli(&["harness", "revisions"]).stdout).unwrap();
+    let revision = history["head"].as_str().unwrap();
+    assert!(cli(&["harness", "pin", &task, revision]).status.success());
+    let artifact = root.join("measured.json");
+    std::fs::write(&artifact, br#"{"recall":0.5}"#).unwrap();
+    let assign = |key, path| {
+        cli(&[
+            "harness",
+            "review",
+            "assign",
+            key,
+            &task,
+            "scientist",
+            path,
+            "--share-artifact",
+        ])
+    };
+    for invalid in ["../measured.json", ".cellix/todos.jsonl"] {
+        assert!(!assign("bad", invalid).status.success());
+    }
+    std::os::unix::fs::symlink(&artifact, root.join("linked.json")).unwrap();
+    assert!(!assign("bad", "linked.json").status.success());
+    assert!(assign("split", "measured.json").status.success());
+    let rpc = |actor: &str, args: Value| -> Value {
+        let mut child = Command::new(bin)
+            .env("HOME", home.path())
+            .args(["mcp", "serve", "--workspace"])
+            .arg(root)
+            .args(["--allow-reviews", actor])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for msg in [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"client","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"review_assignment","arguments":args}}),
+        ] {
+            writeln!(input, "{msg}").unwrap();
+        }
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let reply: Value =
+            serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap())
+                .unwrap();
+        reply["result"].clone()
+    };
+    let list = json!({"action":"list"});
+    assert_eq!(
+        rpc("stranger", list.clone())["structuredContent"]["assigned"],
+        json!([])
+    );
+    let claim = json!({"action":"claim","key":"split","claim":"session-one"});
+    assert_eq!(rpc("stranger", claim.clone())["isError"], true);
+    let first = rpc("scientist", claim.clone())["structuredContent"].clone();
+    assert_eq!(first["revision"], revision);
+    assert_eq!(first["task"], task);
+    assert_eq!(first["objective"], "Check retrieval");
+    assert_eq!(rpc("scientist", claim)["structuredContent"], first);
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"claim","key":"split","claim":"other-session"})
+        )["isError"],
+        true
+    );
+    let read = json!({"action":"read","key":"split","claim":"session-one"});
+    let bytes = rpc("scientist", read.clone());
+    use base64::Engine;
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(bytes["structuredContent"]["data"].as_str().unwrap())
+            .unwrap(),
+        br#"{"recall":0.5}"#
+    );
+    assert_eq!(rpc("stranger", read)["isError"], true);
+    let report = json!({"action":"report","key":"split","claim":"session-one","verdict":"inconclusive","finding":"The split provenance is missing.","evidence_sha256":first["evidence"]["sha256"]});
+    std::fs::write(&artifact, br#"{"recall":0.6}"#).unwrap();
+    assert_eq!(rpc("scientist", report.clone())["isError"], true);
+    std::fs::write(&artifact, br#"{"recall":0.5}"#).unwrap();
+    cellix_review::todos::set(root, &task, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(
+        rpc("scientist", report.clone())["structuredContent"]["acceptance"],
+        "unverified"
+    );
+    assert_eq!(
+        rpc("scientist", report)["structuredContent"]["status"],
+        "reported"
+    );
+    let receipt: Value =
+        serde_json::from_slice(&cli(&["harness", "review", "show", "split"]).stdout).unwrap();
+    assert_eq!(receipt["result"]["verdict"], "inconclusive");
+    assert_eq!(
+        rpc("scientist", list)["structuredContent"]["assigned"],
+        json!([])
+    );
+    assert!(assign("second", "measured.json").status.success());
+    assert!(
+        cli(&["harness", "review", "cancel", "second"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"claim","key":"second","claim":"again"})
+        )["isError"],
+        true
+    );
+    let no_share = cli(&[
+        "harness",
+        "review",
+        "assign",
+        "metadata",
+        &task,
+        "scientist",
+        "measured.json",
+    ]);
+    assert!(no_share.status.success());
+    let local = rpc(
+        "scientist",
+        json!({"action":"claim","key":"metadata","claim":"local"}),
+    );
+    assert_eq!(local["structuredContent"]["share_artifact"], false);
+    assert_eq!(
+        rpc(
+            "scientist",
+            json!({"action":"read","key":"metadata","claim":"local"})
+        )["isError"],
+        true
+    );
+    let records = home.path().join(".config/cellix/harness-revisions");
+    let file = std::fs::read_dir(records)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|f| f.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let original: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for (field, invalid) in [
+        ("claim_id", json!("bad/key")),
+        ("reported_at", Value::Null),
+        ("cancelled", json!(true)),
+    ] {
+        let mut damaged = original.clone();
+        damaged["reviews"]["split"][field] = invalid;
+        std::fs::write(&file, serde_json::to_vec(&damaged).unwrap()).unwrap();
+        assert_eq!(rpc("scientist", json!({"action":"list"}))["isError"], true);
+    }
+}

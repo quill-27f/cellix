@@ -4201,3 +4201,12 @@ unavailable execution guarantees. Blocked preflight exits unsuccessfully. This r
 cannot attest an isolated worker or a subscription-backed account, so the broker grants
 no harness dispatch. The approval digest detects inconsistency. It cannot authenticate
 a person against another process running as the same local account.
+
+An external review belongs to one workspace, existing To-do, approved task
+revision, launcher-granted reviewer identity and artifact digest. The approval
+history stores the assignment, claim key and result. An interrupted stdio
+connection recovers its existing claim. Concurrent claim keys cannot take it.
+The task scope and artifact are checked again at report time. A To-do marked
+done can still receive review. An explicit share grants only the assigned bytes,
+opened component by component inside the pinned workspace. Uploads and shell
+commands have no role in this protocol.

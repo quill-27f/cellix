@@ -6083,3 +6083,13 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Corrected the late-terminal-reply PTY test's clean-tab assertion. It now checks the close mark on the actual file tab. Compass can legitimately display a pending-work dot elsewhere in the frame. The caret, saved content and terminal reply checks remain in the test.
 - The transfer PTY fixture uses its temporary account home so personal Compass notification counts cannot truncate its transfer status. The file-name, content and packet checks still exercise the real binary.
 - Worker isolation, provider account and billing attestation, native execution and Windows approval storage remain unverified. The broker denies every harness dispatch. Adoption and task binding confer no execution permission.
+
+## External review of a pinned work item (2026-12-05)
+
+A local operator can assign a review of a pinned workspace To-do to a named
+external participant. A real Cellix binary on a PTY approved the fixture, and
+separate stdio processes claimed, retrieved and reported on its evidence. The
+test passed for a wrong actor, a concurrent claim, retry after reconnect,
+changed evidence, a native To-do marked done and cancellation. The reported
+finding stayed unverified as an acceptance judgment. The fixture used a protocol
+client. It did not use a paid provider or an authenticated Claude Desktop chat.

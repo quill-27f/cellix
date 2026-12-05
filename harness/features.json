@@ -9770,5 +9770,12 @@
     "title": "Approve a workspace-scoped contract revision before broker dispatch",
     "test": "active_work_keeps_its_approved_contract_when_a_proposal_is_edited",
     "passes": true
+  },
+  {
+    "id": "harness-external-review",
+    "milestone": 24,
+    "title": "Pull an assigned review and return findings on the exact pinned artifact",
+    "test": "an_external_reviewer_claims_pinned_work_and_reports_verified_artifact_identity",
+    "passes": true
   }
 ]

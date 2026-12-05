@@ -1045,3 +1045,18 @@ Open Font License, and [Twemoji](crates/cellix-render/fonts/LICENSE-Twemoji.txt)
 Mozilla ([twemoji-colr](https://github.com/mozilla/twemoji-colr) 0.7.0, unchanged): the emoji are
 by Twitter and other contributors, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 and the font's build is under the Apache 2.0 license.
+
+### Review a pinned task from an external client
+
+After a task has an approved revision, assign a review from that workspace using
+`cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT`. The assignment
+records the artifact's path and SHA-256. Add `--share-artifact` to share that
+specific file's bytes through MCP (24 KiB maximum). Otherwise the reviewer needs
+its own access to the named workspace file.
+
+Start the local stdio server with `--allow-reviews REVIEWER`. The
+`review_assignment` tool can list that reviewer's pending assignments, claim
+one with a reusable claim key, read the explicitly shared evidence, and submit
+a finding about the original digest. The local operator can inspect or cancel it
+with `cellix harness review show KEY` or `cellix harness review cancel KEY`.
+A report keeps its attribution and verdict. Acceptance is a separate decision.

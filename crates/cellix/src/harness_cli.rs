@@ -22,6 +22,8 @@ Unix approval records:
        cellix harness revision ID
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
+       cellix harness review assign KEY TODO_ID REVIEWER ARTIFACT [--share-artifact]
+       cellix harness review show|cancel KEY
 
 Preview prints a portable JSON proposal. Omit --module to use engineering.
 Use both publication and production for a combined scientific project.";
@@ -43,7 +45,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             #[cfg(unix)]
             [
-                "approve" | "revisions" | "revision" | "pin" | "preflight",
+                "approve" | "revisions" | "revision" | "pin" | "preflight" | "review",
                 ..,
             ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
@@ -255,6 +257,22 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
         ["pin", key, revision] => {
             let id = revisions::pin(&root, key, revision).map_err(|e| e.to_string())?;
             serde_json::json!({"workspace":root,"todo_id":id,"revision":revision})
+        }
+        ["review", "assign", key, task, reviewer, path, extra @ ..]
+            if matches!(extra, [] | ["--share-artifact"]) =>
+        {
+            revisions::reviews::assign(&root, key, task, reviewer, path, !extra.is_empty())
+                .map_err(|e| e.to_string())?;
+            serde_json::json!({"review":key,"task":task,"reviewer":reviewer})
+        }
+        ["review", "cancel", key] => {
+            revisions::reviews::cancel(&root, key).map_err(|e| e.to_string())?;
+            serde_json::json!({"review":key,"cancelled":true})
+        }
+        ["review", "show", key] => {
+            let history = History::read(&root).map_err(|e| e.to_string())?;
+            serde_json::to_value(history.reviews.get(*key).ok_or("unknown review")?)
+                .map_err(|e| e.to_string())?
         }
         ["preflight", id] => {
             if id.is_empty()
