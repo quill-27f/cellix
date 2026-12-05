@@ -4150,7 +4150,7 @@ comments. `harness/guard.sh -- cargo run --release -p cellix --example wheel <pr
 Opening a tracked project lands on its Brief. Project-specific findings, comparable
 results and proposed actions are projections of the Compass worker's current snapshot.
 The Map, Decisions, Plan, Runs and Research views retain their direct navigation.
-The same projection is available to an untracked local project through the CLI.
+An untracked local workspace can open the same projection from the Compass sidebar or CLI. Opening the preview makes one background read. Refresh requests a new read. Tracking remains an explicit choice, and only tracked projects contribute to portfolio updates and recommendation actions.
 
 Findings carry their evidence, provenance and source identities where available. Scientific
 comparisons require an explicit candidate, completed observations, a primary metric and a

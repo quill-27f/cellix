@@ -226,6 +226,9 @@ impl App {
         let folder = self.workspace.root().to_path_buf();
         match self.compass.track(&folder, kind) {
             Ok(root) => {
+                if self.compass_page.as_ref().is_some_and(|p| p.brief.preview) {
+                    self.open_compass_project(root.clone(), CompassView::Brief, None);
+                }
                 let name = view::folder_name(&root);
                 let what = match kind {
                     ProjectKind::Product => "a product",
@@ -344,7 +347,14 @@ impl App {
             page.runs = Default::default();
             page.brief = Default::default();
         }
-        if let Err(e) = self.compass.look(std::slice::from_ref(&root)) {
+        if self
+            .compass
+            .tracking
+            .tracked
+            .iter()
+            .any(|t| t.folder == root)
+            && let Err(e) = self.compass.look(std::slice::from_ref(&root))
+        {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
         }
     }
@@ -361,6 +371,24 @@ impl App {
             | CompassHit::BriefIgnoreSelected
             | CompassHit::BriefShowAll
             | CompassHit::BriefExpand(_) => self.brief_hit(hit),
+            CompassHit::PreviewBrief => {
+                let root = self.workspace.root().to_path_buf();
+                let kind = if self.compass_side.research {
+                    ProjectKind::Research
+                } else {
+                    ProjectKind::Product
+                };
+                match self
+                    .compass
+                    .preview_brief(model::Tracked::new(root.clone(), kind))
+                {
+                    Ok(()) => {
+                        self.open_compass_project(root, CompassView::Brief, None);
+                        self.compass_page.as_mut().unwrap().brief.preview = true;
+                    }
+                    Err(error) => self.say(format!("Couldn't read this workspace: {error}")),
+                }
+            }
             CompassHit::AdoptHarness(root) => {
                 self.workspace_request = Some(WorkspaceRequest::SetupHarness(root));
             }

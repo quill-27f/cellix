@@ -3395,3 +3395,73 @@ fn compass_adopt_harness_targets_the_selected_workspace_before_and_after_trackin
     assert!(!dir.path().join(crate::harness::FILE_NAME).exists());
     assert!(!nested.join(crate::harness::FILE_NAME).exists());
 }
+
+#[test]
+fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    use crate::compass_view::{BriefAction, Hit};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut proposal =
+        crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
+    crate::harness::save(&root, &proposal).unwrap();
+    let mut app = App::new(root.clone(), (160, 50));
+    app.run(Command::ShowCompass);
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Preview project brief", false));
+    let grid = until(&mut app, "read the untracked workspace", |s| {
+        s.contains("Check the first signal")
+    });
+    let text = grid.text();
+    for label in [
+        "Read-only workspace preview",
+        "Define a measurable outcome",
+        "View evidence",
+        "Track this workspace",
+    ] {
+        assert!(text.contains(label), "{label:?} missing:\n{text}");
+    }
+    for label in ["Request work", "Select all", "Discuss", "Ignore"] {
+        assert!(
+            !text.contains(label),
+            "{label:?} visible in preview:\n{text}"
+        );
+    }
+    let rec = app
+        .compass
+        .preview_for(&root)
+        .unwrap()
+        .report
+        .as_ref()
+        .unwrap()
+        .brief
+        .recommendations[0]
+        .id
+        .clone();
+    app.use_compass_hit(Hit::BriefAction(rec, BriefAction::Request));
+    assert!(app.compass.brief_busy.is_none());
+    click(&mut app, place(&grid, "View evidence", false));
+    assert!(screen(&app).text().contains("Acceptance criteria"));
+    proposal.contract.objective = "Check the second signal".into();
+    fs::write(
+        root.join(crate::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Refresh", true));
+    let grid = until(&mut app, "reread the changed proposal", |s| {
+        s.contains("Check the second signal")
+    });
+    assert!(app.compass.tracking.tracked.is_empty() && app.compass.tracking.seen.is_empty());
+    assert!(app.compass.projects.is_empty());
+    assert!(!root.join(model::LOG).exists());
+    assert!(cellix_review::todos::list(&root).is_empty());
+    click(&mut app, place(&grid, "cellix-harness.json", true));
+    assert!(
+        app.editors[app.active()]
+            .buffer
+            .path()
+            .unwrap()
+            .ends_with(crate::harness::FILE_NAME)
+    );
+}

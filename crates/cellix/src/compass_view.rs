@@ -99,6 +99,7 @@ pub enum Hit {
     /// Track this workspace, as a product, or as research where the box is ticked.
     Track,
     AdoptHarness(PathBuf),
+    PreviewBrief,
     /// The sidebar's "It's research" box.
     Research,
     /// Track this workspace as research, from the page.
@@ -189,6 +190,7 @@ pub enum BriefAction {
 
 #[derive(Clone, Debug, Default)]
 pub struct BriefPage {
+    pub preview: bool,
     pub selected: std::collections::BTreeMap<String, cellix_review::compass::brief::Recommendation>,
     pub expanded: Option<String>,
     pub show_all: bool,
@@ -1124,6 +1126,13 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
         side_link(
             pen,
             (x, r, right),
+            ("Preview project brief", ""),
+            Hit::PreviewBrief,
+        );
+        r += 1;
+        side_link(
+            pen,
+            (x, r, right),
             ("Adopt harness", ""),
             Hit::AdoptHarness(root.to_owned()),
         );
@@ -1905,24 +1914,57 @@ fn lay_page(
         spots: Vec::new(),
         shown: None,
     };
-    let rows = match page
-        .project
-        .as_deref()
-        .and_then(|root| compass.project(root))
-    {
-        Some(project) => project_page(&mut pen, compass, page, project),
-        None => {
-            let (x, right) = column(area);
-            let name = page.project.as_deref().unwrap_or(here);
-            let quiet = theme.secondary_words();
+    let rows = if page.brief.preview {
+        let (x, right) = column(area);
+        let root = page.project.as_deref().unwrap_or(here);
+        pen.words(
+            (x, 1),
+            &folder_name(root),
+            (theme.heading, true, NAME),
+            right,
+        );
+        pen.words(
+            (x, 2),
+            "Read-only workspace preview",
+            (theme.secondary_words(), false, NOTE),
+            right,
+        );
+        let preview = compass.preview_for(root);
+        if let Some(error) = preview.and_then(|p| p.error.as_ref()) {
+            let end = 4 + pen.para((x, 4), error, (theme.text.fg, NOTE), right);
+            pen.button((x, end), "Refresh", false, Hit::BriefRefresh);
+            end + 1
+        } else if let Some(local) = preview.and_then(|p| p.report.as_ref()) {
+            project_brief(&mut pen, compass, page, &local.project, (x, 4, right))
+        } else {
             pen.words(
-                (x, 1),
-                &folder_name(name),
-                (theme.heading, true, NAME),
+                (x, 4),
+                "Reading workspace evidence…",
+                (theme.secondary_words(), false, NOTE),
                 right,
             );
-            pen.words((x, 2), "Reading…", (quiet, false, 100), right);
-            3
+            5
+        }
+    } else {
+        match page
+            .project
+            .as_deref()
+            .and_then(|root| compass.project(root))
+        {
+            Some(project) => project_page(&mut pen, compass, page, project),
+            None => {
+                let (x, right) = column(area);
+                let name = page.project.as_deref().unwrap_or(here);
+                let quiet = theme.secondary_words();
+                pen.words(
+                    (x, 1),
+                    &folder_name(name),
+                    (theme.heading, true, NAME),
+                    right,
+                );
+                pen.words((x, 2), "Reading…", (quiet, false, 100), right);
+                3
+            }
         }
     };
     keep_in(pen.grid.as_deref_mut(), from, area);

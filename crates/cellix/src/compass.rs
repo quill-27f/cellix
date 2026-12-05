@@ -411,10 +411,49 @@ pub enum Waiting {
     Lost,
 }
 
+/// A preview is an explicit, one-time local read. It never joins the tracked projects
+/// or starts the periodic reader used by the status bar and All projects.
+pub struct LocalBrief {
+    pub project: Project,
+    pub brief: model::brief::Brief,
+    pub checked: u64,
+    pub current_synthesis: bool,
+}
+
+pub struct Preview {
+    pub scope: Tracked,
+    pub report: Option<LocalBrief>,
+    pub error: Option<String>,
+    pending: Option<Receiver<Result<LocalBrief, String>>>,
+}
+
+impl Preview {
+    pub fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        match pending.try_recv() {
+            Ok(Ok(report)) => self.report = Some(report),
+            Ok(Err(message)) => self.error = Some(message),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.error = Some("The workspace reader stopped.".into())
+            }
+            Err(mpsc::TryRecvError::Empty) => return false,
+        }
+        self.pending = None;
+        true
+    }
+}
+
 /// A window's Compass: what's tracked, the projects as last read, and plans compared.
 #[derive(Default)]
 pub struct Compass {
     pub tracking: Tracking,
+    pub preview: Option<Preview>,
     /// In the order they're tracked; empty until the thread's first read comes.
     pub projects: Vec<Project>,
     /// Whether the projects are a read of what's tracked now.
@@ -466,6 +505,58 @@ impl Compass {
         }
     }
 
+    pub fn preview_brief(&mut self, scope: Tracked) -> io::Result<()> {
+        if let Some(active) = self.preview.as_ref().filter(|p| p.loading()) {
+            return if active.scope == scope {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "Compass is reading the previous preview. Try again when it finishes.",
+                ))
+            };
+        }
+        let (send, receive) = crate::wake::channel();
+        let wanted = scope.clone();
+        std::thread::Builder::new()
+            .name("compass-preview".into())
+            .spawn(move || {
+                let result = if wanted.folder.is_dir() {
+                    let checked = now_ms();
+                    let project = model::read(&wanted, checked);
+                    let brief = model::brief::read(&project);
+                    let current_synthesis = project
+                        .brief_synthesis
+                        .as_ref()
+                        .is_some_and(|s| cellix_review::brief_synthesis::current(&brief, s));
+                    Ok(LocalBrief {
+                        project,
+                        brief,
+                        checked,
+                        current_synthesis,
+                    })
+                } else {
+                    Err("The workspace folder is unavailable.".to_string())
+                };
+                let _ = send.send(result);
+            })?;
+        let report = self
+            .preview
+            .take()
+            .filter(|p| p.scope == scope)
+            .and_then(|p| p.report);
+        self.preview = Some(Preview {
+            scope,
+            report,
+            error: None,
+            pending: Some(receive),
+        });
+        Ok(())
+    }
+
+    pub fn preview_for(&self, root: &Path) -> Option<&Preview> {
+        self.preview.as_ref().filter(|p| p.scope.folder == root)
+    }
+
     /// Reads again, at once, starting the thread if there isn't one.
     pub fn read(&mut self) {
         self.fresh = false;
@@ -502,6 +593,7 @@ impl Compass {
 
     /// Takes in what the thread has read. True when something changed.
     pub fn poll(&mut self) -> bool {
+        let preview_changed = self.preview.as_mut().is_some_and(Preview::poll);
         // The first read waits for the loop: what the thread hands back before the loop can
         // be woken would wait for its next look.
         if self.pending {
@@ -509,10 +601,10 @@ impl Compass {
             self.read();
         }
         let Some(worker) = &self.worker else {
-            return false;
+            return preview_changed;
         };
         let answers: Vec<Answer> = worker.answers.try_iter().collect();
-        let mut changed = false;
+        let mut changed = preview_changed;
         for answer in answers {
             match answer {
                 Answer::Read(tracking, projects) => {

@@ -6108,3 +6108,11 @@ Verified with guarded picker and Compass App tests, real PTY tests for cancellat
 existing proposals, and real terminal tour scenes 107, 200–201 and 238–239. Independent
 visual review checked the default selection, workspace scope and cancellation prompt.
 Lead initialization and approved worker dispatch remain separate features.
+
+## Compass preview for untracked workspaces (2026-12-05)
+
+An untracked workspace can open its project Brief from the existing Compass sidebar.
+The preview reads local evidence once, supports manual refresh and opens referenced
+files in the editor. Tracking remains an explicit action. The App regression checks
+that opening and refreshing the preview leaves the portfolio, journal and To-dos
+untouched. Real terminal scenes 200 and 240 exercise the sidebar and expanded evidence.

@@ -263,7 +263,16 @@ pub fn read(project: &Project) -> Brief {
             || "The proposal has no project-specific acceptance criterion.".into(),
             |criterion| format!("The first project-specific criterion is “{criterion}”."),
         );
-        brief.finding("Project contract", format!("{criteria} The proposal lists {} required gates. Their acceptance remains unverified.", required_gates.len()), "recorded", path.clone());
+        let gates = match required_gates.len() {
+            1 => "The proposal lists one required gate.".to_string(),
+            count => format!("The proposal lists {count} required gates."),
+        };
+        brief.finding(
+            "Project contract",
+            format!("{criteria} {gates} Acceptance remains unverified."),
+            "recorded",
+            path.clone(),
+        );
         if acceptance_criteria.is_empty() {
             brief.recommend(
                 "specify-criteria",

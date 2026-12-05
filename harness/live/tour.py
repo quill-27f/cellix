@@ -3829,6 +3829,15 @@ with tempfile.TemporaryDirectory() as made:
           [*command("Show Compass"), ["until", "Adopt harness"], ["click", ["Adopt harness"]],
            ["until", "What outcome"]],
           "AGENTS.md", cwd=adopt, size="150x44", expect="What outcome")
+    if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
+        with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
+                            "--module", "engineering"], stdout=proposal, check=True)
+        shoot("240-compass-untracked-brief",
+              [*command("Show Compass"), ["until", "Preview project brief"],
+               ["click", ["Preview project brief"]], ["until", "Review samples offline"],
+               ["click", ["View evidence"]], ["until", "Acceptance criteria"]],
+              "AGENTS.md", cwd=adopt, size="150x44", expect="Read-only workspace preview")
     compass_scenes(scratch)
 
 if FAILED:

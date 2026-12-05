@@ -9842,6 +9842,13 @@
     "passes": true
   },
   {
+    "id": "compass-untracked-brief",
+    "milestone": 22,
+    "title": "Preview and refresh local project evidence before tracking the workspace",
+    "test": "compass_previews_and_refreshes_an_untracked_brief_without_enrollment",
+    "passes": true
+  },
+  {
     "id": "harness-approve-revision",
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",

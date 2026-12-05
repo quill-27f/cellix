@@ -226,9 +226,9 @@ claims. Retain the original observations when a comparison is unavailable.
 
 | Requested outcome | Evidence and remaining work |
 |---|---|
-| 1–2. Default Brief for new, adopted and ordinary projects | Tracked projects open on Brief. The CLI can build a local Brief without enrolling the workspace. Project setup has a separate save-only path. |
+| 1–2. Default Brief for new, adopted and ordinary projects | Tracked projects open on Brief. Untracked workspaces can open a read-only Brief from the sidebar or CLI, inspect local evidence and refresh. Project setup has a separate save-only path. |
 | 3–7. Engineering, design, research and production emphasis | Domain fixtures exercise decisions and rationale, observed test results, unconfirmed notes, publication and scale requirements, compatible baseline comparisons and uncertainty. UI projects can report required visual gates. Independent, accepted customer journeys still need a canonical outcome event. |
 | 8–11. Individual and bulk actions | App and journal tests cover evidence, discussion, defer, ignore, bulk requests and direct navigation to the same shared To-do. Approval-bound worker scheduling and dependency resolution follow the broker revision and lease milestones. |
 | 12–14. Durable decisions, deduplication and permissions | Stable recommendation and To-do IDs, exact evidence revalidation and bounded writes survive retries. Requests confer no authorization to run experiments, deploy or spend. |
 | 15–19. Cost, sourcing, freshness and continuity | Deterministic reports require no model. An existing native lead can submit selected findings from a material evidence revision. Cached prose must match current evidence before publication. Provider substitution and automatic synthesis on leadership transfer require broker integration. |
-| 20. Rendered experience | Real headless terminal scenes 235–237 cover a default engineering project, matched scientific comparisons and expanded recommendation evidence at 100 columns. |
+| 20. Rendered experience | Real headless terminal scenes 235–237 cover a default engineering project, matched scientific comparisons and expanded recommendation evidence at 100 columns. Scene 240 opens and inspects a read-only workspace preview. |
