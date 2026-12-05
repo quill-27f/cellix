@@ -877,9 +877,19 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&child.stderr)
         );
-        // The same sibling remains, and the parent acquires it at once: the child's
-        // lock died with it, and nothing removed the file.
-        assert!(file.with_extension("lock").exists());
+        // The same sibling remains, and its lock is free at once: the child's died
+        // with it, and nothing removed the file.
+        let sibling = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(file.with_extension("lock"))
+            .unwrap();
+        assert!(
+            sibling.try_lock().is_ok(),
+            "the sibling's lock is free at once after the child exits"
+        );
+        let _ = sibling.unlock();
         crate::integrations::with_settings_lock(&file, || {
             let mut settings = crate::integrations::read_settings(&file).unwrap_or_default();
             settings.insert("after".to_string(), serde_json::json!("the exit"));
@@ -901,9 +911,16 @@ mod tests {
             return;
         };
         let file = std::path::PathBuf::from(file);
-        let _: std::io::Result<()> = crate::integrations::with_settings_lock(&file, || {
+        // The production helper itself, exited from inside its write closure: the
+        // operating system releases the lock as the process ends. A failure to take
+        // the lock is a failure of the test, never a silent pass.
+        let taken: std::io::Result<()> = crate::integrations::with_settings_lock(&file, || {
             std::process::exit(0);
         });
+        match taken {
+            Ok(_) => std::process::exit(0),
+            Err(_) => std::process::exit(1),
+        }
     }
 
     /// Overlapping writers on one settings file: the lock serializes the reads and
