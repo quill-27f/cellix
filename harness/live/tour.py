@@ -260,7 +260,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 433
+SCENES_IN_ALL = 436
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2198,7 +2198,7 @@ def compass_home(projects, seen_days=6, track=True):
         kept = {}
     if track:
         then = (int(time.time()) - seen_days * 86_400) * 1000
-        kinds = {"lumen": "research", "calibration": "research"}
+        kinds = {"lumen": "research", "calibration": "research", "retrieval-study": "research"}
         kept["compass"] = {
             "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
             "seen": {p: then for p in projects if not p.endswith("lumen")},
@@ -2220,7 +2220,8 @@ def compass_scenes(scratch):
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
-             "229-compass-research-completion", "231-compass-project-harness", *MANY_SCENES]
+             "229-compass-research-completion", "231-compass-project-harness",
+             *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
         return
@@ -2313,9 +2314,64 @@ def compass_scenes(scratch):
               [*side, ["click", *ON("Plan then and now")], ["until", "Review samples offline"],
                ["until", "Required gates"]],
               cwd=fieldwork, size="140x44", expect="Open a saved sample in airplane mode.")
+    if not only or any(name in only.split(",") for name in MANY_RUNS_SCENES):
+        many_runs_scenes(scratch, side)
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+MANY_RUNS_SCENES = ["232-compass-runs-many-light", "233-compass-runs-many-narrow",
+                    "234-compass-runs-published-light"]
+
+
+def many_runs_scenes(scratch, side):
+    """Pick a measured run after a long catalog of reference results in both layouts."""
+    project = f"{scratch}/retrieval-study"
+    runs = f"{project}/runs"
+    os.makedirs(runs)
+    reference = []
+    for model in ["Two-tower baseline", "Item encoder", "Late-interaction retriever",
+                  "Quantized index", "Sequential recommender", "Hybrid ranker", "Text reranker"]:
+        for split in ["held-out users", "cold-start items", "rolling window", "full catalog"]:
+            reference.append({"name": f"{model} with stratified evaluation on {split}",
+                              "source": "Tour reference fixture",
+                              "metrics": {"Recall@10": round(0.5 + len(reference) / 100, 2)}})
+    with open(f"{runs}/reference.json", "w") as f:
+        json.dump(reference, f)
+    measured = [
+        ("Baseline", 0.875), ("Filtered", 0.75), ("Contrastive", 0.625),
+        ("Retuned", 0.5), ("Holdout", 0.375), ("Calibrated", 0.25),
+    ]
+    for i, (name, loss) in enumerate(measured):
+        folder = f"{runs}/{i:02d}"
+        os.makedirs(folder)
+        with open(f"{folder}/results.json", "w") as f:
+            json.dump({"method": f"{name} retrieval on held-out catalog items", "status": "done",
+                       "metrics": {"loss": loss}}, f)
+        with open(f"{folder}/history.jsonl", "w") as f:
+            for step, value in [(0, 1.5), (24, loss + 0.125), (48, loss)]:
+                f.write(json.dumps({"step": step, "metrics": {"loss": value}}) + "\n")
+    # Tab reaches the last measured run. Clicking the previous row must replace its
+    # chart without another scroll: only that run has loss 0.375 at step 48.
+    opened = [*side, ["click", *ON("Runs")], ["until", "Step 48 · loss 0.875"]]
+    select = [*opened, *[["keys", "\t"]] * 5, ["until", "Step 48 · loss 0.25"],
+              ["click", *ON("Holdout")], ["until", "Step 48 · loss 0.375"]]
+    for name, size, background in [(MANY_RUNS_SCENES[0], "170x44", "eff1f5"),
+                                   (MANY_RUNS_SCENES[1], "100x40", DARK)]:
+        compass_home([project])
+        shoot(name, select, cwd=project, size=size, background=background,
+              expect="Step 48 · loss 0.375")
+    # Page back to the published records and select the first baseline by its visible
+    # prefix. The detail recovers the long title and provides the value's source.
+    compass_home([project])
+    shoot(MANY_RUNS_SCENES[2],
+          [*opened, ["click", *ON("Previous")], ["until", "3–18 of 34"],
+           ["click", *ON("Previous")], ["until", "1–16 of 34"], ["click", *ON("Two-tower")],
+           ["until", "Tour reference fixture"], ["until", "Recall@10 0.5"],
+           ["until", "evaluation on held-out users"]],
+          cwd=project, size="170x44", background="eff1f5",
+          expect="Pick a run to chart its history.")
 
 
 MANY_SCENES = ["216-compass-decisions-many", "217-compass-decisions-many-wide",

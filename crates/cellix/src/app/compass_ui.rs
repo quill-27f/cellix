@@ -366,7 +366,10 @@ impl App {
                 let picked = selected.is_some();
                 self.open_compass_project(root, which, selected);
                 // A row pressed for one event, as the sidebar's Recent has: shown, as on the page.
-                if picked {
+                if which == CompassView::Runs {
+                    self.load_runs_histories();
+                }
+                if picked || which == CompassView::Runs {
                     self.reveal_compass_opened();
                 }
             }
@@ -395,14 +398,6 @@ impl App {
                     .as_deref()
                     .and_then(|r| self.compass.project(r))
                     .and_then(view::default_event);
-                // Opening the Runs view picks the first run, not a published row, whose
-                // numbers have no steps to chart.
-                let first_run = root
-                    .as_deref()
-                    .and_then(|r| self.compass.project(r))
-                    .and_then(|p| p.research.as_ref())
-                    .and_then(|research| research.runs.first())
-                    .map(|run| run.folder.clone());
                 let to_runs = self
                     .compass_page
                     .as_ref()
@@ -412,7 +407,9 @@ impl App {
                         page.selected = picked;
                     }
                     if to_runs {
-                        page.runs.run = first_run;
+                        page.runs.run = None;
+                        page.runs.reference = None;
+                        page.runs.top = None;
                         page.runs.metric.clear();
                         page.runs.step = None;
                         page.runs.pinned = None;
@@ -424,6 +421,7 @@ impl App {
                 }
                 if to_runs {
                     self.load_runs_histories();
+                    self.reveal_compass_opened();
                 }
             }
             CompassHit::Event(index) => {
@@ -435,7 +433,13 @@ impl App {
             }
             // The Runs view: a row picked to chart, its Pin, a metric, and the chart under
             // the pointer.
-            CompassHit::RunPick(row) => self.pick_runs_row(row),
+            CompassHit::RunPick(row, first) => self.pick_runs_row(row, Some(first)),
+            CompassHit::RunPage(first) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.runs.top = Some(first);
+                }
+            }
+            CompassHit::RunList { .. } => (),
             CompassHit::RunPin(row) => {
                 let folder = self.runs_row_folder(row);
                 if let Some(page) = &mut self.compass_page {
@@ -463,12 +467,15 @@ impl App {
                 if let Some(page) = &mut self.compass_page {
                     page.view = crate::compass_view::View::Runs;
                     page.runs.run = Some(folder);
+                    page.runs.reference = None;
+                    page.runs.top = None;
                     page.runs.pinned = None;
                     page.runs.step = None;
                     page.runs.metric.clear();
                     page.top = 0;
                 }
                 self.load_runs_histories();
+                self.reveal_compass_opened();
             }
             CompassHit::RunChart => {
                 // The nearest sample is said by the page's own hover, set as the pointer
@@ -1405,7 +1412,25 @@ impl App {
                 } else {
                     self.wheel_lines
                 };
-                self.scroll_compass_page(delta);
+                let list =
+                    self.compass_page_spots()
+                        .0
+                        .into_iter()
+                        .find_map(|(rect, hit)| match hit {
+                            CompassHit::RunList { first, last_start }
+                                if rect.contains(mouse.x, mouse.y) =>
+                            {
+                                Some((first, last_start))
+                            }
+                            _ => None,
+                        });
+                if let Some((first, last_start)) = list
+                    && let Some(page) = &mut self.compass_page
+                {
+                    page.runs.top = Some(first.saturating_add_signed(delta).min(last_start));
+                } else {
+                    self.scroll_compass_page(delta);
+                }
             }
             _ => {}
         }
@@ -1615,27 +1640,39 @@ impl App {
     /// The Runs view's pick, moved to the run at `row` by a press: picking the pinned
     /// run swaps pick and pin, so the two stay compared and a run never stands beside
     /// itself. The pick is the run's folder, so the rows may move under it.
-    pub(super) fn pick_runs_row(&mut self, row: usize) {
-        let folder = self.runs_row_folder(row);
-        self.pick_runs_folder(folder);
-    }
-
-    /// The Runs view's pick, moved to `folder` (None for a published row): the swap as
-    /// above, the histories kept for what the two runs still need.
-    pub(super) fn pick_runs_folder(&mut self, folder: Option<String>) {
+    pub(super) fn pick_runs_row(&mut self, row: usize, first: Option<usize>) {
         let Some(page) = &mut self.compass_page else {
             return;
         };
+        let Some(research) = page
+            .project
+            .as_ref()
+            .and_then(|root| self.compass.project(root))
+            .and_then(|project| project.research.as_ref())
+        else {
+            return;
+        };
+        let folder = row
+            .checked_sub(research.reference.len())
+            .and_then(|index| research.runs.get(index))
+            .map(|run| run.folder.clone());
+        let published = research.reference.get(row);
+        if folder.is_none() && published.is_none() {
+            return;
+        }
         if page.runs.pinned.is_some() && page.runs.pinned == folder {
             page.runs.pinned = page.runs.run.clone();
         }
         page.runs.run = folder;
+        page.runs.reference = published.cloned();
+        page.runs.top = first;
         page.runs.step = None;
         page.runs.history.retain(|kept, _| {
             Some(kept.as_str()) == page.runs.run.as_deref()
                 || Some(kept.as_str()) == page.runs.pinned.as_deref()
         });
         self.load_runs_histories();
+        self.reveal_compass_opened();
     }
 
     /// The picked and pinned runs' histories, by their folders, re-read when a file's
@@ -1652,7 +1689,28 @@ impl App {
         else {
             return false;
         };
-        let _ = &project.research;
+        let Some(research) = &project.research else {
+            return false;
+        };
+        if page
+            .runs
+            .run
+            .as_ref()
+            .is_none_or(|folder| !research.runs.iter().any(|r| r.folder == *folder))
+            && page
+                .runs
+                .reference
+                .as_ref()
+                .is_none_or(|p| !research.reference.contains(p))
+        {
+            page.runs.run = research.runs.first().map(|r| r.folder.clone());
+            page.runs.reference = if page.runs.run.is_none() {
+                research.reference.first().cloned()
+            } else {
+                None
+            };
+            page.runs.top = None;
+        }
         let want: Vec<String> = [&page.runs.run, &page.runs.pinned]
             .into_iter()
             .flatten()

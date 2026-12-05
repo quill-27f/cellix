@@ -118,7 +118,12 @@ pub enum Hit {
     Since(Since),
     /// A run row picked in the Runs view, by the table's row order; or its Pin, which
     /// charts it beside the picked one on the same axes.
-    RunPick(usize),
+    RunPick(usize, usize),
+    RunPage(usize),
+    RunList {
+        first: usize,
+        last_start: usize,
+    },
     RunPin(usize),
     /// A metric picked to chart.
     RunMetric(String),
@@ -169,8 +174,10 @@ pub struct RunsPick {
     /// The sample the pointer or the keys chose, by its step; None reads the latest,
     /// so a chart follows its run as it trains.
     pub step: Option<f64>,
-    /// The list's rows scrolled past.
-    pub top: u16,
+    /// A selected published row has numerical results but no run folder or history.
+    pub reference: Option<Reference>,
+    /// An explicit position while browsing the list. Otherwise follow the current selection.
+    pub top: Option<usize>,
     /// Each loaded run's history, by its folder, so a row's place in the table never
     /// stands for the run: the file's whole stamp, modified to the nanosecond and its
     /// length, and the series read from it.
@@ -3746,25 +3753,53 @@ fn figures(
 
 // Runs
 
-/// The rows the Runs view charts, as the results table orders them: the reference's first,
-/// then the runs'. A row's name and whether it has a history file of its own.
-/// The list's rows: the reference's first, then the runs', each with its folder where
-/// it has one, so a pick can hold a run by name-of-place, not by place.
-fn run_rows(project: &Project) -> Vec<(Option<&str>, &str)> {
-    let Some(research) = &project.research else {
-        return Vec::new();
+/// Keep both ends of a result name when the status column leaves too little room.
+fn run_label<'a>(
+    name: &'a str,
+    columns: u16,
+    font: Font,
+    measure: &dyn Measure,
+) -> std::borrow::Cow<'a, str> {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    let fits = |text: &str| {
+        text.width() <= usize::from(columns) && measure.width(text, font) <= f32::from(columns)
     };
-    research
-        .reference
-        .iter()
-        .map(|r| (None, r.name.as_str()))
-        .chain(
-            research
-                .runs
-                .iter()
-                .map(|r| (Some(r.folder.as_str()), r.name.as_str())),
-        )
-        .collect()
+    if fits(name) {
+        return name.into();
+    }
+    if !fits("…") {
+        return "".into();
+    }
+    let mut letters = name.grapheme_indices(true);
+    let (mut prefix, mut suffix) = (0, name.len());
+    let mut shown = "…".to_string();
+    let mut take_front = true;
+    loop {
+        if take_front {
+            let Some((at, letter)) = letters.next() else {
+                break;
+            };
+            prefix = at + letter.len();
+        } else {
+            let Some((at, _)) = letters.next_back() else {
+                break;
+            };
+            suffix = at;
+        }
+        let candidate = format!(
+            "{}…{}",
+            name[..prefix].trim_end(),
+            name[suffix..].trim_start()
+        );
+        if !fits(&candidate) {
+            break;
+        }
+        shown = candidate;
+        take_front = !take_front;
+    }
+    shown.into()
 }
 
 /// Who holds a metric's best final value, the published rows first: its name, and the
@@ -3835,8 +3870,13 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     let theme = pen.theme;
     let quiet = theme.secondary_words();
     let text = theme.text.fg;
-    let rows = run_rows(project);
-    if rows.is_empty() {
+    let Some(research) = &project.research else {
+        return r;
+    };
+    let reference_len = research.reference.len();
+    let research_runs = &research.runs;
+    let count = reference_len + research_runs.len();
+    if count == 0 {
         r += pen.para(
             (x, r),
             "No results yet. Each run writes runs/<name>/results.json and, as it trains, \
@@ -3896,7 +3936,11 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
                 (None, _) => {}
             }
         };
-        pieces.push((theme.accent, true, format!("{}:", run.name)));
+        if unicode_width::UnicodeWidthStr::width(run.name.as_str()) + 2 >= usize::from(right - x) {
+            r += pen.para((x, r), &run.name, (theme.accent, 100), right);
+        } else {
+            pieces.push((theme.accent, true, format!("{}:", run.name)));
+        }
         // The chart's own metric leads; then one more of the run's series, at most. A
         // run with no steps says the view's own words, never an empty metric's.
         let mut said_series: Vec<&str> = Vec::new();
@@ -4132,21 +4176,73 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
     let action_room: u16 = 7;
     let top = r;
     let mut at = r;
-    let reference_len = project.research.as_ref().map_or(0, |r| r.reference.len());
-    let research_runs = project
-        .research
-        .as_ref()
-        .map_or(&[][..], |research| research.runs.as_slice());
-    for (index, (folder, name)) in rows.iter().enumerate() {
-        if index < page.runs.top as usize {
-            continue;
+    let selected = match &page.runs.run {
+        Some(folder) => research_runs
+            .iter()
+            .position(|run| run.folder == *folder)
+            .map(|i| reference_len + i),
+        None => page
+            .runs
+            .reference
+            .as_ref()
+            .and_then(|row| research.reference.iter().position(|p| p == row)),
+    };
+    let capacity = usize::from(if beside {
+        pen.area.h.saturating_sub(12).clamp(6, 16)
+    } else {
+        (pen.area.h / 6).clamp(5, 8)
+    });
+    let last_start = count.saturating_sub(capacity);
+    let first = page
+        .runs
+        .top
+        .unwrap_or_else(|| selected.unwrap_or(0).saturating_sub(capacity / 2))
+        .min(last_start);
+    let end = (first + capacity).min(count);
+    if last_start > 0 {
+        pen.spot(
+            (x, top),
+            (list - x, (end - first) as u16 + 3),
+            Hit::RunList { first, last_start },
+        );
+        let back = pen.button_width("Previous");
+        if first > 0 {
+            pen.button(
+                (x, at),
+                "Previous",
+                false,
+                Hit::RunPage(first.saturating_sub(capacity)),
+            );
         }
+        let next = pen.button_width("Next");
+        if end < count {
+            pen.button(
+                (list - next, at),
+                "Next",
+                false,
+                Hit::RunPage((first + capacity).min(last_start)),
+            );
+        }
+        pen.words(
+            (x + back + 1, at),
+            &format!("{}–{} of {}", first + 1, end, count),
+            (quiet, false, NOTE),
+            list.saturating_sub(next + 1),
+        );
+        at += 1;
+    }
+    for index in first..end {
+        let run = index
+            .checked_sub(reference_len)
+            .and_then(|i| research_runs.get(i));
+        let name = match run {
+            Some(run) => &run.name,
+            None => &research.reference[index].name,
+        };
         // The published rows and the runs told apart, as the table does, so a row
         // without steps is never mistaken for one with them.
-        if (index == 0 && reference_len > 0)
-            || (index == reference_len && !research_runs.is_empty())
-        {
-            let words = if index == 0 {
+        if index == first || index == reference_len {
+            let words = if index < reference_len {
                 "FROM THE PAPERS"
             } else {
                 "YOUR RUNS"
@@ -4155,17 +4251,13 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             at += 1;
         }
         // A pick or a pin is a run; None never matches a published row.
-        let lit = page
-            .runs
-            .run
-            .as_deref()
-            .is_some_and(|run| *folder == Some(run));
+        let lit = selected == Some(index);
         let pinned = page
             .runs
             .pinned
             .as_deref()
-            .is_some_and(|pin| *folder == Some(pin));
-        let on = pen.spot((x, at), (list - x, 1), Hit::RunPick(index));
+            .is_some_and(|pin| run.is_some_and(|run| run.folder == pin));
+        let on = pen.spot((x, at), (list - x, 1), Hit::RunPick(index, first));
         if lit {
             // The pick's wash, the blue at 16% over the sheet as the results table has
             // it; the hover stays the fainter white.
@@ -4184,10 +4276,38 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             pen.words((x, at), "◆", (theme.string, false, NOTE), x + 2);
         }
         let name_x = x + 2;
-        let name_end = state_right.saturating_sub(2);
+        let state = run.map_or_else(|| "Published".to_string(), run_state);
+        let chip = run.is_some_and(|run| run.going());
+        let width = if chip {
+            pen.chip_wide(&state)
+        } else {
+            pen.measure.width(
+                &state,
+                Font {
+                    size: NOTE,
+                    ..Font::default()
+                },
+            )
+        };
+        let state_width = width
+            .ceil()
+            .max(state.chars().count() as f32 + if chip { 2.0 } else { 0.0 })
+            as u16;
+        let show_state = state_right.saturating_sub(name_x) > state_width + 4;
+        let name_end = if show_state {
+            state_right - state_width - 1
+        } else {
+            state_right
+        };
+        let font = Font {
+            bold: lit,
+            size: NOTE,
+            ..Font::default()
+        };
+        let label = run_label(name, name_end.saturating_sub(name_x), font, pen.measure);
         pen.words(
             (name_x, at),
-            name,
+            &label,
             (
                 if lit {
                     theme.accent
@@ -4201,21 +4321,14 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
             ),
             name_end,
         );
-        // The state, right-aligned to the same edge whatever it says: the running
-        // run's is a chip in the keywords' violet, as the results table has it.
-        let run = index
-            .checked_sub(reference_len)
-            .and_then(|at| research_runs.get(at));
-        if let Some(run) = run
-            && run.going()
-        {
-            let state = run_state(run);
-            let wide = pen.chip_wide(&state);
-            let at_x = f32::from(state_right) - wide;
-            pen.chip((at_x, at), &state, theme.keyword);
-        } else {
-            let state =
-                run.map_or_else(|| "Published".to_string(), |run| run_state(run).to_string());
+        if show_state && chip {
+            pen.chip_with_room(
+                (f32::from(state_right - state_width), at),
+                &state,
+                theme.keyword,
+                Some(state_right),
+            );
+        } else if show_state {
             pen.words_right((state_right, at), &state, (quiet, NOTE));
         }
         // A published row has no steps, so it's never offered a Pin; a pinned one
@@ -4339,14 +4452,55 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         }
     }
     if no_history {
-        let said = if picked.is_some() {
-            "No step history recorded: this row's numbers stand in results.json alone."
+        let mut detail = chart_r;
+        if let Some(reference) = selected.and_then(|i| research.reference.get(i)) {
+            detail += pen.para((chart_x, detail), &reference.name, (text, 105), right);
+            if !reference.source.is_empty() {
+                detail += pen.para((chart_x, detail), &reference.source, (quiet, NOTE), right);
+            }
+            if let Some(dataset) = &reference.dataset {
+                detail += pen.para((chart_x, detail), dataset, (quiet, NOTE), right);
+            }
+            for (metric, value) in &reference.metrics {
+                detail += pen.para(
+                    (chart_x, detail),
+                    &format!("{metric} {value}"),
+                    (text, NOTE),
+                    right,
+                );
+            }
+            detail += pen.para(
+                (chart_x, detail),
+                "Published values from runs/reference.json.",
+                (quiet, NOTE),
+                right,
+            );
+            detail += pen.para(
+                (chart_x, detail),
+                "No step history recorded.",
+                (quiet, NOTE),
+                right,
+            );
+            if !research_runs.is_empty() {
+                detail += pen.para(
+                    (chart_x, detail),
+                    "Pick a run to chart its history.",
+                    (quiet, NOTE),
+                    right,
+                );
+            }
         } else {
-            "Pick a run to chart its history."
-        };
-        pen.para((chart_x, chart_top), said, (quiet, NOTE), right);
-        return at.max(chart_top + 3);
+            detail += pen.para(
+                (chart_x, detail),
+                "No step history recorded: this row's numbers stand in results.json alone.",
+                (quiet, NOTE),
+                right,
+            );
+        }
+        pen.shown = Some((chart_r, detail));
+        return at.max(detail + 1);
     }
+    pen.shown = Some((chart_r, chart_top + CHART_TALL + 3));
     let pointed = chart(pen, page, (chart_x, chart_top, right));
     // The exact sample under the pointer, and the pinned run's value at the same step:
     // the readout, at body size, its numbers bold and the pinned words in their line's
@@ -4430,7 +4584,7 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
 }
 
 /// How many columns the list takes, and the least the chart gets.
-const LIST_WIDE: u16 = 34;
+const LIST_WIDE: u16 = 42;
 const CHART_LEAST: u16 = 44;
 /// The chart's rows, its frame's included.
 const CHART_TALL: u16 = 12;

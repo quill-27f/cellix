@@ -6070,3 +6070,8 @@ The product plan's section 1, and its to-do parts of section 3, after the review
   Claude Code 2.1.332 client reported Connected using an isolated configuration.
   Desktop chat, the Desktop Code tab and external worker participation remain
   unverified. See ACCEPTANCE.md for the separate integration checks.
+
+## Browsing long Compass Runs lists (2026-12-05)
+
+- Long result titles preserve both ends beside their status. The list pages independently and the selected chart or published evidence is revealed on click or keyboard selection.
+- The 47 guarded Compass App tests passed. Headless scenes 221–223 and 232–234 exercised chart selection, pinned series, a late row in a 34-row project and published evidence, on wide/light and narrow/dark screens. The fixtures are synthetic. The original Ghostty session was not exercised.

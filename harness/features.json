@@ -9744,6 +9744,27 @@
     "passes": true
   },
   {
+    "id": "compass-runs-pages-long-lists-without-losing-the-selected-chart",
+    "milestone": 22,
+    "title": "Browse long result lists while the selected chart stays visible",
+    "test": "compass_runs_pages_long_lists_without_losing_the_selected_chart",
+    "passes": true
+  },
+  {
+    "id": "compass-runs-opens-and-walks-a-reference-only-project",
+    "milestone": 22,
+    "title": "Open and inspect published values in a reference-only project",
+    "test": "compass_runs_opens_and_walks_a_reference_only_project",
+    "passes": true
+  },
+  {
+    "id": "compass-runs-keeps-distinct-split-names-visible-beside-their-status",
+    "milestone": 22,
+    "title": "Distinguish long run names beside their status",
+    "test": "compass_runs_keeps_distinct_split_names_visible_beside_their_status",
+    "passes": true
+  },
+  {
     "id": "harness-approve-revision",
     "milestone": 23,
     "title": "Approve a workspace-scoped contract revision before broker dispatch",

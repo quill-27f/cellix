@@ -4070,6 +4070,12 @@ on its tab close it, as Settings'.
   so a PDF figure's first page too), a press on it opening it; on cells, its path and an Open
   button; its caption under it either way. The architecture drawn from the project's model
   config, on the board, is for later.
+- Runs opens on a measured run when available. The list reserves separate space for the
+  title, status and Pin control. A wheel over a long list or its Previous and Next buttons
+  moves through the rows while the selected chart stays visible. Selecting a run reveals
+  its chart beside the list, or below a short list on narrow terminals. Selecting a
+  published reference shows its recorded metrics and source. A project containing only
+  references opens with the first reference selected.
 - A to-do made from the table or the manuscript is an ordinary one in the project's list,
   its words naming what it's about ("Check the run "With a user token" once it finishes",
   "Write the Conclusion section"). The link goes one way: nothing keeps the two in step.

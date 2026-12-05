@@ -908,6 +908,166 @@ fn a_published_row_pressed_offers_no_chart_and_tab_reaches_the_runs() {
     });
 }
 
+#[test]
+fn compass_runs_pages_long_lists_without_losing_the_selected_chart() {
+    let dir = research_project();
+    let references: Vec<_> = (0..28)
+        .map(|i| {
+            serde_json::json!({
+                "name": format!("Paper {i:02} on multilingual candidate retrieval"),
+                "source": format!("Proceedings {i:02}"),
+                "metrics": {"Recall@10": 0.125}
+            })
+        })
+        .collect();
+    fs::write(
+        dir.path().join("runs/reference.json"),
+        serde_json::to_vec(&references).unwrap(),
+    )
+    .unwrap();
+    for (folder, value) in [("a-tiger", 1), ("b-text", 2), ("c-big", 3)] {
+        fs::write(
+            dir.path().join("runs").join(folder).join("history.jsonl"),
+            format!("{{\"step\":48,\"metrics\":{{\"loss\":{value}}}}}\n"),
+        )
+        .unwrap();
+    }
+    for width in [100, 170] {
+        let mut app = App::new(dir.path().to_path_buf(), (width, 40));
+        let grid = track_research(&mut app);
+        click(&mut app, place(&grid, "Runs", false));
+        let grid = until(&mut app, "first measured run and chart", |t| {
+            t.contains("Step 48 · loss 1")
+        });
+        assert!(grid.text().contains("YOUR RUNS"), "{}", grid.text());
+        app.run(cellix_input::Command::Indent);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Step 48 · loss 2"), "{}", grid.text());
+        let (x, y) = list_row(&grid, "Bigger IDs");
+        click(&mut app, (x, y));
+        let grid = screen(&app);
+        assert!(grid.text().contains("Step 48 · loss 3"), "{}", grid.text());
+        let (x, y) = list_row(&grid, "Bigger IDs");
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::ScrollUp,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+        let mut grid = screen(&app);
+        assert!(grid.text().contains("Step 48 · loss 3"));
+        assert!(
+            !grid.text().contains("Running · 40%"),
+            "wheel moved list independently: {}",
+            grid.text()
+        );
+        while grid.text().contains("Previous") {
+            click(&mut app, place(&grid, "Previous", false));
+            let next = screen(&app);
+            assert_ne!(next.text(), grid.text(), "list paging stopped responding");
+            grid = next;
+        }
+        // A comparison in the chart summary can also name Paper 00. Press the
+        // published list row, where the model and its separate status are together.
+        let y = (0..grid.height())
+            .find(|&y| {
+                let row = grid.row_text(y);
+                row.split_once("Published")
+                    .is_some_and(|(label, _)| label.contains("Paper 00") && label.ends_with(' '))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "no distinct label and status for Paper 00:\n{}",
+                    grid.text()
+                )
+            });
+        let row = grid.row_text(y);
+        let x = row[..row.find("Paper 00").unwrap()].chars().count() as u16;
+        click(&mut app, (x, y));
+        let grid = until(&mut app, "published evidence", |t| {
+            t.contains("Proceedings 00") && t.contains("Recall@10 0.125")
+        });
+        assert!(!grid.text().contains("Step 48 · loss"), "{}", grid.text());
+        app.run(cellix_input::Command::Indent);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Step 48 · loss 1"), "{}", grid.text());
+    }
+}
+
+#[test]
+fn compass_runs_keeps_distinct_split_names_visible_beside_their_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs");
+    fs::create_dir(&runs).unwrap();
+    let splits = [
+        "held-out users",
+        "cold-start items",
+        "rolling window",
+        "full catalog",
+    ];
+    let rows: Vec<_> = splits
+        .iter()
+        .map(|split| {
+            serde_json::json!({
+                "name": format!("Hybrid ranker with stratified evaluation on {split}"),
+                "metrics": {"Recall": 0.75}
+            })
+        })
+        .collect();
+    fs::write(
+        runs.join("reference.json"),
+        serde_json::to_vec(&rows).unwrap(),
+    )
+    .unwrap();
+    for width in [100, 170] {
+        let mut app = App::new(dir.path().to_path_buf(), (width, 44));
+        let grid = track_research(&mut app);
+        click(&mut app, place(&grid, "Runs", false));
+        let grid = until(&mut app, "published metrics", |text| {
+            text.contains("Recall 0.75")
+        });
+        for ending in ["users", "items", "window", "catalog"] {
+            assert!(
+                (0..grid.height()).any(|y| {
+                    let row = grid.row_text(y);
+                    row.split_once("Published").is_some_and(|(label, _)| {
+                        label.contains("Hybrid")
+                            && label.contains('…')
+                            && label.trim_end().ends_with(ending)
+                    })
+                }),
+                "missing {ending} in a list label:\n{}",
+                grid.text()
+            );
+        }
+    }
+}
+
+#[test]
+fn compass_runs_opens_and_walks_a_reference_only_project() {
+    let dir = research_project();
+    for run in ["a-tiger", "b-text", "c-big"] {
+        fs::rename(dir.path().join("runs").join(run), dir.path().join(run)).unwrap();
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (110, 42));
+    let grid = track_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    let grid = until(&mut app, "published values on opening", |t| {
+        t.contains("Kang and McAuley 2018")
+    });
+    assert!(
+        grid.text().contains("No step history recorded"),
+        "{}",
+        grid.text()
+    );
+    app.run(cellix_input::Command::Indent);
+    assert!(screen(&app).text().contains("Rajput et al. 2023"));
+    app.run(cellix_input::Command::Outdent);
+    assert!(screen(&app).text().contains("Kang and McAuley 2018"));
+}
+
 /// A narrow page stacks the list above the chart, and both stand whole.
 #[test]
 fn a_narrow_page_lists_the_runs_above_the_chart() {

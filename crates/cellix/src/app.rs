@@ -11153,25 +11153,27 @@ impl App {
                 let Some(research) = &project.research else {
                     return;
                 };
-                let folders: Vec<&str> = research
-                    .runs
-                    .iter()
-                    .map(|run| run.folder.as_str())
-                    .collect();
-                if folders.is_empty() {
-                    return;
-                }
-                let at = page
-                    .runs
-                    .run
-                    .as_deref()
-                    .and_then(|folder| folders.iter().position(|f| *f == folder));
-                let at = if matches!(command, Command::Indent) {
-                    at.map_or(0, |i| (i + 1).min(folders.len() - 1))
+                let (base, count, current) = if research.runs.is_empty() {
+                    let current = page
+                        .runs
+                        .reference
+                        .as_ref()
+                        .and_then(|row| research.reference.iter().position(|p| p == row));
+                    (0, research.reference.len(), current)
                 } else {
-                    at.map_or(0, |i| i.saturating_sub(1))
+                    let current = page.runs.run.as_ref().and_then(|folder| {
+                        research.runs.iter().position(|run| run.folder == *folder)
+                    });
+                    (research.reference.len(), research.runs.len(), current)
                 };
-                self.pick_runs_folder(Some(folders[at].to_string()));
+                if count > 0 {
+                    let index = if matches!(command, Command::Indent) {
+                        current.map_or(0, |i| (i + 1).min(count - 1))
+                    } else {
+                        current.map_or(0, |i| i.saturating_sub(1))
+                    };
+                    self.pick_runs_row(base + index, None);
+                }
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
