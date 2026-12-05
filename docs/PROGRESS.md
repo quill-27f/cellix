@@ -6129,3 +6129,10 @@ contract and approval head. An already pinned To-do keeps its original revision.
 The PTY scenario covers interactive activation, standard Compass project reading,
 repeat adoption and a proposal edited during the confirmation prompt.
 The guarded PTY scenario passed against the actual terminal survey and Compass CLI.
+
+## Approved context in native sessions
+
+The real hook command received native-format session fixtures for Claude
+Code, Codex and Gemini. The regression checked a changed draft, a foreign
+workspace, an unsupported client and an unnamed session. The test establishes
+the hook output and workspace boundary. It did not start a hosted model turn.

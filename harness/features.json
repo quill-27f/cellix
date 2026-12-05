@@ -9854,5 +9854,12 @@
     "title": "Approve a displayed project harness and enable its Compass Brief from setup",
     "test": "activating_the_reviewed_survey_enables_compass_and_is_safe_to_repeat",
     "passes": true
+  },
+  {
+    "id": "harness-native-session-context",
+    "milestone": 23,
+    "title": "Supply the approved project objective and pinned work context at native session start",
+    "test": "native_session_start_receives_the_approved_context_only_in_its_own_workspace",
+    "passes": true
   }
 ]

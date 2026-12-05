@@ -4232,3 +4232,11 @@ the portable proposal and approved head again, enrolls the workspace in Compass,
 and persists the approved revision. An interruption after enrollment leaves a
 tracked project with its original approval head. The same confirmation can be
 retried. Activation does not grant compute, native-worker launch or publication.
+
+### Approved context in native sessions
+
+Native SessionStart extends the provider’s existing context response for a
+named session. The hook checks the event directory against its actual working
+directory before finding a local approval. A bounded objective and revision
+identify the project. Assignment, spending and acceptance remain governed by
+their existing authorities.

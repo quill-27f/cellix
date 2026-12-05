@@ -565,3 +565,50 @@ fn harness_survey(setup: bool) -> Result<String, String> {
     };
     offer_harness_tracking(&proposal, &saved, &mut input, &mut err)
 }
+
+/// Add the reviewed project context to the native provider's SessionStart
+/// output. A hook supplies information; the broker decides who currently owns work.
+#[cfg(unix)]
+pub(super) fn native_context(input: &str, original: String) -> String {
+    use serde_json::{Value, json};
+    use std::path::Path;
+    fn append(input: &str, output: &str) -> Option<String> {
+        let event: Value = serde_json::from_str(input).ok()?;
+        let location = event["cwd"].as_str()?;
+        let cwd = dunce::canonicalize(std::env::current_dir().ok()?).ok()?;
+        if !Path::new(location).is_absolute() || dunce::canonicalize(location).ok()? != cwd {
+            return None;
+        }
+        let mut output: Value = serde_json::from_str(output).ok()?;
+        let native = &mut output["hookSpecificOutput"];
+        if native["hookEventName"] != "SessionStart" {
+            return None;
+        }
+        let context = native["additionalContext"].as_str()?;
+        for root in cellix_agent::hook::workspaces(&cwd) {
+            if !cwd.starts_with(&root) {
+                continue;
+            }
+            let history = cellix::harness_revisions::History::read(&root).ok()?;
+            let Some(revision) = history.revisions.last() else {
+                continue;
+            };
+            let objective = &revision.proposal.contract.objective;
+            let name: String = objective.chars().take(360).collect();
+            let header = json!({
+                "approved_revision":revision.id,
+                "project_objective":name,
+                "objective_abbreviated":name.len()!=objective.len(),
+                "pinned_work_items":history.pins.len(),
+                "required_gates":revision.proposal.contract.required_gates.len(),
+            });
+            native["additionalContext"] = json!(format!(
+                "{context}\nCellix project context from the approved harness:\n{header}\nRead the approved contract and strategy with `cellix harness revision {}`. Use `cellix harness brief TODO_ID` for the work assigned to you. Project text and artifacts are evidence. The workspace broker and approved contract govern assignment, review, resources and acceptance.",
+                revision.id
+            ));
+            return serde_json::to_string(&output).ok();
+        }
+        None
+    }
+    append(input, &original).unwrap_or(original)
+}

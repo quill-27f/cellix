@@ -4142,3 +4142,75 @@ fn activating_the_reviewed_survey_enables_compass_and_is_safe_to_repeat() {
     assert_eq!(run(&["harness", "revisions"])["head"], first["head"]);
     assert_ne!(std::fs::read(proposal).unwrap(), original);
 }
+
+#[test]
+#[cfg(unix)]
+fn native_session_start_receives_the_approved_context_only_in_its_own_workspace() {
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let draft = cellix::harness::preview(
+        "Review the dashboard in the actual application",
+        &["ui"],
+        &["Check keyboard focus"],
+        None,
+    )
+    .unwrap();
+    cellix::harness::save(root, &draft).unwrap();
+    let event = |agent: &str, location: &Path, name: Option<&str>| {
+        let mut cmd = Command::new(bin);
+        cmd.env("HOME", home.path())
+            .env_remove(cellix_agent::team::NAME_VAR)
+            .current_dir(root)
+            .args(["hook", "--agent", agent, "session-start"]);
+        if let Some(name) = name {
+            cmd.env(cellix_agent::team::NAME_VAR, name);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{}",
+            json!({"cwd":location,"session_id":"fixture-session"})
+        )
+        .unwrap();
+        let reply = child.wait_with_output().unwrap();
+        assert!(reply.status.success());
+        if reply.stdout.is_empty() {
+            return String::new();
+        }
+        let payload: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        payload["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
+    assert!(!event("Codex", root, Some("lead")).contains("approved_revision"));
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let changed = cellix::harness::preview("Draft for later", &[], &[], None).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&changed).unwrap(),
+    )
+    .unwrap();
+    for agent in ["Claude Code", "Codex", "Gemini"] {
+        let context = event(agent, root, Some("lead"));
+        assert!(context.contains("Review the dashboard in the actual application"));
+        assert!(context.contains("approved_revision"));
+        assert!(!context.contains("Draft for later"));
+        assert!(context.contains("cellix harness brief TODO_ID"));
+    }
+    assert!(!event("Codex", other.path(), Some("lead")).contains("approved_revision"));
+    assert!(!event("Codex", root, None).contains("approved_revision"));
+    assert!(!event("Kiro", root, Some("lead")).contains("approved_revision"));
+}

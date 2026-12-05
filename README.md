@@ -1063,3 +1063,10 @@ Open Font License, and [Twemoji](crates/cellix-render/fonts/LICENSE-Twemoji.txt)
 Mozilla ([twemoji-colr](https://github.com/mozilla/twemoji-colr) 0.7.0, unchanged): the emoji are
 by Twitter and other contributors, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 and the font's build is under the Apache 2.0 license.
+
+### Approved context in native sessions
+
+A named native Cellix session whose provider supports the SessionStart context
+hook receives the approved project objective, revision and commands for
+reading its assigned work. A project can keep a newer draft in its repository
+while agents use the approved revision.

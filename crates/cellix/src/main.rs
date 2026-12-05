@@ -382,6 +382,12 @@ fn hook(agent: &str, kind: &str) -> ExitCode {
         input = cellix_agent::hook::with_prompt(&input, prompt.as_deref());
     }
     if let Some(output) = cellix_agent::hook::handle_for(agent, kind, &input) {
+        #[cfg(unix)]
+        let output = if kind == "session-start" {
+            harness_cli::native_context(&input, output)
+        } else {
+            output
+        };
         println!("{output}");
     }
     ExitCode::SUCCESS
