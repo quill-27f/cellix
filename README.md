@@ -313,6 +313,17 @@ saved again. A different existing proposal is preserved and reported as a
 conflict. Review the JSON before saving. For scripting, use
 `cellix harness --help`.
 
+To generate a client configuration fragment for a named project, run
+`cellix mcp config my-project --workspace /absolute/path/to/project`. Merge
+the named entry into the client’s existing `mcpServers` object.
+
+A local MCP client can launch the Cellix binary with the arguments
+`mcp serve --workspace /absolute/path/to/project`. Add `--share-preview`
+to share the saved proposal. The client can list resources and read the
+workspace identity and the explicitly shared preview. A new resource read picks up edits to the proposal. Removing this server entry from the client's settings disconnects
+the integration. The commands in this section configure a proposal and start
+no agent sessions.
+
 To enable reporting later, run `cellix harness track .`. To prepare context for
 one work item, `cellix harness brief '#1' .` includes the validated proposal
 and the To-do with its stable ID and current state.

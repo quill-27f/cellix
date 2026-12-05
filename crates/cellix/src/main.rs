@@ -1,4 +1,5 @@
 mod harness_cli;
+mod mcp;
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -150,6 +151,8 @@ Usage: cellix [--wait] [files]
   cellix todo list [--json]
                             What is left, as words or JSON
   cellix harness --help     Preview and validate a project harness
+  cellix mcp serve --workspace DIR [--share-preview]
+                           Share a local workspace identity and optional harness preview
   cellix compass [--json]   Where each tracked project stands, and what needs you
   cellix compass track [<folder>] [--research]
                             Tracks a project; untrack stops
@@ -1106,6 +1109,7 @@ fn main() -> ExitCode {
         ["harness", rest @ ..] => return harness_cli::command(rest),
         ["todo", rest @ ..] => return todo(rest),
         ["compass", rest @ ..] => return compass(rest),
+        ["mcp", args @ ..] => return mcp::command(args),
         ["ls"] => return list(),
         ["hook", kind] => return hook("Claude Code", kind),
         ["hook", "--agent", agent, kind] => return hook(agent, kind),

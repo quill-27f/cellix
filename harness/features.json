@@ -9667,6 +9667,13 @@
     "passes": true
   },
   {
+    "id": "mcp-workspace-resources",
+    "milestone": 22,
+    "title": "Read explicitly shared workspace resources through local stdio",
+    "test": "stdio_client_can_only_read_explicitly_shared_workspace_resources",
+    "passes": true
+  },
+  {
     "id": "harness-assess",
     "milestone": 22,
     "title": "Assess an existing workspace before adoption",
@@ -9720,6 +9727,20 @@
     "milestone": 22,
     "title": "Inspect changes to a project contract and execution strategy",
     "test": "harness_diff_separates_contract_gates_from_model_and_effort_changes",
+    "passes": true
+  },
+  {
+    "id": "mcp-client-config",
+    "milestone": 22,
+    "title": "Generate a workspace-scoped local MCP client configuration",
+    "test": "mcp_config_names_the_workspace_and_emits_separate_arguments",
+    "passes": true
+  },
+  {
+    "id": "mcp-current-proposal",
+    "milestone": 22,
+    "title": "Read the current validated proposal without reconnecting",
+    "test": "an_attached_mcp_reader_picks_up_valid_edits_and_rejects_an_invalid_revision",
     "passes": true
   },
   {

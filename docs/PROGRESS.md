@@ -6052,9 +6052,21 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 - Verified the real palette-to-save-to-Compass route in a PTY with an isolated
   home, live requirement refresh in an App test and the experiment-only summary
   in a reader test. Proposal-only projects say that progress is unrecorded.
+
 - The existing file-transfer PTY test
   `a_received_file_already_there_is_kept_both` received 8,322 of 12,418 bytes
   in one full run. It passed unchanged in isolation. Its cause is unresolved.
 - Corrected the existing catch-up delivery test after it observed a send
   acknowledgement before the child printed its second note report. It now
   polls the PTY for both reports within the original deadline.
+
+## Local MCP project resources (2026-12-05)
+
+- The launcher selects one workspace. Identity is readable by default. An
+  explicit grant exposes the current validated proposal on each read. A client
+  cannot change the directory or supply a filesystem path. The endpoint
+  exposes resources over stdio; no worker commands are available.
+- `cellix mcp config` prints a named client configuration fragment. A real
+  Claude Code 2.1.332 client reported Connected using an isolated configuration.
+  Desktop chat, the Desktop Code tab and external worker participation remain
+  unverified. See ACCEPTANCE.md for the separate integration checks.

@@ -221,7 +221,23 @@ lands on the control under the pointer.
 - TeX Live (CI's tex job runs the ignored build and export tests; Tectonic was exercised
   locally on the multi-file citation fixture).
 
-## Native provider catalog declarations
+## Local project harness and MCP checks
+
+On December 5, 2026, the real Claude Code 2.1.332 CLI registered the Cellix debug
+binary as a local stdio server in an isolated temporary project and client
+configuration. `claude mcp get cellix-test` reported Connected. The separate
+Cellix stdio integration test exchanges initialization, list and read requests,
+checks the selected workspace and rejects an unlisted URI and a tool invocation.
+These cover connection and resource scope. Desktop chat, the Desktop Code tab,
+SSH attachment, external writes and paid execution require separate evidence.
+
+For a Desktop smoke test, add a uniquely named entry to the client's existing
+`mcpServers` object using the absolute Cellix binary as the command and
+`["mcp","serve","--workspace","/absolute/workspace","--share-preview"]` as
+arguments. Use a disposable workspace with a reviewed proposal. Confirm its
+objective in the returned resource, read again after a change, and remove only
+the test entry. Test chat and Code separately. Anthropic documents how the
+local Code tab loads Desktop and CLI configuration. [Desktop MCP configuration](https://code.claude.com/docs/en/desktop#shared-configuration)
 
 On this machine Codex CLI 0.174.0's `debug models --bundled` listed
 `gpt-6.2-astra` and `gpt-6.2-sol` with high and xhigh among their efforts,

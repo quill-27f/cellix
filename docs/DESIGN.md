@@ -4152,6 +4152,13 @@ The proposal is editable project content. Activation will require a separately
 approved snapshot. The broker will enforce that snapshot on every dispatch and
 acceptance, including requests from a native client.
 
+The read-only MCP process takes its workspace from the launch arguments and
+uses local stdio. Its resource list exposes the workspace identity. With
+`--share-preview` it also exposes the current proposal. Every read validates
+the bounded regular file at the fixed workspace-relative name. Repository text
+remains untrusted. An invalid edit makes that resource unavailable until repaired. Remote workspaces
+require a separately authorized transport on the machine that owns the folder.
+
 The command palette opens the survey in the active workspace's terminal using
 the executable and separate arguments. The ordinary workspace path stays
 available. Compass enrollment uses its existing locked settings transaction.
