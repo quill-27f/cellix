@@ -25,6 +25,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     let (asked, desk_asked) = std::sync::mpsc::channel();
     let (heard, desk_heard) = std::sync::mpsc::channel();
     let asked = std::sync::Mutex::new(asked);
+    let preflight_root = dunce::canonicalize(root)?;
     let own = move |line: &str| -> Option<cellix_agent::route::Own> {
         use cellix_agent::route::Own;
         let asked = asked.lock().ok()?.clone();
@@ -34,6 +35,15 @@ pub fn run(root: &Path) -> io::Result<()> {
                 let call: cellix_agent::team::Asked = serde_json::from_str(json).ok()?;
                 asked.send(Asked::Call(call, reply)).ok()?;
                 Some(Own::Answer(answered))
+            }
+            Some(("harness-preflight", id)) => {
+                let (reply, result) = std::sync::mpsc::channel();
+                let answer = match crate::harness_revisions::preflight(&preflight_root, id) {
+                    Ok(preflight) => serde_json::json!(preflight),
+                    Err(e) => serde_json::json!({"dispatch_allowed":false, "error":e.to_string()}),
+                };
+                let _ = reply.send(answer.to_string());
+                Some(Own::Answer(result))
             }
             Some(("event", json)) => {
                 let event: cellix_agent::AgentEvent = serde_json::from_str(json).ok()?;

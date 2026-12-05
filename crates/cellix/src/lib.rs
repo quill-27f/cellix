@@ -29,6 +29,8 @@ mod folders;
 mod graph;
 mod guide;
 pub use cellix_review::harness;
+#[cfg(unix)]
+pub mod harness_revisions;
 pub mod hold;
 mod inbox;
 mod install;

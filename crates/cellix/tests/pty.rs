@@ -1999,7 +1999,17 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
     let mut screen = Screen::start_with_answers(dir.path(), &["hello.txt"], vec![started]);
     screen.wait_for("hello from a file");
     screen.wait_for("Ln 1, Col 1");
-    assert!(!screen.contents().contains('●'), "{}", screen.contents());
+    // A clean file tab shows its close mark. Compass may show an unrelated
+    // pending-work dot elsewhere in the same frame.
+    let assert_clean_tab = |contents: &str| {
+        assert!(
+            contents.lines().any(|row| row
+                .split_once("hello.txt")
+                .is_some_and(|(_, tail)| tail.trim_start().starts_with('×'))),
+            "expected the clean hello.txt tab:\n{contents}"
+        );
+    };
+    assert_clean_tab(&screen.contents());
     // The rest of that answer, and of the others asked with it.
     screen.send(b"10/1111/1414\x1b\\\x1b[6;37;17t\x1b[?1016;2$y\x1b[?62;22c");
     // Answers in full, as to questions asked again, ended both ways an OSC can end.
@@ -2013,10 +2023,7 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
     let contents = screen.contents();
     assert_eq!(column, 18, "the line is as it was:\n{contents}");
     assert!(!contents.contains("rgb"), "{contents}");
-    assert!(
-        !contents.contains('●'),
-        "the tab shows no change:\n{contents}"
-    );
+    assert_clean_tab(&contents);
 
     // Back in focus, Cellix asks the colour again, and the answer starts and ends late again.
     let asked = |screen: &Screen| {
@@ -3743,4 +3750,250 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
     let _ = std::process::Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])
         .status();
+}
+
+#[test]
+#[cfg(unix)]
+fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
+    use serde_json::Value;
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    let other = dir.path().join("another");
+    let home = dir.path().join("home");
+    for folder in [&root, &other, &home] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let root = dunce::canonicalize(root).unwrap();
+    let program = env!("CARGO_BIN_EXE_cellix");
+    let adopt = |objective, criterion| {
+        let p = cellix::harness::preview(objective, &[], &[criterion], None).unwrap();
+        std::fs::write(
+            root.join(cellix::harness::FILE_NAME),
+            serde_json::to_string(&p).unwrap(),
+        )
+        .unwrap();
+    };
+    let cli = |args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let output = cli(args);
+        assert!(output.status.success(), "{:?}", output.stderr);
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let review = || {
+        let mut screen =
+            Screen::start_with(&root, &["harness", "approve"], &[("HOME", home.as_path())]);
+        screen.wait_for("Type approve");
+        screen
+    };
+    let approve = || {
+        let mut screen = review();
+        screen.send(b"approve\r");
+        screen.wait_exit();
+    };
+    let id = cellix_review::todos::add(&root, "Measure recall", "you", "you", None, "").unwrap();
+    adopt("Evaluate the baseline", "Recall exceeds 0.8");
+    assert!(!cli(&["harness", "approve"]).status.success());
+    assert_eq!(
+        json(&["harness", "revisions"])["revisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    approve();
+    let first = json(&["harness", "revisions"])["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    approve();
+    assert_eq!(
+        json(&["harness", "revisions"])["revisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let pin = json(&["harness", "pin", "#1", &first]);
+    assert_eq!(pin["todo_id"], id);
+    adopt("Evaluate a new candidate", "Matching data and split");
+    let pending = json(&["harness", "brief", &id]);
+    assert_eq!(
+        pending["proposal"]["contract"]["objective"],
+        "Evaluate the baseline"
+    );
+    let mut stale = review();
+    adopt("Evaluate a held-out sample", "Matching data and split");
+    stale.send(b"approve\r");
+    assert!(!stale.wait_end().success());
+    assert_eq!(json(&["harness", "revisions"])["head"], first);
+    approve();
+    let second = json(&["harness", "revisions"])["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(first, second);
+    assert_eq!(
+        json(&["harness", "revision", &first])["proposal"]["contract"]["acceptance_criteria"][0],
+        "Recall exceeds 0.8"
+    );
+    assert!(!cli(&["harness", "pin", &id, &second]).status.success());
+    assert_eq!(json(&["harness", "pin", &id, &first]), pin);
+    let record_folder = home.join(".config/cellix/harness-revisions");
+    let lock = std::fs::read_dir(record_folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "lock"))
+        .unwrap();
+    let unrelated = other.join("unrelated.lock");
+    std::fs::rename(&lock, &unrelated).unwrap();
+    std::os::unix::fs::symlink(&unrelated, &lock).unwrap();
+    assert!(!cli(&["harness", "pin", &id, &first]).status.success());
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::rename(&unrelated, &lock).unwrap();
+    assert_eq!(json(&["harness", "pin", &id, &first]), pin);
+
+    let empty = Command::new(program)
+        .args(["harness", "revisions"])
+        .current_dir(&other)
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(empty.status.success());
+    assert!(serde_json::from_slice::<Value>(&empty.stdout).unwrap()["head"].is_null());
+
+    // A real broker is restarted between probes; no native runner or account is used.
+    struct Broker(std::process::Child);
+    impl Drop for Broker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let with_broker = || {
+        let child = Command::new(program)
+            .arg("workspace-broker")
+            .arg(&root)
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let _broker = Broker(child);
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let output = cli(&["harness", "preflight", &id]);
+            assert!(!output.status.success());
+            if let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) {
+                break value;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "broker unavailable: {:?}",
+                output.stderr
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let blocked = with_broker();
+    assert_eq!(blocked["revision"], first);
+    assert_eq!(blocked["dispatch_allowed"], false);
+    assert!(
+        blocked["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "worker_isolation_unverified")
+    );
+    cellix_review::todos::edit(&root, &id, "Run a different experiment").unwrap();
+    let changed = cli(&["harness", "brief", &id]);
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("todo_changed"));
+    assert!(changed.stdout.is_empty());
+    assert!(
+        with_broker()["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_changed")
+    );
+
+    cellix_review::todos::edit(&root, &id, "Measure recall").unwrap();
+    assert_eq!(
+        json(&["harness", "brief", &id])["work_pin"]["revision"],
+        first
+    );
+    let log = root.join(".cellix/todos.jsonl");
+    let held = other.join("unrelated.jsonl");
+    std::fs::rename(&log, &held).unwrap();
+    std::os::unix::fs::symlink(&held, &log).unwrap();
+    let escaped = cli(&["harness", "brief", &id]);
+    assert!(!escaped.status.success());
+    assert!(escaped.stdout.is_empty());
+    std::fs::remove_file(&log).unwrap();
+    std::fs::rename(&held, &log).unwrap();
+    cellix_review::todos::remove(&root, &id).unwrap();
+    let recovered = with_broker();
+    assert_eq!(recovered["revision"], first);
+    assert!(
+        recovered["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_removed")
+    );
+    let created = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|e| e["kind"] == "add" && e["id"] == id)
+        .unwrap();
+    let append = |event: &Value| {
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        writeln!(file, "{event}").unwrap();
+    };
+    append(&created);
+    let recreated = with_broker();
+    assert!(
+        recreated["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_recreated")
+    );
+    assert!(!cli(&["harness", "brief", &id]).status.success());
+    assert!(!cli(&["harness", "pin", &id, &first]).status.success());
+    let mut rewritten = created.clone();
+    rewritten["at"] = serde_json::json!(0);
+    std::fs::write(&log, format!("{rewritten}\n")).unwrap();
+    assert!(
+        with_broker()["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "todo_history_changed")
+    );
+    let mut overflow = created;
+    overflow["number"] = serde_json::json!(u64::MAX);
+    append(&overflow);
+    let malformed = with_broker();
+    assert_eq!(malformed["dispatch_allowed"], false);
+    assert!(
+        malformed["error"]
+            .as_str()
+            .unwrap()
+            .contains("numbers need local review")
+    );
 }

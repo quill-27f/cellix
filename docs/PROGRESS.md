@@ -6075,3 +6075,11 @@ The product plan's section 1, and its to-do parts of section 3, after the review
 
 - Long result titles preserve both ends beside their status. The list pages independently and the selected chart or published evidence is revealed on click or keyboard selection.
 - The 47 guarded Compass App tests passed. Headless scenes 221–223 and 232–234 exercised chart selection, pinned series, a late row in a 34-row project and published evidence, on wide/light and narrow/dark screens. The fixtures are synthetic. The original Ghostty session was not exercised.
+
+## Approved project harness revisions (2026-12-05)
+
+- Unix users can review and approve the saved contract and strategy, inspect earlier revisions, and pin a workspace To-do to its reviewed scope. The existing broker reads the local revision after restart. A changed or closed pinned task cannot produce a worker brief.
+- The real CLI/PTY test `active_work_keeps_its_approved_contract_when_a_proposal_is_edited` passed. It covers stale confirmation, repeat approval, separate workspaces, task edits, removal and recreation, journal rewrites, sequence overflow, symlink rejection, and persistent dispatch blockers after a broker restart. An independent review checked the store, broker and regression controls.
+- Corrected the late-terminal-reply PTY test's clean-tab assertion. It now checks the close mark on the actual file tab. Compass can legitimately display a pending-work dot elsewhere in the frame. The caret, saved content and terminal reply checks remain in the test.
+- The transfer PTY fixture uses its temporary account home so personal Compass notification counts cannot truncate its transfer status. The file-name, content and packet checks still exercise the real binary.
+- Worker isolation, provider account and billing attestation, native execution and Windows approval storage remain unverified. The broker denies every harness dispatch. Adoption and task binding confer no execution permission.

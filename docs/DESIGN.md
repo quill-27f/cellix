@@ -4171,3 +4171,33 @@ available. Compass enrollment uses its existing locked settings transaction.
 Plan then and now reads a validated proposal and presents its objective,
 criteria and required gates. `compass --json` exposes the same projection.
 The worker checks the proposal's stamp along with its other project inputs.
+
+### Approved revisions and pinned work
+
+On Unix, `cellix harness approve` shows the saved proposal and changes from the current
+approved revision. The user confirms in an interactive terminal. Under the existing
+settings lock, Cellix checks the proposal and prior head again. Simultaneous edits
+require a new review. Repeating approval of the current revision returns its existing ID.
+
+Each workspace has a private record under `~/.config/cellix/harness-revisions/`, keyed
+by a versioned SHA-256 digest of its canonical path bytes. The record includes the canonical workspace path, device and
+directory inode. Replacing the directory invalidates the association. An update syncs
+a complete replacement file, renames it and syncs its directory. A revision ID is the
+SHA-256 of the versioned, sorted-key JSON encoding of the workspace identity, parent
+revision and validated proposal. History preserves each approved contract and strategy.
+
+`cellix harness pin TODO REVISION_ID` pins the stable To-do ID, its outcome and its
+description to the current approved revision. Each pin retains the digest and byte length
+of the journal observed during binding. Replay checks that history still matches and the
+same item survived subsequent removals, list replacements and group clearing. The To-do log owns current
+task state. Repeating the same binding is safe. `harness brief` includes the pinned
+proposal even if the repository proposal is edited or replaced. Preparing a pinned work
+brief requires a complete, confined To-do log and an open item with its pinned scope. `harness revisions`
+lists the head, history and work bindings. `harness revision ID` shows a complete snapshot.
+
+`cellix harness preflight TODO_ID` asks the existing workspace broker to check its own
+approval record. Its JSON describes the pinned revision, removed or changed work and
+unavailable execution guarantees. Blocked preflight exits unsuccessfully. This release
+cannot attest an isolated worker or a subscription-backed account, so the broker grants
+no harness dispatch. The approval digest detects inconsistency. It cannot authenticate
+a person against another process running as the same local account.
