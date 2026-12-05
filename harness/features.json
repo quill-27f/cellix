@@ -9833,5 +9833,12 @@
     "title": "Import a reusable methodology with pinned gates and capabilities",
     "test": "an_imported_methodology_carries_its_gates_and_capability_requirements_between_workspaces",
     "passes": true
+  },
+  {
+    "id": "harness-methodology-evidence-kinds",
+    "milestone": 24,
+    "title": "Identify independent-review and executed-experiment evidence for each selected gate",
+    "test": "selected_methodologies_declare_the_evidence_each_gate_requires",
+    "passes": true
   }
 ]

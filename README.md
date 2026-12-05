@@ -361,6 +361,9 @@ to `cellix harness preview`. For example, this catalog extends the scientific ga
 
 Saving the proposal includes the selected definition and its dependencies. The
 proposal can move to another workspace without the original catalog.
+Use optional `independent_gates` and `executed_run_gates` arrays to identify
+gates that require an independent review or evidence from an executed experiment.
+Each entry must match a gate declared by the same module.
 
 
 To pin a preferred model, supply a version 1 registry such as the following.

@@ -9,11 +9,14 @@
   },
   {
     "id": "science", "version": 1, "required_capabilities": ["scientific-methodology"], "requires": [],
-    "gates": ["Record the hypothesis, baseline and evaluation protocol before inspecting final test results.", "Link the executed experiment and its data, configuration, results and limitations.", "Record independent scientific and reproducibility findings."]
+    "gates": ["Record the hypothesis, baseline and evaluation protocol before inspecting final test results.", "Link the executed experiment and its data, configuration, results and limitations.", "Record independent scientific and reproducibility findings."],
+    "independent_gates": ["Record independent scientific and reproducibility findings."],
+    "executed_run_gates": ["Link the executed experiment and its data, configuration, results and limitations."]
   },
   {
     "id": "publication", "version": 1, "required_capabilities": [], "requires": ["science"],
-    "gates": ["Link manuscript claims to verified citations, derivations or executed experiments.", "Record an independent review of the manuscript and its limitations."]
+    "gates": ["Link manuscript claims to verified citations, derivations or executed experiments.", "Record an independent review of the manuscript and its limitations."],
+    "independent_gates": ["Record an independent review of the manuscript and its limitations."]
   },
   {
     "id": "production", "version": 1, "required_capabilities": [], "requires": ["engineering", "science"],

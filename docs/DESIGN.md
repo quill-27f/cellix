@@ -4204,3 +4204,9 @@ Catalog inspection uses the same ordering and validation as preview. Opening a
 previously saved proposal requires no external catalog. Built-in IDs
 are reserved. Unknown dependencies, cycles, unsupported versions, or missing
 required gates prevent activation. Capability checks cover every selected module.
+
+Each module can name gates that require independent findings or an executed
+experiment. Both lists refer to exact entries in that module's gates. A gate can
+require both kinds of evidence. A project inherits these requirements from its
+selected module versions and prerequisites. Empty lists are omitted when saved
+so existing proposals keep their serialized identities.

@@ -6105,3 +6105,11 @@ imported modules with the scientific foundation. It checked save and validate
 after removing the catalog, imported module discovery, a separately opened workspace’s
 Compass projection, missing gates, insufficient model capabilities,
 duplicate IDs, cycles and unknown prerequisites. It did not launch a provider.
+
+## Evidence requirements for methodology gates (2026-12-05)
+
+Scientific and manuscript review gates declare the need for independent findings.
+The experimental evidence gate requires an executed run. Imported modules can
+declare either or both evidence types. The domain regression exercises reopened
+mixed projects, invalid declarations and byte compatibility for older modules.
+Recording and verifying outcomes remain separate runtime operations.
