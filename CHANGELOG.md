@@ -2,6 +2,20 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.26.0] - 2026-12-05
+
+Training gets its monitoring: Compass's Runs tab charts every run of a research project, and the catch-up feeds the data in from wherever training runs.
+
+### Added
+- **A Runs tab in Compass, W&B's way.** A research project's runs stand beside their published results, each with its state; a picked run's history charts step by step, a second run pinned on the same axes in its own colour, and the pointer says the exact sample. The keys walk the samples, Tab walks the pick, and a run's detail in the results table offers View history, straight to its chart.
+- **The status in words.** Over the chart, one line says where the charted runs stand: each series' trend ("loss falls 1 → 0.5"), the run's final numbers against the best ("Recall@10 0.0701 best", "NDCG@10 0.035 behind TIGER's 0.0384"), and "so far" for a run still going. On a narrow window the pieces wrap at their own seams, never cutting a metric in two.
+- **Training watched wherever it runs.** Each run writes `runs/<name>/history.jsonl`, one sample a line; the charts follow it live as it grows. The catch-up's agent brings the data points in from anywhere — this machine, a Kubernetes cluster, SageMaker — matching samples to runs by folder, step and metric, appending only what's new, and leaving a run whose log is gone with its real final numbers.
+- **The charts are live, and true to their runs.** Histories are keyed by the run's folder and re-read on the file's whole stamp, so a pick and a pin hold their runs however the rows reorder; a held sample stays where the keys put it while new samples arrive; and a chart scrolled off the top keeps drawing its foot.
+
+### Fixed
+- **Shared settings edits never lose each other.** Two windows, or a window and the CLI, editing the settings at once could write away each other's tracks and looks. Every edit now lands in the latest shared record under the operating system's own file lock, and a look never brings back a project someone untracked.
+- **The Compass reader dropped re-reads.** After you looked at a project, every later read was discarded, so new commits never reached a window without a settings file.
+
 ## [0.25.5] - 2026-12-04
 
 A catch-up reaches Claude Code however its hooks stand, a hover no longer resizes a full-screen program, and catch-ups write the plan and a research project's runs and paper.

@@ -1,7 +1,13 @@
 {
   "name": "cellix",
   "description": "Review agent work in Cellix and read the reviewer's comments back",
+<<<<<<< HEAD
   "version": "0.25.5",
+||||||| parent of fab6ca92 (Release 0.26.0: the Runs tab, monitoring in words, and shared settings that never lose an edit)
+  "version": "0.25.4",
+=======
+  "version": "0.26.0",
+>>>>>>> fab6ca92 (Release 0.26.0: the Runs tab, monitoring in words, and shared settings that never lose an edit)
   "license": "MIT OR Apache-2.0",
   "repository": "https://github.com/quill-27f/cellix",
   "author": {

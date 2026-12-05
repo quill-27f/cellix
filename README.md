@@ -43,6 +43,12 @@ tmux to keep it running there.
   you. A research project shows its results table, manuscript and figures. Agents add only the
   reason behind a change, and it waits for your yes. A project tracked mid-life can be caught up
   on its history by an agent, whose notes you review together.
+- **Training, watched.** A research project's Runs tab is your monitoring, W&B's way: each run's
+  loss and metrics charted step by step, a second run pinned on the same axes, the pointer saying
+  each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
+  best". Training can run anywhere — this machine, a Kubernetes cluster, SageMaker — and the agent
+  brings each run's data points into the project as it goes; the charts follow them live. A run's
+  detail offers View history, straight to its chart.
 - **Review before it lands.** Plans wait for your Approve, edits stack hunk by hunk, each agent turn
   is checkpointed, and one changed line can be put back without touching the rest.
 - **Talk about anything you can see.** A sentence, a formula, a diagram, a cell of a table or a spot
