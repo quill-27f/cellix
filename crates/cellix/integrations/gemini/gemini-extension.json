@@ -1,12 +1,6 @@
 {
   "name": "cellix",
-<<<<<<< HEAD
-  "version": "0.25.5",
-||||||| parent of fab6ca92 (Release 0.26.0: the Runs tab, monitoring in words, and shared settings that never lose an edit)
-  "version": "0.25.4",
-=======
   "version": "0.26.0",
->>>>>>> fab6ca92 (Release 0.26.0: the Runs tab, monitoring in words, and shared settings that never lose an edit)
   "description": "Review Gemini's work in Cellix and read the reviewer's comments back",
   "contextFileName": "GEMINI.md"
 }
