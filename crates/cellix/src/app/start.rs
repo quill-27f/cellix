@@ -5,7 +5,7 @@
 use super::*;
 
 use crate::agents::{AGENTS, SHELL};
-use crate::roles::{self, Role};
+use crate::roles::Role;
 
 /// What picks a row of the menu while it's open: a letter for Terminal, and a digit for each
 /// installed agent in turn, as they're shown at the row's end.
@@ -22,12 +22,8 @@ impl App {
             &self.settings.disabled_agents,
             &self.side_path(),
         );
-        let home = if cfg!(test) {
-            None
-        } else {
-            std::env::var_os("HOME").map(PathBuf::from)
-        };
-        let roles = roles::find(self.workspace.root(), home.as_deref());
+        self.refresh_roles();
+        let roles = self.agents.roles.clone();
         let items = self.start_items(&roles);
         // A column clear of the window's edge, where the + near it pushes the menu.
         let screen = Rect::new(0, 0, self.size.0.saturating_sub(1), self.size.1);
@@ -91,20 +87,8 @@ impl App {
         if !roles.is_empty() {
             items.push(MenuItem::heading("Roles").after_rule());
         }
-        // Roles are for the agents the role names, which are Cellix's own.
-        let programs: Vec<&'static str> = installed
-            .iter()
-            .filter(|o| !o.custom)
-            .filter_map(|o| {
-                AGENTS
-                    .iter()
-                    .find(|(_, p)| *p == o.program)
-                    .map(|(_, p)| *p)
-            })
-            .collect();
         for role in roles {
-            let program = role.program(&AGENTS, &programs);
-            let usable = program.is_some_and(has);
+            let (program, usable) = self.agents.role_program(role);
             let (icon, color) = program.map_or((Icon::File, theme.disabled), |p| {
                 crate::agents::mark(p, theme)
             });
@@ -156,8 +140,9 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::roles;
     use cellix_input::{Mods, MouseEvent};
     use cellix_render::Paint;
     use std::fs;
@@ -210,6 +195,20 @@ mod tests {
             matches!(app.overlay, Overlay::Menu(_)),
             "a menu drops from the +"
         );
+    }
+
+    /// What a row of the open menu says, within its edges: the list under it shows past them.
+    fn menu_row(app: &App, grid: &Grid, y: u16) -> String {
+        let Overlay::Menu(menu) = &app.overlay else {
+            panic!("no menu open")
+        };
+        let area = menu.area();
+        let row = grid.row_text(y);
+        let row = row
+            .chars()
+            .skip(usize::from(area.x))
+            .take(usize::from(area.w));
+        row.collect::<String>().trim_end().to_string()
     }
 
     /// The row of the screen that says `words`, and the column they start at.
@@ -388,7 +387,7 @@ mod tests {
     /// A stand-in for an agent's program, which writes the arguments it was started with,
     /// one a line, to the file this returns.
     #[cfg(unix)]
-    fn stand_in(app: &mut App, dir: &Path, name: &str) -> PathBuf {
+    pub(in crate::app) fn stand_in(app: &mut App, dir: &Path, name: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let heard = dir.join(format!("{name}.txt"));
         let fake = dir.join(name);
@@ -406,7 +405,7 @@ mod tests {
 
     /// What the stand-in was started with, once it has said.
     #[cfg(unix)]
-    fn heard(app: &mut App, file: &Path) -> String {
+    pub(in crate::app) fn heard(app: &mut App, file: &Path) -> String {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             app.poll();
@@ -461,8 +460,8 @@ mod tests {
         assert!(!screen(&app).text().contains("Kiro CLI"));
         plus(&mut app);
         let grid = screen(&app);
-        let row = grid.row_text(place_of(&grid, "Kiro CLI").1);
-        assert!(row.trim_end().ends_with("not installed"), "{row}");
+        let row = menu_row(&app, &grid, place_of(&grid, "Kiro CLI").1);
+        assert!(row.ends_with("not installed"), "{row}");
         assert!(marks(&grid).contains(&(kiro.0, app.theme.disabled)));
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
 
@@ -475,8 +474,8 @@ mod tests {
         assert!(marks(&grid).contains(&kiro), "its own mark, in its colour");
         plus(&mut app);
         let grid = screen(&app);
-        let row = grid.row_text(place_of(&grid, "Kiro CLI").1);
-        assert!(row.trim_end().ends_with('3'), "{row}");
+        let row = menu_row(&app, &grid, place_of(&grid, "Kiro CLI").1);
+        assert!(row.ends_with('3'), "{row}");
         let file = stand_in(&mut app, dir.path(), "kiro");
         app.handle(Event::Key(KeyEvent::plain(Key::Char('3'))));
         assert_eq!(app.dock.sessions.len(), 1);

@@ -76,12 +76,7 @@ impl App {
     /// commit with Review closed: the Reviewer role's prompt, its first line saying which
     /// changes, as the agent called reviewer.
     pub(super) fn review_with(&mut self, program: &str) {
-        let home = if cfg!(test) {
-            None
-        } else {
-            std::env::var_os("HOME").map(PathBuf::from)
-        };
-        let roles = roles::find(self.workspace.root(), home.as_deref());
+        let roles = roles::find(self.workspace.root(), self.personal_roles().as_deref());
         let Some(role) = roles.iter().find(|r| r.name.eq_ignore_ascii_case(REVIEWER)) else {
             return;
         };

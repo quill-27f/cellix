@@ -3,8 +3,10 @@
 //! (`description`), and its body the first prompt that agent is given. The side pane's +
 //! lists them under ROLES: the project's own in `.cellix/roles`, the person's in
 //! `~/.config/cellix/roles`, and Cellix's built in, a name found sooner hiding the same name
-//! later.
+//! later. The Agents tab lists them too, saying where each lives, and makes, edits and
+//! deletes the ones that are files.
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use cellix_agent::context::front_matter;
@@ -39,6 +41,10 @@ pub struct Role {
     /// What the agent is told first.
     pub prompt: String,
     pub source: Source,
+    /// Its file's name without `.md`: a built-in's is the one a copy of it takes.
+    pub stem: String,
+    /// The file it was read from; None for a built-in, which is the binary's own.
+    pub file: Option<PathBuf>,
 }
 
 impl Role {
@@ -57,6 +63,8 @@ impl Role {
             description: field("description").unwrap_or_default(),
             prompt: body(text).trim().to_string(),
             source,
+            stem: stem.to_string(),
+            file: None,
         }
     }
 
@@ -102,9 +110,32 @@ fn title(stem: &str) -> String {
     })
 }
 
+impl Source {
+    /// Where a role lives, as its row in the Agents tab says it, quietly.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Project => "this project",
+            Self::Person => "yours",
+            Self::BuiltIn => "built in",
+        }
+    }
+}
+
+/// The project's own roles' folder.
+pub fn project_folder(project: &Path) -> PathBuf {
+    project.join(".cellix/roles")
+}
+
+/// The person's own roles' folder, in their home folder, as tests make one: Cellix finds it
+/// beside their settings file (`App::personal_roles`).
+#[cfg(test)]
+pub fn personal_folder(home: &Path) -> PathBuf {
+    home.join(".config/cellix/roles")
+}
+
 /// Every role, the project's first, then the person's, then Cellix's own, each set by name.
-/// `home` is the person's home folder, or None to leave theirs out, as tests do.
-pub fn find(project: &Path, home: Option<&Path>) -> Vec<Role> {
+/// `personal` is the person's roles' folder, or None to leave theirs out, as tests do.
+pub fn find(project: &Path, personal: Option<&Path>) -> Vec<Role> {
     let mut roles: Vec<Role> = Vec::new();
     let mut add = |role: Role| {
         if !roles
@@ -114,19 +145,135 @@ pub fn find(project: &Path, home: Option<&Path>) -> Vec<Role> {
             roles.push(role);
         }
     };
-    let mut folders = vec![(project.join(".cellix/roles"), Source::Project)];
-    if let Some(home) = home {
-        folders.push((home.join(".config/cellix/roles"), Source::Person));
+    let mut folders = vec![(project_folder(project), Source::Project)];
+    if let Some(personal) = personal {
+        folders.push((personal.to_path_buf(), Source::Person));
     }
     for (folder, source) in folders {
         for (stem, text) in files_in(&folder) {
-            add(Role::parse(&stem, &text, source));
+            let file = Some(folder.join(format!("{stem}.md")));
+            add(Role {
+                file,
+                ..Role::parse(&stem, &text, source)
+            });
         }
     }
     for (stem, text) in BUILT_IN {
         add(Role::parse(stem, text, Source::BuiltIn));
     }
     roles
+}
+
+/// Whether a file is a role: Markdown in a folder named `roles`.
+pub fn is_role_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "md")
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "roles")
+}
+
+/// The names of the roles in one folder.
+pub fn names_in(folder: &Path) -> Vec<String> {
+    let files = files_in(folder).into_iter();
+    files
+        .map(|(stem, text)| Role::parse(&stem, &text, Source::Person).name)
+        .collect()
+}
+
+/// A built-in role's text, by its file's name, for a copy of it to start from.
+pub fn built_in_text(stem: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(s, _)| *s == stem)
+        .map(|(_, text)| *text)
+}
+
+/// A new role's file: an agent to run it, a line to say what it's for, its name, and a first
+/// prompt to replace. `agent` None leaves the agent to the first installed.
+pub fn template(name: &str, agent: Option<&str>) -> String {
+    let agent = agent.map_or_else(String::new, |a| format!("agent: {a}\n"));
+    format!(
+        "---\n{agent}description: what it does, in a few words\nname: {name}\n---\n\
+         Say here what this agent should do as it starts: what to read first, what to change \
+         or leave alone, and what to report when it's done.\n"
+    )
+}
+
+/// Makes `folder`, and with `inside` each folder from that one down to it, refusing a link
+/// anywhere on the way: a role written through a `.cellix` linked elsewhere would land
+/// outside the project.
+pub fn make_folder(folder: &Path, inside: Option<&Path>) -> io::Result<()> {
+    let Some(root) = inside else {
+        return std::fs::create_dir_all(folder);
+    };
+    let below = folder
+        .strip_prefix(root)
+        .map_err(|_| io::Error::other("the roles' folder isn't in the project"))?;
+    let mut at = root.to_path_buf();
+    for part in below.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return Err(io::Error::other("the roles' folder isn't in the project"));
+        }
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(io::Error::other(format!(
+                    "{} is a link or a file, not a folder",
+                    at.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir(&at)?,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Writes `text` to `folder/<stem>.md` only where nothing is there: a role there already is
+/// someone's, edited or not, and is never written over. True where it was written. A link at
+/// that name counts as there, and isn't followed.
+pub fn write_missing(folder: &Path, stem: &str, text: &str) -> io::Result<bool> {
+    let path = folder.join(format!("{stem}.md"));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    match file {
+        Ok(mut file) => {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes a role new to `folder` under the first name free from `base`, `base-2` and on: free
+/// as a file and as a role's name, so it hides none in `taken`. `text` is given its name.
+pub fn write_new(
+    folder: &Path,
+    base: &str,
+    taken: &[String],
+    text: impl Fn(&str) -> String,
+) -> io::Result<PathBuf> {
+    for n in 1..1000 {
+        let stem = if n == 1 {
+            base.to_string()
+        } else {
+            format!("{base}-{n}")
+        };
+        let name = title(&stem);
+        if taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if write_missing(folder, &stem, &text(&name))? {
+            return Ok(folder.join(format!("{stem}.md")));
+        }
+    }
+    Err(io::Error::other("no free name for a new role"))
 }
 
 /// The Markdown files in a folder, by name, with their text.
@@ -203,7 +350,7 @@ mod tests {
             "---\nagent: claude\n---\nPlan it.",
         )
         .unwrap();
-        let roles = find(project.path(), Some(home.path()));
+        let roles = find(project.path(), Some(&personal_folder(home.path())));
         let names: Vec<(&str, Source)> =
             roles.iter().map(|r| (r.name.as_str(), r.source)).collect();
         assert_eq!(

@@ -385,6 +385,7 @@ pub fn fallback(icon: Icon) -> &'static str {
         Icon::Cloud => "☁",
         Icon::Send => "➤",
         Icon::Copy => "⧉",
+        Icon::Harness => "◇",
         Icon::Agents => "◎",
         Icon::Panel => "▭",
         Icon::Bell => "◬",

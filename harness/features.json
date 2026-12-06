@@ -10176,5 +10176,47 @@
     "title": "An agent's proposed harness opens in the running Cellix's setup, with its reasons",
     "test": "an_offered_proposal_opens_in_setup_in_the_running_cellix",
     "passes": true
+  },
+  {
+    "id": "agents-tab-roles",
+    "milestone": 15,
+    "title": "The Agents tab lists the roles under START with where each lives, and a press starts one",
+    "test": "the_agents_tab_lists_roles_with_where_they_live_and_a_press_starts_one",
+    "passes": true
+  },
+  {
+    "id": "agents-tab-new-role",
+    "milestone": 15,
+    "title": "New Role… asks This Project or All My Projects, writes a template there under a free name and opens it",
+    "test": "a_new_role_is_written_where_it_was_asked_for_and_opened",
+    "passes": true
+  },
+  {
+    "id": "agents-tab-edit-built-in-role",
+    "milestone": 15,
+    "title": "Editing a built-in role from the Agents tab copies it to the picked place first",
+    "test": "editing_a_built_in_role_copies_it_first",
+    "passes": true
+  },
+  {
+    "id": "agents-tab-copy-role",
+    "milestone": 15,
+    "title": "A role copies from the Agents tab to the other place it can be kept",
+    "test": "a_role_copies_to_the_other_place_it_can_be_kept",
+    "passes": true
+  },
+  {
+    "id": "agents-tab-delete-role",
+    "milestone": 15,
+    "title": "Delete… on a role asks first and removes only that role's own file",
+    "test": "delete_removes_only_a_roles_own_file",
+    "passes": true
+  },
+  {
+    "id": "agents-tab-harness",
+    "milestone": 15,
+    "title": "The Agents tab's HARNESS sets one up, or manages the one approved with its workflow, state, lead and revision",
+    "test": "the_harness_group_sets_one_up_or_manages_the_one_approved",
+    "passes": true
   }
 ]

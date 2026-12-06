@@ -139,6 +139,22 @@ pub enum Action {
     Start(String),
     /// Starts an agent with a role's prompt as its first.
     StartRole(&'static str, String),
+    /// Writes a new role from a template where it's kept, and opens it.
+    NewRole(crate::roles::Source),
+    /// Opens a role's file to edit.
+    EditRole(PathBuf),
+    /// Copies a role to where `to` keeps them: from its file, or a built-in's text by its
+    /// file's name. With `edit`, the copy opens: the binary's own is never edited.
+    CopyRole {
+        file: Option<PathBuf>,
+        stem: String,
+        to: crate::roles::Source,
+        edit: bool,
+    },
+    /// Starts a role, by its place in the Agents tab's list.
+    StartListedRole(usize),
+    /// Asks to delete a role's file.
+    DeleteRole(PathBuf),
     /// Starts this agent reviewing the changes.
     ReviewWith(String),
     /// Opens Settings at Integrations, where agents are set up.

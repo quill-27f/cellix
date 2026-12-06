@@ -6748,3 +6748,35 @@ files refused). `harness_setup_previews_inferred_modules…` now checks the tran
 proposal in words, not JSON, and `pty_adopt_harness_reopens…` walks through the reopened
 draft, as do the two lead-start tests (`reach_activation`). Unverified: a real agent
 running the Harness Architect role end to end (the role's commands are each tested).
+
+## HARNESS and ROLES in the Agents tab (2026-12-06)
+
+The Agents tab now has the roles the + menu starts, and the project's harness. Above START,
+HARNESS has one row: "Set up a harness" (none yet), which runs Harness setup, or for an approved
+harness its workflow in words, running or paused, a Manage button, and the lead and revision
+under it. Under START, ROLES lists the project's, the person's and the built-in roles, two rows
+each, saying where each lives; a press starts one as the + menu does. New Role… asks This
+Project or All My Projects and writes a template under a free name, then opens it. A right-click
+offers Start, Edit (a built-in is copied first, to the place picked), a copy to the other place,
+and Delete…, which asks first and only ever removes the role's own file. App tests in
+`app/roles_ui.rs` drive each by presses on the rendered grid, with a temporary home for the
+person's roles; the harness rows run a stand-in for Cellix, as a test's own binary would take
+`harness setup` for test names.
+
+Tour scenes `14-agents-roles` (dark, light, cells, narrow), `14-agents-role-menu`,
+`14-agents-new-role` and `14-agents-harness` (wide, narrow; an independent-review harness
+approved in the tour's home) were looked at and reviewed by ui-expert; see below for what it
+found. The cells scene's PNG comes out blank in the tour; its screen text was read instead.
+Unverified: the approved row's paused state is only drawn in a test, never in a picture.
+
+The ui-expert's two passes: fixed are each description drawn 0.2 row up so a two-row item
+holds together (it stood halfway to the next name), a not-installed role dimmed in its mark,
+name and place with its "not installed ·" line left readable, New Role…'s menu dropping from
+the row's mark clear of the row, a hairline before New Role… so it doesn't read as a role, "+"
+as its cell-tier mark, and second lines cut at the trailing column. Kept as the approved board
+has them: "yours", "Set up a harness" and "none yet", and HARNESS above START. Left for later:
+the shared menu's ragged detail column, uneven padding and faint highlight; the light theme's
+disabled colour (2.6:1, shared with the + menu's greyed rows); New Role…'s menu not reaching
+the pane's right edge, so "8 changed" stands beside it; the docked pane's list has no scrollbar
+when it overflows; the gap after a two-row group is 13 px more than after others; the Manage
+button's top is 7 px over its capitals and its right edge 6 px short of the trailing column.

@@ -83,6 +83,7 @@ mod peek;
 mod remote;
 mod report;
 mod reviewer;
+mod roles_ui;
 mod side;
 mod start;
 mod team;
@@ -840,6 +841,8 @@ enum Choice {
     Worktree(WorktreeChoice),
     /// Take a remote doc and its comments off this machine, by its folder's name.
     EndReview(String),
+    /// Delete a role's file, the person having said Delete.
+    DeleteRole(PathBuf),
 }
 
 /// The engines behind a keymap. `vim` runs the real Neovim when it's installed, since the
@@ -9106,6 +9109,7 @@ impl App {
                 self.refresh_tree();
             }
             Choice::SaveReview(path) => self.write_review(&path),
+            Choice::DeleteRole(path) => self.delete_role(&path),
             Choice::EndReview(slug) => self.end_review(&slug),
             Choice::DeleteReply(id, n) => {
                 if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id)
@@ -12020,7 +12024,14 @@ impl App {
     }
 
     fn project_harness_terminal(&mut self, name: &str, args: &[String]) -> Option<u64> {
-        let result = crate::hold::own_program().and_then(|program| {
+        #[cfg(not(test))]
+        let own = crate::hold::own_program();
+        // A test's own program is its test binary, which would take `harness setup` for
+        // names of tests to run: it has a stand-in, or nothing starts.
+        #[cfg(test)]
+        let own = (self.agent_program.clone().map(PathBuf::from))
+            .ok_or_else(|| io::Error::other("no stand-in for Cellix in a test"));
+        let result = own.and_then(|program| {
             let program = program.into_os_string().into_string().map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -13857,6 +13868,8 @@ impl App {
             &self.settings.disabled_agents,
             &self.side_path(),
         );
+        self.refresh_roles();
+        self.refresh_harness();
         self.agents.scan(self.workspace.root());
     }
 
@@ -14202,6 +14215,12 @@ impl App {
                         self.review = Some(self.new_review(path));
                     }
                     Some(AgentHit::Agent(id)) => self.look_at_agent(&id),
+                    Some(AgentHit::Role(index)) => self.press_role(index),
+                    Some(AgentHit::NewRole) => self.ask_where_new_role((screen.x + 1, y + 1)),
+                    Some(AgentHit::Harness) if self.agents.harness.is_some() => {
+                        self.run(Command::ManageProjectHarness);
+                    }
+                    Some(AgentHit::Harness) => self.run(Command::SetupProjectHarness),
                     None => {}
                 }
             }
@@ -14209,8 +14228,10 @@ impl App {
                 let screen = self.dock_screen().unwrap_or(area);
                 let top = self.dock.tops.of(Front::Agents);
                 let rows = self.agent_rows();
-                if let Some(AgentHit::Worktree(path)) = self.agents.hit(screen, y, top, &rows) {
-                    self.open_worktree_menu(path, (x, y + 1));
+                match self.agents.hit(screen, y, top, &rows) {
+                    Some(AgentHit::Worktree(path)) => self.open_worktree_menu(path, (x, y + 1)),
+                    Some(AgentHit::Role(index)) => self.open_role_menu(index, (x, y + 1)),
+                    _ => {}
                 }
             }
             return true;
@@ -19021,6 +19042,14 @@ impl App {
             let _ = crate::notes::keep_copy(path);
         }
         self.write_file();
+        // A role saved is listed as it now says.
+        let role = self
+            .editors
+            .get(self.active())
+            .and_then(|e| e.buffer.path());
+        if role.is_some_and(crate::roles::is_role_file) {
+            self.refresh_roles();
+        }
     }
 
     /// Asks before saving over a change made while this file had unsaved edits.
@@ -20518,6 +20547,16 @@ impl App {
             MenuAction::ReviewWorktree(path) => self.review = Some(self.new_review(path)),
             MenuAction::RemoveWorktree(path) => self.ask_remove_worktree(path),
             MenuAction::StartRole(program, prompt) => self.start_role(program, &prompt),
+            MenuAction::NewRole(source) => self.new_role(source),
+            MenuAction::EditRole(path) => self.edit_role(&path),
+            MenuAction::CopyRole {
+                file,
+                stem,
+                to,
+                edit,
+            } => self.copy_role(file.as_deref(), &stem, to, edit),
+            MenuAction::StartListedRole(index) => self.press_role(index),
+            MenuAction::DeleteRole(path) => self.ask_delete_role(path),
             MenuAction::ReviewWith(program) => self.review_with(&program),
             MenuAction::SetUpAgents => {
                 if self.settings_page.is_none() {
@@ -44803,6 +44842,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 changes,
             })
             .collect();
+        // The list is longer than the window since it has HARNESS and ROLES: at its end.
+        app.dock.tops.set(Front::Agents, usize::MAX);
         let grid = screen(&app);
         let (x, y) = find(&grid, "fix-pop-order");
         let pane = app.dock_area().unwrap().x as usize;

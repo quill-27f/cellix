@@ -195,6 +195,55 @@ pub enum Hit {
     Worktree(PathBuf),
     /// An agent's row, by its session's id.
     Agent(String),
+    /// A role's row, by its place in `roles`.
+    Role(usize),
+    /// The row that makes a new role.
+    NewRole,
+    /// The harness's row: setting one up, or managing the one approved.
+    Harness,
+}
+
+/// What the HARNESS group says of the project's approved harness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Harness {
+    /// The approved strategy's workflow, by its id; None for a single lead.
+    pub workflow: Option<String>,
+    pub paused: bool,
+    /// The lead's provider, as the record names it.
+    pub lead: Option<String>,
+    pub revision: String,
+}
+
+/// What the row with no harness approved says, what its end says, and what's under it.
+pub const SET_UP_HARNESS: &str = "Set up a harness";
+const NO_HARNESS: &str = "none yet";
+const HARNESS_NOTE: &str = "How the agents work here, and what counts as done";
+/// The button at the end of an approved harness's row.
+pub const MANAGE: &str = "Manage";
+
+/// A workflow in words: how many work, and as what.
+pub fn workflow_words(id: Option<&str>) -> String {
+    match id {
+        None | Some("single-lead") => "Single lead".to_string(),
+        Some("independent-review") => "Lead + reviewer".to_string(),
+        Some("native-design") => "Lead + designer".to_string(),
+        Some(other) => {
+            let words = other.replace(['-', '_'], " ");
+            let mut chars = words.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        }
+    }
+}
+
+/// What's under an approved harness's row: its lead, and the revision approved.
+pub fn harness_note(harness: &Harness) -> String {
+    let lead = harness.lead.as_deref().map_or("not chosen", |lead| {
+        crate::ask::Cli::from_setting(lead).map_or(lead, |cli| cli.name())
+    });
+    let short: String = harness.revision.chars().take(12).collect();
+    format!("Lead {lead} · revision {short}")
 }
 
 /// How much an agent wants the person, which is the order the list keeps.
@@ -218,6 +267,14 @@ impl Urgency {
             Self::Idle => "IDLE",
         }
     }
+}
+
+/// A two-row item's second row, quiet and small, from `x` to the trailing words' edge
+/// `right`, drawn up toward its first row where there are pixels.
+fn note_row(grid: &mut Grid, (x, right): (u16, u16), y: u16, note: &str, style: Style) {
+    let from = grid.painted_so_far();
+    grid.label_at(x as f32, x, y, note, style, right, DETAIL_SIZE);
+    grid.lift_since(from, NOTE_LIFT);
 }
 
 /// One agent in the list: its program's mark, its name, how long since what it's doing
@@ -347,7 +404,20 @@ enum Line {
     /// Nothing to start but the terminal: every agent is off or uninstalled, and this says
     /// where to turn them on.
     NoneOn,
+    /// An index into `roles`.
+    Role(usize),
+    /// The row that makes a new role, after the roles.
+    NewRole,
+    /// The harness: one to set up, or the one approved, to manage.
+    Harness,
 }
+
+/// What the row that makes a role says.
+pub const NEW_ROLE: &str = "New Role…";
+/// How far a two-row item's second row is drawn up toward its first, in rows: halfway
+/// between its own name and the next, "keeps the docs true" read as the next role's as easily
+/// as its own (the review of the ROLES group, 1). About 22 px under its name, 44 over the next.
+const NOTE_LIFT: f32 = 0.2;
 
 /// An agent Cellix offers to start: one of `AGENTS`, or the person's own runner from the
 /// `agents` setting, treated everywhere as the agent its `like` names (that one's marks,
@@ -406,6 +476,10 @@ pub struct Agents {
     pub docked: bool,
     /// When what each agent is doing last changed, by its session's id.
     pub since: std::collections::HashMap<String, Instant>,
+    /// The roles START lists after the agents, as the + menu does, read as the panel opens.
+    pub roles: Vec<crate::roles::Role>,
+    /// The project's approved harness, read as the panel opens; None where there's none.
+    pub harness: Option<Harness>,
     /// Agents that finished a turn nobody has looked at since, by their session's id.
     pub unseen: std::collections::HashSet<String>,
     /// What each session's workers are asking and haven't been answered, by session id: who
@@ -649,6 +723,13 @@ impl Agents {
             lines.push(Line::Group(urgency, agents));
             lines.extend(section.into_iter().map(Line::Agent));
         }
+        // How the agents here work comes first of what can be started: setting a harness up,
+        // or the one approved, to manage.
+        if !self.installed.is_empty() {
+            lines.push(Line::Gap);
+            lines.push(Line::Section("HARNESS"));
+            lines.push(Line::Harness);
+        }
         // Starting one comes before the worktrees, which can be a long list to scroll past.
         // In the + menu's order, one row each: the terminal first, which isn't an agent, then
         // a rule, then the agents.
@@ -667,6 +748,16 @@ impl Agents {
                 }
                 lines.extend(agents.iter().map(|(index, _)| Line::Start(*index)));
             }
+        }
+        // Roles start agents too, so they come next, with where each lives, and a row that
+        // makes one more.
+        if !self.installed.is_empty() {
+            lines.push(Line::Gap);
+            lines.push(Line::Section("ROLES"));
+            lines.extend((0..self.roles.len()).map(Line::Role));
+            // Apart from the roles, as the + menu sets New Worktree… apart: it read as one more.
+            lines.push(Line::Rule);
+            lines.push(Line::NewRole);
         }
         if !self.worktrees.is_empty() {
             lines.push(Line::Gap);
@@ -706,6 +797,9 @@ impl Agents {
                     Line::Start(index) => Some(Hit::Start(self.installed[index].program.clone())),
                     Line::Tree(index) => Some(Hit::Worktree(self.worktrees[index].path.clone())),
                     Line::Agent(at) => Some(Hit::Agent(order[at].0.session.clone())),
+                    Line::Role(index) => Some(Hit::Role(index)),
+                    Line::NewRole => Some(Hit::NewRole),
+                    Line::Harness => Some(Hit::Harness),
                     _ => None,
                 };
             }
@@ -725,6 +819,9 @@ impl Agents {
             Line::Agent(_) => 1,
             // One worktree is just this folder, so it needs no second line to tell them apart.
             Line::Tree(_) if self.worktrees.len() > 1 => 2,
+            // What a role is for, under its name, where it says.
+            Line::Role(index) if !self.role_note(*index).is_empty() => 2,
+            Line::Harness => 2,
             _ => 1,
         }
     }
@@ -856,6 +953,31 @@ impl Agents {
                     grid.label(side + 2, y, &offered.name, theme.sidebar, stop);
                     grid.label_right_at(end, right, y, shown, dim, DETAIL_SIZE);
                 }
+                Line::Role(index) => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    self.draw_role(grid, (area, end), (y, rows), index, (measure, theme));
+                }
+                Line::Harness => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    let row = (y, rows, hovered);
+                    self.draw_harness(grid, (area, end), row, (measure, theme));
+                }
+                Line::NewRole => {
+                    if hovered {
+                        let wash = band(row);
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    // Where a role's mark stands, a page's, quiet, and a + on cells, where a
+                    // page is the tree's bullet; then what it does.
+                    grid.glyph(side as f32, y, Icon::File, dim.fg, "+", theme.sidebar);
+                    grid.label(side + 2, y, NEW_ROLE, theme.sidebar, area.right());
+                }
                 Line::NoneOn => {
                     // Small and quiet, as a hint is, naming where the switches are.
                     let hint = Style {
@@ -880,6 +1002,185 @@ impl Agents {
                 }
             }
             y += rows;
+        }
+    }
+
+    /// The program of the agent a role names, or with none named the first installed, and
+    /// whether it's installed here to start. None where it names one Cellix doesn't start.
+    pub fn role_program(&self, role: &crate::roles::Role) -> (Option<&'static str>, bool) {
+        // Roles are for the agents the role names, which are Cellix's own.
+        let programs: Vec<&'static str> = self
+            .installed
+            .iter()
+            .filter(|o| !o.custom)
+            .filter_map(|o| {
+                AGENTS
+                    .iter()
+                    .find(|(_, p)| *p == o.program)
+                    .map(|(_, p)| *p)
+            })
+            .collect();
+        let program = role.program(&AGENTS, &programs);
+        let installed = program.is_some_and(|p| self.installed.iter().any(|o| o.program == p));
+        (program, installed)
+    }
+
+    /// What a role's second row says: what it's for, after "not installed" where its agent
+    /// isn't.
+    fn role_note(&self, index: usize) -> String {
+        let role = &self.roles[index];
+        let (_, installed) = self.role_program(role);
+        match (installed, role.description.is_empty()) {
+            (true, _) => role.description.clone(),
+            (false, true) => "not installed".to_string(),
+            (false, false) => format!("not installed · {}", role.description),
+        }
+    }
+
+    /// One role: its agent's mark, its name, where it lives at the row's end, and what it's
+    /// for under them. One whose agent isn't installed is dimmed, mark and all, as the +
+    /// menu has it.
+    fn draw_role(
+        &self,
+        grid: &mut Grid,
+        (area, end): (Rect, f32),
+        (y, rows): (u16, u16),
+        index: usize,
+        (measure, theme): (&dyn Measure, &Theme),
+    ) {
+        let dim = Style {
+            fg: theme.gutter.fg,
+            ..theme.sidebar
+        };
+        let side = area.x + 2;
+        let role = &self.roles[index];
+        let (program, installed) = self.role_program(role);
+        let (icon, color) = program.map_or((Icon::File, theme.disabled), |p| mark(p, theme));
+        // One not installed is dimmed: its mark, its name and where it lives. What's under it
+        // stays quiet but readable, as the + menu's "not installed" is, since it says why a
+        // press does nothing: dimmed too, it was 2.6 to 1 on the light sheet.
+        let (color, words, lives) = if installed {
+            (color, theme.sidebar, dim)
+        } else {
+            let quiet = Style {
+                fg: theme.disabled,
+                ..theme.sidebar
+            };
+            (theme.disabled, quiet, quiet)
+        };
+        let fallback = crate::toolbar::fallback(icon);
+        grid.glyph(side as f32, y, icon, color, fallback, theme.sidebar);
+        let right = area.right().saturating_sub(2);
+        let font = Font {
+            size: DETAIL_SIZE,
+            ..Font::default()
+        };
+        let place = role.source.word();
+        let wide = measure.width(place, font).ceil() as u16;
+        let stop = right.saturating_sub(wide + 1).max(side + 3);
+        grid.label(side + 2, y, &role.name, words, stop);
+        grid.label_right_at(end, right, y, place, lives, DETAIL_SIZE);
+        if rows > 1 {
+            let note = self.role_note(index);
+            note_row(grid, (side + 2, right), y + 1, &note, dim);
+        }
+    }
+
+    /// The harness's row: with none approved, setting one up, "none yet" at its end; with one,
+    /// its workflow in words, whether it runs, and a Manage button. What's under it says what
+    /// a harness is, or who leads and the revision approved.
+    fn draw_harness(
+        &self,
+        grid: &mut Grid,
+        (area, end): (Rect, f32),
+        (y, rows, hovered): (u16, u16, bool),
+        (measure, theme): (&dyn Measure, &Theme),
+    ) {
+        let dim = Style {
+            fg: theme.gutter.fg,
+            ..theme.sidebar
+        };
+        let side = area.x + 2;
+        let right = area.right().saturating_sub(2);
+        let font = Font {
+            size: DETAIL_SIZE,
+            ..Font::default()
+        };
+        let fallback = crate::toolbar::fallback(Icon::Harness);
+        grid.glyph(
+            side as f32,
+            y,
+            Icon::Harness,
+            theme.activity.fg,
+            fallback,
+            theme.sidebar,
+        );
+        let (title, note) = match &self.harness {
+            None => {
+                let wide = measure.width(NO_HARNESS, font).ceil() as u16;
+                let stop = right.saturating_sub(wide + 1).max(side + 3);
+                grid.label(side + 2, y, SET_UP_HARNESS, theme.sidebar, stop);
+                grid.label_right_at(end, right, y, NO_HARNESS, dim, DETAIL_SIZE);
+                return self.harness_note_row(grid, area, (y, rows), HARNESS_NOTE, dim);
+            }
+            Some(harness) => (
+                workflow_words(harness.workflow.as_deref()),
+                harness_note(harness),
+            ),
+        };
+        // The button at the row's end, a quiet one, lighter under the pointer, as every
+        // button at the end of a row is.
+        let cells = crate::measures::button_cells(MANAGE, measure);
+        let wide = cells.chars().count() as u16;
+        let x = right.saturating_sub(wide);
+        let ground = if hovered {
+            theme.row_hover
+        } else {
+            theme.sidebar.bg
+        };
+        let quiet = theme.quiet_button(ground);
+        let fill = if hovered {
+            theme.quiet_button(quiet)
+        } else {
+            quiet
+        };
+        let style = Style {
+            fg: theme.sidebar.fg,
+            bg: if measure.in_cells() {
+                fill
+            } else {
+                theme.sidebar.bg
+            },
+            ..theme.sidebar
+        };
+        let from = grid.painted_so_far();
+        grid.row_button((x, y), &cells, MANAGE, fill, style);
+        grid.lift_since(from, crate::measures::row_button_foot_lift(measure));
+        // Whether it runs, quiet, before the button.
+        let state = match &self.harness {
+            Some(h) if h.paused => "paused",
+            _ => "running",
+        };
+        let state_end = x.saturating_sub(crate::measures::BUTTON_GAP);
+        let state_wide = measure.width(state, font).ceil() as u16;
+        grid.label_right_at(state_end as f32, state_end, y, state, dim, DETAIL_SIZE);
+        let stop = state_end.saturating_sub(state_wide + 1).max(side + 3);
+        grid.label(side + 2, y, &title, theme.sidebar, stop);
+        self.harness_note_row(grid, area, (y, rows), &note, dim);
+    }
+
+    /// The harness row's second line, quiet, under its words.
+    fn harness_note_row(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        (y, rows): (u16, u16),
+        note: &str,
+        dim: Style,
+    ) {
+        if rows > 1 {
+            let right = area.right().saturating_sub(2);
+            note_row(grid, (area.x + 4, right), y + 1, note, dim);
         }
     }
 

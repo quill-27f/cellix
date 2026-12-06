@@ -135,6 +135,8 @@ pub enum Icon {
     /// Four rounded squares, Lucide's layout-grid: every workspace on the machine, the layer
     /// above them all that lists them.
     Workspaces = 99,
+    /// A box, Lucide's: a project's harness, how its agents work and what counts as done.
+    Harness = 100,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -566,6 +568,21 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             ))
             .min(segment(p, (12.0, 7.6), (12.0, 11.6)))
             .min(segment(p, (11.0, 11.0), (13.0, 11.0))),
+        // A box seen from a corner: its outline, the edges that meet at its near corner.
+        Icon::Harness => path(
+            p,
+            &[
+                (12.0, 2.5),
+                (20.5, 7.2),
+                (20.5, 16.8),
+                (12.0, 21.5),
+                (3.5, 16.8),
+                (3.5, 7.2),
+                (12.0, 2.5),
+            ],
+        )
+        .min(path(p, &[(3.8, 7.4), (12.0, 12.0), (20.2, 7.4)]))
+        .min(segment(p, (12.0, 12.0), (12.0, 21.5))),
         // Four squares with round corners, two by two.
         Icon::Workspaces => rounded(p, (3.5, 3.5), (10.5, 10.5), 1.8)
             .min(rounded(p, (13.5, 3.5), (20.5, 10.5), 1.8))
@@ -1131,6 +1148,7 @@ mod tests {
             Icon::Settings,
             Icon::Agents,
             Icon::Layers,
+            Icon::Harness,
             Icon::Folder,
             Icon::File,
             Icon::Maximize,

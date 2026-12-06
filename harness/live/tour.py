@@ -53,7 +53,8 @@ def command(words, opened="\x1b[112;6u"):
     return [["keys", opened], ["until", PALETTE_UP], ["keys", words], ["until", words], ["keys", "\r"],
             ["gone", words]]
 F1 = "\\eOP"
-LIST_AGENTS = [*command("List Agents"), ["until", "WORKTREES"]]
+# HARNESS is the first group the list has whatever runs: WORKTREES can be below a short pane's foot.
+LIST_AGENTS = [*command("List Agents"), ["until", "HARNESS"]]
 SHOW_NOTIFICATIONS = command("Show Notifications")
 # A word each scene's surface shows, where one can be named: the scene's picture is only
 # taken once the screen says it. Hover scenes and plain pages have none.
@@ -224,7 +225,7 @@ EXPECT = {
     "51-agent-list": "WORKTREES",
     "51-notifications-empty": "Nothing is waiting",
     "56-narrow-note": "WORKTREES",
-    "57-dock-agents": "WORKTREES",
+    "57-dock-agents": "HARNESS",
     "64-transcript-tab": "stand-in",
     "64-transcript-tab-full": "stand-in",
     "64-transcript-tab-hover": "stand-in",
@@ -2459,6 +2460,83 @@ def approved_brief_scene(scratch, brief):
               cwd=root, size=size, expect="Schedule work")
 
 
+def agents_roles(binary, scratch, code_file, note_file):
+    """The Agents tab's HARNESS and ROLES: a harness to set up, the project's role, the
+    person's (whose Gemini CLI isn't installed, so it's dimmed) and Cellix's own, each saying
+    where it lives; a role's menu; New Role…'s question; and a project whose independent-review
+    harness is approved. The agents are stand-ins on PATH that only sleep: nothing is pressed
+    that would start one."""
+    import pty
+    tools = f"{scratch}/roles-bin"
+    os.makedirs(tools, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{tools}/{program}", "w") as f:
+            f.write("#!/bin/sh\nexec sleep 300\n")
+        os.chmod(f"{tools}/{program}", 0o755)
+    env = {"PATH": f"{tools}:{os.environ['PATH']}"}
+    ours = f"{ROOT}/.cellix/roles"
+    theirs = f"{HOME}/.config/cellix/roles"
+    def roles():
+        os.makedirs(ours, exist_ok=True)
+        os.makedirs(theirs, exist_ok=True)
+        with open(f"{ours}/docs-keeper.md", "w") as f:
+            f.write("---\nagent: codex\ndescription: keeps the docs true to the code\n---\nRead the docs.\n")
+        with open(f"{theirs}/planner.md", "w") as f:
+            f.write("---\nagent: gemini\ndescription: plans the work before it starts\n---\nPlan it.\n")
+    listed = [*LIST_AGENTS, ["until", "ROLES"], ["until", "Docs keeper"], ["wait", 0.5]]
+    for scene, extra in [("14-agents-roles", {}), ("14-agents-roles-light", {"background": "eff1f5"}),
+                         ("14-agents-roles-cells", {"env": {**env, "CELLIX_TIER": "cells"}})]:
+        roles()
+        shoot(scene, listed, code_file, **{"env": env, **extra}, cellix=True, expect="Planner")
+    # Narrow, the pane under the note: its list starts where it starts, and scrolls.
+    roles()
+    shoot("14-agents-roles-narrow", [*command("List Agents"), ["until", "HARNESS"], ["wait", 0.6]], note_file,
+          size="64x40", env=env, cellix=True, expect="START")
+    roles()
+    shoot("14-agents-role-menu", [*listed, ["right", *ON("Docs keeper")], ["until", "Delete…"], ["wait", 0.4]],
+          code_file, env=env, cellix=True, expect="Docs keeper")
+    roles()
+    shoot("14-agents-new-role", [*listed, ["click", *ON("New Role")], ["until", "All My Projects"],
+                                 ["move", *ON("This Project", 1)], ["wait", 0.4]],
+          code_file, env=env, cellix=True, expect="NEW ROLE FOR")
+    shutil.rmtree(theirs, ignore_errors=True)
+    # A project whose independent-review harness is approved, Codex its lead.
+    shipped = f"{scratch}/checkout"
+    os.makedirs(shipped, exist_ok=True)
+    with open(f"{shipped}/README.md", "w") as f:
+        f.write("# Checkout\n\nTotals for the basket.\n")
+    cli = [os.path.abspath(binary), "harness"]
+    home = {**os.environ, "HOME": HOME}
+    with open(f"{shipped}/cellix-harness.json", "wb") as target:
+        subprocess.run([*cli, "preview", "--objective", "Correct the checkout totals",
+                        "--strategy", "independent-review", "--lead", "codex"],
+                       cwd=shipped, env=home, stdout=target, check=True)
+    # The preview it prints can fill the PTY's buffer: drained while it reads the answer.
+    import threading
+    master, slave = pty.openpty()
+    def drain():
+        try:
+            while os.read(master, 8192):
+                pass
+        except OSError:
+            pass
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        os.write(master, b"approve\n")
+        result = subprocess.run([*cli, "approve"], cwd=shipped, env=home, stdin=slave, stderr=slave,
+                                stdout=subprocess.PIPE, timeout=15)
+    finally:
+        os.close(slave)
+        reader.join()
+        os.close(master)
+    if result.returncode:
+        raise RuntimeError("the tour's harness wasn't approved")
+    for scene, size in [("14-agents-harness", "120x40"), ("14-agents-harness-narrow", "64x40")]:
+        shoot(scene, [*LIST_AGENTS, ["until", "Lead + reviewer"], ["wait", 0.5]], "README.md", cwd=shipped,
+              size=size, env=env, expect="Manage")
+
+
 def review_pattern_scene(root, env, revision, brief):
     """Two assigned reviewers report the same gate on distinct pinned work."""
     exe = os.path.abspath(binary)
@@ -2890,6 +2968,7 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-worktree-menu", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
                                ["until", "Remove Worktree"], ["move", *ON("Remove Worktree")], ["wait", 0.4]],
           "README.md", cwd=shop)
+    agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
     # Settings' pages, by their names in the list at its left.
     EDITOR_PAGE = ["click", *ON("Editor")]

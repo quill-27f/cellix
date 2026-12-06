@@ -352,6 +352,36 @@ fn update(root: &Path, edit: impl FnOnce(&mut History) -> io::Result<bool>) -> i
     })
 }
 
+/// What the Agents tab says of a workspace's approved harness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The approved strategy's workflow, by its id; None for a single lead.
+    pub workflow: Option<String>,
+    /// Whether new delivery is paused.
+    pub paused: bool,
+    /// The logical lead's provider: the one recorded, or the one proposed.
+    pub lead: Option<String>,
+    /// The approved revision's id.
+    pub revision: String,
+}
+
+/// The approved harness at its head revision, or None where nothing is approved or its
+/// record can't be read.
+pub fn summary(root: &Path) -> Option<Summary> {
+    let history = History::read(root).ok()?;
+    let approved = history.revisions.last()?;
+    let strategy = &approved.proposal.strategy;
+    let recorded = leadership::status(history.coordination()).lead;
+    Some(Summary {
+        workflow: strategy.workflow.as_ref().map(|w| w.id.clone()),
+        paused: history.ensure_running().is_err(),
+        lead: recorded
+            .map(str::to_owned)
+            .or_else(|| strategy.preferred_lead.clone()),
+        revision: approved.id.clone(),
+    })
+}
+
 /// Re-check exactly what the user saw, including the previously active head.
 pub fn approve(root: &Path, expected: &History, proposal: Proposal) -> io::Result<String> {
     let mut id = String::new();

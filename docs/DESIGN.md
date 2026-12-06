@@ -3137,6 +3137,36 @@ in a worktree. A prompt typed when the screen went quiet would have answered tha
 with its Enter. An agent Cellix doesn't know how to give a prompt to gets it on the clipboard
 instead, with a word saying so.
 
+#### HARNESS and ROLES in the Agents tab (decided 6 December 2026)
+
+The Agents tab lists what the + menu starts, and more of it. Above START, **HARNESS** says how the
+agents here work: with no harness approved, one row, "Set up a harness", with "none yet" at its
+end and "How the agents work here, and what counts as done" under it, which runs Harness setup;
+with one approved, the workflow in words ("Single lead", "Lead + reviewer", "Lead + designer"),
+"running" or "paused", a Manage button, and under it "Lead Codex · revision 0123456789ab" (the
+recorded lead, else the proposed one, and twelve of the revision's digits). A press anywhere on
+that row runs Manage. It's read with the rest of the list as the pane opens
+(`harness_revisions::summary`), never on a timer; the record lives under the person's home, so
+it's Unix only, as the approval store is, and elsewhere the row always offers setup. The
+harness's mark is a box (`Icon::Harness`, `◇` on cells), as it isn't the agent context's sheets.
+
+Under START, **ROLES** has the + menu's roles, two rows each: the agent's mark, the name, and
+where it lives at the row's end, quietly (*this project*, *yours*, *built in*), and under them
+what it's for, with "not installed ·" before it where its agent isn't. A press starts it as the
++ menu's row does; a dimmed one says why and starts nothing. The last row, **New Role…**, asks
+*This Project* (`.cellix/roles`) or *All My Projects* (`~/.config/cellix/roles`, beside the
+person's settings file), writes a template there (front matter `agent`, the first agent
+installed; `description`; `name`; a body prompt to replace) as `new-role.md`, or `new-role-2.md`
+and on where a name or a file is taken, and opens it. A right-click on a role offers Start; Edit,
+which opens a file-backed role and, for a built-in one, copies it first to the project or to the
+person's, whichever its two rows pick, so the binary's own is never what's edited; a copy to the
+other place (a project's role to all the person's projects, theirs or a built-in to this
+project), which doesn't open; and Delete…, asking first as deleting any file does, greyed on a
+built-in. A copy takes a name no role in its folder has, so it never writes over one. Files are
+made with `create_new`, so a link at the name is never followed, and the project's folder is
+made a step at a time, refusing a `.cellix` or `roles` that's a link, so nothing lands outside
+the project. Saving a role's file reads the roles again.
+
 ### Review with an agent
 
 Review's list ends, a row under its files, with its buttons: Commit with how many files it
