@@ -5380,12 +5380,16 @@ fn native_session_start_receives_the_approved_context_only_in_its_own_workspace(
     )
     .unwrap();
     cellix::harness::save(root, &draft).unwrap();
-    let event = |agent: &str, location: &Path, name: Option<&str>| {
+    let event_for = |agent: &str, location: &Path, name: Option<&str>, marker: Option<&str>| {
         let mut cmd = Command::new(bin);
         cmd.env("HOME", home.path())
             .env_remove(cellix_agent::team::NAME_VAR)
             .current_dir(root)
             .args(["hook", "--agent", agent, "session-start"]);
+        cmd.env_remove("CELLIX_HARNESS_REVISION");
+        if let Some(id) = marker {
+            cmd.env("CELLIX_HARNESS_REVISION", id);
+        }
         if let Some(name) = name {
             cmd.env(cellix_agent::team::NAME_VAR, name);
         }
@@ -5411,6 +5415,7 @@ fn native_session_start_receives_the_approved_context_only_in_its_own_workspace(
             .unwrap_or("")
             .to_owned()
     };
+    let event = |agent, location, name| event_for(agent, location, name, None);
     assert!(!event("Codex", root, Some("lead")).contains("approved_revision"));
     let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
     approve.wait_for("Type approve");
@@ -5432,6 +5437,54 @@ fn native_session_start_receives_the_approved_context_only_in_its_own_workspace(
     assert!(!event("Codex", other.path(), Some("lead")).contains("approved_revision"));
     assert!(!event("Codex", root, None).contains("approved_revision"));
     assert!(!event("Kiro", root, Some("lead")).contains("approved_revision"));
+    let history = std::process::Command::new(bin)
+        .env("HOME", home.path())
+        .current_dir(root)
+        .args(["harness", "revisions"])
+        .output()
+        .unwrap();
+    let history: Value = serde_json::from_slice(&history.stdout).unwrap();
+    let first = history["head"].as_str().unwrap();
+    let reserved = format!("harness-lead-{}", &first[..12]);
+    let task =
+        cellix_review::todos::add(root, "Review keyboard focus", "lead", "lead", None, "").unwrap();
+    let pin = Command::new(bin)
+        .env("HOME", home.path())
+        .current_dir(root)
+        .args(["harness", "pin", &task, first])
+        .output()
+        .unwrap();
+    assert!(
+        pin.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pin.stderr)
+    );
+    let mut approve = Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let current = event("Codex", root, Some("lead"));
+    assert!(current.contains("Draft for later") && current.contains(r#""pinned_work_items":0"#));
+    let prior = event_for("Codex", root, Some(&reserved), Some(first));
+    assert!(
+        prior.contains(first) && prior.contains("Review the dashboard in the actual application")
+    );
+    assert!(!prior.contains("Draft for later") && prior.contains(r#""pinned_work_items":1"#));
+    let unknown = format!(
+        "{}{}",
+        &first[..63],
+        if first.ends_with('0') { "1" } else { "0" }
+    );
+    for id in [
+        Some(unknown.as_str()),
+        None,
+        Some("unknown"),
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+    ] {
+        let brief = event_for("Codex", root, Some(&reserved), id);
+        assert!(brief.contains("recorded lead revision is unavailable"));
+        assert!(!brief.contains("Draft for later") && !brief.contains("approved_revision"));
+    }
 }
 
 #[test]
@@ -7136,4 +7189,336 @@ fn external_participants_share_pinned_assignments_without_replay_or_privilege_es
     assert!(manage("disconnect").status.success());
     let config: Value = serde_json::from_slice(&std::fs::read(client).unwrap()).unwrap();
     assert_eq!(config, json!({"mcpServers":{"other":{"command":"keep"}}}));
+}
+
+#[test]
+#[cfg(unix)]
+fn survey_opens_one_subscription_lead_without_sending_a_model_turn() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let project = project();
+    let home = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let tools = home.path().join("tools");
+    fs::create_dir(&tools).unwrap();
+    // Both the metadata command and the interactive executable are this fake. No
+    // personal installation or account is consulted, including when a probe fails.
+    let program = tools.join("claude");
+    fs::write(
+        &program,
+        r##"#!/bin/sh
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  if [ -e "$HOME/subscribed" ]; then
+    printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'
+  else
+    printf '%s\n' '{"loggedIn":true,"authMethod":"api_key"}'
+  fi
+  exit 0
+fi
+{
+  printf '%s\n' OPEN "$PWD" "$CELLIX_NAME" "$CELLIX_HARNESS_REVISION" "$@"
+} >> "$HOME/opened"
+printf '{"cwd":"%s","session_id":"fixture-session"}\n' "$PWD" | cellix hook --agent 'Claude Code' session-start > "$HOME/lead-context"
+n=0
+while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let search =
+        std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CONFIG_HOME", home.path()),
+        ("CLAUDE_CONFIG_DIR", Path::new("")),
+        ("ANTHROPIC_API_KEY", Path::new("")),
+        ("ANTHROPIC_AUTH_TOKEN", Path::new("")),
+        ("ANTHROPIC_BASE_URL", Path::new("")),
+        ("ANTHROPIC_CUSTOM_HEADERS", Path::new("")),
+        ("CLAUDE_CODE_OAUTH_TOKEN", Path::new("")),
+        ("CLAUDE_CODE_USE_BEDROCK", Path::new("")),
+        ("CLAUDE_CODE_USE_VERTEX", Path::new("")),
+        ("CLAUDE_CODE_USE_FOUNDRY", Path::new("")),
+        ("CLAUDE_CODE_USE_GATEWAY", Path::new("")),
+        ("CLAUDE_CODE_USE_MANTLE", Path::new("")),
+        ("ANTHROPIC_BEDROCK_BASE_URL", Path::new("")),
+        ("ANTHROPIC_VERTEX_BASE_URL", Path::new("")),
+        ("ANTHROPIC_FOUNDRY_BASE_URL", Path::new("")),
+        ("PATH", Path::new(&search)),
+    ];
+    let proposal =
+        cellix::harness::preview("Inspect pressure data", &[], &[], Some("claude")).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    let choose = |choice: &[u8], result: &str, success: bool| {
+        let mut setup = Screen::start_with(&root, &["harness", "setup"], &env);
+        setup.wait_for("Type activate");
+        setup.send(choice);
+        setup.wait_for(result);
+        assert_eq!(setup.wait_end().success(), success);
+    };
+    choose(b"start claude\r", "workspace broker is unavailable", false);
+    assert!(!home.path().join("opened").exists());
+    let read = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .env("HOME", home.path())
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let coordination = read(&["harness", "leadership"]);
+    assert_eq!(coordination["coordination"]["lead"], "claude");
+    let revision = coordination["approved_revision"].as_str().unwrap();
+    let seq = coordination["coordination"]["sequence"].as_u64().unwrap();
+    let availability = |seq: u64, id: &str, state: &str| {
+        let mut report = Screen::start_with(
+            &root,
+            &[
+                "harness",
+                "availability",
+                &seq.to_string(),
+                revision,
+                id,
+                "claude",
+                state,
+                "Fixture provider observation",
+            ],
+            &env,
+        );
+        report.wait_for("Type confirm");
+        report.send(b"confirm\r");
+        report.wait_exit();
+    };
+    availability(seq, "offline", "unavailable");
+    choose(
+        b"start claude\r",
+        "native provider is marked unavailable",
+        false,
+    );
+    availability(seq + 1, "online", "available");
+    read(&["harness", "pause", "hold", "Await permission"]);
+    choose(b"start claude\r", "harness paused by hold", false);
+    let mut resume = Screen::start_with(
+        &root,
+        &["harness", "resume", "hold", "continue", "Ready to start"],
+        &env,
+    );
+    resume.wait_exit();
+    let mut window = Screen::start_with(&root, &["hello.txt"], &env);
+    window.wait_for("hello from a file");
+    let until = Instant::now() + WAIT;
+    while !cellix_agent::socket_path(&root).exists() {
+        assert!(Instant::now() < until, "workspace broker missing");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    choose(
+        b"start codex\r",
+        "differs from the current project lead",
+        false,
+    );
+    choose(
+        b"start claude\r",
+        "native subscription login was not confirmed",
+        false,
+    );
+    assert!(!home.path().join("opened").exists());
+    fs::write(home.path().join("subscribed"), "").unwrap();
+    choose(b"start claude\r", "Opened harness-lead-", true);
+    choose(b"start claude\r", "broker recorded opening", true);
+    let result = fs::read_to_string(home.path().join("opened")).unwrap();
+    let args: Vec<_> = result.lines().collect();
+    assert_eq!(args[0], "OPEN");
+    assert_eq!(Path::new(args[1]), root);
+    assert_eq!(args[3].len(), 64);
+    assert_eq!(args[2], format!("harness-lead-{}", &args[3][..12]));
+    let native_args = &args[4..];
+    assert!(
+        matches!(
+            native_args,
+            ["--settings", r#"{"forceLoginMethod":"claudeai"}"#]
+                | [
+                    "--plugin-dir",
+                    _,
+                    "--settings",
+                    r#"{"forceLoginMethod":"claudeai"}"#
+                ]
+        ),
+        "{args:?}"
+    );
+    assert!(!result.contains("Inspect pressure data"));
+    let until = Instant::now() + WAIT;
+    let context = loop {
+        if let Ok(bytes) = fs::read(home.path().join("lead-context"))
+            && let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        {
+            break payload["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        }
+        assert!(Instant::now() < until, "missing native hook output");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(context.contains(args[3]) && context.contains("Inspect pressure data"));
+    choose(
+        b"restart claude\r",
+        "previous lead termination is unconfirmed",
+        false,
+    );
+    fs::write(home.path().join("stop"), "").unwrap();
+    let until = Instant::now() + WAIT;
+    loop {
+        let status = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "lead-start-status"])
+            .env("HOME", home.path())
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+        if status["launch"]["termination_confirmed"] == true {
+            break;
+        }
+        assert!(Instant::now() < until, "{status}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fs::remove_file(home.path().join("stop")).unwrap();
+    choose(b"restart claude\r", "Opened harness-lead-", true);
+    let mut takeover = Screen::start_with(
+        &root,
+        &[
+            "harness",
+            "transfer",
+            &(seq + 2).to_string(),
+            revision,
+            "switch-lead",
+            "codex",
+            "Review the next package in Codex",
+        ],
+        &env,
+    );
+    takeover.wait_for("Type confirm");
+    takeover.send(b"confirm\r");
+    takeover.wait_exit();
+    choose(b"start codex\r", "existing launch is for claude", false);
+    fs::write(home.path().join("stop"), "").unwrap();
+    assert_eq!(
+        fs::read_to_string(home.path().join("opened"))
+            .unwrap()
+            .lines()
+            .filter(|v| *v == "OPEN")
+            .count(),
+        2
+    );
+    window.close();
+    window.wait_exit();
+}
+
+#[test]
+#[cfg(unix)]
+fn codex_lead_uses_the_native_login_and_rejects_an_inherited_endpoint() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let home = tempfile::tempdir().unwrap();
+    let tools = home.path().join("bin");
+    fs::create_dir(&tools).unwrap();
+    let fake = tools.join("codex");
+    fs::write(
+        &fake,
+        r##"#!/usr/bin/env python3
+import json, os, sys, time
+if sys.argv[1:] == ['app-server', '--listen', 'stdio://']:
+    for line in sys.stdin:
+        req = json.loads(line)
+        method = req['method']
+        if method == 'initialize': result = {'userAgent':'fixture'}
+        elif method == 'initialized': continue
+        elif method == 'account/read':
+            # Cross the client's five-second reply deadline. The broker still opens once.
+            time.sleep(6)
+            assert req['params'] == {'refreshToken':False}
+            result = {'account':{'type':'chatgpt'}}
+        else: raise RuntimeError('unexpected model or metadata call')
+        print(json.dumps({'id':req['id'], 'result':result}),flush=True)
+else:
+    with open(os.path.join(os.environ['HOME'],'args'), 'x') as out:
+        json.dump(sys.argv[1:],out)
+    for _ in range(100):
+        if os.path.exists(os.path.join(os.environ['HOME'],'end')): break
+        time.sleep(0.1)
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let search =
+        std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    for endpoint in ["https://gateway.invalid", ""] {
+        let dir = project();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let proposal =
+            cellix::harness::preview("Inspect the status", &[], &[], Some("codex")).unwrap();
+        cellix::harness::save(&root, &proposal).unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CONFIG_HOME", home.path()),
+            ("CODEX_HOME", Path::new("")),
+            ("PATH", Path::new(&search)),
+            ("OPENAI_BASE_URL", Path::new(endpoint)),
+            ("OPENAI_API_KEY", Path::new("")),
+            ("CODEX_API_KEY", Path::new("")),
+            ("OPENAI_API_BASE", Path::new("")),
+            ("AZURE_OPENAI_ENDPOINT", Path::new("")),
+            ("CHATGPT_BASE_URL", Path::new("")),
+        ];
+        let mut window = Screen::start_with(&root, &["hello.txt"], &env);
+        window.wait_for("hello from a file");
+        let until = Instant::now() + WAIT;
+        while !cellix_agent::socket_path(&root).exists() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let invalid = cellix_agent::request(
+            &root,
+            &format!("harness-start {} {}", "0".repeat(64), "f".repeat(64)),
+        )
+        .unwrap();
+        assert!(invalid.contains("no matching unused operator grant"));
+        let mut setup = Screen::start_with(&root, &["harness", "setup"], &env);
+        setup.wait_for("Type activate");
+        setup.send(b"start codex\r");
+        let args = home.path().join("args");
+        if endpoint.is_empty() {
+            setup.wait_for("broker reply is unconfirmed");
+            let until = Instant::now() + WAIT;
+            while !args.is_file() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let observed: Vec<String> = serde_json::from_slice(&fs::read(args).unwrap()).unwrap();
+            assert_eq!(
+                observed,
+                [
+                    "-c",
+                    r#"forced_login_method="chatgpt""#,
+                    "-c",
+                    r#"model_provider="openai""#
+                ]
+            );
+            let mut again = Screen::start_with(&root, &["harness", "setup"], &env);
+            again.wait_for("Type activate");
+            again.send(b"start codex\r");
+            again.wait_for("broker recorded opening");
+            again.wait_exit();
+            fs::write(home.path().join("end"), "").unwrap();
+        } else {
+            setup.wait_for("override conflicts with subscription-only launch");
+            assert!(!args.exists());
+        }
+        assert!(!setup.wait_end().success());
+        window.close();
+        window.wait_exit();
+    }
 }

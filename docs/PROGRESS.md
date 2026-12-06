@@ -6436,3 +6436,22 @@ path, confirmed that a measured leaf was done while its acceptance remained
 unverified, and continued to accept it only after the existing evidence checks.
 The rework fixture now explicitly reopens both reported tasks before authorizing
 a replacement attempt. The provider programs were deterministic stand-ins.
+
+## Native lead opening from survey activation (2026-12-05)
+
+Implemented the optional interactive native-lead choice, scoped broker grant, provider
+login preflight, generation receipt and explicit recovery of ended sessions. The CLI
+and workspace action share the existing approval path. Pinned configurations currently
+require a matching manual native launch. The operator’s first model turn remains in
+the native client. Tests use real Cellix processes and simulated provider CLIs.
+
+The focused Unix PTY gate passed both native fixtures. Claude exercised a missing broker,
+wrong lead choice, API login, repeated requests and a restart after process exit. Codex
+exercised an inherited endpoint override and a response lost while its account probe ran.
+The broker opened one Codex tab, and the next request recovered its durable receipt.
+The combined three-case guarded PTY check also exercised pause, reported provider
+availability, historical SessionStart context and the session's actual hook output.
+A restart initially raced the host's final terminal output. Restart now waits for
+process termination and retirement of the original socket. Scene 247 rendered the
+survey choices in the real Cellix terminal. These tests used simulated provider CLIs;
+production provider turns and real-client launch compatibility were not exercised here.

@@ -20,6 +20,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+pub mod lead_start;
+
 const MAX_RECORD: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -89,6 +91,8 @@ pub struct History {
     worker_grants: BTreeMap<String, external::Grant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     run_control: Vec<run_control::Change>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    lead_starts: BTreeMap<String, lead_start::Receipt>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -206,6 +210,7 @@ fn empty(workspace: Workspace) -> History {
         bindings: BTreeMap::new(),
         worker_grants: BTreeMap::new(),
         run_control: Vec::new(),
+        lead_starts: BTreeMap::new(),
     }
 }
 
@@ -261,8 +266,9 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=7 | 9..=11)
+        if !matches!(history.schema_version, 1..=11)
             || history.schema_version < 10 && !history.worker_grants.is_empty()
+            || history.schema_version < 8 && !history.lead_starts.is_empty()
             || history.schema_version < 9 && !history.stage_links.is_empty()
             || (history.schema_version < 2 && !history.coordination.is_empty())
             || (history.schema_version < 3 && !history.reviews.is_empty())
@@ -317,6 +323,7 @@ impl History {
         external::validate(&history)?;
         scheduler::validate(&history)?;
         run_control::validate(&history)?;
+        lead_start::validate(&history)?;
         Ok(history)
     }
 }
@@ -477,6 +484,31 @@ pub struct WorkLog {
 /// incomplete history fails closed before pinning or computing dispatch eligibility.
 pub fn work_log(root: &Path) -> io::Result<WorkLog> {
     read_work_log(open_work_log(root, None)?)
+}
+
+/// Open a fixed leaf under the workspace's .cellix directory. Anchor both components
+/// to directory descriptors so a rename or symlink cannot redirect a read.
+fn local_file(root: &Path, leaf: &std::ffi::CStr) -> io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let project = File::open(root)?;
+    // SAFETY: only static, single-component names are opened; successful descriptors
+    // are owned by one File.
+    let open = |parent: &File, name: &std::ffi::CStr, flags| {
+        let fd = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | flags,
+            )
+        };
+        if fd < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(unsafe { File::from_raw_fd(fd) })
+        }
+    };
+    let folder = open(&project, c".cellix", libc::O_DIRECTORY)?;
+    open(&folder, leaf, 0)
 }
 
 fn open_work_log(root: &Path, expected: Option<&Workspace>) -> io::Result<File> {

@@ -3902,6 +3902,16 @@ with tempfile.TemporaryDirectory() as made:
                ["click", *ON("Open brief")], ["until", "Project brief"],
                ["until", "Reconcile both ledgers"]], "PLAN.md", cwd=standard, size="100x40",
               expect="Read-only workspace preview")
+    lead_review = os.path.join(scratch, "lead-review")
+    os.makedirs(lead_review, exist_ok=True)
+    lead_scene = "247-harness-lead-start"
+    if not os.environ.get("TOUR_ONLY") or lead_scene in os.environ["TOUR_ONLY"].split(","):
+        with open(os.path.join(lead_review, "cellix-harness.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective", "Inspect pressure readings",
+                            "--criterion", "Flag the failed sensor", "--lead", "claude"],
+                           stdout=proposal, check=True, cwd=lead_review)
+        shoot(lead_scene, [*command("Harness: Set up project"), ["until", "start codex"]],
+              "cellix-harness.json", cwd=lead_review, size="118x44", expect="start claude")
     compass_scenes(scratch)
 
 if FAILED:

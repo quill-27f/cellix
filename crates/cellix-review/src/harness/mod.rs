@@ -145,6 +145,12 @@ pub struct Strategy {
     pub workflow: Option<workflow::Workflow>,
 }
 
+impl Strategy {
+    pub fn has_model_pin(&self) -> bool {
+        self.recommended_model.is_some()
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Topology {

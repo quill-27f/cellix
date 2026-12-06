@@ -319,13 +319,11 @@ fn result_field(source: &str, result: ProbeResult<Value>) -> Value {
     }
 }
 
-fn codex(
-    report: &mut Value,
+fn account_session(
     program: &Path,
     path: &OsString,
     cwd: &Path,
-    limits: bool,
-) -> ProbeResult<()> {
+) -> ProbeResult<(Process, ProbeResult<Value>)> {
     let mut process = Process::start(
         program,
         &["app-server", "--listen", "stdio://"],
@@ -343,6 +341,17 @@ fn codex(
     let account = process
         .request(1, "account/read", json!({"refreshToken":false}))
         .and_then(|v| codex_account(&v));
+    Ok((process, account))
+}
+
+fn codex(
+    report: &mut Value,
+    program: &Path,
+    path: &OsString,
+    cwd: &Path,
+    limits: bool,
+) -> ProbeResult<()> {
+    let (mut process, account) = account_session(program, path, cwd)?;
     let chatgpt = account.as_ref().is_ok_and(|v| v["mode"] == "chatgpt");
     report["account"] = result_field(CODEX_ACCOUNT, account);
     report["models"] = models(&mut process);
@@ -558,25 +567,98 @@ fn initial_report(cli: Cli, limits: bool) -> io::Result<Value> {
     )
 }
 
-pub fn discover(clis: &[Cli], limits: bool) -> io::Result<Value> {
-    let cwd = dunce::canonicalize(std::env::current_dir()?)?;
-    let (path, excluded) = search_path(&cwd)?;
+fn probe_directory(excluded: Option<&Path>) -> io::Result<tempfile::TempDir> {
     let isolated = tempfile::tempdir()?;
     let probe_dir = dunce::canonicalize(isolated.path())?;
-    if excluded.as_ref().is_some_and(|p| probe_dir.starts_with(p))
-        || project_ancestor(&probe_dir).is_some()
+    if excluded.is_some_and(|p| probe_dir.starts_with(p)) || project_ancestor(&probe_dir).is_some()
     {
         return Err(io::Error::other(
             "native discovery needs a temporary directory outside a project",
         ));
     }
+    Ok(isolated)
+}
+
+/// Resolve the executable once and require a positive supported subscription login
+/// observation from that executable. Keep API keys and provider account IDs out of the broker protocol.
+#[cfg(unix)]
+pub(crate) fn subscription_program(root: &Path, cli: Cli) -> io::Result<NativeProgram> {
+    // Metadata can describe a subscription alongside environment overrides that
+    // select an API, cloud credential or gateway. Refuse the ambiguous launch,
+    // without reading any credential values or modifying native user settings.
+    let overrides: &[&str] = match cli {
+        Cli::Claude => &[
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_USE_GATEWAY",
+            "CLAUDE_CODE_USE_MANTLE",
+            "ANTHROPIC_BEDROCK_BASE_URL",
+            "ANTHROPIC_VERTEX_BASE_URL",
+            "ANTHROPIC_FOUNDRY_BASE_URL",
+        ],
+        Cli::Codex => &[
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_API_BASE",
+            "AZURE_OPENAI_ENDPOINT",
+            "CHATGPT_BASE_URL",
+        ],
+        Cli::Gemini => return Err(io::Error::other("unsupported native lead")),
+    };
+    let conflict = overrides
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
+    if conflict {
+        return Err(io::Error::other(
+            "provider credential or endpoint override conflicts with subscription-only launch",
+        ));
+    }
+    let native = resolve(cli, root)?;
+    let excluded = project_ancestor(root).unwrap_or(root);
+    let isolated = probe_directory(Some(excluded))?;
+    let cwd = isolated.path();
+    let account = match cli {
+        Cli::Codex => account_session(&native.executable, &native.search_path, cwd)
+            .and_then(|(_, account)| account)
+            .map(|v| v["mode"] == "chatgpt"),
+        Cli::Claude => {
+            let mut report = initial_report(cli, false)?;
+            claude(&mut report, &native.executable, &native.search_path, cwd).map(|()| {
+                let a = &report["account"];
+                a["status"] == "reported"
+                    && a["value"]["logged_in"] == true
+                    && a["value"]["mode"] == "claude.ai"
+            })
+        }
+        Cli::Gemini => Err("unsupported_native_lead"),
+    };
+    if !account.map_err(io::Error::other)? {
+        return Err(io::Error::other(
+            "a native subscription login was not confirmed; sign in using the provider CLI",
+        ));
+    }
+    Ok(native)
+}
+
+pub fn discover(clis: &[Cli], limits: bool) -> io::Result<Value> {
+    let cwd = dunce::canonicalize(std::env::current_dir()?)?;
+    let (path, excluded) = search_path(&cwd)?;
+    let isolated = probe_directory(excluded.as_deref())?;
+    let probe_dir = isolated.path();
     let mut providers = Vec::new();
     for &cli in clis {
         let mut report = initial_report(cli, limits)?;
         let result =
             native_program(cli, &path, excluded.as_deref()).and_then(|program| match cli {
-                Cli::Codex => codex(&mut report, &program, &path, &probe_dir, limits),
-                Cli::Claude => claude(&mut report, &program, &path, &probe_dir),
+                Cli::Codex => codex(&mut report, &program, &path, probe_dir, limits),
+                Cli::Claude => claude(&mut report, &program, &path, probe_dir),
                 Cli::Gemini => Err("unsupported_native_provider"),
             });
         report["native_probe"] = result.err().unwrap_or("responded").into();

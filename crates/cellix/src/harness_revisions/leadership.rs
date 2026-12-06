@@ -196,6 +196,22 @@ fn successor<'a>(state: &Status<'_>, action: &Action, order: &'a [String]) -> Op
         .map(String::as_str)
 }
 
+/// A first explicit session start may establish the logical lead. Later starts use
+/// the existing choice, including the result of a handoff or an approved failover.
+pub(super) fn initial_sequence(record: &History, provider: &str) -> io::Result<Option<u64>> {
+    let state = status(&record.coordination);
+    if state.availability(provider) == Availability::Unavailable {
+        return Err(invalid("the native provider is marked unavailable"));
+    }
+    match state.lead {
+        Some(existing) if existing != provider => Err(invalid(
+            "the selected provider differs from the current project lead; transfer leadership first",
+        )),
+        Some(_) => Ok(None),
+        None => Ok(Some(state.sequence)),
+    }
+}
+
 /// A session binding follows the latest explicit operator choice. A registered
 /// availability report alone never elects a provider.
 pub(super) fn permits_binding(history: &History, lead: &str, worker: &str) -> io::Result<()> {

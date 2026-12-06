@@ -326,6 +326,14 @@ In an interactive Unix setup session, type `activate` after reviewing the saved
 proposal to approve its revision and enable Compass Brief. Press Enter to keep
 only the portable proposal, or type `yes` for standard Compass tracking.
 
+In a Unix workspace, type `start claude` or `start codex` at the final setup prompt to
+activate and open one idle native lead. Cellix checks the installed client’s subscription
+login. The first explicit start records your chosen logical lead, and later starts honor any
+recorded transfer or pause. Native permission dialogs still appear. The first model turn waits for your input.
+`cellix harness lead-start-status` shows the recorded launch. If the broker was offline,
+open the workspace and repeat setup. For an ended session, `restart claude` or `restart
+codex` checks the previous launch before opening a new tab.
+
 Saving creates a portable `cellix-harness.json`. An equivalent file can be
 saved again. A different existing proposal is preserved and reported as a
 conflict. Review the JSON before saving. For scripting, use
@@ -339,8 +347,7 @@ A local MCP client can launch the Cellix binary with the arguments
 `mcp serve --workspace /absolute/path/to/project`. Add `--share-preview`
 to share the saved proposal. The client can list resources and read the
 workspace identity and the explicitly shared preview. A new resource read picks up edits to the proposal. Removing this server entry from the client's settings disconnects
-the integration. The commands in this section configure a proposal and start
-no agent sessions.
+the integration. The MCP proposal resource is read-only.
 
 To install one project in a client's JSON settings, close that client first and use
 its configuration path. Cellix keeps other entries and refuses conflicting names

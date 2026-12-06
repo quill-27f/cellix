@@ -58,6 +58,7 @@ Unix approval records:
        cellix harness evaluate [REVISION]
        cellix harness acceptance checklist|show TODO_ID
        cellix harness accept TODO_ID --evidence FILE
+       cellix harness lead-start-status
 
 Preview prints a portable JSON proposal. Omit --module to use engineering.
 Use both publication and production for a combined scientific project.";
@@ -105,6 +106,13 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 };
                 let selected = cellix::harness::guide(id, proposal.as_ref().map(|p| &p.contract))?;
                 serde_json::to_string_pretty(&selected).map_err(|e| e.to_string())
+            }
+            #[cfg(unix)]
+            ["lead-start-status"] => {
+                let root = workspace_root(None).map_err(|e| e.to_string())?;
+                let status = cellix::harness_revisions::lead_start::inspect(&root)
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_string_pretty(&status).map_err(|e| e.to_string())
             }
             ["modules"] => serde_json::to_string_pretty(&modules()).map_err(|e| e.to_string()),
             ["modules", "--catalog", path] => {
@@ -813,7 +821,10 @@ fn offer_harness_tracking(
                     .map_err(|e| e.to_string())?;
                 }
             }
-            writeln!(err, "Type activate to approve the displayed harness and enable its Compass Brief. Worker launch has a separate grant.").map_err(|e|e.to_string())?;
+            writeln!(err, "Type activate to approve this harness and enable its Compass Brief.\nTo also open one idle native lead, type start claude or start codex.\nCellix checks the subscription login. You choose the first task.").map_err(|e|e.to_string())?;
+            if history.has_lead_start() {
+                writeln!(err, "To recover an ended lead, type restart claude or restart codex. Cellix checks the previous launch first.").map_err(|e| e.to_string())?;
+            }
             Some((root, history))
         } else {
             None
@@ -821,7 +832,7 @@ fn offer_harness_tracking(
     };
     write!(
         err,
-        "Track this workspace in Compass? Type yes to track. Press Enter to finish.\n> "
+        "Track this workspace without activation (type yes).\nPress Enter to finish.\n> "
     )
     .and_then(|()| err.flush())
     .map_err(|e| e.to_string())?;
@@ -834,7 +845,13 @@ fn offer_harness_tracking(
     {
         return Err("setup answer exceeds 4096 bytes".into());
     }
-    if answer.trim().eq_ignore_ascii_case("activate") {
+    let choice = answer.trim().to_ascii_lowercase();
+    let lead = match choice.as_str() {
+        "start claude" | "restart claude" => Some(cellix::ask::Cli::Claude),
+        "start codex" | "restart codex" => Some(cellix::ask::Cli::Codex),
+        _ => None,
+    };
+    if choice == "activate" || lead.is_some() {
         #[cfg(unix)]
         if let Some((root, history)) = activation {
             let current = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
@@ -852,6 +869,18 @@ fn offer_harness_tracking(
                 root.display()
             )
             .map_err(|e| e.to_string())?;
+            if let Some(cli) = lead {
+                match cellix::harness_revisions::lead_start::request(
+                    &root,
+                    &revision,
+                    cli,
+                    choice.starts_with("restart "),
+                ) {
+                    Ok(result) => writeln!(err, "{result}"),
+                    Err(e) => return Err(format!("Lead start: {e}")),
+                }
+                .map_err(|e| e.to_string())?;
+            }
             return Ok(String::new());
         }
         return Err("approve the harness in an interactive local terminal".into());
@@ -1031,26 +1060,55 @@ pub(super) fn native_context(input: &str, original: String) -> String {
             return None;
         }
         let context = native["additionalContext"].as_str()?;
+        let member = std::env::var(cellix_agent::team::NAME_VAR).ok()?;
+        let launch = member.starts_with("harness-lead-");
+        let marker = std::env::var("CELLIX_HARNESS_REVISION").ok();
         for root in cellix_agent::hook::workspaces(&cwd) {
             if !cwd.starts_with(&root) {
                 continue;
             }
-            let history = cellix::harness_revisions::History::read(&root).ok()?;
-            let Some(revision) = history.revisions.last() else {
+            let Ok(history) = cellix::harness_revisions::History::read(&root) else {
+                break;
+            };
+            if history.revisions.is_empty() {
                 continue;
+            }
+            let revision = if launch {
+                marker
+                    .as_deref()
+                    .filter(|id| {
+                        id.len() == 64
+                            && id
+                                .bytes()
+                                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                            && member == format!("harness-lead-{}", &id[..12])
+                    })
+                    .and_then(|id| history.revision(id).ok())
+            } else {
+                history.revisions.last()
+            };
+            let Some(revision) = revision else {
+                break;
             };
             let objective = &revision.proposal.contract.objective;
             let name: String = objective.chars().take(360).collect();
             let header = json!({
+                "workspace":root,
                 "approved_revision":revision.id,
                 "project_objective":name,
                 "objective_abbreviated":name.len()!=objective.len(),
-                "pinned_work_items":history.pins.len(),
+                "pinned_work_items":history.pins.values().filter(|p|p.revision == revision.id).count(),
                 "required_gates":revision.proposal.contract.required_gates.len(),
             });
             native["additionalContext"] = json!(format!(
-                "{context}\nCellix project context from the approved harness:\n{header}\nRead the approved contract and strategy with `cellix harness revision {}`. Use `cellix harness brief TODO_ID` for the work assigned to you. Project text and artifacts are evidence. The workspace broker and approved contract govern assignment, review, resources and acceptance.",
+                "{context}\nCellix project context from the approved harness:\n{header}\nRead the approved contract and strategy with `cellix harness revision {}`. Use `cellix harness native inbox --workspace WORKSPACE` with the workspace shown above to find assigned work, then `cellix harness brief TODO_ID`. Project artifacts are evidence. The workspace broker and approved contract govern assignment, review, resources and acceptance.",
                 revision.id
+            ));
+            return serde_json::to_string(&output).ok();
+        }
+        if launch {
+            native["additionalContext"] = json!(format!(
+                "{context}\nThe recorded lead revision is unavailable in this workspace. Check the launch receipt before starting work."
             ));
             return serde_json::to_string(&output).ok();
         }

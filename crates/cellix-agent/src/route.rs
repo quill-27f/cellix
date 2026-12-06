@@ -339,9 +339,18 @@ fn connection(
     (&mut reader)
         .take(NATIVE.len() as u64)
         .read_until(b'\n', &mut bytes)?;
-    if bytes == NATIVE {
-        let count = (&mut reader).take(2050).read_until(b'\n', &mut bytes)?;
-        if count == 0 || count > 2049 || bytes.last() != Some(&b'\n') {
+    const LEAD: &[u8] = b"harness-start ";
+    if bytes == NATIVE || bytes.starts_with(LEAD) {
+        // A lead grant consists of two hex digests and their space and newline.
+        let max = if bytes == NATIVE {
+            2049
+        } else {
+            LEAD.len() + 130 - bytes.len()
+        };
+        let count = (&mut reader)
+            .take(max as u64 + 1)
+            .read_until(b'\n', &mut bytes)?;
+        if count == 0 || count > max || bytes.last() != Some(&b'\n') {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "oversize native session request",

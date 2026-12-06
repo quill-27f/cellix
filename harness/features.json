@@ -10085,5 +10085,12 @@
     "title": "Reflect implementation in an unchanged native leaf and preserve groups and reopened work",
     "test": "conditional_leaf_completion_recovers_without_reclosing_reopened_or_changed_work",
     "passes": true
+  },
+  {
+    "id": "harness-native-lead-start",
+    "milestone": 23,
+    "title": "Activate a reviewed survey and open one idle native subscription lead through its workspace broker",
+    "test": "survey_opens_one_subscription_lead_without_sending_a_model_turn",
+    "passes": true
   }
 ]

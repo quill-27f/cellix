@@ -57,6 +57,24 @@ pub fn run(root: &Path) -> io::Result<()> {
                 let _ = reply.send(answer.to_string());
                 Some(Own::Answer(result))
             }
+            Some(("harness-start", grant)) => {
+                // The route runs each connection off the desk. A model-discovery timeout
+                // must not interrupt lifecycle hooks, clients, or interactive terminals.
+                let (reply, result) = std::sync::mpsc::channel();
+                let prepare = crate::harness_revisions::lead_start::prepare(
+                    &preflight_root,
+                    grant,
+                    |start| {
+                        asked
+                            .send(Asked::Lead(start, reply.clone()))
+                            .map_err(|_| io::Error::other("workspace desk unavailable"))
+                    },
+                );
+                if let Err(e) = prepare {
+                    let _ = reply.send(crate::harness_revisions::lead_start::reply(Err(e)));
+                }
+                Some(Own::Answer(result))
+            }
             Some(("harness-preflight", id)) => {
                 let (reply, result) = std::sync::mpsc::channel();
                 let answer = match crate::harness_revisions::preflight(&preflight_root, id) {
@@ -107,6 +125,10 @@ enum Asked {
     Native(
         crate::harness_revisions::scheduler::Request,
         Option<u32>,
+        std::sync::mpsc::Sender<String>,
+    ),
+    Lead(
+        crate::harness_revisions::lead_start::Prepared,
         std::sync::mpsc::Sender<String>,
     ),
 }
@@ -200,6 +222,10 @@ mod desk {
                         self.native_handoff.clone(),
                         reply,
                     );
+                }
+                Asked::Lead(start, reply) => {
+                    let answer = self.open_lead(start);
+                    let _ = reply.send(crate::harness_revisions::lead_start::reply(answer));
                 }
                 Asked::Event(mut event) => {
                     event.agent = crate::agents::tab_name(&event.agent).to_string();
@@ -368,10 +394,77 @@ mod desk {
             }
         }
 
+        fn open_lead(
+            &mut self,
+            prepared: crate::harness_revisions::lead_start::Prepared,
+        ) -> std::io::Result<String> {
+            use crate::harness_revisions::lead_start::{State, name, transition};
+            let revision = prepared.revision.as_str();
+            let token = prepared.token.as_str();
+            let cli = prepared.cli;
+            let name = name(revision);
+            if self
+                .sessions
+                .iter()
+                .any(|s| !s.exited && s.called().is_some_and(|id| id.starts_with("harness-lead-")))
+            {
+                let reason =
+                    "A harness lead tab is already open. Inspect the existing session in Agents.";
+                crate::harness_revisions::lead_start::blocked(&self.root, revision, token, reason)?;
+                return Err(std::io::Error::other(reason));
+            }
+            let start = Start {
+                name: name.clone(),
+                kind: cli.program().into(),
+                program: vec![cli.program().into()],
+                folder: self.root.clone(),
+                task: None,
+                task_arg: false,
+                parent: None,
+                outlive: true,
+                by: "You".into(),
+                tab: None,
+                place: None,
+                env: vec![format!("CELLIX_HARNESS_REVISION={revision}")],
+            };
+            if let Err(e) = transition(&self.root, revision, token, State::Checking, State::Opening)
+            {
+                let _ = crate::harness_revisions::lead_start::blocked(
+                    &self.root,
+                    revision,
+                    token,
+                    &e.to_string(),
+                );
+                return Err(e);
+            }
+            let socket = self
+                .launch_program(&start, Some(prepared.program))
+                .map_err(|e| {
+                    std::io::Error::other(format!(
+                        "Opening the native lead is unconfirmed: {e}. Check the Agents panel."
+                    ))
+                })?;
+            crate::harness_revisions::lead_start::opened(&self.root, revision, token, &socket)?;
+            Ok(format!(
+                "Opened {name} in the workspace. Native login mode was confirmed. Check the Agents panel for readiness. Cellix sent no model turn."
+            ))
+        }
+
         /// Starts what a run asked, held by a host of its own as a window starts it, and
         /// watches it; the windows show it.
         fn launch(&mut self, start: &Start) -> std::io::Result<()> {
-            let path = std::env::var_os("PATH").unwrap_or_default();
+            self.launch_program(start, None).map(|_| ())
+        }
+
+        fn launch_program(
+            &mut self,
+            start: &Start,
+            native: Option<crate::harness_discovery::NativeProgram>,
+        ) -> std::io::Result<PathBuf> {
+            let path = native
+                .as_ref()
+                .map(|n| n.search_path.clone())
+                .unwrap_or_else(|| std::env::var_os("PATH").unwrap_or_default());
             let (display, mut env, mut argv) = if start.agent() {
                 let (env, argv) = crate::app::launch_line(&start.kind, None, &path, None);
                 let display = crate::agents::display_name(&start.kind).to_string();
@@ -386,6 +479,32 @@ mod desk {
                 }
                 (start.name.clone(), env, start.program.clone())
             };
+            if let Some(native) = native {
+                argv[0] = native
+                    .executable
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| std::io::Error::other("native executable path must be UTF-8"))?;
+                let own = crate::hold::own_program()?;
+                let folder = own
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("missing Cellix binary directory"))?;
+                let clean = crate::app::path_with(folder, &path)
+                    .ok_or_else(|| std::io::Error::other("invalid native search path"))?;
+                env.retain(|entry| !entry.starts_with("PATH="));
+                env.push(format!("PATH={clean}"));
+                let auth: &[&str] = match start.kind.as_str() {
+                    "codex" => &[
+                        "-c",
+                        r#"forced_login_method="chatgpt""#,
+                        "-c",
+                        r#"model_provider="openai""#,
+                    ],
+                    "claude" => &["--settings", r#"{"forceLoginMethod":"claudeai"}"#],
+                    _ => return Err(std::io::Error::other("unsupported native lead")),
+                };
+                argv.extend(auth.iter().map(|arg| (*arg).to_owned()));
+            }
             // The work went in with the start itself, as its last argument: Claude Code
             // takes its first prompt that way (`team_core::Start::task_arg`).
             if start.task_arg {
@@ -423,8 +542,10 @@ mod desk {
             session.tabbed = member.parent.is_none();
             session.member = Some(member);
             self.sessions.push(session);
-            self.windows.tell_all(&Note::Joined { socket });
-            Ok(())
+            self.windows.tell_all(&Note::Joined {
+                socket: socket.clone(),
+            });
+            Ok(socket)
         }
     }
 }

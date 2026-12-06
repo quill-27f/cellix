@@ -4564,3 +4564,35 @@ acceptance receipt still requires independent evidence from the configured
 gates. Existing histories without an intent keep their original native To-do
 state. Older readers of the native To-do log skip its new event. The current
 To-dos view supplies its journal cursor for incremental replay.
+
+### Starting the native lead from a reviewed survey
+
+On Unix the operator can pair activation with a grant to open a single idle Claude
+Code or Codex session through the selected workspace’s existing broker. The grant
+is scoped to the canonical workspace, approved revision and chosen native client.
+The first explicit choice creates the normal leadership transfer receipt. A paused
+harness, an unavailable provider or a conflicting established lead stops the launch.
+The CLI holds a random one-use token. The machine-local revision history keeps its
+digest, attempt number, state and observed process generation. MCP callers cannot
+make this grant. As with other machine-local operator settings, programs already
+running with unrestricted access to the operator’s account share its trust boundary.
+
+The broker checks the installed client’s sign-in method in a clean temporary
+directory, using `claude auth status` or Codex app-server `account/read`. API login,
+conflicting credential or endpoint environment settings, disabled agents, unverifiable
+model pins and missing clients block opening. Cellix preserves native approval prompts
+and supplies the approved revision identifier to the native session. The SessionStart
+hook resolves that historical revision in the same workspace and counts its pinned
+work. A missing or malformed marker produces a context-unavailable notice. No prompt, work
+package or model turn is submitted. The login observation does not measure credits,
+remaining quota or provider overage settings. User-initiated turns follow native
+account and permission settings. See [Claude’s sign-in settings](https://code.claude.com/docs/en/settings-reference#forceloginmethod)
+and [Codex configuration](https://developers.openai.com/codex/config-reference/).
+
+The broker records its intent before opening the terminal. It records the actual
+held socket generation and, when available, the child PID after the host opens.
+Repeated setup shows the receipt. An explicit restart checks for a later machine
+boot or OS-confirmed termination of the original process. A stalled preflight can
+be superseded before dispatch; its old token can never open a terminal. An ambiguous
+launch without a known PID stays blocked until a later boot. A disconnected broker,
+confirmed process opening, and confirmed hook readiness have distinct meanings.
