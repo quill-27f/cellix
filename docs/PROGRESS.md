@@ -6625,3 +6625,39 @@ its repository's, and where none has the comment says which Cellix it asked and 
 comments are open there. `pty_an_agent_says_it_addressed_a_comment` now replies to `#7`
 (missing; the message names `#1`) and then `#1`. Unverified: your exact case. If it
 recurs, the new message says which workspace the agent's reply went to.
+
+
+## Release 0.26.0 (2026-12-05)
+
+- The Runs tab, its status line, the live history reading and the shared settings
+  lock merged to main (one merge, sixteen commits, each reviewed and gated), with the
+  README re-focused on the standalone strengths and a "Training, watched" bullet. The
+  rebase over 0.25.5 left the plugin manifests conflicted once; their versions are the
+  release's own.
+- CI flaked once on the Linux runner (`a_catch_up_whose_start_never_answers_offers_the
+  button_and_never_sends_on_a_guess`, passed locally every time and on the re-run) —
+  the same class as 0.25.5's.
+- The release workflow made v0.26.0, the archives, the tap and crates.io, all green.
+- After the release: the merged worktrees' target folders cleared (~100 GB); disk back
+  to 308 GiB free.
+
+## Release 0.27.0 (2026-12-06): the project harness and Compass Brief
+
+Codex built the adaptive harness and Compass Brief work on 2026-12-05 across several
+worktrees and ran out of quota at 23:04 with 30 commits on local main, three
+finished branches unmerged and five changes half done. Claude took it over from
+Codex's own transcripts: committed the two changes whose gates had passed after it
+stopped, merged the external-assignment, leaf-report and lead-start branches
+(history schema 8, 10, 11 and 12 now coexist), and finished, documented and gated the
+repeated-finding recommendation, independent review of reported work, the model
+figure, Brief scheduling and Manage harness, one commit each. Two ui-expert reviews
+of the new scenes led to the polish commit; what they raised that predates these
+features is listed there.
+
+Unverified: real provider turns (every native and external test uses stand-in
+processes); Claude Desktop beyond an MCP handshake in a disposable profile; the
+`harness/x verify` runs here unset Cellix's own session variables
+(`CELLIX_HELD`, `CELLIX_NAME`), because `hook::tests::nothing_breaks_with_no_cellix_running`
+reads them when the gate runs inside a Cellix pane, a test isolation gap to fix.
+
+Next: zoom for open files (To-do #14): Markdown and LaTeX pages first.
