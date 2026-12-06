@@ -1910,6 +1910,43 @@ fn compass_opens_the_manuscript_source_from_the_research_view() {
     assert!(!text.contains("Open manuscript") && !text.contains("Open source"));
 }
 
+/// The model name alone supplies no topology. Inspect the declared graph on either
+/// width, preserving direction and the link to the original workspace configuration.
+#[test]
+fn compass_draws_only_declared_model_connections_and_opens_their_configuration() {
+    for width in [100, 170] {
+        let dir = research_project();
+        let root = dir.path();
+        fs::remove_dir_all(root.join("paper")).unwrap();
+        fs::write(root.join("config.json"), r#"{"architectures":["Decoder"]}"#).unwrap();
+        fs::write(root.join("model.json"), r#"{"architecture":{
+            "components":[{"id":"tokens","label":"Input tokens"},{"id":"encoder","label":"Encoder"},{"id":"pool","label":"Pooling"}],
+            "edges":[{"from":"tokens","to":"encoder"},{"from":"encoder","to":"pool"}]}}"#).unwrap();
+        let mut app = App::new(root.to_path_buf(), (width, 70));
+        track_research(&mut app);
+        let grid = open_research(&mut app);
+        let text = grid.text();
+        assert!(text.contains("Configured model architecture"), "{text}");
+        let line = text
+            .lines()
+            .find(|line| line.contains("Input tokens"))
+            .unwrap();
+        assert!(
+            line.contains('→') && line.contains("Encoder") && line.contains("Pooling"),
+            "{line}"
+        );
+        assert!(!text.contains("Open config.json"), "{text}");
+        click(&mut app, place(&grid, "Open model.json", true));
+        assert!(
+            app.editors[app.active()]
+                .buffer
+                .path()
+                .unwrap()
+                .ends_with("model.json")
+        );
+    }
+}
+
 /// A figure: its caption, and where there are no pixels a button that opens its picture,
 /// found as LaTeX finds it.
 #[test]

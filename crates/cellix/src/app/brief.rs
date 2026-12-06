@@ -4,7 +4,7 @@ use cellix_review::brief_actions::Action;
 
 /// Resolve a file named by project evidence inside the attached workspace. A source
 /// can include a one-based line after its final colon.
-fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf, Option<usize>)> {
+pub(super) fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf, Option<usize>)> {
     let (path, line) = link
         .rsplit_once(':')
         .and_then(|(file, line)| {

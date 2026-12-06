@@ -6497,3 +6497,24 @@ acceptance-dependent branches, checks a plain To-do closure and invalidates a
 report after reopening. The CLI regression covers default science and UI surveys
 and importing the older independent-review workflow. These fixtures simulate
 providers and exercise Cellix's actual broker.
+
+## Configured architecture in Compass Research (2026-12-05)
+
+A model configuration that declares components and directed edges supplies a Research
+figure. Each path displays real connections from a workspace-root model.json or
+config.json and opens that source. Files declaring only a model name produce no
+diagram. The reader bounds the input and accounts for forks, joins, cycles and
+isolated components. Replacing a source invalidates the cached projection.
+
+The App regression opened the source at 100 and 170 columns. Real-terminal scene
+209 retained the manuscript plot and caption. Independent review read scene 250’s
+three paths and their shared metric destination. Scene 251 displayed the same
+edges and source action on the narrow cell tier, verified from the ANSI screen
+record. The cell capture’s PNG records only the background.
+
+The cache test `replacing_model_source_with_preserved_length_and_mtime_invalidate_cached_edges`
+was wrong as Codex left it: `body.replace("one", "two")` also rewrote
+"comp*one*nts", so the replacement was invalid JSON and the figure vanished for that
+reason rather than through invalidation. It now replaces only the component's id,
+which keeps the file's length, as the test intends. Claude integrated and gated this
+on 2026-12-06.

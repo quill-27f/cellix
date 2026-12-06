@@ -4070,8 +4070,23 @@ on its tab close it, as Settings'.
   tab. Then the figures: the picture itself where there are pixels, no wider than the column,
   read small on Compass's thread with what draws a comment's pictures (`rendered::thumbnail`,
   so a PDF figure's first page too), a press on it opening it; on cells, its path and an Open
-  button; its caption under it either way. The architecture drawn from the project's model
-  config, on the board, is for later.
+  button; its caption under it either way. A workspace-root `model.json` or `config.json`
+  can declare an `architecture` object with `components` (unique `id`, optional `label`)
+  and directed `edges` (`from`, `to` component IDs). Research draws each declared
+  connection and links the figure to that file. Separate paths preserve forks, joins,
+  cycles and isolated components. Files up to 256 KiB may declare 32 components and
+  64 edges. A model name alone supplies no topology. For example, this configuration
+  draws one connection and links back to the file:
+
+  ```json
+  {
+    "architecture": {
+      "components": [{"id": "tokens", "label": "Input tokens"}, {"id": "encoder"}],
+      "edges": [{"from": "tokens", "to": "encoder"}]
+    }
+  }
+  ```
+
 - Runs opens on a measured run when available. The list reserves separate space for the
   title, status and Pin control. A wheel over a long list or its Previous and Next buttons
   moves through the rows while the selected chart stays visible. Selecting a run reveals

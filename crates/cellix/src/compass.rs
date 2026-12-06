@@ -297,6 +297,9 @@ fn sign_of(tracking: &Tracking) -> Sign {
         let git = git_dir(&tracked.folder);
         sign.push(model::harness_stamp(&tracked.folder));
         sign.push(runtime::stamp(&tracked.folder));
+        if tracked.kind == Kind::Research {
+            sign.extend(model::architecture::stamps(&tracked.folder));
+        }
         sign.push(stamp(&model::log_file(&tracked.folder)));
         sign.push(stamp(&git.join("HEAD")));
         sign.push(stamp(&git.join("logs/HEAD")));

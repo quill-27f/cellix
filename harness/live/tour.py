@@ -2204,7 +2204,7 @@ def compass_home(projects, seen_days=6, track=True):
     if track:
         then = (int(time.time()) - seen_days * 86_400) * 1000
         kinds = {"lumen": "research", "calibration": "research", "retrieval-study": "research",
-                 "encoder-study": "research"}
+                 "encoder-study": "research", "model-study": "research"}
         kept["compass"] = {
             "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
             "seen": {p: then for p in projects if not p.endswith("lumen")},
@@ -2229,6 +2229,7 @@ def compass_scenes(scratch):
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
              "257-compass-review-pattern",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
+             "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(name in only.split(",") for name in names):
@@ -2322,6 +2323,26 @@ def compass_scenes(scratch):
               [*side, ["click", *ON("Plan then and now")], ["until", "Review samples offline"],
                ["until", "Required gates"]],
               cwd=fieldwork, size="140x44", expect="Open a saved sample in airplane mode.")
+    architecture_scenes = [("250-compass-configured-architecture", "140x38", "eff1f5", {}),
+                           ("251-compass-configured-architecture-cells", "90x35", DARK,
+                            {"CELLIX_TIER": "cells"})]
+    if not only or any(name in only.split(",") for name, *_ in architecture_scenes):
+        folder = f"{scratch}/model-study"
+        os.makedirs(folder)
+        with open(f"{folder}/model.json", "w") as config:
+            json.dump({"architecture": {
+                "components": [{"id": name} for name in ["Input tokens", "Encoder", "Retrieval head",
+                                                        "Classifier", "Metrics"]],
+                "edges": [{"from": start, "to": end} for start, end in [
+                    ("Input tokens", "Encoder"), ("Encoder", "Retrieval head"),
+                    ("Encoder", "Classifier"), ("Classifier", "Metrics"),
+                    ("Retrieval head", "Metrics")]]}}, config)
+        for name, size, background, tier in architecture_scenes:
+            compass_home([folder])
+            shoot(name, [*side, ["click", *ON("runs done")], ["until", "Open model.json"],
+                         ["until", "Model architecture declared"]],
+                  cwd=folder, size=size, background=background, env=tier,
+                  expect="Retrieval head")
     if not only or any(name in only.split(",") for name in MANY_RUNS_SCENES):
         many_runs_scenes(scratch, side)
     # One project has a released feature and an unresolved engineering decision.

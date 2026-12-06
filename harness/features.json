@@ -10106,5 +10106,12 @@
     "title": "Choose the smallest survey workflow that supports independent acceptance",
     "test": "an_architect_proposes_a_bounded_workflow_against_the_current_project_contract",
     "passes": true
+  },
+  {
+    "id": "compass-configured-architecture",
+    "milestone": 22,
+    "title": "Draw the project's declared model connections and open their configuration",
+    "test": "compass_draws_only_declared_model_connections_and_opens_their_configuration",
+    "passes": true
   }
 ]

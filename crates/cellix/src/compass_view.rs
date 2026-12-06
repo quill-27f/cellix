@@ -156,6 +156,7 @@ pub enum Hit {
     Row(usize),
     /// A file of the project's, from its folder, opened in a tab: at a line, for a section.
     OpenAt(String, Option<usize>),
+    OpenArchitecture(String),
     /// A to-do made in the project, its words naming what it's about.
     Todo(String),
     /// Start an agent catching the project up on its history, or again after one stopped.
@@ -3875,6 +3876,59 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
     r
 }
 
+/// Render each path from declared connections. A long path wraps with its arrows
+/// intact, so the narrow cell view preserves the same direction as the pixel view.
+fn architecture_figure(
+    pen: &mut Pen,
+    figure: &cellix_review::compass::architecture::Figure,
+    (x, mut r, right): (u16, u16, u16),
+) -> u16 {
+    let (text, accent, quiet) = (
+        pen.theme.text.fg,
+        pen.theme.accent,
+        pen.theme.secondary_words(),
+    );
+    pen.words(
+        (x, r),
+        "Configured model architecture",
+        (text, true, 100),
+        right,
+    );
+    r += 1;
+    for path in &figure.paths {
+        let widths: Vec<_> = path
+            .iter()
+            .map(|name| {
+                let cells = unicode_width::UnicodeWidthStr::width(name.as_str()) as u16 + 2;
+                cells.max(pen.chip_wide(name).ceil() as u16)
+            })
+            .collect();
+        let gaps = path.len().saturating_sub(1) as u16 * 3;
+        if widths.iter().sum::<u16>() + gaps > right.saturating_sub(x) {
+            r += pen.para((x, r), &path.join(" → "), (text, NOTE), right);
+            continue;
+        }
+        let mut at = x;
+        for (index, (node, width)) in path.iter().zip(widths).enumerate() {
+            if index > 0 {
+                pen.words((at + 1, r), "→", (quiet, true, NOTE), right);
+                at += 3;
+            }
+            pen.chip_with_room((f32::from(at), r), node, accent, Some(at + width));
+            at += width;
+        }
+        r += 1;
+    }
+    let label = format!("Open {}", figure.source);
+    pen.button(
+        (x, r),
+        &label,
+        false,
+        Hit::OpenArchitecture(figure.source.clone()),
+    );
+    r + 2
+}
+
 /// The paper's figures: each picture where there are pixels, else its caption and a way to
 /// open it, and its caption under it either way.
 fn figures(
@@ -3890,7 +3944,10 @@ fn figures(
     let mut r = r;
     pen.words((x, r), "Figures", (text, true, 100), right);
     r += 1;
-    if research.figures.is_empty() {
+    for figure in &research.architecture {
+        r = architecture_figure(pen, figure, (x, r, right));
+    }
+    if research.figures.is_empty() && research.architecture.is_empty() {
         pen.words(
             (x, r),
             "No figures in the paper yet.",

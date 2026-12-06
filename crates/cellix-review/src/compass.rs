@@ -8,6 +8,7 @@
 //! `read` is a plain function, for a background thread; `Cache` keeps a read until the
 //! project's HEAD, its refs or one of the files read changes.
 
+pub mod architecture;
 pub mod brief;
 pub mod runtime;
 
@@ -1193,6 +1194,8 @@ pub struct Research {
     pub columns: Vec<String>,
     pub manuscript: Vec<Section>,
     pub figures: Vec<PaperFigure>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub architecture: Vec<architecture::Figure>,
     /// The paper's first file, from the project's folder.
     pub paper: Option<String>,
     /// Why the paper as a whole is behind the work, a plain sentence each.
@@ -1911,10 +1914,22 @@ fn recorded_summary(project: &Project) -> String {
             "Harness approval could not be verified.".into()
         }
         Some(HarnessReport::Proposed { .. }) => "Proposal saved. No progress recorded yet.".into(),
-        _ => project.engineering.scope.as_ref().map_or_else(
-            || "Nothing recorded yet.".to_string(),
-            |(_, scope)| scope.clone(),
-        ),
+        _ => {
+            if let Some(research) = &project.research
+                && !research.architecture.is_empty()
+            {
+                let sources = research
+                    .architecture
+                    .iter()
+                    .map(|figure| figure.source.as_str())
+                    .collect::<Vec<_>>();
+                return format!("Model architecture declared in {}.", sources.join(" and "));
+            }
+            project.engineering.scope.as_ref().map_or_else(
+                || "Nothing recorded yet.".to_string(),
+                |(_, scope)| scope.clone(),
+            )
+        }
     }
 }
 
@@ -2308,6 +2323,7 @@ fn research(root: &Path) -> Research {
         columns,
         manuscript: manuscript(root, &lines),
         figures: figures(root, &lines),
+        architecture: architecture::read(root),
         paper,
         out_of_date: Vec::new(),
     }
@@ -3122,11 +3138,15 @@ impl Stamp {
             }
             paths.extend(paper_files(root));
         }
+        let mut times: Vec<_> = paths.iter().map(|p| stamp_of(p)).collect();
+        if tracked.kind == Kind::Research {
+            times.extend(architecture::stamps(root));
+        }
         Self {
             harness: harness_stamp(root),
             runtime: None,
             head,
-            times: paths.iter().map(|p| stamp_of(p)).collect(),
+            times,
             hour: now / 3_600_000,
             tracked: tracked.clone(),
         }

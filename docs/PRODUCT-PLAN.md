@@ -217,9 +217,9 @@ measurements. It supplies no successful-execution evidence.
 
 Board 6’s manuscript opens from its heading. Research keeps metric and source labels
 visible while the results table scrolls. Result and manuscript section rows show where
-a press opens detail or source. Its architecture figure is still open. The research
-reader currently exposes recorded run metrics and manuscript figure references. A
-generated diagram requires a project source that declares the model’s actual topology.
+a press opens detail or source. Research draws a declared model graph from workspace
+configuration and links it to its source. Its figures also include referenced manuscript
+images. A project that declares no topology shows only its manuscript figures.
 The Runs charts now complement the comparison table. Comparisons across datasets,
 protocols or budgets need explicit comparability before they can support scientific
 claims. Retain the original observations when a comparison is unavailable.

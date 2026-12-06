@@ -544,6 +544,14 @@ impl App {
                 }
                 self.reveal_compass_opened();
             }
+            CompassHit::OpenArchitecture(file) => {
+                let root = self.compass_root();
+                let result = super::brief::evidence_file(&root, &file)
+                    .and_then(|(path, _)| self.open(&path));
+                if let Err(error) = result {
+                    self.say(format!("Couldn't open {file}: {error}"));
+                }
+            }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
             CompassHit::Todo(words) => self.compass_todo(&words),
             CompassHit::CatchUp(root) => self.start_catch_up(root),
