@@ -10232,5 +10232,75 @@
     "title": "A harness role names its stages, the revision and how to take assigned work, with no task text",
     "test": "each_role_says_its_stages_and_how_to_take_work",
     "passes": true
+  },
+  {
+    "id": "page-zoom",
+    "milestone": 12,
+    "title": "Zoom a Markdown or LaTeX page in its tab: larger words that reflow, the same page again at Ctrl+0",
+    "test": "a_page_zooms_in_and_back",
+    "passes": true
+  },
+  {
+    "id": "page-zoom-press",
+    "milestone": 12,
+    "title": "A press on a word of a zoomed page lands on it",
+    "test": "a_press_on_a_zoomed_word_types_there",
+    "passes": true
+  },
+  {
+    "id": "page-zoom-formulas",
+    "milestone": 12,
+    "title": "A zoomed paper's formulas are typeset with its larger words",
+    "test": "a_papers_formulas_grow_with_its_words",
+    "passes": true
+  },
+  {
+    "id": "page-zoom-wide",
+    "milestone": 12,
+    "title": "A zoomed page widens its reading width in a wide pane",
+    "test": "a_zoomed_page_widens_in_a_wide_pane",
+    "passes": true
+  },
+  {
+    "id": "page-zoom-out",
+    "milestone": 12,
+    "title": "Zoom a page out; on rows the terminal's height it keeps its own size",
+    "test": "a_page_zooms_out_and_rows_the_terminals_height_hold_less",
+    "passes": true
+  },
+  {
+    "id": "zoom-session",
+    "milestone": 12,
+    "title": "A tab's zoom comes back with it after a restart",
+    "test": "a_tabs_zoom_survives_a_restart",
+    "passes": true
+  },
+  {
+    "id": "zoom-cells",
+    "milestone": 12,
+    "title": "On the cell tier zoom leaves the screen alone and names the terminal's own",
+    "test": "on_cells_zoom_points_to_the_terminals_own",
+    "passes": true
+  },
+  {
+    "id": "zoom-wheel",
+    "milestone": 12,
+    "title": "Ctrl with the wheel zooms the file",
+    "test": "ctrl_and_the_wheel_zoom",
+    "passes": true
+  },
+  {
+    "id": "zoom-keys",
+    "milestone": 12,
+    "title": "Ctrl+= zooms in and Ctrl+0 resets, Ctrl+- stays Go Back",
+    "test": "ctrl_equals_zooms_in_and_ctrl_minus_still_goes_back",
+    "passes": true
+  },
+  {
+    "id": "zoom-steps",
+    "milestone": 12,
+    "title": "Zoom steps as browsers do and stops where a row can't hold larger words",
+    "test": "presses_step_through_the_sizes_and_stop_at_the_ends",
+    "passes": true
   }
 ]

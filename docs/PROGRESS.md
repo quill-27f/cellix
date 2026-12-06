@@ -6795,3 +6795,41 @@ Agents tab and sees both as the project's under "Lead + reviewer". The unit test
 `each_role_says_its_stages_and_how_to_take_work` checks the text. Tour scene `14-agents-harness`
 now shows the roles the approval wrote. Unverified: activate-strategy and rollback write roles
 through the same call, but no test drives them.
+
+## Zoom for a page, per tab (2026-12-06)
+
+To-do #14, asked for as "add zoom functionality to the files (md, tex, code files, etc.)".
+**View: Zoom In**, **Zoom Out** and **Reset Zoom**, Ctrl+= and Ctrl+0, and Ctrl with the wheel
+set a Markdown or LaTeX page's words larger or smaller in its own tab, in a browser's steps
+from 50% to 200%. Ctrl+- stays Go Back, so Zoom Out is the palette's and the wheel's. The page
+is laid out that many times narrower and scaled after (`rendered::scale_row`, the card's
+`scaled` moved there), so margins, markers, tables and code boxes grow with the words;
+formulas are typeset at the zoomed size; a heading that no longer fits a row stands two tall;
+a task's box grows with its words; the reading width widens with the letters as far as the
+pane has room. Rows keep the window's height, so words go as large as a row holds them with
+its air: 125% on Airy rows, 110% on Comfortable ones, none on the terminal's line, and a press
+past that says so and names Settings' row height. The zoom is kept with the tab in the
+workspace's session, and the status bar says "Zoom 125%" while a tab isn't at 100. On the
+cell tier a press says the terminal's own zoom is the one. On code a press says it's next,
+which is the next commit.
+
+App tests in `app/zoom_tests.rs` check larger words and more rows, a third-level heading
+standing tall, the press stopping at the cap, Ctrl+0 giving the same paint as before, a press
+on a zoomed word typing there, formulas growing, a wide pane widening the page, zoom out, rows
+the terminal's height, the session, the cell tier and the wheel; `keymap` checks Ctrl+= and
+that Ctrl+- is still Go Back. Tour scenes `50-note-zoom` (dark and light), `50-note-zoom-out`
+and `52-paper-zoom` were looked at beside `52-paper` and `45-note-dark`, and the ui-expert
+reviewed them. Its review lowered the cap from 150% on Airy rows (an inline formula reached
+14 px into the next line, a table's words came 3 px from its rules), made the task box grow,
+and had a press say only that Ctrl+0 resets, since the bar already says the size.
+
+Left from that review: a zoomed page in a pane narrower than its widened reading width keeps
+only the page's 4-column margin, as a narrow pane always has; the ▸ on a paper's folded
+preamble and the heading's `#` keep their size; zooming out narrows lines but fits no more of
+them, since rows keep their height. Seen at every size, not from zoom: a LaTeX `~` isn't a
+no-break space, a table's last row is a few pixels short, a gathered display's lines nearly
+touch, and the light theme's caret-line band is faint.
+
+Unverified: a real terminal's Ctrl+= and Ctrl+0, which reach Cellix only with the Kitty
+keyboard protocol (Ghostty, Kitty, WezTerm); a trackpad's Ctrl+scroll, which some terminals
+keep for themselves. Images and diagrams keep their size in pixels.

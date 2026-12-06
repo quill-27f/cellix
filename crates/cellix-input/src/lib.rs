@@ -281,6 +281,10 @@ pub enum Command {
     SetupProjectHarness,
     ManageProjectHarness,
     TogglePageLineNumbers,
+    /// The file's words larger, smaller, or back to their own size, in this tab only.
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     AdoptProjectHarness,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,

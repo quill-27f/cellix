@@ -652,6 +652,11 @@ pub struct Extras<'a> {
     pub figures: RefCell<Vec<Figure>>,
     /// The picture of a formula being edited in a line, filled in by layout.
     pub preview: RefCell<Option<usize>>,
+    /// How many times its normal size the page is shown at, for the tab's zoom: 0 or 1 is
+    /// its own size. The page is laid out that many times narrower and every place in it
+    /// multiplied after (`scale_row`), so what decides by size, a heading standing two rows
+    /// tall and a formula's picture, asks for it here.
+    pub zoom: f32,
     /// Every formula and image in the page, as source ranges, filled in by layout.
     pub spans: RefCell<Vec<(usize, usize)>>,
 }
@@ -1858,6 +1863,13 @@ impl Context<'_> {
     }
 }
 
+impl Extras<'_> {
+    /// How many times its normal size the page is shown at.
+    pub fn zoom(&self) -> f32 {
+        if self.zoom > 0.0 { self.zoom } else { 1.0 }
+    }
+}
+
 impl Context<'_> {
     /// How wide a table can be set on a page `width` wide: as far as the pane has room for.
     fn block_width(&self, width: f32) -> f32 {
@@ -1894,7 +1906,7 @@ impl Context<'_> {
         let source = expanded.as_deref().unwrap_or(source);
         let make = || {
             // Display math stands a little larger, as it does in print.
-            let scale = if display { 1.2 } else { 1.05 };
+            let scale = if display { 1.2 } else { 1.05 } * self.extras.zoom();
             let em = (cell.1 as f32 * INTERFACE_SIZE * scale).round() as u32;
             let formula = cellix_doc::math::render(source, display, em).ok()?;
             Some(figure_of(&formula, cell))
@@ -2430,6 +2442,54 @@ fn note_row(text: &str, line: usize, at: usize, context: &Context) -> Row {
 /// Sizes of headings one to six, in percent of body text.
 const HEADINGS: [u8; 6] = [190, 150, 122, 110, 100, 100];
 
+/// Where words of the body's size stand on their row, in rows down from its top, at `zoom`:
+/// a formula in a line stands on it.
+pub(crate) fn words_baseline(zoom: f32) -> f32 {
+    0.5 + 0.35 * INTERFACE_SIZE * zoom
+}
+
+/// Whether words of `size` stand two rows tall, as a page's first two levels of heading do:
+/// those, and on a zoomed page any whose zoomed size no longer fits a row it fitted at its
+/// own size, as a third-level heading at 150%.
+pub(crate) fn stands_tall(level: usize, size: u8, extras: &Extras, measure: &dyn Measure) -> bool {
+    if measure.in_cells() {
+        return false;
+    }
+    if level <= 2 {
+        return true;
+    }
+    let zoom = extras.zoom();
+    if zoom <= 1.0 {
+        return false;
+    }
+    // A row holds words up to the size whose em is this share of its height.
+    let fits = crate::zoom::FILLS_ROW * measure.row_air().max(1.0) / INTERFACE_SIZE * 100.0;
+    let size = f32::from(size);
+    size * zoom > fits.max(size)
+}
+
+/// A row set at `scale` times the size it was laid out at: every place and width in it, and
+/// its words' size. A card's answer is drawn smaller this way, and a zoomed page larger.
+pub(crate) fn scale_row(row: &mut Row, scale: f32) {
+    for g in &mut row.glyphs {
+        g.x *= scale;
+        g.advance *= scale;
+        g.font.size = (f32::from(g.font.size) * scale).round().clamp(1.0, 255.0) as u8;
+    }
+    row.lead *= scale;
+    if let Some((x, _)) = &mut row.checkbox {
+        *x *= scale;
+    }
+    if let Some((_, x)) = &mut row.figure {
+        *x *= scale;
+    }
+    if let Some(table) = &mut row.table {
+        for edge in table.columns.iter_mut().chain(table.carets.iter_mut()) {
+            *edge *= scale;
+        }
+    }
+}
+
 /// How far under its row a formula in a line may reach before the line takes a row more: a
 /// tail's depth, which the row under has clear at its top anyway.
 const HANG: f32 = 0.14;
@@ -2438,7 +2498,7 @@ const HANG: f32 = 0.14;
 /// words' baseline, as `Editor` draws it.
 fn hangs_under(row: &Row, extras: &Extras) -> bool {
     let figures = extras.figures.borrow();
-    let baseline = 0.5 + 0.35 * INTERFACE_SIZE;
+    let baseline = words_baseline(extras.zoom());
     row.glyphs.iter().any(|g| match g.tone {
         Tone::Formula { index, .. } => figures
             .get(index as usize)
@@ -2842,7 +2902,8 @@ fn lay_out_text(
                 let look = match &p.marker {
                     Marker::Heading(level) => {
                         template.heading = *level as u8;
-                        template.tall = proportional && *level <= 2;
+                        template.tall = proportional
+                            && stands_tall(*level, HEADINGS[level - 1], extras, measure);
                         Look {
                             tone: Tone::Heading,
                             font: Font {

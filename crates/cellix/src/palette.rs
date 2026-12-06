@@ -269,6 +269,8 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
         Command::CloseTab => "Ctrl+W",
         Command::FindInFile => "Ctrl+F",
         Command::GoBack => "Ctrl+-",
+        Command::ZoomIn => "Ctrl+=",
+        Command::ResetZoom => "Ctrl+0",
         Command::QuickFix => "Ctrl+.",
         Command::GoForward => "Ctrl+Shift+-",
         Command::ReplaceInFile => "Ctrl+R",
@@ -331,7 +333,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 157] = [
+pub const COMMANDS: [(&str, Command); 160] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -377,6 +379,9 @@ pub const COMMANDS: [(&str, Command); 157] = [
         "View: Toggle Line Numbers on Pages",
         Command::TogglePageLineNumbers,
     ),
+    ("View: Zoom In", Command::ZoomIn),
+    ("View: Zoom Out", Command::ZoomOut),
+    ("View: Reset Zoom", Command::ResetZoom),
     ("View: Fold", Command::Fold),
     ("View: Unfold", Command::Unfold),
     ("View: Fold All", Command::FoldAll),

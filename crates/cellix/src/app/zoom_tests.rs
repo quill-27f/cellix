@@ -1,0 +1,308 @@
+//! Zoom for an open file: Ctrl+= and Ctrl+0, the palette's View: Zoom In, Zoom Out and Reset
+//! Zoom, and Ctrl with the wheel set the words in front larger or smaller, in that tab only,
+//! as a browser zooms a page. Driven through the app and read off the drawn grid's paint.
+
+use std::fs;
+use std::rc::Rc;
+
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::{FontMeasure, Grid, Paint, UNIT};
+use tempfile::TempDir;
+
+use super::App;
+
+const PAGE: &str = "# Notes\n\n### A third heading\n\nThe quick brown fox jumps over the \
+lazy dog while the slow green turtle walks along the river bank and the wise old owl \
+watches from the tall oak tree, counting every leaf that falls in the cold autumn wind.\n\n\
+Last line here.\n";
+
+/// Rows Cellix lays out of its own, 1.4 of the terminal's line as Airy's are, so words have
+/// room to grow; or the terminal's own line, with `line`.
+fn measure(line: bool) -> Rc<FontMeasure> {
+    if line {
+        Rc::new(FontMeasure::new(10, 20))
+    } else {
+        Rc::new(FontMeasure::new(10, 28).with_type_row(20))
+    }
+}
+
+fn open(name: &str, text: &str, pixels: Option<bool>) -> (TempDir, App) {
+    open_in(name, text, pixels, 120)
+}
+
+fn open_in(name: &str, text: &str, pixels: Option<bool>, width: u16) -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    fs::write(&path, text).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (width, 36));
+    if let Some(line) = pixels {
+        app.set_measure(measure(line));
+    }
+    app.open(&path).unwrap();
+    (dir, app)
+}
+
+fn screen(app: &App) -> Grid {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    grid
+}
+
+fn ctrl(app: &mut App, c: char) {
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Char(c),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+}
+
+fn typed(app: &mut App, c: char) {
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Char(c),
+        mods: Mods::default(),
+    }));
+}
+
+/// The painted run that starts with `words`: its column, row and size.
+fn run_of(grid: &Grid, words: &str) -> (f32, u16, u8) {
+    grid.paint
+        .iter()
+        .find_map(|p| match p {
+            Paint::Text {
+                x, y, text, font, ..
+            } if text.starts_with(words) => Some((
+                *x as f32 / UNIT as f32,
+                ((*y + UNIT / 2) / UNIT) as u16,
+                font.size,
+            )),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{words:?} isn't painted"))
+}
+
+/// Where a place in the file is drawn, by the words that start there.
+fn spot(app: &App, words: &str) -> (f32, u16) {
+    let text = app.active_text().unwrap();
+    let byte = text.find(words).unwrap_or_else(|| panic!("no {words:?}"));
+    let place = text[..byte].chars().count();
+    app.editors[app.active()]
+        .cell_of(app.focused_area(), place)
+        .unwrap_or_else(|| panic!("{words:?} isn't in view"))
+}
+
+fn press(app: &mut App, (x, y): (f32, u16)) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            x: x as u16,
+            y,
+            fine_x: x,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// Rows a paragraph takes, from its first words to its last.
+fn rows_between(app: &App, first: &str, last: &str) -> u16 {
+    spot(app, last).1 - spot(app, first).1 + 1
+}
+
+/// Zoomed in, a page's words are painted larger and a long paragraph takes more rows; a
+/// heading that no longer fits a row stands two tall; a press on a word still lands on it;
+/// presses stop where a row can't hold larger words; and Ctrl+0 draws the page as it was.
+#[test]
+fn a_page_zooms_in_and_back() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    let before = screen(&app);
+    let (_, _, size) = run_of(&before, "The quick");
+    assert_eq!(size, 100);
+    let rows = rows_between(&app, "The quick", "autumn wind");
+
+    ctrl(&mut app, '=');
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 125);
+    let grid = screen(&app);
+    assert_eq!(run_of(&grid, "The quick").2, 125, "the words are larger");
+    let zoomed = rows_between(&app, "The quick", "autumn wind");
+    assert!(zoomed > rows, "{zoomed} rows, not more than {rows}");
+    assert!(grid.text().contains("Zoom 125%"), "the bar says so");
+
+    // At 125% a third-level heading no longer fits its row, and stands two tall.
+    let area = app.focused_area();
+    let page = app.editors[0].page_rows(area);
+    let heading = page
+        .iter()
+        .find(|row| row.heading == 3)
+        .expect("the heading");
+    assert!(heading.tall, "it stands two rows tall");
+    // Airy rows hold words to 125%: a press past it does nothing but say so.
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 125);
+    assert!(
+        app.message.borrow().contains("as large as these rows hold"),
+        "{}",
+        app.message.borrow()
+    );
+
+    // Ctrl+0 is the page as it was.
+    ctrl(&mut app, '0');
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+    app.say("");
+    let back = screen(&app);
+    app.say("");
+    assert_eq!(back.paint, before.paint, "the same paint as before");
+    assert_eq!(back.text(), before.text());
+}
+
+/// In a pane wider than the reading width, a zoomed page widens by as much as its letters
+/// do, as a browser's does, so a line holds as many of them, as far as the pane has room.
+#[test]
+fn a_zoomed_page_widens_in_a_wide_pane() {
+    let (_dir, mut app) = open_in("note.md", PAGE, Some(false), 260);
+    let (left, _, _) = run_of(&screen(&app), "A third");
+    let rows = rows_between(&app, "The quick", "autumn wind");
+    app.run(Command::ZoomIn);
+    app.run(Command::ZoomIn);
+    let (zoomed, _, _) = run_of(&screen(&app), "A third");
+    assert!(zoomed < left - 5.0, "{zoomed} not left of {left}");
+    let now = rows_between(&app, "The quick", "autumn wind");
+    assert!(now <= rows + 1, "{now} rows where it took {rows}");
+}
+
+/// After zooming, a press on a word puts the caret at that word, and typing goes in there.
+#[test]
+fn a_press_on_a_zoomed_word_types_there() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    app.run(Command::ZoomIn);
+    app.run(Command::ZoomIn);
+    assert_eq!(app.editors[0].zoom_shown(), 125);
+    let grid = screen(&app);
+    let (x, y) = spot(&app, "brown fox");
+    let (_, painted_row, size) = run_of(&grid, "The quick");
+    assert_eq!(size, 125);
+    assert_eq!(painted_row, spot(&app, "The quick").1);
+    press(&mut app, (x + 0.1, y));
+    typed(&mut app, 'X');
+    let now = app.editors[0].buffer.rope().to_string();
+    assert!(now.contains("quick Xbrown fox"), "{now}");
+}
+
+/// Zoomed out, the words are smaller and the paragraph takes no more rows; rows the
+/// terminal's height hold a page's words at their own size and no larger, and a press says
+/// where there's room.
+#[test]
+fn a_page_zooms_out_and_rows_the_terminals_height_hold_less() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    let rows = rows_between(&app, "The quick", "autumn wind");
+    app.run(Command::ZoomOut);
+    assert_eq!(app.editors[0].zoom_shown(), 90);
+    assert_eq!(run_of(&screen(&app), "The quick").2, 90);
+    assert!(rows_between(&app, "The quick", "autumn wind") <= rows);
+
+    let (_dir, mut app) = open("note.md", PAGE, Some(true));
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+    assert_eq!(run_of(&screen(&app), "The quick").2, 100);
+    assert!(
+        app.message.borrow().contains("Row height"),
+        "{}",
+        app.message.borrow()
+    );
+}
+
+/// A paper's formulas are typeset at the zoomed size with the words around them.
+#[test]
+fn a_papers_formulas_grow_with_its_words() {
+    let paper = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\n\
+                 The share is $\\frac{a}{b}$ of the whole.\n\\end{document}\n";
+    let (_dir, mut app) = open("paper.tex", paper, Some(false));
+    let width = |grid: &Grid| {
+        grid.paint
+            .iter()
+            .filter_map(|p| match p {
+                Paint::Image { bounds, bitmap, .. } if bitmap.width > 2 => Some(bounds.w),
+                _ => None,
+            })
+            .max()
+            .expect("the formula's picture")
+    };
+    let before = width(&screen(&app));
+    app.run(Command::ZoomIn);
+    app.run(Command::ZoomIn);
+    let after = width(&screen(&app));
+    assert!(
+        after as f32 > before as f32 * 1.15,
+        "{after} not larger than {before}"
+    );
+}
+
+/// A tab's zoom comes back with it in the next run, and the other tabs keep their own size.
+#[test]
+fn a_tabs_zoom_survives_a_restart() {
+    let (dir, mut app) = open("note.md", PAGE, Some(false));
+    let other = dir.path().join("other.md");
+    fs::write(&other, "Other words.\n").unwrap();
+    app.run(Command::ZoomIn);
+    app.open(&other).unwrap();
+    assert_eq!(app.editors[app.active()].zoom_shown(), 100, "its own size");
+    app.keep_state();
+    let mut next = App::new(dir.path().to_path_buf(), (120, 36));
+    next.set_measure(measure(false));
+    next.restore_state();
+    let folder = crate::hold::folder_of(dir.path());
+    let _ = fs::remove_dir_all(&folder);
+    let zooms: Vec<(String, u16)> = next
+        .editors
+        .iter()
+        .map(|e| (e.title(), e.zoom_shown()))
+        .collect();
+    assert!(zooms.contains(&("note.md".into(), 110)), "{zooms:?}");
+    assert!(zooms.contains(&("other.md".into(), 100)), "{zooms:?}");
+}
+
+/// On the cell tier the letters are the terminal's: zoom leaves the screen as it was and
+/// says the terminal's own zoom is the one there.
+#[test]
+fn on_cells_zoom_points_to_the_terminals_own() {
+    let (_dir, mut app) = open("note.md", PAGE, None);
+    let before = screen(&app);
+    ctrl(&mut app, '=');
+    assert!(
+        app.message.borrow().contains("terminal's own zoom"),
+        "{}",
+        app.message.borrow()
+    );
+    app.say("");
+    let after = screen(&app);
+    assert_eq!(after.text(), before.text());
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+}
+
+/// Ctrl with the wheel zooms, away larger and towards smaller.
+#[test]
+fn ctrl_and_the_wheel_zoom() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    let (x, y) = spot(&app, "The quick");
+    let wheel = |app: &mut App, kind| {
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            x: x as u16,
+            y,
+            fine_x: x,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        }));
+    };
+    wheel(&mut app, MouseKind::ScrollUp);
+    assert_eq!(app.editors[0].zoom_shown(), 110);
+    wheel(&mut app, MouseKind::ScrollDown);
+    wheel(&mut app, MouseKind::ScrollDown);
+    assert_eq!(app.editors[0].zoom_shown(), 90);
+    assert_eq!(app.editors[0].top(), 0, "the wheel didn't scroll as well");
+}

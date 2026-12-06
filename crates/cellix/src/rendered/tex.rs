@@ -693,7 +693,12 @@ impl Page<'_, '_> {
             &mut glyphs,
         );
         measure_glyphs(&mut glyphs, self.context.measure);
-        let tall = !self.context.measure.in_cells() && level <= 2;
+        let tall = stands_tall(
+            level,
+            HEADINGS[level - 1],
+            self.context.extras,
+            self.context.measure,
+        );
         let template = Row {
             heading: level as u8,
             tall,

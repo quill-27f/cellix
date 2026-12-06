@@ -3489,6 +3489,16 @@ with tempfile.TemporaryDirectory() as made:
     forget_setting("page_line_numbers")
     shoot("50-note-line-numbers", numbered, NOTE_FILE, size="150x44")
     forget_setting("page_line_numbers")
+    # Zoom, for the tab in front only: Ctrl+= a step a press, 125% after two, as large as
+    # Airy rows hold a page's words; View: Zoom Out twice is 80%.
+    zoom_in = ["keys", "\x1b[61;5u"]
+    zoomed = [zoom_in, ["wait", 0.3], zoom_in, ["until", "Zoom 125%"], ["wait", 0.8]]
+    shoot("50-note-zoom", zoomed, NOTE_FILE, size="150x44")
+    shoot("50-note-zoom-light", zoomed, NOTE_FILE, size="150x44", background="eff1f5")
+    smaller = [*command("View: Zoom Out"), *command("View: Zoom Out"), ["until", "Zoom 80%"],
+               ["wait", 0.8]]
+    shoot("50-note-zoom-out", smaller, NOTE_FILE, size="150x44")
+    shoot("52-paper-zoom", [*zoomed, ["wait", 1.0]], PAPER_FILE, size="150x44", background="eff1f5")
     # Build, the toolbar's last button.
     BUILD = ["click", *ON("▶", 0)]
     build = [BUILD, ["wait", 45]]

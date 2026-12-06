@@ -89,6 +89,7 @@ mod start;
 mod team;
 mod todos_form;
 mod worktree;
+mod zooming;
 
 use self::todos_form::TodoForm;
 use crate::theme::Theme;
@@ -11593,6 +11594,7 @@ impl App {
             Command::ManageProjectHarness => {
                 self.project_harness_terminal("Manage harness", &["manage".into()]);
             }
+            Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom(command),
             // Every page, as the reading width is, and kept for the next time.
             Command::TogglePageLineNumbers => {
                 let on = self.settings.page_line_numbers != Some(true);
@@ -18231,6 +18233,7 @@ impl App {
                     // What the file held when the edits began, to tell if it changed since.
                     base: unsaved.as_ref().and_then(|_| disk_hash(path)),
                     unsaved,
+                    zoom: Some(editor.zoom_asked()).filter(|z| *z != crate::zoom::NORMAL),
                 })
             })
             .collect();
@@ -18278,7 +18281,7 @@ impl App {
             let unsaved = editor.buffer.is_dirty() && !self.discarded;
             let text = unsaved.then(|| editor.buffer.revision());
             let place = (editor.selections.primary().head, editor.top);
-            (path, place, text).hash(&mut mark);
+            (path, place, text, editor.zoom_asked()).hash(&mut mark);
         }
         (self.editors.len(), self.active(), self.team.always).hash(&mut mark);
         self.emoji_used.hash(&mut mark);
@@ -18361,6 +18364,9 @@ impl App {
             let length = editor.buffer.rope().len_chars();
             editor.selections =
                 cellix_core::Selections::single(Selection::cursor(file.cursor.min(length)));
+            if let Some(zoom) = file.zoom {
+                editor.keep_zoom(zoom);
+            }
             editor.top = file.top;
         }
         // Remote docs come back as the tabs they were: the kept files name them like any
@@ -19433,6 +19439,19 @@ impl App {
                     self.show_tab(index);
                     self.run(Command::CloseTab);
                 }
+            }
+            // Turned with Ctrl held, the wheel zooms the file, as in VS Code and a browser:
+            // away from you larger, towards you smaller.
+            MouseKind::ScrollUp | MouseKind::ScrollDown
+                if mouse.mods.ctrl && !in_sidebar && self.pane_at(x, y).is_some() =>
+            {
+                let command = if mouse.kind == MouseKind::ScrollUp {
+                    Command::ZoomIn
+                } else {
+                    Command::ZoomOut
+                };
+                self.zoom(command);
+                self.scrolled = None;
             }
             // Tipped sideways, or turned with Shift held, the wheel moves the table or code
             // under the pointer across, when it's wider than the pane.
@@ -25702,6 +25721,12 @@ impl App {
                     editor.indentation.label()
                 },
             ];
+            // A tab zoomed says so beside the caret's place, which it outlasts: Ctrl+0 is what
+            // takes it back, and the palette's View: Reset Zoom says that too.
+            let zoom = editor.zoom_shown();
+            if zoom != crate::zoom::NORMAL {
+                right.insert(1, format!("Zoom {zoom}%"));
+            }
         }
         // A PDF tab reads as its page: its placeholder buffer has no counts to show.
         if let Some(view) = self
@@ -26467,6 +26492,9 @@ struct KeptFile {
     unsaved: Option<String>,
     /// What the file on disk held when they were kept.
     base: Option<u64>,
+    /// The size its tab's words were zoomed to, in percent, when not their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zoom: Option<u16>,
 }
 
 fn fnv_bytes(bytes: &[u8]) -> u64 {
@@ -26604,6 +26632,8 @@ mod todos_tests;
 mod view_tests;
 #[cfg(test)]
 mod waits_tests;
+#[cfg(test)]
+mod zoom_tests;
 
 impl App {
     /// Opens the form to add a runner, or to edit the one at `editing`, filled with what it

@@ -123,6 +123,8 @@ type LaidOut = (
 struct PageCache {
     revision: u64,
     width: usize,
+    /// The zoom it was set at, in percent.
+    zoom: u16,
     /// Columns past `width` a table or block of code could take.
     wide: usize,
     /// The formula showing as source.
@@ -259,6 +261,12 @@ pub struct Editor {
     pub reading_width: bool,
     /// A typeset page numbers its source lines at the pane's left edge.
     pub page_line_numbers: bool,
+    /// The size this tab's words are asked to show at, in percent: View: Zoom In and Zoom
+    /// Out, Ctrl+= and Ctrl+0. What shows is kept to what a row can hold (`zoom_shown`).
+    zoom: u16,
+    /// The zoom the pictures in `library` were made for: a formula is typeset at the size of
+    /// the words around it.
+    library_zoom: Cell<u16>,
     /// The language server's inlay hints, as places in the text in order and what each
     /// says. They're drawn before the char at their place and are never part of the text.
     hints: Vec<(usize, String)>,
@@ -609,6 +617,8 @@ impl Editor {
             minimap_on: true,
             reading_width: true,
             page_line_numbers: false,
+            zoom: crate::zoom::NORMAL,
+            library_zoom: Cell::new(crate::zoom::NORMAL),
             hints: Vec::new(),
             hints_for: (0, 0),
             hints_asked: None,
@@ -997,6 +1007,9 @@ impl Editor {
         } else {
             MAX_PAGE_WIDTH
         };
+        // The reading width is so many letters, so zoomed it's as many of the larger ones,
+        // as a browser's is, as far as the pane has room.
+        let most = (f32::from(most) * self.page_zoom()).round() as u16;
         self.text_room(area).clamp(1, most) as usize
     }
 
@@ -1287,6 +1300,28 @@ impl Editor {
         (width, wide): (usize, usize),
         open: Option<(usize, usize)>,
     ) -> LaidOut {
+        let zoom = self.page_zoom();
+        // Pictures are made for the size of the words around them.
+        let percent = self.zoom_shown();
+        if self.library_zoom.replace(percent) != percent {
+            *self.library.borrow_mut() = Library::default();
+        }
+        // Zoomed, the page is laid out that many times narrower and every place in it
+        // multiplied after, so its words, margins, markers and tables all grow together.
+        let (width, wide) = if zoom == 1.0 {
+            (width, wide)
+        } else {
+            let narrower = |columns: usize| (columns as f32 / zoom).floor() as usize;
+            (narrower(width).max(1), narrower(wide))
+        };
+        let zoomed: Rc<dyn Measure> = if zoom == 1.0 {
+            self.measure.clone()
+        } else {
+            Rc::new(crate::zoom::LaidOut {
+                inner: self.measure.clone(),
+                zoom,
+            })
+        };
         let folder = self.buffer.path().and_then(Path::parent);
         let dialect = self.dialect();
         let extras = Extras {
@@ -1301,13 +1336,24 @@ impl Editor {
             built: self.built.as_deref(),
             notebook: self.notebook.as_ref(),
             wide,
+            zoom,
             ..Extras::default()
         };
-        let rows = rendered::layout_with(text, width, &*self.measure, &self.registry, &extras);
+        let mut rows = rendered::layout_with(text, width, &*zoomed, &self.registry, &extras);
         self.wanted.borrow_mut().extend(extras.wanted.take());
+        let mut figures = extras.figures.into_inner();
+        if zoom != 1.0 {
+            for row in &mut rows {
+                rendered::scale_row(row, zoom);
+            }
+            // Made for cells `zoom` times wider, so this is each one's own width.
+            for figure in &mut figures {
+                figure.width *= zoom;
+            }
+        }
         (
             Rc::new(rows),
-            extras.figures.into_inner(),
+            figures,
             extras.spans.into_inner(),
             extras.preview.into_inner(),
         )
@@ -1320,16 +1366,18 @@ impl Editor {
         let wide = usize::from(self.page_spare(area));
         let revision = self.buffer.revision();
         let head = self.selections.primary().head;
+        let zoom = self.zoom_shown();
         let mut cache = self.page.borrow_mut();
-        let stale = cache
-            .as_ref()
-            .is_none_or(|c| c.revision != revision || c.width != width || c.wide != wide);
+        let stale = cache.as_ref().is_none_or(|c| {
+            c.revision != revision || c.width != width || c.wide != wide || c.zoom != zoom
+        });
         if stale {
             let text = self.buffer.text();
             let (rows, figures, spans, _) = self.lay_out(&text, (width, wide), None);
             *cache = Some(PageCache {
                 revision,
                 width,
+                zoom,
                 wide,
                 open: None,
                 blocks: Rc::new(blocks_of(&rows)),
@@ -1555,6 +1603,93 @@ impl Editor {
     /// Sets the page again, now something it was waiting for has come.
     pub fn refresh_page(&mut self) {
         *self.page.borrow_mut() = None;
+    }
+
+    /// The largest this tab's words can be shown at as things stand: as large as a row
+    /// holds them, which taller rows let grow further.
+    pub fn zoom_most(&self) -> u16 {
+        if self.rendered {
+            crate::zoom::page_most(&*self.measure)
+        } else {
+            crate::zoom::code_most(&*self.measure)
+        }
+    }
+
+    /// The size this tab's words show at, in percent: what was asked, kept to what a row
+    /// holds. On the cell tier the terminal sizes the letters, so always 100. A PDF has a
+    /// zoom of its own.
+    pub fn zoom_shown(&self) -> u16 {
+        if self.measure.in_cells() || self.pdf.is_some() || !self.rendered {
+            return crate::zoom::NORMAL;
+        }
+        self.zoom.min(self.zoom_most())
+    }
+
+    /// The size asked for, which a session keeps.
+    pub fn zoom_asked(&self) -> u16 {
+        self.zoom
+    }
+
+    /// How many times its own size a page shows at: 1 for code, which zooms its cells.
+    fn page_zoom(&self) -> f32 {
+        if self.rendered {
+            f32::from(self.zoom_shown()) / 100.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Asks for words at `zoom` percent, keeping what stood at the top of the view there:
+    /// the page or the code is laid out again, and the place in the text the view started
+    /// at starts it still, as a browser keeps its place when zoomed.
+    pub fn set_zoom(&mut self, area: Rect, zoom: u16) {
+        let place = self.place_at_top(area);
+        let (least, most) = (
+            crate::zoom::STEPS[0],
+            crate::zoom::STEPS[crate::zoom::STEPS.len() - 1],
+        );
+        self.zoom = zoom.clamp(least, most);
+        *self.page.borrow_mut() = None;
+        self.left = 0;
+        self.sideways.clear();
+        let text = self.text_area(area);
+        let row = if self.rendered {
+            rendered::locate(&self.page(text), place).0
+        } else {
+            self.place_of(&self.code_rows(text.w), place).0
+        };
+        self.view_rows.set(text.h);
+        self.top = row.min(self.last_top());
+    }
+
+    /// Sets the size asked for as a session kept it, before anything is drawn.
+    pub fn keep_zoom(&mut self, zoom: u16) {
+        let (least, most) = (
+            crate::zoom::STEPS[0],
+            crate::zoom::STEPS[crate::zoom::STEPS.len() - 1],
+        );
+        self.zoom = zoom.clamp(least, most);
+        *self.page.borrow_mut() = None;
+    }
+
+    /// The place in the text the view's top row starts with.
+    fn place_at_top(&self, area: Rect) -> usize {
+        let text = self.text_area(area);
+        if self.rendered {
+            let rows = self.page(text);
+            let Some(row) = rows.get(self.top) else {
+                return self.buffer.rope().len_chars();
+            };
+            return row.glyphs.iter().find_map(|g| g.at).unwrap_or(row.end);
+        }
+        let rows = self.code_rows(text.w);
+        let Some(row) = rows.get(self.top) else {
+            return self.buffer.rope().len_chars();
+        };
+        let rope = self.buffer.rope();
+        let start = rope.line_to_char(row.line);
+        let length = self.line_text(row.line).chars().count();
+        start + row.start.min(length)
     }
 
     /// Text is measured differently from here on, so the page has to be set again.
@@ -5932,7 +6067,7 @@ impl Editor {
                 Tone::Formula { index, .. } => {
                     if let Some(figure) = self.figures().get(index as usize) {
                         // Text sits on a baseline below the row's middle: stand on it.
-                        let line = text_y + 0.5 + 0.35 * cellix_render::INTERFACE_SIZE;
+                        let line = text_y + rendered::words_baseline(self.page_zoom());
                         let top = line - figure.baseline;
                         grid.paint.push(Paint::Image {
                             bounds: Bounds::cells(x, top, figure.width, figure.height),
@@ -5943,13 +6078,18 @@ impl Editor {
                     }
                 }
                 Tone::Check(checked) => {
-                    let bounds = check_box(x, y, width, &*self.measure);
+                    // As large as the words beside it, zoomed or not, with corners as round
+                    // for its size: kept at a row's 22%, a small box read as a circle.
+                    let zoom = self.page_zoom();
+                    let bounds = check_box_at(x, y, width, zoom, &*self.measure);
                     let (fill, edge) = if checked {
                         (Some(theme.accent), Some(theme.accent))
                     } else {
                         (None, Some(theme.gutter.fg))
                     };
-                    grid.panel(bounds, 22, fill, edge);
+                    let normal = check_box(x, y, f32::MAX, &*self.measure).h.max(1);
+                    let radius = (22 * bounds.h / normal).clamp(1, 255) as u8;
+                    grid.panel(bounds, radius, fill, edge);
                     if checked {
                         grid.paint.push(cellix_render::Paint::Icon {
                             bounds,
@@ -6511,11 +6651,16 @@ impl Editor {
 /// left before the words. A shape that short keeps the line's height on a taller row (see
 /// `stood`), so its height is counted in lines.
 pub(crate) fn check_box(x: f32, y: u16, width: f32, measure: &dyn Measure) -> Bounds {
+    check_box_at(x, y, width, 1.0, measure)
+}
+
+/// The same for words shown at `zoom` times their size.
+fn check_box_at(x: f32, y: u16, width: f32, zoom: f32, measure: &dyn Measure) -> Bounds {
     let cell = measure.cell_pixels().unwrap_or((1, 2));
     let wide = cell.0.max(1) as f32;
     let line = cell.1 as f32 / measure.row_air().max(1.0);
-    let room = (width - rendered::CHECK_AIR).max(0.0) * wide;
-    let side = (rendered::CHECK_SIDE * line).min(room);
+    let room = (width - rendered::CHECK_AIR * zoom).max(0.0) * wide;
+    let side = (rendered::CHECK_SIDE * line * zoom).min(room);
     let tall = side / line;
     Bounds::cells(x, f32::from(y) + (1.0 - tall) / 2.0, side / wide, tall)
 }

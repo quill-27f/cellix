@@ -63,6 +63,11 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         // Terminals without the Kitty protocol send Ctrl+/ as Ctrl+_ or Ctrl+7.
         // Ctrl+- and Ctrl+Shift+-, as in VS Code, where the terminal tells them apart.
         Key::Char('-') if mods.ctrl && !shift => GoBack,
+        // Ctrl+= and Ctrl++ zoom in and Ctrl+0 goes back to the file's own size, as in VS Code
+        // and browsers. Ctrl+- is Go Back above, so zooming out has no key of its own. Only
+        // the Kitty keyboard protocol tells these from the plain keys.
+        Key::Char('=' | '+') if mods.ctrl => ZoomIn,
+        Key::Char('0') if mods.ctrl && !mods.alt => ResetZoom,
         Key::Char('_' | '-') if mods.ctrl && shift => GoForward,
         Key::Char('/' | '_' | '7') if mods.ctrl => ToggleComment,
         Key::Esc => Cancel,
@@ -176,6 +181,31 @@ mod tests {
         );
         assert_eq!(key(Key::Tab, true, false, false), Some(Command::NextTab));
         assert_eq!(key(Key::Tab, false, false, false), Some(Command::Indent));
+    }
+
+    /// Ctrl+= and Ctrl++ zoom in and Ctrl+0 resets, as in VS Code; Ctrl+- stays Go Back,
+    /// which it was first, so zooming out is left to the palette and the wheel.
+    #[test]
+    fn ctrl_equals_zooms_in_and_ctrl_minus_still_goes_back() {
+        let key = |c, ctrl, shift| {
+            simple_keymap(KeyEvent {
+                key: Key::Char(c),
+                mods: Mods {
+                    ctrl,
+                    shift,
+                    alt: false,
+                },
+            })
+        };
+        assert_eq!(key('=', true, false), Some(Command::ZoomIn));
+        assert_eq!(key('=', true, true), Some(Command::ZoomIn));
+        assert_eq!(key('+', true, true), Some(Command::ZoomIn));
+        assert_eq!(key('0', true, false), Some(Command::ResetZoom));
+        assert_eq!(key('-', true, false), Some(Command::GoBack));
+        assert_eq!(key('-', true, true), Some(Command::GoForward));
+        // Typed plainly, they're text.
+        assert_eq!(key('=', false, false), None);
+        assert_eq!(key('0', false, false), None);
     }
 
     #[test]

@@ -129,7 +129,7 @@ pub fn lay_out(text: &str, width: f32, size: u8, measure: &dyn Measure) -> Vec<R
     let mut rows = headings_as_lead_ins(rows, measure);
     if scale != 1.0 {
         for row in &mut rows {
-            scaled(row, scale);
+            rendered::scale_row(row, scale);
         }
     }
     rows
@@ -184,27 +184,6 @@ fn headings_as_lead_ins(rows: Vec<Row>, measure: &dyn Measure) -> Vec<Row> {
         out.push(row);
     }
     out
-}
-
-/// A row set at `scale` of the size it was laid out at.
-fn scaled(row: &mut Row, scale: f32) {
-    for g in &mut row.glyphs {
-        g.x *= scale;
-        g.advance *= scale;
-        g.font.size = (f32::from(g.font.size) * scale).round().clamp(1.0, 255.0) as u8;
-    }
-    row.lead *= scale;
-    if let Some((x, _)) = &mut row.checkbox {
-        *x *= scale;
-    }
-    if let Some((_, x)) = &mut row.figure {
-        *x *= scale;
-    }
-    if let Some(table) = &mut row.table {
-        for edge in table.columns.iter_mut().chain(table.carets.iter_mut()) {
-            *edge *= scale;
-        }
-    }
 }
 
 /// What a row shows, letter by letter: a letter for each of its glyphs, a table's lines

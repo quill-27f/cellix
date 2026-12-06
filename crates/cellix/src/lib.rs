@@ -82,6 +82,7 @@ mod transfer;
 mod wake;
 mod wheel;
 mod workspaces;
+mod zoom;
 
 pub use app::App;
 pub use terminal::{Options, run};

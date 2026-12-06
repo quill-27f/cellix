@@ -1699,6 +1699,45 @@ that doesn't fit whole isn't drawn, and nothing is drawn over the bars under the
 control keeps its turn under Tab, in view or not, and the page goes to the one the keyboard
 is on.
 
+## Zoom
+
+**View: Zoom In** and **Zoom Out**, Ctrl+= (Ctrl++ and Ctrl+Shift+= too), Ctrl+0 (**View:
+Reset Zoom**) and Ctrl with the wheel set the words of the page in front larger or smaller, as
+a browser zooms a page (asked for on 6 December 2026: "add zoom functionality to the files
+(md, tex, code files, etc.)", then "work on code zoom"). A press steps through 50, 67, 75, 80,
+90, 100, 110, 125, 150, 175 and 200 per cent, as browsers and VS Code do. Ctrl+- was Go Back
+first and stays so, so Zoom Out has no key of its own: the wheel and the palette do it. A PDF
+or a picture keeps the zoom of its own preview.
+
+It's the tab's, not the machine's: kept with the tab in the workspace's session (`zoom` on a
+kept file in `state.json`, left out at 100), so a restart brings it back, and a file opened
+in another tab, or again later, starts at its own size. While a tab isn't at 100 the status
+bar says "Zoom 125%" beside the caret's place, which it outlasts as the bar narrows, and a
+press says only that Ctrl+0 resets it: saying the size there too put it on the bar twice.
+
+Rows don't grow. A row's height is the window's (see Row height), so words go only as large as
+a row holds them with its air, their em at most 0.7 of the row (`zoom::FILLS_ROW`,
+`zoom::page_most`, `zoom::code_most`): a page's words to 110% on Comfortable rows and 125% on
+Airy ones, and no larger on the terminal's own line. At 0.8 of the row a page went to 150%,
+where an inline formula reached 14 px into the next line and a table's words came 3 px from
+its rules (the ui-expert's review of the first pictures). A press past that says how large these rows hold words and that a taller row
+height, under Settings, Appearance, gives them room. Smaller isn't held back. On the cell tier
+the letters are the terminal's, at its size: zoom changes nothing there, and a press says the
+terminal's own zoom (Cmd or Ctrl with +) is the one that sizes the text.
+
+A page is laid out that many times narrower and every place in it multiplied after
+(`rendered::scale_row`, as a card's answer is set smaller), so its words, margins, list
+markers, a code box's padding and a table's columns all grow together, and a press, the caret,
+a selection, wrapping and sideways scrolling go by the larger words. Formulas are typeset at
+the zoomed size, from a library made again when the zoom changes. A heading whose zoomed size
+no longer fits a row stands two rows tall, as the first two levels always do: a third-level
+heading at 125% on Airy rows (`rendered::stands_tall`). A task's box grows with its words, its
+corners as round for its size. Images and diagrams keep their size in pixels. The reading width is so many letters, so zoomed it's as many of the larger ones as far
+as the pane has room, as a browser's is: in a wide pane a line keeps its words, in a narrow one
+it wraps sooner. What stood at the top of the view stays there.
+
+Code doesn't zoom yet: a press on code says it's next.
+
 ## Look
 
 The interface follows VS Code's layout, because that is what the target users already read

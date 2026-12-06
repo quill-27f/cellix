@@ -67,6 +67,10 @@ impl App {
             C::ToggleWordWrap => as_code,
             // Code always numbers its lines; a typeset page does when asked.
             C::TogglePageLineNumbers => editor.is_some_and(|e| e.rendered),
+            // Any file's words, though a PDF has its own zoom. On the cell tier it stays, and
+            // says the terminal's own zoom is the one there.
+            C::ZoomIn | C::ZoomOut => editor.is_some_and(|e| e.pdf.is_none()),
+            C::ResetZoom => editor.is_some_and(|e| e.pdf.is_none() && e.zoom_asked() != 100),
             C::Fold | C::FoldAll => {
                 editor.is_some_and(|e| !e.rendered && !e.fold_ranges().is_empty())
             }
