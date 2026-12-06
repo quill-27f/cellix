@@ -1766,6 +1766,105 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
     let _ = dir;
 }
 
+/// The Add Agent dialog lists the agents a runner can work like as choices, two columns where
+/// there's room: each with its name and its program, the picked one ringed. A press on one
+/// picks it and Save keeps it; Cancel stands before Save, as the To-do dialog's does; the
+/// command says when it's on the PATH; a narrow window lists them in one column.
+#[test]
+fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
+    let (dir, mut app) = project();
+    fs::write(
+        dir.path().join("bin/claude-ds"),
+        "#!/bin/sh\nexec sleep 30\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("bin/claude-ds"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    app.settings.agents.push(crate::settings::CustomAgent {
+        name: "Claude Code (DeepSeek)".to_string(),
+        command: "claude-ds".to_string(),
+        like: "claude".to_string(),
+    });
+    app.open_agent_form(Some(0));
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Edit Agent",
+        "Works like",
+        "Claude Code",
+        "Cursor CLI",
+        "cursor-agent",
+        "Kiro CLI",
+        "kiro-cli",
+        "on PATH",
+        "how a session resumes",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Two columns: Claude Code and Codex share a row, and seven take four rows.
+    let (_, claude) = find(&grid, "Claude Code (DeepSeek)");
+    let codex = (claude + 1..grid.height())
+        .find(|y| grid.row_text(*y).contains("Codex"))
+        .expect("Codex's row");
+    assert!(
+        grid.row_text(codex).contains("Claude Code") && grid.row_text(codex).contains("claude "),
+        "Claude Code beside Codex:\n{text}"
+    );
+    let kiro = (codex..grid.height())
+        .find(|y| grid.row_text(*y).contains("Kiro CLI"))
+        .unwrap();
+    assert_eq!(kiro, codex + 3, "{text}");
+    // The picked one is ringed: its ring a filled dot on the cell tier, the rest hollow.
+    let picked = grid.row_text(codex);
+    assert!(picked.contains('●') && picked.contains('○'), "{picked}");
+    // Cancel before Save, on one row.
+    let (_, buttons) = find(&grid, "Cancel");
+    let row = grid.row_text(buttons);
+    assert!(
+        row.find("Cancel").unwrap() < row.find("Save").unwrap(),
+        "{row}"
+    );
+    // A press on Codex picks it, and Save keeps it.
+    let row = grid.row_text(codex);
+    let x = row
+        .find("Codex")
+        .map(|i| row[..i].chars().count() as u16)
+        .unwrap();
+    click(&mut app, x + 1, codex);
+    let grid = screen(&app);
+    let row = grid.row_text(codex);
+    let codex_at = row.find("Codex").unwrap();
+    let ring = row[..codex_at].rfind(['●', '○']).unwrap();
+    assert!(row[ring..].starts_with('●'), "Codex is picked: {row}");
+    let (bx, _) = find_from(&grid, "Save", buttons).expect("Save");
+    click(&mut app, bx + 1, buttons);
+    assert!(
+        matches!(app.overlay, Overlay::None),
+        "{}",
+        screen(&app).text()
+    );
+    assert_eq!(app.settings.agents[0].like, "codex");
+
+    // A narrow window: one column, every agent on a row of its own.
+    app.handle(Event::Resize(60, 40));
+    app.open_agent_form(Some(0));
+    let grid = screen(&app);
+    let text = grid.text();
+    let first = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("Gemini CLI"))
+        .expect("Gemini CLI");
+    assert!(!grid.row_text(first).contains("OpenCode"), "{text}");
+    assert!(grid.row_text(first + 1).contains("OpenCode"), "{text}");
+    assert!(text.contains("Cancel") && text.contains("Save"), "{text}");
+}
+
 /// Polish runs the Default agent: where that's one of the person's runners, the runner's own
 /// command runs, with its like agent's treatment and its own name on the card; what the
 /// command printed on failure reaches the card, as any agent's does.

@@ -137,6 +137,10 @@ pub enum Icon {
     Workspaces = 99,
     /// A box, Lucide's: a project's harness, how its agents work and what counts as done.
     Harness = 100,
+    /// A ring: a choice among several, not picked.
+    Radio = 101,
+    /// The ring with a dot in it: the choice picked.
+    RadioOn = 102,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -859,6 +863,8 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         Icon::CircleCheck => {
             ring(p, (12.0, 12.0), 9.5).min(path(p, &[(8.0, 12.3), (10.8, 15.0), (16.0, 9.5)]))
         }
+        Icon::Radio => ring(p, (12.0, 12.0), 7.5),
+        Icon::RadioOn => ring(p, (12.0, 12.0), 7.5).min(circle(p, (12.0, 12.0)) - 3.6),
         // A folder's shape, filled: its tab at the top left, and the body under it.
         Icon::FolderFilled => {
             solid(p, (3.0, 4.2), (10.5, 9.0), 1.6).min(solid(p, (3.0, 7.2), (21.0, 19.4), 2.0))
@@ -1161,6 +1167,8 @@ mod tests {
             Icon::Bell,
             Icon::Question,
             Icon::CircleCheck,
+            Icon::Radio,
+            Icon::RadioOn,
             Icon::CircleX,
             Icon::HidePane,
             Icon::HidePanel,

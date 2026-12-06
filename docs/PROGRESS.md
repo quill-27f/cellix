@@ -7019,3 +7019,27 @@ control, to-dos and inside-Claude pictures are still from earlier releases.
 CI on the 0.28.0 release commit failed on the known timing flake
 `an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation`; gh here can't rerun (no admin),
 so this commit's CI run is the one that releases 0.28.0.
+
+## 2026-12-06: The Add Agent dialog's works-like choice as a list
+
+From the person: the Edit Agent dialog, "especially Works like", should look better. Three boards
+on the canvas (`AgentDialog.dc.html`: a two-column list, a menu, even chips); they picked the
+list. Built as drawn: each agent a choice with a ring, its mark, its name and its program; the
+picked one washed and outlined in the accent; two columns from 66 columns, one below; a line
+saying what the choice gives; small labels; "on PATH" on the command; Cancel before Save. New
+icons `Radio` and `RadioOn`. Test
+`the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press`; tour scenes
+`17c-edit-agent` (dark, light, narrow), reviewed by the ui-expert.
+
+The ui-expert's review, fixed: columns of one width with the spare cell in the gap; the dialog
+66 columns at most and a cell inside a narrow window; labels and program names smaller; "on PATH"
+green, as a status; the program name in the words' colour on the picked row (3.9:1 before).
+Left, as they reach every dialog or every light screen and want the whole tour: the light theme's
+quiet text is nearly the words' colour (about 7:1 against 7.9:1; suggested (108,111,133)) and its
+unpicked outlines as strong as a field's; dialogs share the cards' fill, so nothing dims the page
+behind them, and the page's focused field keeps its ring under a dialog; labels sit nearer the
+field above than their own; fields are drawn 3 px inside the list's edges; the four tile marks
+are a little smaller than Claude's, Gemini's and Codex's.
+
+Unverified: keyboard choice of the works-like agent (Tab still moves between the two fields only;
+a press picks).

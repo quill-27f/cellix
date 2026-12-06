@@ -2593,6 +2593,23 @@ On the pixel tiers the page is proportional text at a readable width, with large
 spanning two rows, tables with borders and padding, and rounded code blocks with a language
 label and syntax colours. Xcode's formatting toolbar isn't built.
 
+
+### The Add Agent dialog (decided 6 December 2026)
+
+The person found the dialog's "Works like" row poor: bare program names (`claude`,
+`cursor-agent`) of uneven widths wrapping onto a ragged second line, with nothing saying what the
+choice does. Of three boards (a list in two columns, a menu, even chips) they picked the list.
+Each agent a runner can work like is a choice on a row of its own: a ring (Icon::Radio, filled as
+Icon::RadioOn when picked, ○ and ● on the cell tier), the agent's own mark, its name, and its
+program quiet and small at the right. The picked one is washed with the pick colour and outlined
+in the accent; the rest have the popup's border. Two columns of one width where the dialog is
+66 columns (as wide as it gets, a cell inside the window), one below that; a cell left over goes
+to the gap, so the list ends where the fields do. "on PATH" is green, as the Settings page's
+"found on the PATH" is, so it reads as a status and not a suggestion. A quiet line under the list says what the choice gives: the marks, hooks and how a session
+resumes. The labels are small over their fields, the command field says "on PATH" at its end
+when the command is found and the words leave room, and the foot is Cancel then Add (or Save),
+as the To-do dialog's is: the one filled button last.
+
 ## Modes
 
 A single input layer maps keys to editor commands.

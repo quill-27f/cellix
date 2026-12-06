@@ -763,6 +763,14 @@ enum Overlay {
     TodoForm(TodoForm),
 }
 
+/// How wide the Add Agent dialog is, where the window has room: two columns of agents, each
+/// with its ring, mark, name and program.
+const AGENT_FORM_WIDTH: u16 = 66;
+/// The narrowest dialog whose works-like list keeps two columns.
+const AGENT_FORM_TWO_COLUMNS: u16 = 66;
+/// The size of the dialog's labels and quiet words: small over its fields, as the board's.
+const AGENT_FORM_LABEL: u8 = 82;
+
 /// The Add Agent form, which also edits: a runner's name, its command, and the agent it
 /// works like, picked among `AGENTS`. `editing` says which of `settings.agents` it edits.
 #[derive(Default)]
@@ -26648,40 +26656,46 @@ impl App {
         self.overlay = Overlay::AgentForm(form);
     }
 
+    /// How wide the Add Agent dialog is: room for the agents it can work like in two
+    /// columns, each with its mark, its name and its program, where the window has it.
+    fn agent_form_width(&self) -> u16 {
+        // A cell of the window shows either side where it's narrow, so it reads as a dialog
+        // over the page rather than a band across it.
+        AGENT_FORM_WIDTH.min(self.size.0.saturating_sub(2))
+    }
+
+    /// The columns of the works-like list at a dialog `width` columns wide: two where both
+    /// hold a name and its program apart, else one.
+    fn agent_form_columns(width: u16) -> u16 {
+        if width >= AGENT_FORM_TWO_COLUMNS {
+            2
+        } else {
+            1
+        }
+    }
+
     /// The Add Agent dialog's place on screen.
     fn agent_form_area(&self, form: &AgentForm) -> Rect {
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let width = 56.min(screen.w);
+        let width = self.agent_form_width();
         let height = self.agent_form_button_row(form) + self.dialog_foot();
         let y = (screen.h / 4).min(screen.h.saturating_sub(height));
         Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
     }
 
     /// The dialog's buttons' row, from its top: a title, two labelled fields, the works-like
-    /// segments, which take as many rows as the dialog's width gives them, then the buttons,
-    /// as a card's are, a row lower where what went wrong is said.
+    /// list, a line saying what the choice gives, then the buttons, as a card's are, a row
+    /// lower where what went wrong is said.
     fn agent_form_button_row(&self, form: &AgentForm) -> u16 {
-        let width = 56.min(self.size.0);
+        let width = self.agent_form_width();
         let error = u16::from(form.error.is_some());
-        7 + self.agent_form_segment_rows(width) + error + self.card_gap()
+        7 + self.agent_form_segment_rows(width) + 1 + error + self.card_gap()
     }
 
-    /// How many rows the works-like segments take at a dialog `width` columns wide: each as
-    /// wide as its words and the air either side of them, wrapped as `agent_form_segments`
-    /// wraps them.
+    /// How many rows the works-like list takes at a dialog `width` columns wide: one agent
+    /// a row in each column.
     fn agent_form_segment_rows(&self, width: u16) -> u16 {
-        let room = width.saturating_sub(4);
-        let mut rows = 1;
-        let mut x = 0;
-        for (_, program) in crate::agents::AGENTS.iter() {
-            let wide = program.chars().count() as u16 + 2;
-            if x + wide > room {
-                x = 0;
-                rows += 1;
-            }
-            x += wide;
-        }
-        rows
+        (crate::agents::AGENTS.len() as u16).div_ceil(Self::agent_form_columns(width))
     }
 
     /// How far the dialog's parts and its buttons are raised in their rows where a row has
@@ -26706,38 +26720,42 @@ impl App {
         (line, input)
     }
 
-    /// The works-like segments: each of `AGENTS`, two rows, each as wide as its words.
+    /// The works-like list: each of `AGENTS` on a row of its own, in reading order across
+    /// the columns, every one as wide as its column.
     fn agent_form_segments(&self, form: &AgentForm) -> Vec<(Rect, &'static str)> {
         let area = self.agent_form_area(form);
         let left = area.x + 2;
-        let y = area.y + 7;
-        let mut out = Vec::new();
-        let mut x = left;
-        let mut row = 0u16;
-        for (_, program) in crate::agents::AGENTS.iter() {
-            let wide = program.chars().count() as u16 + 2;
-            if x + wide > area.right().saturating_sub(2) {
-                x = left;
-                row += 1;
-            }
-            out.push((Rect::new(x, y + row, wide, 1), *program));
-            x += wide;
-        }
-        out
+        let room = area.w.saturating_sub(4);
+        let columns = Self::agent_form_columns(area.w);
+        // Columns of one width; a cell left over goes to the gap between them, so the list
+        // still ends where the fields do.
+        let wide = (room + 1) / columns - 1;
+        let gap = room - wide * columns;
+        let gap = if columns > 1 { gap / (columns - 1) } else { 0 };
+        crate::agents::AGENTS
+            .iter()
+            .enumerate()
+            .map(|(index, (_, program))| {
+                let (row, column) = (index as u16 / columns, index as u16 % columns);
+                let x = left + column * (wide + gap);
+                (Rect::new(x, area.y + 7 + row, wide, 1), *program)
+            })
+            .collect()
     }
 
-    /// The form's Add (or Save), and Cancel, as (cells, x) from the dialog's right edge.
+    /// The form's Cancel, then Add (or Save) at the end, as the To-do dialog's are: (cells,
+    /// x) from the dialog's right edge.
     fn agent_form_buttons(&self, form: &AgentForm) -> Vec<(String, u16)> {
         let area = self.agent_form_area(form);
         let mut x = area.right().saturating_sub(2);
         let mut placed = Vec::new();
         let labels: [&str; 2] = [
+            "Cancel",
             if form.editing.is_some() {
                 "Save"
             } else {
                 "Add"
             },
-            "Cancel",
         ];
         for label in labels.into_iter().rev() {
             let cells = measures::button_cells(label, &*self.measure);
@@ -26924,7 +26942,7 @@ impl App {
             let width = cells.chars().count() as u16;
             // Where it's painted, raised in its row: a press anywhere on the button answers.
             if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
-                if index == 0 {
+                if index == 1 {
                     self.add_agent_from_form(form);
                 } else {
                     self.overlay = Overlay::None;
@@ -26964,33 +26982,116 @@ impl App {
             "Add Agent"
         };
         grid.label(left, area.y + 1, title, strong, right);
-        grid.label(left, area.y + 2, "Name", dim, right);
+        // Each label small over its field, as the board draws them.
+        let small = |grid: &mut Grid, y: u16, text: &str| {
+            grid.label_at(f32::from(left), left, y, text, dim, right, AGENT_FORM_LABEL);
+        };
+        small(grid, area.y + 2, "Name");
         let (line, field) = self.agent_form_field(form, 0);
         crate::palette::input(grid, line, &field, &*self.measure, theme);
-        grid.label(left, area.y + 4, "Command", dim, right);
+        small(grid, area.y + 4, "Command");
         let (line, field) = self.agent_form_field(form, 1);
         crate::palette::input(grid, line, &field, &*self.measure, theme);
-        grid.label(left, area.y + 6, "Works like", dim, right);
+        // Whether the command is found, said at the field's end where the words leave room:
+        // a runner that isn't on the PATH is offered nowhere.
+        let command = form.command.text().trim();
+        let found = !command.is_empty()
+            && (crate::ask::find(command, &self.side_path()).is_some()
+                || Path::new(command).is_file());
+        let typed = line.x + 1 + command.chars().count() as u16;
+        let tag = "on PATH";
+        if found && typed + 2 + (tag.chars().count() as u16) < line.right() {
+            // A status, in the green the Settings page's "found on the PATH" is, not a
+            // suggestion to take.
+            let end = line.right().saturating_sub(1);
+            let status = Style {
+                fg: theme.git_added,
+                ..base
+            };
+            grid.label_right_at(f32::from(end), end, line.y, tag, status, AGENT_FORM_LABEL);
+        }
+        small(grid, area.y + 6, "Works like");
+        let quiet = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
         for (rect, program) in self.agent_form_segments(form) {
             let picked = crate::agents::AGENTS[form.like].1 == program;
-            let (on, _) = (picked, false);
-            let ground = Bounds::cells(rect.x as f32, rect.y as f32, rect.w as f32, 1.0);
-            let fill = if on { theme.pick } else { theme.popup };
-            grid.panel(ground, 12, Some(fill), None);
-            grid.button_words(
-                f32::from(rect.x) + f32::from(rect.w) / 2.0,
+            let name = crate::agents::display_name(program);
+            // Each a choice on a row of its own: outlined, and the picked one washed and
+            // ringed in the accent, its ring filled.
+            let ground = Bounds::cells(rect.x as f32, rect.y as f32 + 0.08, rect.w as f32, 0.84);
+            let (fill, edge) = if picked {
+                (Some(theme.pick), theme.accent)
+            } else {
+                (None, theme.popup_border)
+            };
+            grid.panel(ground, 12, fill, Some(edge));
+            let (ring, ring_colour) = if picked {
+                (Icon::RadioOn, theme.accent)
+            } else {
+                (Icon::Radio, theme.popup_dim)
+            };
+            let ring_text = crate::toolbar::fallback(ring);
+            grid.glyph(
+                f32::from(rect.x) + 1.0,
+                rect.y,
+                ring,
+                ring_colour,
+                ring_text,
+                base,
+            );
+            let (icon, colour) = crate::agents::mark(program, theme);
+            let fallback = crate::toolbar::fallback(icon);
+            grid.glyph(
+                f32::from(rect.x) + 3.5,
+                rect.y,
+                icon,
+                colour,
+                fallback,
+                base,
+            );
+            let end = rect.right().saturating_sub(1);
+            let program_cells = program.chars().count() as u16;
+            let words = Style {
+                bold: picked,
+                ..base
+            };
+            let name_end = end.saturating_sub(program_cells + 1);
+            grid.label(rect.x + 6, rect.y, name, words, name_end);
+            grid.label_right_at(
+                f32::from(end),
+                end,
                 rect.y,
                 program,
-                theme.text.fg,
+                // On the picked row's wash the quiet colour falls under 4.5 to 1: the words'.
+                if picked {
+                    Style {
+                        fg: theme.text.fg,
+                        ..base
+                    }
+                } else {
+                    quiet
+                },
+                AGENT_FORM_LABEL,
             );
         }
+        let below = area.y + 7 + self.agent_form_segment_rows(area.w);
+        grid.label_at(
+            f32::from(left),
+            left,
+            below,
+            "Its marks, hooks and how a session resumes come from this agent.",
+            dim,
+            right,
+            AGENT_FORM_LABEL,
+        );
         if let Some(error) = &form.error {
             let style = Style {
                 fg: theme.error,
                 ..base
             };
-            let row = 7 + self.agent_form_segment_rows(area.w);
-            grid.label(left, area.y + row, error, style, right);
+            grid.label(left, below + 1, error, style, right);
         }
         grid.lift_since(words, lift);
         // The caret a field set goes up with its words.
@@ -26998,14 +27099,14 @@ impl App {
             own.y -= cellix_render::units(lift);
         }
         let labels = if form.editing.is_some() {
-            ["Save", "Cancel"]
+            ["Cancel", "Save"]
         } else {
-            ["Add", "Cancel"]
+            ["Cancel", "Add"]
         };
         let buttons = grid.painted_so_far();
         let y = area.y + self.agent_form_button_row(form);
         for (index, (cells, x)) in self.agent_form_buttons(form).iter().enumerate() {
-            let on = index == 0;
+            let on = index == 1;
             let width = cells.chars().count() as u16;
             let hovered = self.over_raised_button((*x, y), width, raise);
             let quiet = theme.quiet_button(theme.popup);

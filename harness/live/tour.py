@@ -3219,6 +3219,21 @@ with tempfile.TemporaryDirectory() as made:
     shoot("17b-agents-switches-light",
           [*settings, ["click", *ON("Integrations")], ["wheel", 90, 20, 13], ["wait", 0.8]],
           CODE_FILE, env={"PATH": f"{custom_tools}:{os.environ['PATH']}"}, cellix=True, background="eff1f5")
+    # Edit on the person's runner: the dialog, its works-like choice as a list of the agents
+    # in two columns, the one picked ringed, and the command found on the PATH.
+    # The runner's row is the card's last, so its Edit is the last on screen once the page is
+    # scrolled to its end (the Editor section's name is above it). Settings by the palette, so
+    # a narrow window, whose sidebar is closed, gets there too.
+    open_settings = [*command("Open Settings", F1), ["until", "Changes apply"]]
+    edit_agent = [*open_settings, ["click", ["Integrations"]], ["wheel", 40, 20, 40], ["wait", 0.8],
+                  ["until", "claude-ds"], ["click", ["Edit", 1, 0, -1]],
+                  ["until", "Works like"], ["wait", 0.6]]
+    for name, background in (("17c-edit-agent", DARK), ("17c-edit-agent-light", "eff1f5")):
+        shoot(name, edit_agent, CODE_FILE, env={"PATH": f"{custom_tools}:{os.environ['PATH']}"},
+              cellix=True, background=background, expect="how a session resumes")
+    shoot("17c-edit-agent-narrow", edit_agent, CODE_FILE, size="64x40",
+          env={"PATH": f"{custom_tools}:{os.environ['PATH']}"}, cellix=True,
+          expect="how a session resumes")
     shoot("18-settings-keyboard", [*settings, ["click", *ON("Keyboard")]], CODE_FILE)
     shoot("19-dialog", [["keys", "x"], ["keys", CTRL("q")]], CODE_FILE)
     # Workflow: tasks, Open Recent, and Settings' Editor and Keyboard sections, reached through

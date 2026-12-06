@@ -10435,5 +10435,12 @@
     "title": "The setup page draws on pixels as on cells",
     "test": "the_page_draws_on_pixels",
     "passes": true
+  },
+  {
+    "id": "agent-form-works-like-list",
+    "milestone": 28,
+    "title": "The Add Agent dialog lists what a runner works like as choices in two columns (one when narrow), each with its ring, mark, name and program; a press picks, Save keeps it; Cancel stands before Save; the command says when it's on the PATH",
+    "test": "the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press",
+    "passes": true
   }
 ]
