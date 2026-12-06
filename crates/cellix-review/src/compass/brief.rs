@@ -303,9 +303,45 @@ pub fn read(project: &Project) -> Brief {
         };
         brief.finding("Project contract", details, "recorded", path.clone());
         if let Some(record) = approved {
-            brief.findings.last_mut().unwrap().source_id =
-                Some(format!("Approved revision {}", record.revision));
+            brief.findings.last_mut().unwrap().source_id = Some(format!(
+                "Approved revision {}",
+                short_revision(&record.revision)
+            ));
             describe_runtime(&mut brief, record);
+            // Agents keep following the approved revision, so a draft that drifted from
+            // it is a decision waiting for the operator, not only a fact to report.
+            let short = short_revision(&record.revision);
+            let drifted = match record.draft {
+                super::runtime::Draft::Matches => None,
+                super::runtime::Draft::Changed => Some((
+                    format!(
+                        "The saved proposal differs from approved revision {short}. Work stays on that revision until a new one is approved."
+                    ),
+                    vec![crate::harness::FILE_NAME.to_owned()],
+                )),
+                super::runtime::Draft::Missing => Some((
+                    format!(
+                        "The saved proposal is gone from the workspace. Work stays on approved revision {short}, which can be read with `cellix harness revision`."
+                    ),
+                    Vec::new(),
+                )),
+                super::runtime::Draft::Unreadable => Some((
+                    format!(
+                        "The saved proposal no longer validates. Work stays on approved revision {short} until the file is fixed or replaced."
+                    ),
+                    vec![crate::harness::FILE_NAME.to_owned()],
+                )),
+            };
+            if let Some((reason, evidence)) = drifted {
+                brief.recommend(
+                    "review-changed-proposal",
+                    "Review the changed proposal",
+                    &reason,
+                    evidence,
+                    "Keep what agents follow in step with what you decided.",
+                    "Approve the proposal as a new revision with `cellix harness approve`, or restore the approved terms.",
+                );
+            }
         }
         if acceptance_criteria.is_empty() {
             brief.recommend(
@@ -562,9 +598,12 @@ pub fn read(project: &Project) -> Brief {
                     .get_or_insert_with(|| record.revision.clone());
             }
         }
-        brief
-            .recommendations
-            .retain(|r| !r.evidence.iter().any(|e| e == crate::harness::FILE_NAME));
+        // Only the recommendation about the drift itself may cite the changed file:
+        // it is the one thing the file now supports.
+        brief.recommendations.retain(|r| {
+            r.id.starts_with("review-changed-proposal-")
+                || !r.evidence.iter().any(|e| e == crate::harness::FILE_NAME)
+        });
     }
     brief.recommendations.sort_by_key(|r| r.priority != "high");
     brief.recommendations.truncate(5);
@@ -609,10 +648,17 @@ fn describe_runtime(brief: &mut Brief, record: &super::runtime::Approved) {
         brief.latest_evidence_at = brief.latest_evidence_at.max(Some(event.recorded_at));
     }
     if let Some(signal) = &record.recurring_finding {
+        // A gate is a sentence of its own: its closing stop ends ours too.
+        let stop = if signal.gate.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
         let detail = format!(
-            "Independent reviewers requested changes on {} separate tasks at the gate “{}”.",
+            "Independent reviewers requested changes on {} separate tasks at the gate “{}”{stop}",
             signal.tasks, signal.gate
         );
+        let short = short_revision(&record.revision);
         let receipts = signal
             .examples
             .keys()
@@ -633,10 +679,10 @@ fn describe_runtime(brief: &mut Brief, record: &super::runtime::Approved) {
             evidence.clone(),
         );
         brief.findings.last_mut().unwrap().source_id =
-            Some(format!("{} / {}", record.revision, receipts));
+            Some(format!("Revision {short} · receipts {receipts}"));
         brief.recommend(
             "review-recurring-finding", "Investigate a repeated review finding",
-            &format!("{detail} Review receipts on revision {} include {receipts}.", record.revision),
+            &format!("{detail} Review receipts on revision {short} include {receipts}."),
             evidence, "Identify a check that could reduce repeat corrections.",
             "Compare the cited findings and record whether a targeted earlier check is justified, while preserving the approved gate.",
         );
@@ -959,6 +1005,12 @@ fn manuscript(brief: &mut Brief, research: &Research) {
         brief.recommend("review-manuscript", "Review manuscript evidence", &format!("The section “{}” is flagged or still in draft.", section.title), vec![format!("{}:{}", section.file, section.line)],
             "Bring the argument and its evidence into agreement.", "Link the section's claims to a derivation, verified citation or completed experiment and record remaining limitations.");
     }
+}
+
+/// A revision ID as people read it: the first 12 of its 64 hex digits, as git shortens a
+/// commit. The full ID stays in the JSON and the receipts.
+fn short_revision(id: &str) -> &str {
+    id.get(..12).unwrap_or(id)
 }
 
 #[cfg(test)]

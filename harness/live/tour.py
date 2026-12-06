@@ -2426,7 +2426,7 @@ def approved_brief_scene(scratch, brief):
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
           expect="warehouse-takeover")
     for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40")]:
-        shoot(scene, [*command("Harness: Manage project"), ["until", "Approved revision"], ["until", "Choose pause"]],
+        shoot(scene, [*command("Harness: Manage project"), ["until", "Approved revision"], ["until", "Press Enter alone to close"]],
               cwd=root, size=size, expect="warehouse")
     # The review pattern belongs to this revision; the scheduling scenes below
     # approve a newer one, which retires it.

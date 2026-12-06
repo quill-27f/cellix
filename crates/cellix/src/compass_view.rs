@@ -648,6 +648,21 @@ impl Pen<'_> {
         }
     }
 
+    /// A hairline joining two places in the middle of row `r`, as a figure's edge.
+    fn connector(&mut self, r: u16, (from, to): (f32, f32), color: Rgb) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        if to > from
+            && let Some(grid) = self.grid.as_deref_mut()
+        {
+            grid.hairline(
+                Bounds::cells(from, f32::from(y) + 0.5, to - from, 0.0),
+                color,
+            );
+        }
+    }
+
     /// A rule across from `x` to `right`, `at` of a row under the top of row `r`.
     fn rule(&mut self, (x, r): (u16, u16), right: u16, at: f32) {
         let Some(y) = self.y(r) else {
@@ -3889,49 +3904,99 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
     r
 }
 
-/// Render each path from declared connections. A long path wraps with its arrows
-/// intact, so the narrow cell view preserves the same direction as the pixel view.
+/// Render each path from declared connections. Nodes stand in columns by their depth
+/// along the declared edges, each column as wide as its widest chip, with the arrows in
+/// equal gutters between, so a node shared by several paths lines up under itself. A
+/// cycle, or a figure wider than the page, falls back to each path as words with its
+/// arrows intact, so the narrow cell view keeps the same direction as the pixel view.
 fn architecture_figure(
     pen: &mut Pen,
     figure: &cellix_review::compass::architecture::Figure,
     (x, mut r, right): (u16, u16, u16),
 ) -> u16 {
+    use std::collections::BTreeMap;
+    const GUTTER: u16 = 3;
     let (text, accent, quiet) = (
         pen.theme.text.fg,
         pen.theme.accent,
         pen.theme.secondary_words(),
     );
-    pen.words(
-        (x, r),
-        "Configured model architecture",
-        (text, true, 100),
-        right,
-    );
+    let title = format!("Configured model architecture · {}", figure.source);
+    pen.words((x, r), &title, (text, false, 100), right);
     r += 1;
+    // The longest chain of declared edges that leads to each node. Paths never imply
+    // an edge, so consecutive names in one are exactly the declared connections.
+    let mut depth: BTreeMap<&str, u16> = BTreeMap::new();
     for path in &figure.paths {
-        let widths: Vec<_> = path
-            .iter()
-            .map(|name| {
-                let cells = unicode_width::UnicodeWidthStr::width(name.as_str()) as u16 + 2;
-                cells.max(pen.chip_wide(name).ceil() as u16)
-            })
-            .collect();
-        let gaps = path.len().saturating_sub(1) as u16 * 3;
-        if widths.iter().sum::<u16>() + gaps > right.saturating_sub(x) {
+        for name in path {
+            depth.entry(name.as_str()).or_insert(0);
+        }
+    }
+    let mut settled = false;
+    for _ in 0..=depth.len() {
+        let mut changed = false;
+        for path in &figure.paths {
+            for pair in path.windows(2) {
+                let next = depth[pair[0].as_str()] + 1;
+                let at = depth.get_mut(pair[1].as_str()).unwrap();
+                if *at < next {
+                    *at = next;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            settled = true;
+            break;
+        }
+    }
+    let wide = |pen: &Pen, name: &str| {
+        let cells = unicode_width::UnicodeWidthStr::width(name) as u16 + 2;
+        cells.max(pen.chip_wide(name).ceil() as u16)
+    };
+    let columns = depth.values().max().map_or(0, |d| d + 1);
+    let mut width = vec![0u16; usize::from(columns)];
+    for (name, d) in &depth {
+        let w = wide(pen, name);
+        width[usize::from(*d)] = width[usize::from(*d)].max(w);
+    }
+    let mut column_x = Vec::with_capacity(width.len());
+    let mut at = x;
+    for w in &width {
+        column_x.push(at);
+        at = at.saturating_add(*w + GUTTER);
+    }
+    let fits = at.saturating_sub(GUTTER) <= right;
+    for path in &figure.paths {
+        if !settled || !fits {
             r += pen.para((x, r), &path.join(" → "), (text, NOTE), right);
             continue;
         }
-        let mut at = x;
-        for (index, (node, width)) in path.iter().zip(widths).enumerate() {
+        let mut end = f32::from(x);
+        for (index, node) in path.iter().enumerate() {
+            let d = usize::from(depth[node.as_str()]);
             if index > 0 {
-                pen.words((at + 1, r), "→", (quiet, true, NOTE), right);
-                at += 3;
+                // A line from where the previous chip ends, through any column this edge
+                // skips, to its head in the gutter before the node. Cells draw it as
+                // box lines; pixels as a hairline, since the painted chip ends short of
+                // its cells.
+                let head = column_x[d] - 2;
+                if pen.cells() {
+                    let start = (end.ceil() as u16 + 1).min(head);
+                    let line = "─".repeat(usize::from(head - start));
+                    pen.words((start, r), &format!("{line}→"), (quiet, true, NOTE), right);
+                } else {
+                    pen.connector(r, (end + 0.6, f32::from(head) + 0.15), quiet);
+                    pen.words((head, r), "→", (quiet, true, NOTE), right);
+                }
             }
-            pen.chip_with_room((f32::from(at), r), node, accent, Some(at + width));
-            at += width;
+            let left = column_x[d];
+            end = pen.chip_with_room((f32::from(left), r), node, accent, Some(left + width[d]));
         }
         r += 1;
     }
+    // A row apart, so the button doesn't read as one more path of the figure.
+    r += 1;
     let label = format!("Open {}", figure.source);
     pen.button(
         (x, r),

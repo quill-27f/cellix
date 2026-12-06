@@ -612,8 +612,8 @@ fn manage_project() -> Result<String, String> {
     let root = workspace_root(None).map_err(|e| e.to_string())?;
     let history = History::read(&root).map_err(|e| e.to_string())?;
     let revision = history
-        .revisions
-        .last()
+        .head()
+        .and_then(|id| history.revision(id).ok())
         .ok_or("This workspace needs an approved harness. Open Harness: Set up project.")?;
     let status = leadership::inspect(&root, None).map_err(|e| e.to_string())?;
     let sequence = status["coordination"]["sequence"]
@@ -623,12 +623,17 @@ fn manage_project() -> Result<String, String> {
     let lead = status["coordination"]["lead"]
         .as_str()
         .unwrap_or("Unassigned");
+    // Short lines in the words people use: the workspace by name and the revision as
+    // git shortens a commit, so nothing breaks mid-word in a narrow side pane.
+    let name = root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     eprintln!(
-        "{}\n{}\nLead · {lead}\nWork · {}\nApproved revision · {}",
-        root.display(),
+        "{name}\n{}\nLead · {lead}\nWork · {}\nApproved revision · {}",
         revision.proposal.contract.objective,
         history.pause_record().map_or("Running", |_| "Paused"),
-        revision.id
+        revision.id.get(..12).unwrap_or(&revision.id)
     );
     if let Some(record) = history.pause_record() {
         eprintln!("Paused · {}", record.reason);
@@ -655,7 +660,7 @@ fn manage_project() -> Result<String, String> {
         Ok(line.trim().to_owned())
     };
     let choice = ask(
-        "Choose pause, resume, transfer, available, unavailable, evaluation, or press Enter to close.",
+        "\nType an action and press Enter:\n  pause  resume  transfer\n  available  unavailable\n  evaluation\nPress Enter alone to close.",
     )?;
     if choice.is_empty() {
         return Ok("Closed project management.".into());

@@ -252,6 +252,20 @@ fn compass_tracks_approved_revisions_coordination_and_historical_outcome_evidenc
     assert!(plain.contains("Accepted outcome (historical): Validate importer"));
     assert!(plain.contains("validation.txt"));
     let current = brief();
+    // The drift is a decision for the operator: the Brief recommends it, citing the
+    // changed file, even though other evidence from that file is withheld.
+    let drift = current["brief"]["recommendations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["title"] == "Review the changed proposal")
+        .cloned()
+        .unwrap_or_else(|| panic!("{current}"));
+    assert_eq!(drift["evidence"], json!([cellix::harness::FILE_NAME]));
+    assert!(
+        drift["reason"].as_str().unwrap().contains(&rev[..12]),
+        "{drift}"
+    );
     let findings = current["brief"]["findings"].as_array().unwrap();
     assert!(
         findings

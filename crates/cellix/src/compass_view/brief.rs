@@ -16,21 +16,23 @@ fn status(state: Option<&State>) -> &'static str {
     }
 }
 
+/// A row of buttons, wrapping at `right`. The one main action of a row is filled and the
+/// rest are quiet; keyboard focus inverts a button, so it shows on either kind.
 fn controls(
     pen: &mut Pen,
     page: &Page,
     (left, row, right): (u16, u16, u16),
-    actions: Vec<(&str, Hit)>,
+    actions: Vec<(&str, Hit, bool)>,
 ) -> u16 {
     let (mut x, mut r) = (left, row);
-    for (label, hit) in actions {
+    for (label, hit, main) in actions {
         let width = pen.button_width(label);
         if x > left && x + width > right {
             x = left;
             r += 1;
         }
         let focused = page.brief.focus.as_ref() == Some(&hit);
-        x = pen.button((x, r), label, focused, hit) + 1;
+        x = pen.button((x, r), label, main != focused, hit) + 1;
     }
     r + 1
 }
@@ -76,30 +78,34 @@ fn recommendation(
     let mut actions = Vec::new();
     if !page.brief.preview {
         if state.is_none() {
-            let select = if page.brief.selected.get(&rec.id) == Some(rec) {
-                "Selected"
-            } else {
-                "Select"
-            };
+            // A picked recommendation says so in its filled button; the bulk bar above
+            // then holds the main action for all of them.
+            let picked = page.brief.selected.get(&rec.id) == Some(rec);
             actions.extend([
-                (select, Hit::BriefSelect(rec.id.clone())),
+                // The check mark is the state; solid fill stays for actions.
+                (
+                    if picked { "✓ Selected" } else { "Select" },
+                    Hit::BriefSelect(rec.id.clone()),
+                    false,
+                ),
                 if approved {
-                    ("Schedule work", action(BriefAction::Schedule))
+                    ("Schedule work", action(BriefAction::Schedule), !picked)
                 } else {
-                    ("Request work", action(BriefAction::Request))
+                    ("Request work", action(BriefAction::Request), !picked)
                 },
-                ("Defer", action(BriefAction::Defer)),
-                ("Ignore", action(BriefAction::Ignore)),
+                ("Defer", action(BriefAction::Defer), false),
+                ("Ignore", action(BriefAction::Ignore), false),
             ]);
         } else if matches!(state, Some(State::Ignored | State::Deferred)) {
-            actions.push(("Restore", action(BriefAction::Restore)));
+            actions.push(("Restore", action(BriefAction::Restore), true));
         } else if state != Some(&State::Blocked) {
-            if approved && state == Some(&State::AwaitingApproval) {
-                actions.push(("Schedule work", action(BriefAction::Schedule)));
+            let schedule = approved && state == Some(&State::AwaitingApproval);
+            if schedule {
+                actions.push(("Schedule work", action(BriefAction::Schedule), true));
             }
-            actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone())));
+            actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), !schedule));
         }
-        actions.push(("Discuss", action(BriefAction::Discuss)));
+        actions.push(("Discuss", action(BriefAction::Discuss), false));
     }
     actions.push((
         if expanded {
@@ -108,6 +114,7 @@ fn recommendation(
             "View evidence"
         },
         Hit::BriefExpand(rec.id.clone()),
+        false,
     ));
     r = controls(pen, page, (x, r, right), actions);
     let details_start = r;
@@ -312,6 +319,7 @@ pub(super) fn project_brief(
                 vec![(
                     "Open project journal",
                     Hit::BriefEvidence(cellix_review::compass::LOG.into()),
+                    false,
                 )],
             );
         }
@@ -422,6 +430,7 @@ pub(super) fn project_brief(
                     "Select all"
                 },
                 Hit::BriefSelectAll,
+                false,
             )];
             if selected > 0 {
                 buttons.push((
@@ -431,8 +440,9 @@ pub(super) fn project_brief(
                     } else {
                         Hit::BriefRequestSelected
                     },
+                    true,
                 ));
-                buttons.push(("Ignore selected", Hit::BriefIgnoreSelected));
+                buttons.push(("Ignore selected", Hit::BriefIgnoreSelected, false));
             }
             r = controls(pen, page, (x, r, right), buttons) + 1;
         }
@@ -456,7 +466,12 @@ pub(super) fn project_brief(
             } else {
                 format!("Show all {} recommendations", brief.recommendations.len())
             };
-            r = controls(pen, page, (x, r, right), vec![(&label, Hit::BriefShowAll)]);
+            r = controls(
+                pen,
+                page,
+                (x, r, right),
+                vec![(&label, Hit::BriefShowAll, false)],
+            );
         }
     }
     r.max(findings_end)

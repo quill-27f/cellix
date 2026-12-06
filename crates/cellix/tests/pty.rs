@@ -5569,7 +5569,7 @@ fn revision_evaluation_links_repeated_review_findings_without_counting_task_acti
     let guidance = repeated(&observed).unwrap();
     assert_eq!(guidance["evidence"], json!([file]));
     let reason = guidance["reason"].as_str().unwrap();
-    for witness in [gate, revision.as_str(), "2 separate tasks", "first, second"] {
+    for witness in [gate, &revision[..12], "2 separate tasks", "first, second"] {
         assert!(reason.contains(witness), "{reason}");
     }
     let report = cli(&["harness", "evaluate", &revision]);

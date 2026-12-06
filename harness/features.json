@@ -10134,5 +10134,12 @@
     "title": "Pause, resume, transfer and set provider availability from one Manage harness screen",
     "test": "managing_the_project_uses_its_approved_head_for_pause_resume_and_leadership",
     "passes": true
+  },
+  {
+    "id": "compass-architecture-columns",
+    "milestone": 22,
+    "title": "Line up a declared model figure's shared nodes in columns by depth",
+    "test": "a_declared_model_figure_lines_up_shared_nodes_by_depth",
+    "passes": true
   }
 ]

@@ -6553,3 +6553,39 @@ The PTY test `managing_the_project_uses_its_approved_head_for_pause_resume_and_l
 pauses and resumes with reasons, transfers the lead twice and restores a provider,
 checking each through `harness control` and `harness leadership`. Tour scenes 254
 and 255 render it wide and narrow.
+
+## Brief, figure and Manage screen after visual review (2026-12-06)
+
+The ui-expert review of the thirteen harness and Brief scenes found that a picked
+recommendation looked like an unpicked one and nothing marked the main action. Each
+recommendation now has one filled action: Schedule work (or Request work), or
+Schedule selected is the only filled button in the bulk bar; a picked recommendation
+says "✓ Selected" in a quiet button, so solid fill always means an action. Keyboard
+focus inverts a button so it still shows. Revision IDs in the Brief are
+12 characters, a quoted gate that ends with its own stop gets no second one, and an
+approved project whose saved proposal changed, went missing or no longer validates
+now gets a "Review the changed proposal" recommendation rather than only a finding.
+The second review caught that the Brief's existing filter, which withholds evidence
+from a drifted file, removed that recommendation too; it is exempt now, and the
+operator PTY test asserts it, citing the file and the 12-character revision.
+
+The configured architecture figure stands nodes in columns by their depth along the
+declared edges, so a node shared by paths lines up under itself, with connectors from
+each chip's painted end (box lines on the cell tier). A cycle or a figure wider than
+the page falls back to the path in words. Its Open button stands a row below the
+figure. Drawing one node per name with fan-out and fan-in, as the reviewer asked, is
+left for later. New App test:
+`a_declared_model_figure_lines_up_shared_nodes_by_depth`.
+
+The Manage screen shows the workspace by name and a 12-character revision, reads the
+approved head rather than the last revision, and lists its actions on short lines of
+their own, so none breaks across the pane's edge.
+Tour scene 257 now runs before the scheduling scenes approve a newer revision; it had
+failed pinning against a stale head.
+
+Left for later, all older than these features: the All projects timeline's change-of-
+plan branch floats under its lane, in-page tab underlines are placed by cells, the
+status bar shows editor details on a Compass page, the welcome page's "Click a file on
+the left" with the sidebar closed, "0 of 0 runs done" in Research's sidebar, the
+terminal pane's bottom inset, the setup survey printing the proposal's JSON, "View evidence" as a button rather than
+a link, and one gap and padding for every button row.

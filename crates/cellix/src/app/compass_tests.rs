@@ -1947,6 +1947,39 @@ fn compass_draws_only_declared_model_connections_and_opens_their_configuration()
     }
 }
 
+/// A node several declared paths share stands in one column on every row, and so does
+/// the node they join at: the figure reads as one graph, not unrelated lines.
+#[test]
+fn a_declared_model_figure_lines_up_shared_nodes_by_depth() {
+    let dir = research_project();
+    let root = dir.path();
+    fs::remove_dir_all(root.join("paper")).unwrap();
+    fs::write(root.join("model.json"), r#"{"architecture":{
+        "components":[{"id":"tokens","label":"Input tokens"},{"id":"encoder","label":"Encoder"},
+          {"id":"head","label":"Retrieval head"},{"id":"cls","label":"Classifier"},{"id":"metrics","label":"Metrics"}],
+        "edges":[{"from":"tokens","to":"encoder"},{"from":"encoder","to":"head"},
+          {"from":"encoder","to":"cls"},{"from":"head","to":"metrics"},{"from":"cls","to":"metrics"}]}}"#).unwrap();
+    let mut app = App::new(root.to_path_buf(), (170, 70));
+    track_research(&mut app);
+    let text = open_research(&mut app).text();
+    let column = |line: &str, word: &str| line.find(word).map(|at| line[..at].chars().count());
+    let rows: Vec<_> = text.lines().filter(|l| l.contains("Encoder")).collect();
+    assert_eq!(rows.len(), 3, "{text}");
+    let encoder: Vec<_> = rows.iter().map(|l| column(l, "Encoder")).collect();
+    assert!(
+        encoder.iter().all(|c| c.is_some() && *c == encoder[0]),
+        "{text}"
+    );
+    let metrics: Vec<_> = rows.iter().filter_map(|l| column(l, "Metrics")).collect();
+    assert_eq!(metrics.len(), 2, "{text}");
+    assert_eq!(metrics[0], metrics[1], "{text}");
+    for row in &rows[1..] {
+        let after = column(row, "Encoder").unwrap() + "Encoder".len();
+        let arrow = row.chars().skip(after).position(|c| c == '→');
+        assert!(arrow.is_some(), "{row}");
+    }
+}
+
 /// A figure: its caption, and where there are no pixels a button that opens its picture,
 /// found as LaTeX finds it.
 #[test]
