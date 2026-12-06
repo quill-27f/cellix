@@ -301,6 +301,10 @@ pub struct Row {
     /// Where each table cell's words end in the source, just past their last letter: with
     /// `cells`, what a selection has to hold to take a cell whole.
     pub cell_ends: Vec<usize>,
+    /// Where each cell's trailing spaces end in the source: its closing bar, or the line's
+    /// end. A cell's words are shown trimmed, but a caret after a space just typed at their
+    /// end is still in that cell, and typing goes in there.
+    pub cell_pads: Vec<usize>,
     pub table: Option<TableRow>,
     /// A picture that starts on this row, as an index into the page's figures, and its
     /// column.
@@ -336,6 +340,7 @@ impl Row {
             checkbox: None,
             cells: Vec::new(),
             cell_ends: Vec::new(),
+            cell_pads: Vec::new(),
             table: None,
             figure: None,
             target: None,
@@ -353,6 +358,16 @@ impl Row {
         ranges.iter().any(|(from, to)| *from <= start && end <= *to)
     }
 
+    /// Whether `pos` is in a cell's trailing spaces, past its last word and up to its
+    /// closing bar, and in which cell.
+    fn in_cell_padding(&self, pos: usize) -> Option<usize> {
+        self.table.as_ref()?;
+        let index = self.cell_holding(pos)?;
+        let end = *self.cell_ends.get(index)?;
+        let pad = *self.cell_pads.get(index)?;
+        (end < pos && pos <= pad).then_some(index)
+    }
+
     /// The cell a source position is in.
     pub(crate) fn cell_holding(&self, pos: usize) -> Option<usize> {
         self.cells.iter().rposition(|start| *start <= pos)
@@ -367,6 +382,27 @@ impl Row {
     }
 
     fn caret_x(&self, pos: usize) -> f32 {
+        // In a cell's trailing spaces: past its last letter by as many spaces, kept in the
+        // cell's own column.
+        if let (Some(table), Some(index)) = (&self.table, self.in_cell_padding(pos)) {
+            let end = self.cell_ends[index];
+            let last = self.glyphs.iter().find(|g| g.at == Some(end - 1));
+            let space = self
+                .glyphs
+                .iter()
+                .find(|g| g.ch == ' ' && g.at.is_some())
+                .map_or(1.0, |g| g.advance);
+            let from = last.map_or_else(
+                || table.caret_of(index).unwrap_or(self.lead),
+                |g| g.x + g.advance,
+            );
+            let right = table
+                .spans
+                .get(index)
+                .and_then(|(_, to)| table.columns.get(*to))
+                .map_or(f32::MAX, |edge| edge - CELL_PADDING);
+            return (from + space * (pos - end) as f32).min(right.max(from));
+        }
         if let (Some(table), Some(index)) = (&self.table, self.cell_holding(pos))
             && self.cell_is_empty(index)
             && let Some(x) = table.caret_of(index)
@@ -1321,7 +1357,32 @@ fn table(
         .collect();
     let ruled = context.measure.in_cells();
     let room = (context.block_width(width), width);
+    // Each cell's closing bar in the source, or its line's end: where its padding ends.
+    let pads: Vec<Vec<usize>> = (0..parsed.len())
+        .map(|index| {
+            let source = if index == 0 { 0 } else { index + 1 };
+            let (offset, line) = lines[source];
+            let bars: Vec<usize> = line
+                .chars()
+                .enumerate()
+                .filter(|(_, c)| *c == '|')
+                .map(|(at, _)| offset + at)
+                .collect();
+            let end = offset + line.chars().count();
+            starts[index]
+                .iter()
+                .map(|start| bars.iter().copied().find(|bar| bar >= start).unwrap_or(end))
+                .collect()
+        })
+        .collect();
+    let lines_starts = starts.clone();
+    let from = rows.len();
     place_table(parsed, starts, &places, (&aligns, room, ruled), &[], rows);
+    for row in &mut rows[from..] {
+        if let Some(index) = lines_starts.iter().position(|s| *s == row.cells) {
+            row.cell_pads = pads[index].clone();
+        }
+    }
 }
 
 /// The room a list's marker has before its words, in cells: a bullet, a number, or a task's
@@ -2941,7 +3002,9 @@ pub fn locate(rows: &[Row], pos: usize) -> (usize, f32) {
         } else {
             pos < row.end
         };
-        if row.stop && inside {
+        // A table row also holds its cells' trailing spaces, past where its words end.
+        let padded = row.in_cell_padding(pos).is_some();
+        if row.stop && (inside || padded) {
             let index = table_part(rows, index, pos);
             return (index, rows[index].caret_x(pos));
         }
@@ -3103,9 +3166,13 @@ pub fn snap(rows: &[Row], pos: usize) -> usize {
     {
         return pos;
     }
-    // A row's end and a glyph's own place are places already. Going through `x` for them
-    // can land elsewhere, as at the end of a reference shown as its number.
-    if pos == row.end || row.glyphs.iter().any(|g| g.at == Some(pos)) {
+    // A row's end, a glyph's own place and a cell's trailing spaces are places already.
+    // Going through `x` for them can land elsewhere, as at the end of a reference shown as
+    // its number, or in the next cell or row after a space typed at a cell's end.
+    if pos == row.end
+        || row.glyphs.iter().any(|g| g.at == Some(pos))
+        || row.in_cell_padding(pos).is_some()
+    {
         return pos;
     }
     row.position_at(x)

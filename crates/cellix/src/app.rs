@@ -26516,6 +26516,8 @@ mod spacing_tests;
 #[cfg(test)]
 mod strip_tests;
 #[cfg(test)]
+mod table_typing_tests;
+#[cfg(test)]
 mod theme_tests;
 #[cfg(test)]
 mod todos_tests;

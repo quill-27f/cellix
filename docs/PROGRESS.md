@@ -6599,3 +6599,16 @@ is the fill now; the word keeps the bar's ground, is in the accent (which the ce
 tier shows too), and is centred in the chip. `the_zoom_bar_says_fit_once_and_a_percentage_when_zoomed`
 now checks the word's cells keep the bar's ground and its colour; it fails on the old
 code. Scenes 90 and 91 were shot again.
+
+## Typing a space in a table cell stays in that cell (2026-12-06)
+
+You reported that a space typed in a Markdown table's third cell went into the first.
+A cell's words are shown trimmed, and a table row's layout ended at its last cell's
+last letter, so a caret just after a space typed at a cell's end had no place: `snap`
+moved it before the next keystroke, into another cell or the row below. Each table
+row now records where every cell's trailing spaces end (its closing bar), and
+`locate`, `snap` and the caret's column treat those positions as inside the cell,
+the caret standing a space further on. App tests
+`a_space_typed_in_a_tables_third_cell_stays_in_that_cell` and `…_on_pixels` type
+" and more" after the last cell's words and " too" after a middle cell's; both
+failed before. HTML tables, laid out by another path, aren't changed.
