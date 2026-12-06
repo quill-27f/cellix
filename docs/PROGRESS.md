@@ -6421,3 +6421,18 @@ other delegated from stdio to a held native worker through the live broker and
 retrieved its result for a four-row scoring fixture. Provider programs were
 deterministic stand-ins. Authenticated Desktop chat, the Code tab and a real
 model executing assigned work still require their own validation.
+
+## Worker reports update unchanged native leaf To-dos
+
+Reporting implementation now records an intent for the existing To-do before
+conditionally closing a matching leaf. A grouped or reassigned item keeps its
+state. An interrupted append can be retried through the worker's existing turn or
+`harness native sync-todo`. A reopened item stays open after receipt replay.
+
+Three guarded tests passed. The journal fixture covered restart, a lost reply,
+a competing append, a grouped item and replacement with a byte-identical file
+on another inode. The real broker/stdio fixtures exercised the shared Finish
+path, confirmed that a measured leaf was done while its acceptance remained
+unverified, and continued to accept it only after the existing evidence checks.
+The rework fixture now explicitly reopens both reported tasks before authorizing
+a replacement attempt. The provider programs were deterministic stand-ins.

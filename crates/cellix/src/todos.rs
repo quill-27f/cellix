@@ -153,6 +153,7 @@ pub struct Todos {
     /// How many bytes of the log the items have read: the log only grows, a line an append,
     /// so a reload reads what came since rather than the whole of a long history.
     read: u64,
+    event_count: usize,
     /// The number the next to-do the log gains gets, as the whole read would give it.
     next: u64,
 }
@@ -169,12 +170,14 @@ impl Todos {
         self.seen = store::changed(root);
         match store::load_from(root, 0) {
             Some((events, read)) => {
+                self.event_count = events.len();
                 (self.items, self.next) = store::replay(&events);
                 self.read = read;
             }
             None => {
                 self.items.clear();
                 self.read = 0;
+                self.event_count = 0;
                 self.next = 1;
             }
         }
@@ -333,7 +336,8 @@ impl Todos {
             && seen.is_some_and(|(_, len)| len > self.read)
             && let Some((events, read)) = store::load_from(root, self.read)
         {
-            store::apply_to(&mut self.items, &mut self.next, &events);
+            store::apply_to_at(&mut self.items, &mut self.next, &events, self.event_count);
+            self.event_count += events.len();
             self.read = read;
             // A Cellix from before numbers may have added one meanwhile.
             self.keep_numbers(root);

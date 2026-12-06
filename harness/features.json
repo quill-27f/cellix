@@ -10078,5 +10078,12 @@
     "title": "Scope external stdio workers to approved assignments and share delivery ownership with native sessions",
     "test": "external_participants_share_pinned_assignments_without_replay_or_privilege_escalation",
     "passes": true
+  },
+  {
+    "id": "harness-reported-leaf-todo",
+    "milestone": 24,
+    "title": "Reflect implementation in an unchanged native leaf and preserve groups and reopened work",
+    "test": "conditional_leaf_completion_recovers_without_reclosing_reopened_or_changed_work",
+    "passes": true
   }
 ]

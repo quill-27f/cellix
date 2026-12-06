@@ -235,6 +235,15 @@ pub enum Event {
     /// they're the log's own. A Cellix from before numbers skips the line, as it skips any
     /// it can't read.
     Number { at: u64, numbers: Vec<Numbered> },
+    /// An implementation report for one unchanged leaf at a witnessed journal position.
+    /// The operation ID lets the sender recognize a completed append after interruption.
+    FinishLeaf {
+        at: u64,
+        id: String,
+        operation: String,
+        expected_events: usize,
+        number: u64,
+    },
     /// One item changed state.
     Set { at: u64, id: String, state: State },
     /// A parent and every child of it changed state at once: the parent's box.
@@ -266,6 +275,7 @@ impl Event {
     pub fn at(&self) -> u64 {
         match self {
             Event::Add { at, .. }
+            | Event::FinishLeaf { at, .. }
             | Event::Set { at, .. }
             | Event::Group { at, .. }
             | Event::Edit { at, .. }
@@ -367,7 +377,7 @@ pub fn list_from(events: &[Event]) -> Vec<Item> {
 pub fn replay(events: &[Event]) -> (Vec<Item>, u64) {
     let mut items = Vec::new();
     let mut next = 1;
-    apply_to(&mut items, &mut next, events);
+    apply_to_at(&mut items, &mut next, events, 0);
     (items, next)
 }
 
@@ -410,6 +420,19 @@ fn take_number(next: &mut u64, wanted: Option<u64>) -> u64 {
 /// ids are found again in one pass first, and each item's shown state follows its children's,
 /// as after a whole read.
 pub fn apply_to(items: &mut Vec<Item>, next: &mut u64, events: &[Event]) {
+    // Existing callers without a journal cursor can replay ordinary edits.
+    // A conditional report needs a known position before changing any state.
+    let start = (items.is_empty() && *next == 1).then_some(0);
+    append_events(items, next, events, start);
+}
+
+/// Apply a suffix whose preceding event count is known, including conditional
+/// harness reports. When another native writer won the append, the report is inert.
+pub fn apply_to_at(items: &mut Vec<Item>, next: &mut u64, events: &[Event], start: usize) {
+    append_events(items, next, events, Some(start));
+}
+
+fn append_events(items: &mut Vec<Item>, next: &mut u64, events: &[Event], start: Option<usize>) {
     // Where each id is, once, so an event about it doesn't look through the list: five
     // thousand adds looked through five thousand items each, on every read of the log, and
     // every agent's edit makes a running Cellix read it again.
@@ -417,8 +440,9 @@ pub fn apply_to(items: &mut Vec<Item>, next: &mut u64, events: &[Event]) {
     for (at, item) in items.iter().enumerate() {
         ids.insert(item.id.clone(), at);
     }
-    for event in events {
-        apply(items, &mut ids, next, event);
+    for (offset, event) in events.iter().enumerate() {
+        let position = start.and_then(|start| start.checked_add(offset));
+        apply(items, &mut ids, next, event, position);
     }
     let shown = effective_states(items);
     for (item, state) in items.iter_mut().zip(shown) {
@@ -496,7 +520,13 @@ fn reindex(items: &[Item], ids: &mut HashMap<String, usize>) {
     );
 }
 
-fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, next: &mut u64, event: &Event) {
+fn apply(
+    items: &mut Vec<Item>,
+    ids: &mut HashMap<String, usize>,
+    next: &mut u64,
+    event: &Event,
+    position: Option<usize>,
+) {
     match event {
         Event::Add {
             at,
@@ -552,6 +582,20 @@ fn apply(items: &mut Vec<Item>, ids: &mut HashMap<String, usize>, next: &mut u64
                     items[at].kept = true;
                 }
                 *next = (*next).max(given.number + 1);
+            }
+        }
+        Event::FinishLeaf {
+            id,
+            expected_events,
+            number,
+            ..
+        } => {
+            if Some(*expected_events) == position
+                && let Some(&at) = ids.get(id)
+                && items[at].number == *number
+                && !items.iter().any(|item| item.parent.as_deref() == Some(id))
+            {
+                items[at].state = State::Done;
             }
         }
         Event::Set { id, state, .. } => {

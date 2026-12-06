@@ -4545,3 +4545,22 @@ no control of its host process, billing or filesystem sandbox. Workspace files
 and MCP input cannot issue a grant. A process with unrestricted access to the
 operator's Unix account can still read its credential files and change local
 settings. Isolate that process with separate OS permissions when needed.
+
+
+### Synchronizing reported implementation into a leaf To-do
+
+Schema 11 records the intended native To-do update on the reported assignment
+before attempting the append. The operation references the workspace, revision,
+To-do ID and attempt. It witnesses the exact native journal prefix and To-do
+number. The `finish_leaf` event updates a single leaf only at the witnessed
+event ordinal. A new child or an intervening append leaves the project state as
+the native authors recorded it. The operator can inspect `todo_update` and use
+`harness native sync-todo` to recover an interrupted write. Finding the
+original operation after a restart acknowledges it without appending another
+closure. Releasing the attempt fences further writes.
+
+The implementation report survives a skipped or failed To-do update. The
+acceptance receipt still requires independent evidence from the configured
+gates. Existing histories without an intent keep their original native To-do
+state. Older readers of the native To-do log skip its new event. The current
+To-dos view supplies its journal cursor for incremental replay.

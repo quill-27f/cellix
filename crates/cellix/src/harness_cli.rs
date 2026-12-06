@@ -44,6 +44,7 @@ Unix approval records:
        cellix harness external revoke GRANT
        cellix harness assignment bind TODO_ID LEAD WORKER [OPTIONS]
        cellix harness native delegate|pull|ack|finish TODO_ID ATTEMPT [--workspace DIR]
+       cellix harness native sync-todo TODO_ID ATTEMPT
        cellix harness native reconcile TODO_ID REASON
        cellix harness control
        cellix harness pause REQUEST_ID REASON

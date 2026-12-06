@@ -1,6 +1,7 @@
 //! An operator binds existing native sessions to one pinned To-do. The broker
 //! serves the handoff within an existing turn. Delivery, acknowledgement and
 //! reported completion stay distinct from the project's evidence-based acceptance.
+pub use super::leaf_completion::synchronize as synchronize_todo;
 mod native;
 pub(crate) use native::serve;
 pub use native::{Request, request};
@@ -131,6 +132,8 @@ pub struct Binding {
     pub reconciliation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_report: Option<WorkerReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) todo_completion: Option<super::leaf_completion::Intent>,
 }
 
 impl Binding {
@@ -283,6 +286,14 @@ pub(super) fn validate(record: &History) -> io::Result<()> {
                 })
             {
                 return Err(invalid("inconsistent native delivery events"));
+            }
+            if let Some(intent) = &binding.todo_completion {
+                if record.schema_version < 11
+                    || !binding.events.iter().any(|e| e.state == State::Reported)
+                {
+                    return Err(invalid("To-do completion requires a reported attempt"));
+                }
+                intent.validate(&record.workspace, binding)?;
             }
             if let Some(report) = &binding.worker_report {
                 report.check()?;
@@ -531,6 +542,7 @@ pub fn prepare(
         events: Vec::new(),
         reconciliation: None,
         worker_report: None,
+        todo_completion: None,
     };
     check_work(root, &history, &binding)?;
     Ok(binding)
@@ -739,6 +751,9 @@ pub(super) fn act_as(
                 "worktree":binding.worker.worktree,"constraints":binding.constraints,"stage":routing,"task_dependencies":pin.task_dependencies,
                 "reviews":reviews, "other_review_count":matching.count(),"checklist":outcomes::checklist(history,task)?});
         }
+        let completion = (action == Action::Finish)
+            .then(|| super::leaf_completion::plan(root, history, binding))
+            .transpose()?;
         let current = history
             .bindings
             .get_mut(task)
@@ -747,12 +762,16 @@ pub(super) fn act_as(
         current.transition(after);
         if after == State::Reported {
             current.worker_report = report;
-            if current.worker_report.is_some() {
-                history.schema_version = history.schema_version.max(10);
-            }
+            current.todo_completion = completion;
+            history.schema_version = history.schema_version.max(11);
         }
         Ok(true)
     })?;
+    if action == Action::Finish {
+        output["todo_update"] = json!(
+            synchronize_todo(root, task, attempt).unwrap_or_else(|_| "retry_required".into())
+        );
+    }
     Ok(output)
 }
 
@@ -880,6 +899,7 @@ mod tests {
             events: vec![],
             reconciliation: None,
             worker_report: None,
+            todo_completion: None,
         };
         check_checkouts(&main, &binding).unwrap();
         assert!(check_checkouts(&linked, &binding).is_err());

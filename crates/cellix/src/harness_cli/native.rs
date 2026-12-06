@@ -60,6 +60,12 @@ pub(super) fn command(args: &[&str]) -> io::Result<String> {
             scheduler::bind(&root, grant, leader, consumer)?;
             serde_json::to_value(scheduler::for_task(&root, task)?)?
         }
+        ["sync-todo", task, attempt] => {
+            let attempt = attempt
+                .parse()
+                .map_err(|_| io::Error::other("give the reported attempt number"))?;
+            serde_json::json!({"task":task,"attempt":attempt,"todo_update":scheduler::synchronize_todo(&root,task,attempt)?})
+        }
         ["reconcile", task, reason] => {
             let shown = scheduler::for_task(&root, task)?
                 .ok_or_else(|| io::Error::other("unknown native binding"))?;

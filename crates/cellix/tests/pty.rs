@@ -3599,6 +3599,24 @@ fn cellix_todo_changes_the_list_a_running_cellix_shows() {
     run(&["todo", "set", "Write the notes", "done"]);
     screen.wait_for("Show 1 done");
 
+    run(&["todo", "add", "Render the report"]);
+    screen.wait_for("#2 Render the");
+    let events = cellix_review::todos::load(dir.path());
+    let items = cellix_review::todos::list_from(&events);
+    let item = cellix_review::todos::find(&items, "Render the report").unwrap();
+    cellix_review::todos::record(
+        dir.path(),
+        &cellix_review::todos::Event::FinishLeaf {
+            at: cellix_review::todos::now(),
+            id: item.id.clone(),
+            operation: "screen-fixture".into(),
+            expected_events: events.len(),
+            number: item.number,
+        },
+    )
+    .unwrap();
+    screen.wait_for("Show 2 done");
+
     screen.send(b"\x11"); // Ctrl+Q
     screen.wait_exit();
 }
@@ -6129,12 +6147,19 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
         assert_eq!(retry["delivery"], "offered");
         assert!(retry.get("handoff").is_none());
         action(worker_session, "ack", &task, &format!("ack-{seq}"), true);
-        action(
+        let report = action(
             worker_session,
             "finish",
             &task,
             &format!("finish-{seq}"),
             true,
+        );
+        assert_eq!(report["todo_update"], "leaf_completion_recorded");
+        assert_eq!(
+            cellix_review::todos::find(&cellix_review::todos::list(&root), &task)
+                .unwrap()
+                .state,
+            cellix_review::todos::State::Done
         );
         assert_eq!(json(&["native", "show", &task])["state"], "reported");
         assert_eq!(json(&["acceptance", "show", &task])["status"], "unverified");
@@ -6157,7 +6182,6 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
                 serde_json::to_vec(&rows).unwrap(),
             )
             .unwrap();
-            cellix_review::todos::set(&root, &task, cellix_review::todos::State::Done).unwrap();
             confirm(&["accept", &task, "--evidence", "measured.json"], "accept");
             assert_eq!(json(&["acceptance", "show", &task])["status"], "accepted");
             let dependent = [
@@ -6186,8 +6210,18 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
                 ],
                 "confirm",
             );
-            cellix_review::todos::set(&root, &task, cellix_review::todos::State::Doing).unwrap();
         }
+        cellix_review::todos::set(&root, &task, cellix_review::todos::State::Doing).unwrap();
+        assert_eq!(
+            json(&["native", "sync-todo", &task, "1"])["todo_update"],
+            "leaf_completion_recorded"
+        );
+        assert_eq!(
+            cellix_review::todos::find(&cellix_review::todos::list(&root), &task)
+                .unwrap()
+                .state,
+            cellix_review::todos::State::Doing
+        );
         confirm(
             &[
                 "native",
@@ -6272,7 +6306,23 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
         mixed
     );
     action(&claude, "ack", &mixed, "mixed-ack", true);
-    action(&claude, "finish", &mixed, "mixed-finish", true);
+    let child = cellix_review::todos::add(
+        &root,
+        "Independent child task",
+        "you",
+        "you",
+        Some(&mixed),
+        "",
+    )
+    .unwrap();
+    let reported = action(&claude, "finish", &mixed, "mixed-finish", true);
+    assert_eq!(reported["todo_update"], "group_has_children");
+    assert_eq!(
+        cellix_review::todos::find(&cellix_review::todos::list(&root), &child)
+            .unwrap()
+            .state,
+        cellix_review::todos::State::Todo
+    );
     let result = desktop.call(serde_json::json!({"operation":"status","task":mixed,"attempt":1}));
     assert_eq!(
         result["structuredContent"]["worker_report"]["artifacts"][0],

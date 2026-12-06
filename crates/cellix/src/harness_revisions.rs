@@ -2,6 +2,7 @@
 //! inputs to the broker; they never authorize a process, payment or acceptance.
 pub mod evaluation;
 pub mod leadership;
+mod leaf_completion;
 
 pub mod external;
 pub mod outcomes;
@@ -260,7 +261,7 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=7 | 9..=10)
+        if !matches!(history.schema_version, 1..=7 | 9..=11)
             || history.schema_version < 10 && !history.worker_grants.is_empty()
             || history.schema_version < 9 && !history.stage_links.is_empty()
             || (history.schema_version < 2 && !history.coordination.is_empty())
@@ -475,8 +476,18 @@ pub struct WorkLog {
 /// Read the same To-do event format as the workspace. A non-regular input or
 /// incomplete history fails closed before pinning or computing dispatch eligibility.
 pub fn work_log(root: &Path) -> io::Result<WorkLog> {
+    read_work_log(open_work_log(root, None)?)
+}
+
+fn open_work_log(root: &Path, expected: Option<&Workspace>) -> io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd};
     let project = File::open(root)?;
+    let dir = project.metadata()?;
+    if expected
+        .is_some_and(|workspace| workspace.device != dir.dev() || workspace.inode != dir.ino())
+    {
+        return Err(invalid("workspace changed before To-do completion"));
+    }
     // SAFETY: only static, single-component names are opened; successful descriptors
     // are owned by one File. Pin the directory descriptor before opening the log.
     let open = |parent: &File, name: &std::ffi::CStr, flags| {
@@ -484,7 +495,7 @@ pub fn work_log(root: &Path) -> io::Result<WorkLog> {
             libc::openat(
                 parent.as_raw_fd(),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | flags,
+                libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | flags,
             )
         };
         if fd < 0 {
@@ -493,13 +504,38 @@ pub fn work_log(root: &Path) -> io::Result<WorkLog> {
             Ok(unsafe { File::from_raw_fd(fd) })
         }
     };
-    let folder = open(&project, c".cellix", libc::O_DIRECTORY)?;
-    let file = open(&folder, c"todos.jsonl", 0)?;
-    if file.metadata()?.nlink() != 1 {
+    let folder = open(&project, c".cellix", libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let access = if expected.is_some() {
+        libc::O_RDWR | libc::O_APPEND
+    } else {
+        libc::O_RDONLY
+    };
+    let file = open(&folder, c"todos.jsonl", access)?;
+    let meta = file.metadata()?;
+    if expected.is_some() {
+        let dir = folder.metadata()?;
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        if !meta.is_file()
+            || meta.uid() != uid
+            || dir.uid() != uid
+            || meta.mode() & 0o022 != 0
+            || dir.mode() & 0o022 != 0
+        {
+            return Err(invalid(
+                "To-do completion requires a locally owned protected log",
+            ));
+        }
+    }
+    if meta.nlink() != 1 {
         return Err(invalid(
             "expected a workspace-local To-do log with one link",
         ));
     }
+    Ok(file)
+}
+
+fn read_work_log(file: File) -> io::Result<WorkLog> {
     let bytes = bounded(file, MAX_RECORD)?;
     if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err(invalid("To-do history is incomplete"));
@@ -713,8 +749,10 @@ impl WorkLog {
             original.source.clone(),
             original.parent.clone(),
         );
+        let mut position = since;
         for batch in later.split_inclusive(can_remove) {
-            todos::apply_to(&mut items, &mut next, batch);
+            todos::apply_to_at(&mut items, &mut next, batch, position);
+            position += batch.len();
             if !items.iter().any(|i| {
                 i.id == id
                     && i.number == identity.0

@@ -447,6 +447,14 @@ The client controls when it connects. The grant authenticates possession of a
 local credential. Its host supplies the browser, filesystem permissions, model
 and account.
 
+When a worker finishes, Cellix records its implementation report. For a pinned
+leaf To-do whose scope and owner still match, it also marks the existing row
+done. Project acceptance continues to require its configured evidence. Groups
+and changed To-dos keep their native state. The finish response includes
+`todo_update`. If an append was interrupted, run
+`cellix harness native sync-todo TODO_ID ATTEMPT` from the workspace. A
+reopened To-do keeps the state chosen after the recorded completion.
+
 Use `cellix harness pause REQUEST_ID "reason"` to stop new delivery. Inspect
 `cellix harness control`, then use `cellix harness resume PAUSE_ID REQUEST_ID
 "reason"` from the local terminal to resume that specific pause. Already-delivered
