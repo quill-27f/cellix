@@ -193,6 +193,10 @@ pub fn draw(
                 fg,
                 ..theme.text
             };
+            // Zoomed code is painted, and cells can't cover paint.
+            if editor.zoom_shown() != crate::zoom::NORMAL {
+                grid.clear_paint_in(body);
+            }
             grid.fill(body, style);
             grid.label(body.x, y, words, style, body.right());
             Some(y)

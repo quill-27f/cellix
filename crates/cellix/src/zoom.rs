@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use cellix_render::{Font, Measure};
+use cellix_render::{Bounds, Font, Grid, Measure, Paint, Rect, Style, UNIT};
 
 /// The sizes a press steps through, in percent, as browsers and VS Code step.
 pub const STEPS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
@@ -70,6 +70,198 @@ pub fn code_size(zoom: u16, measure: &dyn Measure) -> u8 {
     (f32::from(zoom) / across).round().clamp(1.0, 255.0) as u8
 }
 
+/// How many cells across one of code's letters is when painted for `zoom`: the width of a
+/// column of zoomed code.
+pub fn code_scale(zoom: u16, measure: &dyn Measure) -> f32 {
+    let mono = Font {
+        mono: true,
+        size: code_size(zoom, measure),
+        ..Font::default()
+    };
+    measure.width("M", mono).max(0.05)
+}
+
+/// Moves code drawn in its own columns in `from` onto `grid`'s `text` area, where each of its
+/// `columns` is `scale` cells across from the same left edge: its grounds as exact fills, its
+/// letters as runs of painted code at `size`, a guide's line as a hairline, and its paint and
+/// caret with their places, widths and sizes multiplied. The cells under it keep the row's
+/// ground and are left for paint, as painted words' are.
+pub fn blit(grid: &mut Grid, from: &Grid, text: Rect, (columns, scale): (u16, f32), size: u8) {
+    let left = f32::from(text.x);
+    let at = |column: u16| left + f32::from(column - text.x) * scale;
+    let end = (text.x + columns).min(from.width());
+    let right = f32::from(text.right());
+    for y in text.y..text.bottom().min(from.height()).min(grid.height()) {
+        let row = from.row(y);
+        let ground = row[text.x as usize].style.bg;
+        // The screen's own cells: the row's ground, each with the colour of the letter over
+        // it, which a caret standing there takes.
+        for x in text.x..text.right().min(grid.width()) {
+            let column = (left + (f32::from(x) + 0.5 - left) / scale) as usize;
+            let fg = row
+                .get(column.min(end as usize - 1))
+                .map_or(ground, |c| c.style.fg);
+            let style = Style {
+                fg,
+                bg: ground,
+                painted: true,
+                ..Style::default()
+            };
+            grid.fill(Rect::new(x, y, 1, 1), style);
+        }
+        // Grounds other than the row's: a selection, a match, the caret's bracket.
+        let mut column = text.x;
+        while column < end {
+            let bg = row[column as usize].style.bg;
+            let mut stop = column + 1;
+            while stop < end && row[stop as usize].style.bg == bg {
+                stop += 1;
+            }
+            if bg != ground {
+                let wide = (at(stop) - at(column)).min(right - at(column));
+                grid.exact_fill(Bounds::cells(at(column), f32::from(y), wide, 1.0), bg);
+            }
+            column = stop;
+        }
+        // The letters, a run for each look, spaces going with the run they're in.
+        let mut column = text.x;
+        while column < end {
+            let cell = &row[column as usize];
+            let symbol = cell.symbol.as_str();
+            if symbol.is_empty() || symbol == " " || cell.style.painted {
+                column += 1;
+                continue;
+            }
+            let x = at(column);
+            // A guide's line runs the row's height, as the terminal's box-drawing does.
+            if symbol == "│" {
+                let line = Bounds::cells(x + scale / 2.0, f32::from(y), 0.0, 1.0);
+                grid.hairline(line, cell.style.fg);
+                column += 1;
+                continue;
+            }
+            let look = |c: &cellix_render::Cell| {
+                let s = c.style;
+                (s.fg, s.bold, s.italic, s.underline)
+            };
+            let plain = |c: &cellix_render::Cell| {
+                c.symbol.len() == 1 && c.symbol.as_bytes()[0].is_ascii_graphic() && !c.style.painted
+            };
+            let mut run = symbol.to_string();
+            let mut stop = column + 1;
+            if plain(cell) {
+                let mut spaces: u16 = 0;
+                while stop < end {
+                    let next = &row[stop as usize];
+                    if next.symbol == " " && !next.style.underline {
+                        spaces += 1;
+                    } else if plain(next) && look(next) == look(cell) {
+                        run.extend(std::iter::repeat_n(" ", usize::from(spaces)));
+                        run.push_str(&next.symbol);
+                        spaces = 0;
+                    } else {
+                        break;
+                    }
+                    stop += 1;
+                }
+                stop -= spaces;
+            }
+            let (fg, bold, italic, underline) = look(cell);
+            grid.paint.push(Paint::Text {
+                x: cellix_render::units(x),
+                y: i32::from(y) * UNIT,
+                max_width: cellix_render::units(right - x),
+                text: run,
+                color: fg,
+                font: Font {
+                    mono: true,
+                    bold,
+                    italic,
+                    size,
+                },
+                align_right: false,
+                centred: false,
+                underline,
+                span_centred: false,
+            });
+            column = stop;
+        }
+    }
+    blit_paint(grid, from, text, scale);
+    if let Some((x, y)) = from.cursor {
+        let x = at(x.max(text.x));
+        let height = (0.84 * scale).min(0.84);
+        grid.cursor = Some((x as u16, y));
+        grid.caret = Some(Bounds::cells(
+            x,
+            f32::from(y) + (1.0 - height) / 2.0,
+            0.0,
+            height,
+        ));
+    }
+}
+
+/// Moves what was painted in `from`, in code's own columns from `text`'s left edge, onto
+/// `grid`, each column `scale` cells across: places and widths multiplied, words that much
+/// larger, and a mark or an icon grown with them as far as its row has room.
+pub fn blit_paint(grid: &mut Grid, from: &Grid, text: Rect, scale: f32) {
+    let left = i32::from(text.x) * UNIT;
+    let across = |x: i32| left + ((x - left) as f32 * scale).round() as i32;
+    let wide = |w: i32| (w as f32 * scale).round() as i32;
+    // Shorter than its row, it grows about its middle, up to most of the row.
+    let taller = |bounds: &mut Bounds| {
+        if bounds.h <= 0 || bounds.h >= UNIT {
+            return;
+        }
+        let most = bounds.h.max(UNIT * 9 / 10);
+        let h = ((bounds.h as f32 * scale).round() as i32).min(most);
+        bounds.y -= (h - bounds.h) / 2;
+        bounds.h = h;
+    };
+    for paint in &from.paint {
+        let mut paint = paint.clone();
+        match &mut paint {
+            Paint::Text {
+                x, max_width, font, ..
+            } => {
+                *x = across(*x);
+                *max_width = wide(*max_width);
+                font.size = (f32::from(font.size) * scale).round().clamp(1.0, 255.0) as u8;
+            }
+            Paint::Panel { bounds, .. } | Paint::Corners { bounds, .. } => {
+                let middle = across(bounds.x + bounds.w / 2);
+                bounds.w = wide(bounds.w);
+                bounds.x = middle - bounds.w / 2;
+                taller(bounds);
+            }
+            Paint::Wash { bounds, .. }
+            | Paint::Hairline { bounds, .. }
+            | Paint::Strips { bounds, .. } => {
+                let end = across(bounds.x + bounds.w);
+                bounds.x = across(bounds.x);
+                bounds.w = end - bounds.x;
+            }
+            Paint::Icon { bounds, .. }
+            | Paint::Monogram { bounds, .. }
+            | Paint::Spinner { bounds, .. } => {
+                let middle = across(bounds.x + bounds.w / 2);
+                let side = bounds.h;
+                taller(bounds);
+                bounds.w = (bounds.w as f32 * bounds.h as f32 / side.max(1) as f32).round() as i32;
+                bounds.x = middle - bounds.w / 2;
+            }
+            Paint::Image { bounds, clip, .. } => {
+                for b in [bounds, clip] {
+                    let end = across(b.x + b.w);
+                    b.x = across(b.x);
+                    b.w = end - b.x;
+                }
+            }
+        }
+        grid.paint.push(paint);
+    }
+}
+
 /// The measure a page is laid out with at `zoom`: the same words, in a page `zoom` times
 /// narrower, and pictures made for cells `zoom` times wider, so once every place is
 /// multiplied by `zoom` the words are that much larger and a picture keeps its own size.
@@ -127,6 +319,7 @@ mod tests {
         let airy = FontMeasure::new(10, 28).with_type_row(20);
         assert_eq!(page_most(&line), 100);
         assert_eq!(page_most(&airy), 125);
+        assert_eq!(code_most(&airy), 110);
         assert_eq!(code_most(&line), 100);
     }
 }

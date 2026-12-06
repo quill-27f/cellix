@@ -1702,7 +1702,7 @@ is on.
 ## Zoom
 
 **View: Zoom In** and **Zoom Out**, Ctrl+= (Ctrl++ and Ctrl+Shift+= too), Ctrl+0 (**View:
-Reset Zoom**) and Ctrl with the wheel set the words of the page in front larger or smaller, as
+Reset Zoom**) and Ctrl with the wheel set the words of the file in front larger or smaller, as
 a browser zooms a page (asked for on 6 December 2026: "add zoom functionality to the files
 (md, tex, code files, etc.)", then "work on code zoom"). A press steps through 50, 67, 75, 80,
 90, 100, 110, 125, 150, 175 and 200 per cent, as browsers and VS Code do. Ctrl+- was Go Back
@@ -1718,12 +1718,16 @@ press says only that Ctrl+0 resets it: saying the size there too put it on the b
 Rows don't grow. A row's height is the window's (see Row height), so words go only as large as
 a row holds them with its air, their em at most 0.7 of the row (`zoom::FILLS_ROW`,
 `zoom::page_most`, `zoom::code_most`): a page's words to 110% on Comfortable rows and 125% on
-Airy ones, and no larger on the terminal's own line. At 0.8 of the row a page went to 150%,
-where an inline formula reached 14 px into the next line and a table's words came 3 px from
-its rules (the ui-expert's review of the first pictures). A press past that says how large these rows hold words and that a taller row
-height, under Settings, Appearance, gives them room. Smaller isn't held back. On the cell tier
-the letters are the terminal's, at its size: zoom changes nothing there, and a press says the
-terminal's own zoom (Cmd or Ctrl with +) is the one that sizes the text.
+Airy ones, and no larger on the terminal's own line. Code's letters already start larger than
+the interface's words, since one fills a cell across as the terminal's do, so code goes to 110%
+on Airy rows (for a terminal's usual cell, whose shape sets it) and no larger on shorter ones.
+At 0.8 of the row a page went to 150%, where an inline formula reached 14 px into the next line
+and a table's words came 3 px from its rules, and code to 125%, 6 px from the caret's band (the
+ui-expert's review of the first pictures). A press past that says how large these rows hold
+words and that a taller row height, under Settings, Appearance, gives them room. Smaller isn't
+held back. On the cell tier the letters are the terminal's, at its size: zoom changes nothing
+there, and a press says the terminal's own zoom (Cmd or Ctrl with +) is the one that sizes the
+text.
 
 A page is laid out that many times narrower and every place in it multiplied after
 (`rendered::scale_row`, as a card's answer is set smaller), so its words, margins, list
@@ -1732,11 +1736,34 @@ a selection, wrapping and sideways scrolling go by the larger words. Formulas ar
 the zoomed size, from a library made again when the zoom changes. A heading whose zoomed size
 no longer fits a row stands two rows tall, as the first two levels always do: a third-level
 heading at 125% on Airy rows (`rendered::stands_tall`). A task's box grows with its words, its
-corners as round for its size. Images and diagrams keep their size in pixels. The reading width is so many letters, so zoomed it's as many of the larger ones as far
-as the pane has room, as a browser's is: in a wide pane a line keeps its words, in a narrow one
-it wraps sooner. What stood at the top of the view stays there.
+corners as round for its size. Images and diagrams keep their size in pixels. The reading width
+is so many letters, so zoomed it's as many of the larger ones as far as the pane has room, as a
+browser's is: in a wide pane a line keeps its words, in a narrow one it wraps sooner. What
+stood at the top of the view stays there.
 
-Code doesn't zoom yet: a press on code says it's next.
+Code is cells, and a cell is the terminal's, so zoomed code is laid out in columns of its own,
+each as wide as a letter at the zoomed size (`zoom::code_scale`), as many as fit the pane
+(`Editor::text_area`). Its rows, wrapping, scrolling, folds, pinned headers, hints and the
+caret's moves are worked out as they always are, in those columns. It's drawn as it would be in
+a grid of them, which is then moved onto the screen's (`zoom::blit`): each column's ground as
+an exact fill, its letters as runs of JetBrains Mono at the zoomed size, a guide's line as a
+hairline the row's height, and what's painted (a fold's chip, a hint's chip, the caret's
+bracket, a problem's dots, a change's bar, Find's ring, the pinned headers' shadow) with its
+places and widths multiplied and its words as much larger; a mark or an icon grows about its
+middle as far as its row has room. Painted JetBrains Mono, here and in a page's code, is set
+with its contextual alternates off, as Inter is: on, it drew "->" as an arrow and "==" as a
+bar, which code in cells, a letter a cell, never shows. What's asked of it from outside, where
+a press lands, where a popup or a bar stands (`position_at`, `cell_of`, `fold_spot`,
+`row_inks`, `code_layout`, `text_start`), goes through the same multiplication (`on_screen`,
+`in_columns`). The minimap and the scrollbar don't zoom. At 100% none of this runs and code is
+drawn in cells as it was. Zoomed code is painted, so the screen's cells under it hold no
+letters, as under any painted words; its bold is semi-bold, as painted words' is, where a
+cell's is bold.
+
+Two other ways were looked at and left. Laying code out as a page is laid out (the
+proportional pipeline already maps places and pixels both ways) would have set code apart
+from `rows.rs`, its folds, pinned headers, hints and brackets, which all go by columns. And
+zooming code only by whole cells, two cells a letter, isn't a zoom.
 
 ## Look
 

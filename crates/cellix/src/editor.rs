@@ -689,14 +689,54 @@ impl Editor {
             .is_some_and(|p| p.rows.len() <= area.h as usize)
     }
 
-    /// Where text goes in `area`: all of it, less the minimap or the scrollbar.
+    /// Where text goes in `area`: all of it, less the minimap or the scrollbar. Zoomed code
+    /// is laid out in columns of its own, each `code_scale` cells across: this is the area in
+    /// those, as many as fit, from the same left edge. Everything code works out from it, its
+    /// rows, wrapping, scrolling and folds, is in those columns; what's drawn of it is moved
+    /// onto the screen's (`zoom::blit`), and what's asked of it from outside, a press or a
+    /// place to stand a popup, goes through `on_screen` and `in_columns`.
     pub(crate) fn text_area(&self, area: Rect) -> Rect {
+        let screen = self.screen_area(area);
+        let scale = self.code_scale();
+        if scale == 1.0 {
+            return screen;
+        }
+        let columns = (f32::from(screen.w) / scale).floor().max(1.0) as u16;
+        Rect::new(screen.x, screen.y, columns, screen.h)
+    }
+
+    /// Where text goes in `area` on the screen, in its cells.
+    fn screen_area(&self, area: Rect) -> Rect {
         let side = if self.shows_minimap(area) {
             MINIMAP_WIDTH
         } else {
             1
         };
         Rect::new(area.x, area.y, area.w.saturating_sub(side), area.h)
+    }
+
+    /// How many cells across one of code's columns is: a letter's width at the zoom shown,
+    /// on pixels, where code is zoomed. 1 for a page and on the cell tier.
+    fn code_scale(&self) -> f32 {
+        let zoom = self.zoom_shown();
+        if self.rendered || self.measure.in_cells() || zoom == crate::zoom::NORMAL {
+            return 1.0;
+        }
+        crate::zoom::code_scale(zoom, &*self.measure)
+    }
+
+    /// The screen's column, with its fraction, that code's column `x` (in `area`) is drawn at.
+    fn on_screen(&self, area: Rect, x: f32) -> f32 {
+        let scale = self.code_scale();
+        let left = f32::from(area.x);
+        left + (x - left) * scale
+    }
+
+    /// Code's column, with its fraction, that the screen's column `x` (in `area`) shows.
+    fn in_columns(&self, area: Rect, x: f32) -> f32 {
+        let scale = self.code_scale();
+        let left = f32::from(area.x);
+        left + (x - left) / scale
     }
 
     /// Forgets the changed lines, as when the file's committed copy changes.
@@ -869,7 +909,8 @@ impl Editor {
 
     fn draw_minimap(&self, grid: &mut Grid, full: Rect, theme: &Theme) {
         let text = self.text_area(full);
-        let track = Rect::new(text.right(), full.y, full.w - text.w, full.h);
+        let screen = self.screen_area(full);
+        let track = Rect::new(screen.right(), full.y, full.w - screen.w, full.h);
         grid.fill(track, theme.text);
         let total = if self.rendered {
             self.page(text).len()
@@ -1030,7 +1071,8 @@ impl Editor {
     /// in: where what stands by its words ends, so it keeps to the reading column.
     pub fn text_end(&self, area: Rect) -> u16 {
         let area = self.text_area(area);
-        area.x + self.page_margin(area) + self.page_width(area) as u16
+        let end = area.x + self.page_margin(area) + self.page_width(area) as u16;
+        self.on_screen(area, f32::from(end)).round() as u16
     }
 
     /// The column after the last one what stands at place `at` is drawn in: the reading
@@ -1052,7 +1094,8 @@ impl Editor {
         if self.rendered {
             area.x + self.page_margin(area)
         } else {
-            area.x + self.gutter_width(area.w)
+            let start = area.x + self.gutter_width(area.w);
+            self.on_screen(area, f32::from(start)).round() as u16
         }
     }
 
@@ -1494,7 +1537,19 @@ impl Editor {
             self.draw_image_handle(grid, area, hover, theme);
         }
         if !self.rendered {
-            self.draw_fold_chevrons(grid, area, hover, theme);
+            let scale = self.code_scale();
+            if scale == 1.0 {
+                self.draw_fold_chevrons(grid, area, hover, theme);
+                return;
+            }
+            // In code's own columns, as the code is drawn, and only its paint moved over.
+            let text = self.text_area(area);
+            let pointer = self.in_columns(text, f32::from(hover.0)).max(0.0) as u16;
+            let mut columns = Grid::new(text.right(), grid.height(), theme.text);
+            columns.roomy = grid.roomy;
+            columns.row_air = grid.row_air;
+            self.draw_fold_chevrons(&mut columns, area, (pointer, hover.1), theme);
+            crate::zoom::blit_paint(grid, &columns, self.screen_area(area), scale);
         }
     }
 
@@ -1619,7 +1674,7 @@ impl Editor {
     /// holds. On the cell tier the terminal sizes the letters, so always 100. A PDF has a
     /// zoom of its own.
     pub fn zoom_shown(&self) -> u16 {
-        if self.measure.in_cells() || self.pdf.is_some() || !self.rendered {
+        if self.measure.in_cells() || self.pdf.is_some() {
             return crate::zoom::NORMAL;
         }
         self.zoom.min(self.zoom_most())
@@ -1922,7 +1977,7 @@ impl Editor {
 
     /// True when a click at `x` lands on the scrollbar.
     pub fn on_scrollbar(&self, area: Rect, x: u16) -> bool {
-        x >= self.text_area(area).right()
+        x >= self.screen_area(area).right()
     }
 
     /// Scrolls so that row `y` of the scrollbar's track matches the document.
@@ -1954,7 +2009,10 @@ impl Editor {
     /// the code, as merge conflicts are.
     pub fn code_layout(&self, area: Rect) -> (Rect, u16) {
         let text = self.text_area(area);
-        (text, self.gutter_width(text.w))
+        let gutter = self.gutter_width(text.w);
+        // On the screen's cells, for what's drawn over the code.
+        let end = self.on_screen(text, f32::from(text.x + gutter)).round() as u16;
+        (self.screen_area(area), end - text.x)
     }
 
     /// The screen rows a line's rows stand on in the code view, for what's drawn over them:
@@ -2133,6 +2191,12 @@ impl Editor {
         let rows = self.code_rows(area.w);
         let index = (self.top + (y.saturating_sub(area.y)) as usize).min(rows.len() - 1);
         let row = rows.get(index).expect("a row in range");
+        // Zoomed, the column under the pointer is one of code's own.
+        let x = if self.code_scale() == 1.0 {
+            x
+        } else {
+            self.in_columns(area, fine_x).max(0.0) as u16
+        };
         let target = self.left() + x.saturating_sub(area.x + self.gutter_width(area.w)) as usize;
         self.row_char_at(row, target)
     }
@@ -2263,7 +2327,7 @@ impl Editor {
         let gutter = self.gutter_width(text.w);
         let rows = self.code_rows(text.w);
         let offset = y.checked_sub(text.y)? as usize;
-        let cell = x as u16;
+        let cell = self.in_columns(text, x).max(0.0) as u16;
         let cells = Self::chevron_cells(text.w);
         let first = text.x + gutter - 1 - cells;
         let chevrons = first..first + cells;
@@ -3007,10 +3071,11 @@ impl Editor {
         } else {
             self.sticky(&self.code_rows(text.w), text).len() as u16
         };
+        let screen = self.screen_area(area);
         Rect::new(
-            text.x + 1,
+            screen.x + 1,
             text.y + pinned,
-            text.w.saturating_sub(1),
+            screen.w.saturating_sub(1),
             text.h - pinned,
         )
     }
@@ -3646,7 +3711,10 @@ impl Editor {
             let (row, column) = self.place_of(&self.code_rows(area.w), head);
             let column = column.checked_sub(self.left())?;
             let gutter = self.gutter_width(area.w);
-            (row, (area.x + gutter) as f32 + column as f32)
+            (
+                row,
+                self.on_screen(area, (area.x + gutter) as f32 + column as f32),
+            )
         };
         let y = row.checked_sub(self.top)?;
         (y < area.h as usize).then_some((x, area.y + y as u16))
@@ -5050,10 +5118,45 @@ impl Editor {
             return;
         }
         let rows = self.code_rows(area.w);
-        let track = Rect::new(area.right(), area.y, 1, area.h);
+        let track = Rect::new(self.screen_area(full).right(), area.y, 1, area.h);
         if !self.shows_minimap(full) {
             self.draw_scrollbar(grid, track, rows.len(), theme);
         }
+        let scale = self.code_scale();
+        if scale != 1.0 {
+            // Zoomed: drawn as it would be in code's own columns, then moved onto the screen's
+            // with each column `scale` cells across and its letters painted that much larger.
+            let mut columns = Grid::new(area.right(), grid.height(), theme.text);
+            columns.roomy = grid.roomy;
+            columns.row_air = grid.row_air;
+            self.draw_code(&mut columns, area, None, theme, focused, (registry, marks));
+            let size = crate::zoom::code_size(self.zoom_shown(), &*self.measure);
+            crate::zoom::blit(
+                grid,
+                &columns,
+                self.screen_area(full),
+                (area.w, scale),
+                size,
+            );
+            if self.shows_minimap(full) {
+                self.draw_minimap(grid, full, theme);
+            }
+            return;
+        }
+        self.draw_code(grid, area, Some(full), theme, focused, (registry, marks));
+    }
+
+    /// Code's rows in `area`, and the minimap beside them in `full` when there's one.
+    fn draw_code(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        full: Option<Rect>,
+        theme: &Theme,
+        focused: bool,
+        (registry, marks): (&Registry, &Marks),
+    ) {
+        let rows = self.code_rows(area.w);
         grid.fill(area, theme.text);
         let gutter = self.gutter_width(area.w);
         let rope = self.buffer.rope();
@@ -5205,7 +5308,7 @@ impl Editor {
         }
         self.draw_hints(grid, area, gutter, &hint_rows, theme);
         self.draw_problems(grid, area, (gutter, &rows), &marks.problems, theme);
-        if self.shows_minimap(full) {
+        if let Some(full) = full.filter(|full| self.shows_minimap(*full)) {
             self.draw_minimap(grid, full, theme);
         }
         for (line, change) in &self.line_changes().1 {
@@ -6247,7 +6350,7 @@ impl Editor {
 
     /// The rows of the screen this text is drawn in, in the editor's `full` area.
     pub fn text_bounds(&self, full: Rect) -> Rect {
-        self.text_area(full)
+        self.screen_area(full)
     }
 
     /// Whether screen row `y` of a page, in the editor's `full` area, holds words that aren't
@@ -6277,7 +6380,14 @@ impl Editor {
         let index = self.top + usize::from(y - area.y);
         let ranges = self.selected_ranges();
         if !self.rendered {
-            return self.code_inks(area, index, &ranges);
+            let mut inks = self.code_inks(area, index, &ranges);
+            for ink in &mut inks {
+                ink.across = (
+                    self.on_screen(area, ink.across.0),
+                    self.on_screen(area, ink.across.1),
+                );
+            }
+            return inks;
         }
         let rows = self.page(area);
         let Some(row) = rows.get(index) else {

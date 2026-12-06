@@ -18,10 +18,6 @@ impl App {
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
             return;
         };
-        if !editor.rendered {
-            self.say("Zoom sizes Markdown, LaTeX and data pages so far; code is next");
-            return;
-        }
         let shown = editor.zoom_shown();
         let most = editor.zoom_most();
         let next = match command {

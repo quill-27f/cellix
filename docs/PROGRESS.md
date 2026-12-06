@@ -6833,3 +6833,35 @@ touch, and the light theme's caret-line band is faint.
 Unverified: a real terminal's Ctrl+= and Ctrl+0, which reach Cellix only with the Kitty
 keyboard protocol (Ghostty, Kitty, WezTerm); a trackpad's Ctrl+scroll, which some terminals
 keep for themselves. Images and diagrams keep their size in pixels.
+
+## Zoom for code, per tab (2026-12-06)
+
+The user's "work on code zoom". Code is cells, and a cell is the terminal's, so zoomed code is
+laid out in columns of its own, each a letter's width at the zoomed size (`zoom::code_scale`),
+as many as fit: `Editor::text_area` gives that area, so rows, wrapping, scrolling, folds,
+pinned headers, hints and the caret's moves are worked out as they always were. It's drawn
+into a grid of those columns and moved onto the screen's (`zoom::blit`): grounds as exact
+fills, letters as runs of JetBrains Mono at the zoomed size, guides as hairlines, paint with
+its places and sizes multiplied. Presses, popups and bars over the code (`position_at`,
+`cell_of`, `fold_spot`, `row_inks`, `code_layout`, `text_start`) go through the same
+multiplication both ways. At 100% none of it runs and code is cells as before. Code goes to
+110% on Airy rows, no larger on shorter ones, where a press says Settings' row height gives
+room; it zooms out on any. Painted JetBrains Mono now has its contextual alternates off, as
+Inter's are, so zoomed code and a page's code show "->" and "==" as typed and not as joined
+arrows and bars, which the first pictures had.
+
+App tests `code_zooms_and_everything_lines_up_with_its_letters` (larger letters, a press on
+the "t" of a word putting the caret at its painted edge and typing there, a selection's fill
+and Find's marks covering exactly the letters they hold, Ctrl+0 back to cells),
+`zoomed_out_code_is_smaller_and_presses_land` and
+`code_on_rows_the_terminals_height_only_zooms_out`. Tour scenes `02-code-zoom` (dark and
+light), `02-code-zoom-find`, `02-code-zoom-out` and `02-code-zoom-cells` were looked at beside
+`02-code` and `03-page` at 100%, and the ui-expert reviewed them: its 6 px of air
+round 125% code's letters lowered the cap to 110%.
+
+Not checked by a test: fold chevrons on hover and the chips of inlay hints at a zoom (they go
+through the same paint move as Find's ring), a merge conflict's cards over zoomed code (their
+rows' painted letters are taken away under the label, as cells would be covered), and the
+minimap, which doesn't zoom. Zoomed code is painted, so the screen's text under it is blank,
+which a scene waits on by the status bar instead. Bold code is semi-bold zoomed, as painted
+words are.

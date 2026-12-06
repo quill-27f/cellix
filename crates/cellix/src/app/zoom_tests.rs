@@ -306,3 +306,198 @@ fn ctrl_and_the_wheel_zoom() {
     assert_eq!(app.editors[0].zoom_shown(), 90);
     assert_eq!(app.editors[0].top(), 0, "the wheel didn't scroll as well");
 }
+
+const CODE: &str = "fn main() {\n    let total = 40 + 2;\n    println!(\"{}\", total);\n}\n";
+
+/// Code's painted runs on row `y`: each one's column, text and font.
+fn code_runs(grid: &Grid, y: u16) -> Vec<(f32, String, cellix_render::Font)> {
+    grid.paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Text {
+                x,
+                y: at,
+                text,
+                font,
+                ..
+            } if font.mono && (*at + UNIT / 2) / UNIT == i32::from(y) => {
+                Some((*x as f32 / UNIT as f32, text.clone(), *font))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The row whose painted code holds `words`.
+fn code_row(grid: &Grid, words: &str) -> u16 {
+    (0..grid.height())
+        .find(|y| {
+            code_runs(grid, *y)
+                .iter()
+                .any(|(_, text, _)| text.contains(words))
+        })
+        .unwrap_or_else(|| panic!("{words:?} isn't painted"))
+}
+
+/// Where letter `nth` of the painted run holding `words` on row `y` stands, by the code's
+/// own font, and how wide a letter of it is: one column a letter, each as wide as that
+/// font's.
+fn letter_at(app: &App, grid: &Grid, y: u16, words: &str, nth: usize) -> (f32, f32) {
+    let runs = code_runs(grid, y);
+    let (x, text, font) = runs
+        .iter()
+        .find(|(_, text, _)| text.contains(words))
+        .unwrap_or_else(|| panic!("{words:?} isn't painted on row {y}: {runs:?}"));
+    let column = text.find(words).unwrap() + nth;
+    let wide = app.measure.width("M", *font);
+    (x + column as f32 * wide, wide)
+}
+
+/// The exact fills of `color` painted on row `y`, as their left edges and widths.
+fn fills(grid: &Grid, y: u16, color: cellix_render::Rgb) -> Vec<(f32, f32)> {
+    grid.paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Image {
+                bounds, color: c, ..
+            } if *c == color && bounds.y / UNIT == i32::from(y) && bounds.h == UNIT => {
+                Some((bounds.x as f32 / UNIT as f32, bounds.w as f32 / UNIT as f32))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.08
+}
+
+fn shift_right(app: &mut App, times: usize) {
+    for _ in 0..times {
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Right,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        }));
+    }
+}
+
+/// Zoomed, code is painted in its own font, larger, a column a letter: a press on a letter
+/// lands on it, the caret stands at the letter's edge, a selection and Find's matches cover
+/// the letters they hold, and Ctrl+0 draws the code as it was, in cells.
+#[test]
+fn code_zooms_and_everything_lines_up_with_its_letters() {
+    let (_dir, mut app) = open("main.rs", CODE, Some(false));
+    let before = screen(&app);
+    let row = (0..before.height())
+        .find(|y| before.row_text(*y).contains("let total"))
+        .expect("the code in cells");
+    assert!(code_runs(&before, row).is_empty(), "cells, not paint");
+
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 110);
+    // As far as these rows hold code's letters.
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 110);
+    let grid = screen(&app);
+    assert!(grid.text().contains("Zoom 110%"));
+    assert_eq!(code_row(&grid, "let"), row, "on the row it was on");
+    let runs = code_runs(&grid, row);
+    let (_, _, font) = runs
+        .iter()
+        .find(|(_, text, _)| text.contains("total"))
+        .expect("the line painted");
+    let normal = crate::zoom::code_size(100, &*app.measure);
+    assert!(
+        f32::from(font.size) >= f32::from(normal) * 1.08,
+        "{} against {normal}",
+        font.size
+    );
+    // A column a letter, each as wide as a letter of that font, a tenth wider than a cell.
+    let (t, wide) = letter_at(&app, &grid, row, "total", 0);
+    assert!(wide > 1.05, "{wide}");
+
+    // A press on the "t" of "total" puts the caret before it, at its painted edge.
+    press(&mut app, (t + wide * 0.3, row));
+    let grid = screen(&app);
+    let caret = grid.caret.expect("a caret");
+    let at = caret.x as f32 / UNIT as f32;
+    assert!(near(at, t), "{at} for {t}");
+
+    // Selected, "total" is covered from its first letter to its last.
+    shift_right(&mut app, 5);
+    let grid = screen(&app);
+    let selected = fills(&grid, row, app.theme.selection);
+    assert!(
+        selected
+            .iter()
+            .any(|(x, w)| near(*x, t) && near(*w, 5.0 * wide)),
+        "{selected:?} for {t} and {}",
+        5.0 * wide
+    );
+    // And typing goes in where the press was.
+    app.handle(Event::Key(KeyEvent::plain(Key::Left)));
+    typed(&mut app, 'X');
+    assert!(app.active_text().unwrap().contains("let Xtotal"));
+
+    // Find marks the second "total" over its letters.
+    app.run(Command::FindInFile);
+    for c in "total".chars() {
+        typed(&mut app, c);
+    }
+    let grid = screen(&app);
+    let second = code_row(&grid, "println");
+    let (from, _) = letter_at(&app, &grid, second, "total", 0);
+    let marked: Vec<(f32, f32)> = [app.theme.found, app.theme.current_match()]
+        .into_iter()
+        .flat_map(|color| fills(&grid, second, color))
+        .collect();
+    assert!(
+        marked
+            .iter()
+            .any(|(x, w)| near(*x, from) && near(*w, 5.0 * wide)),
+        "{marked:?} for {from}"
+    );
+    app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+
+    // Ctrl+0: the code is drawn as it was.
+    ctrl(&mut app, '0');
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+    let back = screen(&app);
+    assert!(back.row_text(row).contains("let Xtotal"));
+    assert!(code_runs(&back, row).is_empty());
+}
+
+/// Zoomed out, code's letters are smaller and a press still lands on the one pressed.
+#[test]
+fn zoomed_out_code_is_smaller_and_presses_land() {
+    let (_dir, mut app) = open("main.rs", CODE, Some(false));
+    app.run(Command::ZoomOut);
+    app.run(Command::ZoomOut);
+    assert_eq!(app.editors[0].zoom_shown(), 80);
+    let grid = screen(&app);
+    let row = code_row(&grid, "let");
+    let (t, wide) = letter_at(&app, &grid, row, "total", 0);
+    assert!(wide < 0.85, "{wide}");
+    press(&mut app, (t + wide * 0.4, row));
+    typed(&mut app, 'Y');
+    assert!(app.active_text().unwrap().contains("let Ytotal"));
+}
+
+/// On rows the terminal's height code's letters already fill a row, so code can't be set
+/// larger, and a press says where there's room; it can still be set smaller.
+#[test]
+fn code_on_rows_the_terminals_height_only_zooms_out() {
+    let (_dir, mut app) = open("main.rs", CODE, Some(true));
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+    assert!(
+        app.message.borrow().contains("Row height"),
+        "{}",
+        app.message.borrow()
+    );
+    app.run(Command::ZoomOut);
+    assert_eq!(app.editors[0].zoom_shown(), 90);
+}

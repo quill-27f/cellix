@@ -2847,6 +2847,20 @@ with tempfile.TemporaryDirectory() as made:
     remote_scenes(scratch)
     shoot("01-welcome", [])
     shoot("02-code", [], CODE_FILE)
+    # Code zoomed, in its own tab: Ctrl+= is 110%, as large as Airy rows hold code's letters;
+    # then with Find's marks over the zoomed letters, smaller, and on cells, where the
+    # terminal's own zoom is the one, which a press says.
+    zoom_in = ["keys", "\x1b[61;5u"]
+    code_zoom = [["until", "VecDeque"], zoom_in, ["until", "Zoom 110%"], ["wait", 0.8]]
+    shoot("02-code-zoom", code_zoom, CODE_FILE)
+    shoot("02-code-zoom-light", code_zoom, CODE_FILE, background="eff1f5")
+    shoot("02-code-zoom-find", [*code_zoom, ["keys", CTRL("f")], ["keys", "item"], ["until", "1 of"],
+                                ["wait", 0.5]], CODE_FILE)
+    smaller = [["until", "VecDeque"], *command("View: Zoom Out"), *command("View: Zoom Out"),
+               ["until", "Zoom 80%"], ["wait", 0.8]]
+    shoot("02-code-zoom-out", smaller, CODE_FILE)
+    shoot("02-code-zoom-cells", [["until", "VecDeque"], zoom_in, ["until", "own zoom"]], CODE_FILE,
+          env={"CELLIX_TIER": "cells"})
     # The dark theme on a terminal whose background isn't herdr's: the frame is that
     # background and the sheets keep their step from it.
     shoot("02-code-other-terminal", [], CODE_FILE, background="282c34")

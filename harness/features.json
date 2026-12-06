@@ -10302,5 +10302,26 @@
     "title": "Zoom steps as browsers do and stops where a row can't hold larger words",
     "test": "presses_step_through_the_sizes_and_stop_at_the_ends",
     "passes": true
+  },
+  {
+    "id": "code-zoom",
+    "milestone": 12,
+    "title": "Zoom code: larger letters a column each, with presses, the caret, selection and Find's marks on them",
+    "test": "code_zooms_and_everything_lines_up_with_its_letters",
+    "passes": true
+  },
+  {
+    "id": "code-zoom-out",
+    "milestone": 12,
+    "title": "Zoom code out, a press still landing on its letter",
+    "test": "zoomed_out_code_is_smaller_and_presses_land",
+    "passes": true
+  },
+  {
+    "id": "code-zoom-rows",
+    "milestone": 12,
+    "title": "Code on rows the terminal's height only zooms out, and says where room is",
+    "test": "code_on_rows_the_terminals_height_only_zooms_out",
+    "passes": true
   }
 ]

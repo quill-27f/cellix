@@ -45,14 +45,15 @@ pub(crate) fn family(font: Font) -> Family<'static> {
 
 pub(crate) fn attrs(font: Font) -> Attrs<'static> {
     let mut attrs = Attrs::new().family(family(font));
-    if !font.mono {
-        // Inter's contextual alternates draw "->" as "→" and "2x3" as "2×3", which misquotes
-        // code, paths and whatever else the interface shows of the person's own text: a hunk's
-        // header said "→ Result" (0.11.0's final review, 13-review, 12-search-switches).
-        let mut plain = FontFeatures::new();
-        plain.disable(FeatureTag::CONTEXTUAL_ALTERNATES);
-        attrs = attrs.font_features(plain);
-    }
+    // Inter's contextual alternates draw "->" as "→" and "2x3" as "2×3", which misquotes
+    // code, paths and whatever else the interface shows of the person's own text: a hunk's
+    // header said "→ Result" (0.11.0's final review, 13-review, 12-search-switches).
+    // JetBrains Mono's draw "->" and "==" as joined arrows and bars, which code in cells,
+    // a letter a cell, never shows: zoomed code is painted, and read "→" and "═" (the zoom's
+    // review, 02-code-zoom).
+    let mut plain = FontFeatures::new();
+    plain.disable(FeatureTag::CONTEXTUAL_ALTERNATES);
+    attrs = attrs.font_features(plain);
     if font.bold {
         attrs = attrs.weight(Weight::SEMIBOLD);
     }
