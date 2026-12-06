@@ -3462,12 +3462,17 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
         "{}",
         grid.text()
     );
-    // An expanded contract cites the same file as a finding. Duplicate file links
-    // must not trap Tab before later actions.
+    // An expanded contract cites its file; the findings' own sources wait behind their
+    // Sources button. A file link must not trap Tab before later actions.
     let hits = app.compass_page_spots().0;
     let contract = Hit::BriefEvidence("cellix-harness.json".to_string());
     assert!(
-        hits.iter().filter(|(_, h)| h == &contract).count() >= 2,
+        hits.iter().filter(|(_, h)| h == &contract).count() >= 1,
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|(_, h)| matches!(h, Hit::BriefExpand(key) if key.starts_with("finding:"))),
         "{hits:?}"
     );
     let target = hits
@@ -3659,6 +3664,9 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     assert!(app.compass.projects.is_empty());
     assert!(!root.join(model::LOG).exists());
     assert!(cellix_review::todos::list(&root).is_empty());
+    // The contract's file waits behind its finding's Sources.
+    click(&mut app, place(&grid, "Sources (", false));
+    let grid = screen(&app);
     click(&mut app, place(&grid, "cellix-harness.json", true));
     assert!(
         app.editors[app.active()]
@@ -3699,6 +3707,10 @@ fn opening_an_untracked_project_in_compass_lands_on_its_read_only_brief() {
         text.contains("Its acceptance requires") && text.contains("supporting evidence."),
         "{text}"
     );
+    // Where the scope was read waits behind its Sources.
+    assert!(!text.contains("PLAN.md"), "{text}");
+    press(&mut spaces, place(&grid, "Sources (", false));
+    let text = window_screen(&spaces).text();
     assert!(text.contains("PLAN.md"), "{text}");
     assert!(spaces.app().compass().tracked(&local).is_none());
     assert!(!local.join(model::LOG).exists());
@@ -3718,4 +3730,292 @@ fn opening_an_untracked_project_in_compass_lands_on_its_read_only_brief() {
         t.contains("Read-only workspace preview") && t.contains("Reconcile two ledgers")
     });
     assert!(spaces.app().compass().tracked(&local).is_none());
+}
+
+/// What an agent's hooks would say, for the agent named `name`.
+#[cfg(unix)]
+fn member_says(app: &mut App, name: &str, state: cellix_agent::AgentState) {
+    app.serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+        session: format!("s-{name}"),
+        agent: "Claude Code".into(),
+        state,
+        detail: String::new(),
+        folder: String::new(),
+        pid: None,
+        transcript: String::new(),
+        name: name.into(),
+        prompt: String::new(),
+        by: None,
+    }));
+}
+
+/// Polls until the window says `words`.
+#[cfg(unix)]
+fn said(app: &mut App, words: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let message = app.message.borrow().clone();
+        if message.contains(words) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "never said {words:?}: {message}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+const SUMMARY_FIRST: &str = "The project has shipped its first useful release, and its store \
+    is settled on a single file because one person needs no more than that. The plan has since \
+    moved towards syncing over plain web requests, with offline use first.";
+#[cfg(unix)]
+const SUMMARY_NEXT: &str = "What remains unvalidated is whether sync holds up offline: nothing \
+    yet records a test of it. The most valuable next steps are to check the retry loop under a \
+    dropped connection, confirm the plan change, and record how sync was accepted.";
+
+/// The summary an agent would save after reading `cellix compass brief prompt`: two plain
+/// paragraphs, each citing the facts it rests on, checked as the CLI checks it.
+#[cfg(unix)]
+fn write_summary(root: &Path, by: &str) {
+    use cellix_review::brief_synthesis;
+    let tracked = model::Tracked::new(root, model::Kind::Product);
+    let project = crate::compass::read_project(&tracked, crate::compass::now_ms());
+    let brief = model::brief::read(&project);
+    let ids: Vec<&str> = brief.facts.iter().map(|f| f.id.as_str()).collect();
+    assert!(ids.contains(&"what-shipped"), "{ids:?}");
+    let text = serde_json::json!({"version": 2, "revision": brief_synthesis::revision(&brief),
+        "paragraphs": [{"text": SUMMARY_FIRST, "evidence": ["counts", "what-shipped"]},
+                       {"text": SUMMARY_NEXT, "evidence": ["decisions-and-trade-offs"]}]});
+    brief_synthesis::save_project(
+        &project,
+        by,
+        brief_synthesis::parse(text.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap();
+}
+
+/// A catch-up whose agent didn't write the Brief's summary as its last step is asked for
+/// it once more when it finishes, by message, and once only. What it saves is the Brief's
+/// first words: the summary with its agent and time, its cited facts a press away, and no
+/// ids in its prose; the catch-up's tab stays for the person to read.
+#[test]
+#[cfg(unix)]
+fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((170, 60));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "noted two");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.catch_up.as_ref().is_some_and(|run| run.work_sent()) {
+        assert!(
+            Instant::now() < deadline,
+            "its start never said the work went in"
+        );
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    agent_says(&mut app, AgentState::Working, "Working");
+    app.poll();
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    said(&mut app, "finished catching up");
+    // No summary came with it: its agent is asked, by message, once.
+    agent_shows(&mut app, "got: Write the Compass Brief's summary");
+    let asked = || {
+        model::load(dir.path())
+            .into_iter()
+            .filter(|l| l.kind == cellix_review::brief_synthesis::REQUEST)
+            .count()
+    };
+    assert_eq!(asked(), 1);
+    assert!(app.compass.writing_summary.is_some());
+
+    // It saves one, and its turn ends.
+    write_summary(dir.path(), "Claude Code");
+    agent_says(&mut app, AgentState::Working, "Working");
+    app.poll();
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    said(&mut app, "Claude Code wrote the Brief's summary");
+    assert!(
+        app.member_index("catch-up").is_some(),
+        "the catch-up's tab stays"
+    );
+    assert!(app.compass.writing_summary.is_none());
+
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    // The sidebar's Brief, not the word in the agent's request beside it.
+    let y = (0..grid.height())
+        .find(|y| grid.row_text(*y).trim_start().starts_with("Brief "))
+        .expect("the sidebar's Brief");
+    let x = grid.row_text(y).find("Brief").unwrap() as u16;
+    click(&mut app, (x, y));
+    let grid = until(&mut app, "showed the summary", |t| {
+        t.contains("By Claude Code") && t.contains("Evidence (")
+    });
+    let text = grid.text();
+    for words in [
+        "has shipped its first useful release",
+        "Findings",
+        "What shipped",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("No summary yet"), "{text}");
+    assert!(!text.contains(".cellix/compass.jsonl"), "{text}");
+    click(&mut app, place(&grid, "Evidence (", false));
+    let grid = screen(&app);
+    assert!(grid.text().contains("Hide evidence"), "{}", grid.text());
+    assert!(
+        grid.text().contains("is a product project"),
+        "{}",
+        grid.text()
+    );
+
+    // Later polls don't ask again for the same catch-up.
+    for _ in 0..20 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(asked(), 1);
+    assert_eq!(
+        agent_screen(&app).matches("got: Write the Compass").count(),
+        1,
+        "{}",
+        agent_screen(&app)
+    );
+}
+
+/// Write summary on the Brief starts the person's agent with the request as its work, once:
+/// while it writes, the Brief says so and offers no second start; its summary saved and its
+/// turn over, its tab is stopped and the summary leads the Brief. Evidence that then changes
+/// keeps the paragraphs that still hold, marked as earlier, with Update summary.
+#[test]
+#[cfg(unix)]
+fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((170, 60));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "offered a summary", |t| {
+        t.contains("Write summary")
+    });
+    let text = grid.text();
+    assert!(
+        text.contains("No summary yet. Claude Code can write one"),
+        "{text}"
+    );
+    // The headline is the project's standing, not its last commit's subject.
+    assert!(text.contains("has shipped one release, 0.1.0"), "{text}");
+    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let headline = &app.compass.briefs[&root].summary;
+    assert!(!headline.contains("Fix the sync retry loop"), "{headline}");
+    click(&mut app, place(&grid, "Write summary", false));
+    let index = {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            app.poll();
+            if let Some(index) = app.member_index("brief") {
+                break index;
+            }
+            assert!(Instant::now() < deadline, "no brief tab");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.dock.sessions[index]
+        .lines()
+        .concat()
+        .contains("argv: Write the Compass Brief's summary")
+    {
+        assert!(Instant::now() < deadline, "the agent never had its work");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let grid = until(&mut app, "said it writes", |t| {
+        t.contains("Claude Code is writing the summary")
+    });
+    assert!(!grid.text().contains("Write summary"), "{}", grid.text());
+    app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
+    assert!(app.member_index("brief-2").is_none(), "started twice");
+    let requests = model::load(dir.path())
+        .into_iter()
+        .filter(|l| l.kind == cellix_review::brief_synthesis::REQUEST)
+        .count();
+    assert_eq!(requests, 1);
+
+    write_summary(dir.path(), "Claude Code");
+    member_says(&mut app, "brief", AgentState::Working);
+    app.poll();
+    member_says(&mut app, "brief", AgentState::Idle);
+    said(&mut app, "Claude Code wrote the Brief's summary");
+    let grid = until(&mut app, "showed the summary", |t| {
+        t.contains("By Claude Code")
+    });
+    assert!(!grid.text().contains("Write summary"), "{}", grid.text());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app
+        .member_index("brief")
+        .is_some_and(|i| app.doing(i) != crate::team_core::Doing::Exited)
+    {
+        assert!(Instant::now() < deadline, "its agent was never stopped");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // A new release moves the evidence: the paragraph citing what shipped is left out, the
+    // one that still holds stays, as earlier, and the summary can be updated.
+    fs::write(
+        dir.path().join("CHANGELOG.md"),
+        "# Changelog\n\n## [0.2.0] - 2026-02-01\n\nSync works offline.\n\n\
+         ## [0.1.0] - 2026-01-01\n\nThe first useful release.\n",
+    )
+    .unwrap();
+    app.handle(Event::Key(cellix_input::KeyEvent::plain(
+        cellix_input::Key::Char('r'),
+    )));
+    let grid = until(&mut app, "marked it earlier", |t| {
+        t.contains("Earlier summary by Claude Code")
+    });
+    let text = grid.text();
+    assert!(text.contains("evidence has changed since"), "{text}");
+    assert!(text.contains("Update summary"), "{text}");
+    assert!(text.contains("What remains unvalidated"), "{text}");
+    assert!(
+        !text.contains("has shipped its first useful release, and"),
+        "{text}"
+    );
+}
+
+/// With no agent installed, the Brief is the facts Compass read, said to be so: the
+/// headline from the evidence and a note that a summary needs an agent, with no button;
+/// where each finding was read waits behind its Sources.
+#[test]
+#[cfg(unix)]
+fn without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one() {
+    let dir = project();
+    let bin = dir.path().join("empty-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 50));
+    app.side_path = Some(bin.into_os_string());
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "read the brief", |t| {
+        t.contains("Checked") && t.contains("No summary yet")
+    });
+    let text = grid.text();
+    assert!(
+        text.contains("No summary yet: one needs an agent"),
+        "{text}"
+    );
+    assert!(text.contains("Latest evidence"), "{text}");
+    assert!(!text.contains("Write summary"), "{text}");
+    assert!(text.contains("has shipped one release, 0.1.0"), "{text}");
+    assert!(text.contains("Sources ("), "{text}");
+    assert!(
+        !text.contains("CHANGELOG.md"),
+        "sources wait for a press:\n{text}"
+    );
 }

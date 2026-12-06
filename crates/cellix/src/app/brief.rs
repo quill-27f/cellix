@@ -86,6 +86,10 @@ impl App {
         let items = &brief.recommendations;
         match hit {
             Hit::BriefRefresh => self.compass.read(),
+            Hit::BriefWrite => {
+                let revision = cellix_review::brief_synthesis::revision(brief);
+                self.start_briefing(root, revision);
+            }
             Hit::BriefSelect(id) => {
                 if let Some(rec) = items.iter().find(|r| r.id == id)
                     && !project.brief_states.contains_key(&id)
@@ -126,6 +130,7 @@ impl App {
                     .chain(items.iter().flat_map(|r| &r.evidence))
                     .any(|p| p == &link)
                     || brief.comparisons.iter().any(|row| row.evidence == link)
+                    || brief.facts.iter().any(|fact| fact.links.contains(&link))
                     || (project.brief_synthesis.is_some() && link == cellix_review::compass::LOG);
                 if listed {
                     match evidence_file(&root, &link) {
@@ -268,6 +273,7 @@ impl App {
                             hit,
                             Hit::View(_)
                                 | Hit::BriefRefresh
+                                | Hit::BriefWrite
                                 | Hit::BriefEvidence(_)
                                 | Hit::BriefTodo(_)
                                 | Hit::BriefAction(..)

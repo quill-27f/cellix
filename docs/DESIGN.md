@@ -4291,9 +4291,87 @@ selection. Recommendations have stable identities tied to their supporting evide
 Requests recheck the current snapshot before adding work. One stable identifier links a
 request to its shared To-do. Retrying preserves that link. Closing the To-do changes the
 recommendation to awaiting validation. Launch, expenditure and deployment remain separate
-authorization decisions. The local selection interface can reorder sourced findings. It
-binds each selection to a material evidence revision, preserves its provenance, and renders
-current facts when the selected material becomes stale.
+authorization decisions.
+
+### What the Brief says first
+
+The first release of the Brief opened with whatever `where_it_stands` held, which on a
+real project was the latest release line or a progress heading written as commit
+shorthand ("Docs(reviews): Codex C106f — (A) …"), and listed one card per record with its
+hash and the journal's path as body text. Read after a catch-up on a 200-run science
+project, it said nothing about the runs. The Brief is now built in two layers.
+
+**The deterministic layer**, always there and offline. The headline is composed from the
+evidence, never copied from it: the objective where a harness sets one; what has shipped
+(the release count and the latest in plain words) or how far progress has got; for a
+research project the runs by state and the comparison that holds, or why none does; and
+how many decisions were made, approaches dropped and questions left open. A release
+summary or progress heading is quoted only when it reads as a sentence (short, no
+conventional-commit prefix, no hashes or paths, `compass::brief::readable`). Findings
+group what they report: *What shipped* or *Progress*, *Decisions and trade-offs* and *Not
+pursued* (each counted, the latest two told with their reasons and days), the open
+question, *Validation*, *Experiments* (runs by state, how many report metrics, and, with
+no designated candidate, why nothing is compared and how many published rows wait), the
+comparison table, the manuscript and production readiness. Where each was read (files,
+note ids, commits, a test's time) sits behind the finding's **Sources (n)**, never in its
+words. A note whose sentence already starts with its kind ("plan changed: …",
+"Dropped: dropped …") is said once (`note_title`), on every surface, not only here.
+
+**The written summary.** An agent writes 150–300 words above the findings, from the
+deterministic layer's *facts*: citable statements with stable ids (`counts`, each
+finding's slug, `comparison`, `release:<version>`, `note:<id>`, `decision:<id>`,
+`run:<folder>`, `published:<name>`), carrying every number a summary may repeat. `cellix
+compass brief prompt` prints the instructions, the facts and the evidence revision: what
+to cover for this kind of project (science: runs executed, completed, failed and
+comparable, hypotheses, strongest and negative findings, comparisons only under a matching
+dataset and protocol with published, reproduced and measured kept apart, limitations, next
+experiments; product: what shipped and was accepted, what is implemented but unvalidated,
+decisions and trade-offs, what was deferred and why, risks, next improvements; publication
+or production emphasis from the harness modules), and the rules. `cellix compass brief
+synthesize` takes `{"version":2,"revision":…,"paragraphs":[{"text":…,"evidence":[ids]}]}`
+and keeps it only if every paragraph cites facts that exist, the whole is 40–400 words,
+the prose holds no ids, hashes or paths, and every number it writes appears in the facts
+that paragraph cites (digits glued to a word, as in `v1`, are names). It refuses with the
+reason, so the agent can correct and resubmit. Version 1, a selection of findings, is
+still accepted.
+
+The evidence revision is a hash of the facts and comparisons and the approval record's
+digest. It leaves out what moves without changing the story: to-do counts, a test's time,
+a running run's metrics and progress, and whether a note was confirmed. So a summary isn't
+asked for again because someone ticked a to-do, and confirming the catch-up's notes
+doesn't make the summary it just wrote stale.
+
+**When a summary is asked for.** Never on a timer and never by Refresh, which stays a
+facts-only reread at no model cost. (1) A catch-up's last step is to run `cellix compass
+brief prompt` and submit: the agent that just read the history writes it in the same turn.
+(2) Where a finished catch-up left none (an older agent, a step skipped), Cellix messages
+that agent once more while its tab is open, once per catch-up (`brief_request` with
+`catch-up:<id>` in the journal). (3) **Write summary** on the Brief, or **Update
+summary** once the evidence has moved, starts the person's default agent in the side pane
+with the request as its work, keeps a `brief_request` with the revision, and stops that
+agent once its turn ends with a summary saved; one that ends without keeps its tab, which
+says why. While it writes, the Brief says so and offers no second start. A dedicated
+reporter, a cheaper model or an automatic refresh on every material change were left out:
+the catch-up already pays for reading the project, and a person choosing Update keeps
+premium capacity a deliberate spend.
+
+**On the page.** *Summary* is a section heading beside *Recommendations*, with the agent and
+time muted under it; while a current summary is shown, the composed headline is left out, as
+the summary's first paragraph says the same. Paragraphs are a row apart. Finding titles are
+bold at body size, with their provenance muted after them only when it isn't plainly
+"recorded"; *Comparable results* inside a finding is set at the same level. A progress file
+written only in commit shorthand gives no finding of its own (its count stays in the
+headline and the facts), and the sidebar's one-line standing skips such a heading or
+commit subject for what the notes and runs say.
+
+**Freshness.** A current summary reads *By agent · time*, with **Evidence (n)**
+opening the cited facts and their files. When the evidence moves, each paragraph whose
+cited facts still read as they did when it was written (a per-paragraph digest kept with
+the summary) stays under *Earlier summary by … · the evidence has changed since*, with
+Update summary; a paragraph resting on a fact that changed is left out rather than shown
+stale. With none left, the Brief says the last summary no longer matches. With no agent
+installed, it says a summary needs one and shows the facts; the deterministic layer keeps
+updating either way.
 
 ## Project harness proposals and external readers
 

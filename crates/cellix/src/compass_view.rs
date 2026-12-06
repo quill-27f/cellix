@@ -122,6 +122,8 @@ pub enum Hit {
     Back,
     View(View),
     BriefRefresh,
+    /// Write the Brief's summary, or update it, with the person's default agent.
+    BriefWrite,
     BriefSelect(String),
     BriefSelectAll,
     BriefRequestSelected,

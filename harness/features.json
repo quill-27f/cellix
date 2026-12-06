@@ -10323,5 +10323,54 @@
     "title": "Code on rows the terminal's height only zooms out, and says where room is",
     "test": "code_on_rows_the_terminals_height_only_zooms_out",
     "passes": true
+  },
+  {
+    "id": "brief-product-headline",
+    "milestone": 22,
+    "title": "A product's Brief says where it stands from its evidence and groups its decisions, never a commit or release line copied out",
+    "test": "a_product_brief_tells_where_it_stands_and_groups_its_decisions",
+    "passes": true
+  },
+  {
+    "id": "brief-science-headline",
+    "milestone": 22,
+    "title": "A science Brief counts runs by state and compares only comparable results, or says why not",
+    "test": "a_science_brief_counts_runs_and_compares_only_what_is_comparable",
+    "passes": true
+  },
+  {
+    "id": "brief-written-summary",
+    "milestone": 22,
+    "title": "Keep an agent's Brief summary only when each paragraph cites facts that hold its numbers",
+    "test": "a_written_summary_is_checked_against_the_facts_it_cites",
+    "passes": true
+  },
+  {
+    "id": "brief-summary-request-once",
+    "milestone": 22,
+    "title": "Ask for a Brief summary once per evidence revision",
+    "test": "a_request_is_kept_once_per_revision",
+    "passes": true
+  },
+  {
+    "id": "brief-catch-up-summary",
+    "milestone": 22,
+    "title": "A finished catch-up that left no summary asks its agent for one, once, and the Brief leads with it",
+    "test": "a_finished_catch_up_asks_its_agent_for_the_summary_once",
+    "passes": true
+  },
+  {
+    "id": "brief-write-summary",
+    "milestone": 22,
+    "title": "Write summary on the Brief runs the default agent once and shows what it wrote, kept as earlier when evidence moves",
+    "test": "write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote",
+    "passes": true
+  },
+  {
+    "id": "brief-summary-offline",
+    "milestone": 22,
+    "title": "Without an agent the Brief shows the facts and says a summary needs one",
+    "test": "without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one",
+    "passes": true
   }
 ]

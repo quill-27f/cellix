@@ -1670,11 +1670,7 @@ fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader)
         events.push(Event {
             kind: note.kind.event(),
             at: note.at,
-            title: format!(
-                "{}: {}",
-                note.kind.lead(),
-                lower_first(&sentence(&note.title))
-            ),
+            title: note_title(note.kind, &note.title),
             plain: String::new(),
             why: note.why.clone(),
             by: note.by.clone(),
@@ -1849,10 +1845,15 @@ fn where_it_stands(
             )
         });
     }
-    if let Some((_, title)) = progress {
+    // A heading or a subject written as commit shorthand ("Docs(reviews): C106f — (A) …")
+    // isn't where a project stands: the recorded notes and runs say it instead.
+    if let Some((_, title)) = progress
+        && brief::readable(&title)
+    {
         return Some(sentence(&title));
     }
     last.map(|commit| sentence(&without_ids(&commit.subject)))
+        .filter(|subject| brief::readable(subject))
 }
 
 /// Where a project with no release, progress or commit to read stands, by what's recorded in
@@ -3251,6 +3252,40 @@ pub fn sentence(text: &str) -> String {
     first
 }
 
+/// A note as the timeline says it: its kind's lead, then its sentence ("Plan changed: search
+/// waits until sync is done."). A sentence that already starts with the lead or its verb
+/// ("plan changed: …", "Dropped syncing over SSH") isn't given it twice: the lead with a colon
+/// is kept once, and a sentence that opens with the verb stands as it is.
+fn note_title(kind: NoteKind, title: &str) -> String {
+    let lead = kind.lead();
+    let mut text = title.trim();
+    let lead_lower = lead.to_lowercase();
+    let lower = text.to_lowercase();
+    if let Some(rest) = lower.strip_prefix(&lead_lower)
+        && let Some(rest) = rest.trim_start().strip_prefix(':')
+    {
+        text = text[text.len() - rest.len()..].trim();
+    }
+    let lower = text.to_lowercase();
+    let verb = match kind {
+        NoteKind::Change => "changed",
+        NoteKind::Decision => "decided",
+        NoteKind::Reversed => "reversed",
+        NoteKind::Dropped => "dropped",
+        NoteKind::Paused => "paused",
+        NoteKind::Added => "added",
+        NoteKind::Paper | NoteKind::Run => "",
+    };
+    let first = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    if !verb.is_empty() && first == verb {
+        return sentence(text);
+    }
+    format!("{lead}: {}", lower_first(&sentence(text)))
+}
+
 /// The same words, starting in lower case unless they start with a name or an acronym.
 fn lower_first(text: &str) -> String {
     let mut chars = text.chars();
@@ -3941,7 +3976,7 @@ mod tests {
                 "9 commits.",
                 "Released 0.1.0 to 0.2.0, 2 releases.",
                 "Merged milestone 2 sync.",
-                "Dropped: dropped the CRDT approach (unconfirmed).",
+                "Dropped the CRDT approach (unconfirmed).",
                 "Open question: Sync over HTTP or SSH.",
                 "2 things need you, the first: decide: Sync over HTTP or SSH.",
             ]

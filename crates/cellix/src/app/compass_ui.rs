@@ -93,6 +93,27 @@ impl CatchUpRun {
     }
 }
 
+/// An agent asked for a project's Brief summary: a short-lived one started for it, or the
+/// catch-up's own agent asked once more after its catch-up ended without one. Followed until
+/// its turn on it is over; the one started for it is then stopped, once it wrote the summary.
+pub(crate) struct BriefingRun {
+    root: PathBuf,
+    /// The name its tab is reached by.
+    member: String,
+    agent: String,
+    /// The answer to the start or the message that asked it.
+    answer: std::sync::mpsc::Receiver<String>,
+    /// Whether that answer said the request went in: only a turn after it counts.
+    sent: bool,
+    /// The agent's turns ended when it was asked: one more is its turn on the summary over.
+    turns: u64,
+    /// When it was asked, in milliseconds: a summary saved since is its.
+    since: u64,
+    /// Whether its tab is closed once it has written the summary: true for an agent started
+    /// for it, false for the catch-up's own, which the person may still be reading.
+    stop: bool,
+}
+
 /// How many times a catch-up's start is asked again under another name, where the folder's
 /// broker has one of the name it asked for.
 const RENAMES: u8 = 4;
@@ -367,6 +388,7 @@ impl App {
         match hit {
             CompassHit::BriefAction(..)
             | CompassHit::BriefRefresh
+            | CompassHit::BriefWrite
             | CompassHit::BriefEvidence(_)
             | CompassHit::BriefTodo(_)
             | CompassHit::BriefSelect(_)
@@ -1210,7 +1232,203 @@ impl App {
             model::CatchUpEnd::Stopped => "The catch-up was stopped".to_string(),
             model::CatchUpEnd::Failed => "The catch-up didn't finish".to_string(),
         });
+        if end == model::CatchUpEnd::Finished {
+            self.follow_up_summary(&run.root, &run.id, &run.member, &run.agent);
+        }
         self.compass.read();
+        true
+    }
+
+    /// After a catch-up finished: its last step writes the Brief's summary, and where it
+    /// didn't (an older agent, a step skipped), its agent is asked once more, by message,
+    /// while its tab is still here. Asked once per catch-up, kept in the project's log.
+    fn follow_up_summary(&mut self, root: &Path, id: &str, member: &str, agent: &str) {
+        use cellix_review::brief_synthesis;
+        let lines = model::load(root);
+        let started = lines
+            .iter()
+            .find(|l| l.kind == "catch_up" && l.id == id)
+            .map_or(0, |l| l.at);
+        let written = lines
+            .iter()
+            .any(|l| l.kind == "brief_synthesis" && l.at >= started);
+        let asked = format!("catch-up:{id}");
+        if written
+            || brief_synthesis::requested(&lines, &asked).is_some()
+            || self.briefing.is_some()
+            || self.member_index(member).is_none()
+        {
+            return;
+        }
+        if let Err(e) = brief_synthesis::record_request(root, &asked, agent) {
+            self.say(format!(
+                "Compass couldn't keep that it asked for a summary: {e}"
+            ));
+            return;
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.compass.writing_summary = Some(root.to_path_buf());
+        self.briefing = Some(BriefingRun {
+            root: root.to_path_buf(),
+            member: member.to_string(),
+            agent: agent.to_string(),
+            answer,
+            sent: false,
+            turns: self.team.turns.get(member).copied().unwrap_or(0),
+            since: crate::compass::now_ms(),
+            stop: false,
+        });
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Send {
+                name: member.to_string(),
+                text: brief_synthesis::ASK.to_string(),
+                wait: false,
+                force: false,
+                timeout: SEND_WAIT,
+            },
+        };
+        self.catch_up_call(asked, reply);
+    }
+
+    /// Write summary on the Brief: the person's default agent, started for it in the side
+    /// pane with the request as its work, once per evidence revision unless the person asks
+    /// again. A catch-up running on the project writes it as its last step instead.
+    pub(super) fn start_briefing(&mut self, root: PathBuf, revision: String) {
+        use cellix_review::brief_synthesis;
+        if self.catch_up.as_ref().is_some_and(|run| run.root == root) {
+            self.say("The catch-up writes the summary as its last step");
+            return;
+        }
+        if let Some(run) = &self.briefing {
+            let member = run.member.clone();
+            if let Some(index) = self.member_index(&member) {
+                self.dock.open = true;
+                self.dock.active = Some(index);
+                self.dock.front = Front::Session;
+            }
+            self.say("An agent is already writing a summary");
+            return;
+        }
+        let cli = match self.side_cli() {
+            Ok(cli) => cli,
+            Err(_) => {
+                self.say("A summary needs an agent: install Claude Code, Codex or Gemini CLI");
+                return;
+            }
+        };
+        if let Err(e) = brief_synthesis::record_request(&root, &revision, cli.name()) {
+            self.say(format!("Compass couldn't keep the request: {e}"));
+            return;
+        }
+        let mut member = "brief".to_string();
+        let mut n = 2;
+        while self.member_index(&member).is_some() || self.team.gone.contains_key(&member) {
+            member = format!("brief-{n}");
+            n += 1;
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.compass.writing_summary = Some(root.clone());
+        self.briefing = Some(BriefingRun {
+            root: root.clone(),
+            member: member.clone(),
+            agent: cli.name().to_string(),
+            answer,
+            sent: false,
+            turns: self.team.turns.get(&member).copied().unwrap_or(0),
+            since: crate::compass::now_ms(),
+            stop: true,
+        });
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Run {
+                name: Some(member),
+                cwd: root.display().to_string(),
+                program: vec![cli.program().to_string()],
+                task: Some(brief_synthesis::ASK.to_string()),
+                task_arg: cli == crate::ask::Cli::Claude,
+                outlive_parent: false,
+                env: Vec::new(),
+            },
+        };
+        self.catch_up_call(asked, reply);
+        self.say(format!(
+            "{} is writing {}'s summary in the side pane",
+            cli.name(),
+            view::folder_name(&root)
+        ));
+    }
+
+    /// Follows the agent writing a summary to the end of its turn: the Brief is read again,
+    /// and an agent started for it is stopped once it saved one. One that ended without a
+    /// summary keeps its tab, which says why.
+    pub(super) fn poll_briefing(&mut self) -> bool {
+        use cellix_agent::team::code;
+        let Some(run) = &mut self.briefing else {
+            return false;
+        };
+        let mut failed = None;
+        match run.answer.try_recv() {
+            Ok(line) => {
+                let answer: cellix_agent::team::Answer = serde_json::from_str(&line)
+                    .unwrap_or_else(|_| cellix_agent::team::Answer {
+                        code: code::FAILED,
+                        out: serde_json::Value::Null,
+                        error: "its start said nothing Cellix could read".to_string(),
+                    });
+                if answer.code == code::OK || answer.code == code::ASKING {
+                    run.sent = true;
+                } else {
+                    failed = Some(answer.error);
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => run.sent = true,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+        let member = run.member.clone();
+        let index = self.member_index(&member);
+        let over = self.briefing.as_ref().is_some_and(|run| {
+            run.sent && self.team.turns.get(&member).copied().unwrap_or(0) > run.turns
+        });
+        let gone = index.is_none() && self.team.gone.contains_key(&member);
+        let done =
+            index.is_some_and(|i| matches!(self.doing(i), Doing::Done(_) | Doing::Failed(_)));
+        if failed.is_none() && !gone && !(over && done) {
+            return false;
+        }
+        let Some(run) = self.briefing.take() else {
+            return false;
+        };
+        self.compass.writing_summary = None;
+        if let Some(error) = failed {
+            self.say(format!(
+                "{} couldn't start on the summary: {error}",
+                run.agent
+            ));
+            return true;
+        }
+        let wrote = model::load(&run.root)
+            .iter()
+            .any(|l| l.kind == "brief_synthesis" && l.at >= run.since);
+        self.compass.read();
+        if wrote {
+            if run.stop && index.is_some() {
+                let (reply, _) = std::sync::mpsc::channel();
+                let stop = cellix_agent::team::Asked {
+                    from: cellix_agent::team::Caller::default(),
+                    call: cellix_agent::team::Call::Stop { name: run.member },
+                };
+                self.catch_up_call(stop, reply);
+            }
+            self.say(format!("{} wrote the Brief's summary", run.agent));
+        } else if gone {
+            self.say(format!("{} ended without writing the summary", run.agent));
+        } else {
+            self.say(format!(
+                "{} finished without saving a summary: its tab says why",
+                run.agent
+            ));
+        }
         true
     }
 
@@ -1567,6 +1785,10 @@ impl App {
     /// picks the event a project's page opens on once the project has been read.
     pub(super) fn poll_compass(&mut self) -> bool {
         let changed = self.compass.poll();
+        if changed {
+            // Which agent would write a summary: looked up as reads come, not every frame.
+            self.compass.summary_agent = self.side_cli().ok().map(|cli| cli.name().to_string());
+        }
         if let Some((root, reply)) = self.compass.brief_reply.take() {
             match reply {
                 Ok(messages) => {

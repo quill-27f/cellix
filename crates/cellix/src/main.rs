@@ -819,7 +819,8 @@ fn print_todos(items: &[cellix_review::todos::Item]) {
 const COMPASS_USAGE: &str = "\
 Usage: cellix compass [--json]
        cellix compass brief [<folder>] [--research] [--json]
-       cellix compass brief synthesize [<tracked-folder>] < selection.json
+       cellix compass brief prompt [<folder>]
+       cellix compass brief synthesize [<tracked-folder>] < summary.json
        cellix compass track [<folder>] [--research] [--finished]
        cellix compass untrack [<folder>]
        cellix compass note --kind <kind> <one plain sentence> [--why <reason>]
@@ -986,7 +987,7 @@ fn compass(args: &[&str]) -> ExitCode {
             if data.len() > brief_synthesis::MAX_BYTES {
                 return fail("Selection exceeds 32 KiB.");
             }
-            let selection = match serde_json::from_slice(&data) {
+            let selection = match brief_synthesis::parse(&data) {
                 Ok(s) => s,
                 Err(e) => return fail(&e.to_string()),
             };
@@ -1002,6 +1003,25 @@ fn compass(args: &[&str]) -> ExitCode {
                 }
                 Err(e) => fail(&e.to_string()),
             }
+        }
+        ["brief", "prompt", folder @ ..] if folder.len() <= 1 => {
+            // What an agent writing the Brief's summary is told, with the current facts.
+            let root = match compass_folder(folder.first().copied()) {
+                Ok(root) if root.is_dir() => root,
+                Ok(_) => return fail("The workspace folder does not exist."),
+                Err(e) => return fail(&e.to_string()),
+            };
+            let tracking = cellix::compass::load();
+            let Some(tracked) = tracking.tracked.into_iter().find(|t| t.folder == root) else {
+                return fail("Track this workspace before writing its summary.");
+            };
+            let project = cellix::compass::read_project(&tracked, cellix_review::todos::now());
+            let brief = compass::brief::read(&project);
+            print!(
+                "{}",
+                cellix_review::brief_synthesis::prompt(&project, &brief)
+            );
+            ExitCode::SUCCESS
         }
         ["brief", folder @ ..] if folder.len() <= 1 => {
             let root = match compass_folder(folder.first().copied()) {

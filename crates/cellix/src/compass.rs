@@ -551,6 +551,11 @@ pub struct Compass {
     pub brief_reply: Option<(PathBuf, Result<Vec<String>, String>)>,
     pub briefs: HashMap<PathBuf, model::brief::Brief>,
     pub current_syntheses: HashSet<PathBuf>,
+    /// The agent that would write a Brief's summary, by name: None where none is installed,
+    /// and the Brief then says a summary needs one.
+    pub summary_agent: Option<String>,
+    /// The project whose summary an agent is writing now.
+    pub writing_summary: Option<PathBuf>,
     /// Plans compared, by project and point, as they come.
     pub drifts: HashMap<(PathBuf, Since), Option<Drift>>,
     asked: HashSet<(PathBuf, Since)>,
@@ -1295,7 +1300,9 @@ mod tests {
             "the approaches chosen and dropped",
             "In a research project",
             "runs/reference.json",
-            "one paragraph on where the project stands now",
+            "6. In a research project, the results stand here too",
+            "7. Last, write where the project stands for the Brief",
+            "cellix compass brief prompt",
         ] {
             assert!(prompt.contains(words), "{words:?} not in:\n{prompt}");
         }

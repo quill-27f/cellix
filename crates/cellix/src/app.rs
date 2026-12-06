@@ -1815,6 +1815,8 @@ pub struct App {
     compass_side: crate::compass_view::Side,
     /// A catch-up this window started, while its agent reads the project's history.
     catch_up: Option<compass_ui::CatchUpRun>,
+    /// An agent writing a project's Brief summary, followed until its turn on it is over.
+    briefing: Option<compass_ui::BriefingRun>,
     /// What the terminal said of itself, kept for when the theme changes.
     terminal_look: (Option<bool>, Option<(u8, u8, u8)>),
     /// Columns of the status bar's row that the bar of workspaces has, where the two share
@@ -2332,6 +2334,7 @@ impl App {
             compass_page: None,
             compass_side: crate::compass_view::Side::default(),
             catch_up: None,
+            briefing: None,
             terminal_look: (None, None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
@@ -4177,6 +4180,7 @@ impl App {
             | self.poll_compass()
             | self.poll_runs_histories()
             | self.poll_catch_up()
+            | self.poll_briefing()
             | self.poll_checks();
         let mut events = Vec::new();
         for client in self.servers.values() {

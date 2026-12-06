@@ -6865,3 +6865,62 @@ rows' painted letters are taken away under the label, as cells would be covered)
 minimap, which doesn't zoom. Zoomed code is painted, so the screen's text under it is blank,
 which a scene waits on by the status bar instead. Bold code is semi-bold zoomed, as painted
 words are.
+
+## The Compass Brief says where a project stands, and an agent's summary leads it (2026-12-06)
+
+After catch-ups on a 200-run science project and on Cellix itself, the Brief opened with a
+progress heading written as commit shorthand ("Docs(reviews): Codex C106f — …") or the
+latest release line, then one card per record with its hash and `.cellix/compass.jsonl` as
+body text, and kinds said twice ("Plan changed: plan changed: …"). The synthesis that
+existed only let an agent pick findings to show, and nothing asked for one.
+
+- **Deterministic layer.** The headline is composed from the evidence: objective, releases
+  counted with the latest in plain words (or progress counted, or commits), runs by state
+  with the comparison that holds or why none does, decisions, dropped approaches and open
+  questions counted. Findings group: What shipped / Progress, Decisions and trade-offs, Not
+  pursued (latest two with reasons), Validation, Experiments (says why nothing is compared
+  without a designated candidate). Ids, hashes and files moved behind each finding's
+  **Sources (n)**. `note_title` says a note's kind once on every surface.
+- **Written summary.** `cellix compass brief prompt` gives an agent the kind-adaptive
+  instructions (science vs product, publication vs production), the rules and the facts by
+  id; `synthesize` takes version 2 paragraphs and keeps them only when each cites existing
+  facts and every number it writes is in those facts, 40–400 words, no ids in the prose.
+- **When it's asked for.** The catch-up's last step (the skill's step 7); a finished
+  catch-up that left none asks its agent once more; **Write summary** / **Update summary**
+  on the Brief runs the default agent once per revision and stops it after. Refresh stays
+  free of model turns. The revision ignores to-dos, a test's time, running runs' numbers and
+  note confirmation, so routine work doesn't make a summary stale.
+- **Freshness.** A stale summary keeps the paragraphs whose cited facts still read the same,
+  under "Earlier summary by … · the evidence has changed since".
+- The skill now documents `role`, `evaluation_protocol` and `primary_metric` in a run's
+  `results.json`: without them no real project could get a baseline comparison.
+
+Tests: `a_product_brief_tells_where_it_stands_and_groups_its_decisions`,
+`a_science_brief_counts_runs_and_compares_only_what_is_comparable`,
+`a_written_summary_is_checked_against_the_facts_it_cites`,
+`a_request_is_kept_once_per_revision`, and App tests
+`a_finished_catch_up_asks_its_agent_for_the_summary_once`,
+`write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote`,
+`without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one`. Tests changed:
+the `since` test expected "Dropped: dropped the CRDT approach" (the bug); the Brief tests
+that found a file link in a finding's body now open its Sources first. Tour scenes
+`258-compass-brief-science-facts`, `259-compass-brief-summary` and
+`260-compass-brief-summary-narrow` are new; 235–237 were re-shot.
+
+The ui-expert review of those scenes found the same facts said several times, flat type and
+loud controls. Fixed: the headline is hidden while a current summary is shown, *Summary* is a
+heading beside *Recommendations*, finding titles are bold with "recorded" no longer repeated
+on each, *Comparable results* sits at the finding-title level, summary paragraphs are a row
+apart, a progress file of commit shorthand gives no empty finding, and the sidebar's standing
+no longer quotes such a line. Left from that review: Sources and Select all as quiet text
+buttons on their heading rows, the comparison table's file links behind one Sources, button
+padding (a recommendation's sixth button wraps in 243), one filled primary per screen,
+Recommendations before Findings in a narrow pane, half-row paragraph gaps and a tighter prose
+line, mixed date formats, and the subtitle's "3 decisions and changes" against the headline's
+2 decisions plus 1 dropped approach. These touch every Compass page or the shared button, so
+they want their own change and a wider tour.
+
+Unverified: no real model has written a summary through the new prompt yet (tests use
+fixtures); how often an agent's numbers fail the check on a large project, and whether the
+40-fact event cap leaves out something a summary needs, will show in use. Next: run a
+catch-up on gensr and read what it writes.

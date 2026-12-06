@@ -2218,7 +2218,7 @@ def compass_home(projects, seen_days=6, track=True):
     if track:
         then = (int(time.time()) - seen_days * 86_400) * 1000
         kinds = {"lumen": "research", "calibration": "research", "retrieval-study": "research",
-                 "encoder-study": "research", "model-study": "research"}
+                 "encoder-study": "research", "model-study": "research", "recsys-study": "research"}
         kept["compass"] = {
             "tracked": [{"folder": p, "kind": kinds.get(os.path.basename(p), "product")} for p in projects],
             "seen": {p: then for p in projects if not p.endswith("lumen")},
@@ -2245,6 +2245,7 @@ def compass_scenes(scratch):
              "252-compass-schedule-work", "253-compass-schedule-narrow",
              "254-project-harness-management", "255-project-harness-management-narrow",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
+             *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
@@ -2375,6 +2376,8 @@ def compass_scenes(scratch):
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
+    if not only or set(only.split(",")) & set(SUMMARY_SCENES):
+        summary_brief_scenes(scratch, brief)
     compass_home(tracked)
     shoot("237-compass-brief-narrow",
           [*brief, ["until", "Findings"], ["wheel", *ON("Findings"), 30],
@@ -2438,7 +2441,7 @@ def approved_brief_scene(scratch, brief):
     shoot("243-compass-approved-brief",
           [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
-          expect="warehouse-takeover")
+          expect="Recorded lead: codex")
     for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40")]:
         shoot(scene, [*command("Harness: Manage project"), ["until", "Approved revision"], ["until", "Press Enter alone to close"]],
               cwd=root, size=size, expect="warehouse")
@@ -2575,6 +2578,87 @@ def review_pattern_scene(root, env, revision, brief):
         assert result["status"] == "reported"
     shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review findings"]],
           cwd=root, size="160x52", expect="2 separate tasks")
+
+
+SUMMARY_SCENES = ["258-compass-brief-science-facts", "259-compass-brief-summary",
+                  "260-compass-brief-summary-narrow"]
+
+
+def summary_brief_scenes(scratch, brief):
+    """A science project as a catch-up leaves it: many runs in every state, a candidate,
+    its reproduced baseline and the published row under one protocol, decisions noted with
+    their kind already in their words, and a progress heading written as commit shorthand.
+    First its Brief from the facts alone, then with the summary an agent submitted through
+    `cellix compass brief synthesize`, wide and narrow."""
+    project = f"{scratch}/recsys-study"
+    shared = {"dataset": "Amazon Beauty", "evaluation_protocol": "Leave-one-out, full ranking"}
+    runs = [("tiger-repro", "TIGER, reproduced", "reproduced_baseline", "done", 0.4105),
+            ("tuned", "Tuned encoder", "candidate", "done", 0.4312)]
+    runs += [(f"ablation-{n}", f"Ablation {n}", "ablation", "done", 0.39 + n / 1000) for n in range(7)]
+    runs += [(f"deep-{n}", f"Deeper encoder {n}", "ablation", "failed", None) for n in range(3)]
+    runs += [("seed-2", "Tuned encoder, seed 2", "candidate", "running", 0.42),
+             ("seed-3", "Tuned encoder, seed 3", "candidate", "queued", None)]
+    for folder, name, role, status, value in runs:
+        os.makedirs(f"{project}/runs/{folder}")
+        record = {**shared, "method": name, "role": role, "status": status,
+                  "primary_metric": "recall@10", "metrics": {} if value is None else {"recall@10": value}}
+        with open(f"{project}/runs/{folder}/results.json", "w") as f:
+            json.dump(record, f)
+    with open(f"{project}/runs/reference.json", "w") as f:
+        json.dump([{**shared, "name": "TIGER", "source": "Rajput et al. 2023, Table 2",
+                    "metrics": {"recall@10": 0.442}}], f)
+    os.makedirs(f"{project}/docs")
+    with open(f"{project}/docs/PROGRESS.md", "w") as f:
+        f.write("# Progress\n\n## Docs(reviews): Codex C106f — (A) approve stock M-R (8 h); "
+                "(B) two clean passes clear canary (2026-12-03)\n\nNotes.\n")
+    env = {**os.environ, "HOME": HOME}
+    env.pop("CELLIX_AGENT", None)
+    exe = os.path.abspath(binary)
+    subprocess.run(["git", "init", "-q", project], check=True)
+    compass_home([project])
+    for kind, words, why in [
+            ("change", "plan changed: the paper no longer reads the full corpus",
+             "Sampling kept training within the compute budget"),
+            ("dropped", "Dropped: dropped deeper encoders",
+             "They gave no consistent gain and cost twice the time"),
+            ("decision", "Report results under the full-ranking protocol only",
+             "Sampled metrics overstate gains on this dataset")]:
+        subprocess.run([exe, "compass", "note", "--kind", kind, words, "--why", why],
+                       cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
+    only = os.environ.get("TOUR_ONLY")
+    if not only or "258-compass-brief-science-facts" in only.split(","):
+        compass_home([project])
+        shoot("258-compass-brief-science-facts", [*brief, ["until", "Findings"]],
+              cwd=project, size="160x50", expect="Candidate and comparisons")
+    if only and not set(only.split(",")) & {"259-compass-brief-summary", "260-compass-brief-summary-narrow"}:
+        return
+    state = json.loads(subprocess.check_output([exe, "compass", "brief", "--json"], cwd=project, env=env))
+    paragraphs = [
+        {"text": "Across 14 recorded runs, 9 completed, 3 failed and 2 are still running or queued. "
+                 "The tuned encoder is the designated candidate: it reaches a recall@10 of 0.4312, above "
+                 "the reproduced TIGER baseline at 0.4105 under the same leave-one-out protocol. It stays "
+                 "below the 0.442 the TIGER paper reports, and the reproduction itself falls short of that "
+                 "published number, so part of the gap may sit in preprocessing rather than in the method.",
+         "evidence": ["counts", "comparison"]},
+        {"text": "Two choices shaped the work. The paper no longer reads the full corpus, since sampling kept "
+                 "training within the compute budget, and deeper encoders were dropped after they gave no "
+                 "consistent gain at twice the time. Results are reported under the full-ranking protocol "
+                 "only, because sampled metrics overstate gains here.",
+         "evidence": ["decisions-and-trade-offs", "not-pursued"]},
+        {"text": "What remains unvalidated: no comparison is repeated across seeds, so the uncertainty of the "
+                 "difference is unreported, and the failed deeper runs record no cause. Next, finish the "
+                 "seeded repeats of the candidate and the baseline, align the preprocessing with the "
+                 "published protocol and rerun the reproduction, and update the manuscript's results once "
+                 "the comparison holds.",
+         "evidence": ["experiments", "candidate-and-comparisons"]},
+    ]
+    summary = json.dumps({"version": 2, "revision": state["revision"], "paragraphs": paragraphs})
+    subprocess.run([exe, "compass", "brief", "synthesize"], cwd=project, input=summary, text=True,
+                   env={**env, "CELLIX_AGENT": "Claude Code"}, check=True, stdout=subprocess.DEVNULL)
+    for name, size in [("259-compass-brief-summary", "160x50"), ("260-compass-brief-summary-narrow", "100x40")]:
+        compass_home([project])
+        shoot(name, [*brief, ["until", "By Claude Code"]],
+              cwd=project, size=size, expect="By Claude Code")
 
 
 def science_brief_scene(scratch, brief):

@@ -265,10 +265,19 @@ shared To-do that you can open directly from the Brief. With an approved
 harness the button reads **Schedule work** and hands the work to a live agent
 session once you confirm (see [A harness for each project](#a-harness-for-each-project)).
 
+The Brief opens with where the project stands, built from its evidence: what
+shipped, how its runs went and which comparison holds, what was decided and
+dropped. Above the findings, an agent's 150–300-word summary says what it all
+means and what to do next. A catch-up writes it as its last step; **Write
+summary** asks your default agent for one, and **Update summary** appears once
+the evidence has moved. Compass keeps a summary only when each paragraph cites
+the facts it rests on and every number in it appears in them; **Evidence**
+shows what it cites. Where each finding was read waits behind its **Sources**.
+
 Run `cellix compass brief [folder] --json` to read the same evidence from a
-terminal. An attached agent can choose which sourced findings to emphasize
-through `cellix compass brief synthesize`. The built-in reading is available
-offline. Refresh updates the facts without invoking a model.
+terminal, and `cellix compass brief prompt` for what an agent writing the
+summary is given. The built-in reading is available offline. Refresh updates
+the facts without invoking a model.
 
 - Track a workspace from the compass in the views row (**Track this workspace**, or tick
   **It's research** first), or with **Compass: Track this workspace**. The view then shows the

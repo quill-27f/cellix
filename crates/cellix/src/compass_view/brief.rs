@@ -165,7 +165,7 @@ fn comparisons(
         pen.words(
             (x, r),
             "Comparable results",
-            (text, true, 105),
+            (text, true, 100),
             findings_right,
         );
         r += 1;
@@ -212,6 +212,156 @@ fn comparisons(
         }
     }
     r
+}
+
+/// When, as the summary's line says it: `2026-12-06 14:02 UTC`.
+fn stamp(at: u64) -> String {
+    let clock = at / 1000;
+    format!(
+        "{} {:02}:{:02} UTC",
+        iso_date(at),
+        clock / 3600 % 24,
+        clock / 60 % 60
+    )
+}
+
+/// The agent's summary above the findings: its paragraphs, with the facts they cite a press
+/// away; an earlier one marked as earlier, with only the paragraphs that still hold; or,
+/// with none, what writes one and the button that asks for it.
+fn summary(
+    pen: &mut Pen,
+    compass: &Compass,
+    page: &Page,
+    project: &Project,
+    brief: &cellix_review::compass::brief::Brief,
+    (saved, current): (Option<&cellix_review::brief_synthesis::Saved>, bool),
+    (x, mut r, right): (u16, u16, u16),
+) -> u16 {
+    let text = pen.theme.text.fg;
+    let quiet = pen.theme.secondary_words();
+    let writing = compass.writing_summary.as_ref() == Some(&project.root);
+    let agent = compass.summary_agent.as_deref();
+    pen.words((x, r), "Summary", (text, true, 105), right);
+    r += 1;
+    let ask = |pen: &mut Pen, r: u16, label: &str| -> u16 {
+        if page.brief.preview || writing {
+            return r;
+        }
+        match agent {
+            Some(_) => controls(
+                pen,
+                page,
+                (x, r, right),
+                vec![(label, Hit::BriefWrite, false)],
+            ),
+            None => r,
+        }
+    };
+    if let Some(saved) = saved.filter(|s| current || s.written() && !s.narrative.is_empty()) {
+        let label = if current {
+            format!("By {} · {}", saved.by, stamp(saved.at))
+        } else {
+            format!(
+                "Earlier summary by {} · {} · the evidence has changed since",
+                saved.by,
+                stamp(saved.at)
+            )
+        };
+        r += pen.para((x, r), &label, (quiet, NOTE), right);
+        if writing {
+            let said = format!("{} is updating the summary…", agent.unwrap_or("An agent"));
+            r += pen.para((x, r), &said, (quiet, NOTE), right);
+        }
+        for (i, paragraph) in saved.narrative.iter().enumerate() {
+            if i > 0 {
+                // A row between paragraphs, so each reads as its own point.
+                r += 1;
+            }
+            r += pen.para((x, r), paragraph, (text, 100), right);
+        }
+        if !saved.written() {
+            // A selection of findings shows each one's own sources under it.
+            for sources in &saved.evidence {
+                for source in sources {
+                    if brief.findings.iter().any(|f| f.evidence.contains(source)) {
+                        r = evidence(pen, page, std::slice::from_ref(source), (x, r, right));
+                    } else {
+                        r += pen.para((x, r), source, (quiet, NOTE), right);
+                    }
+                }
+            }
+        }
+        let cited: Vec<&cellix_review::compass::brief::Fact> = if saved.written() {
+            let mut ids: Vec<&String> = saved.evidence.iter().flatten().collect();
+            ids.dedup();
+            brief
+                .facts
+                .iter()
+                .filter(|fact| ids.contains(&&fact.id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let key = "summary".to_string();
+        let open = page.brief.expanded.as_ref() == Some(&key);
+        let mut buttons: Vec<(String, Hit, bool)> = Vec::new();
+        if !cited.is_empty() {
+            buttons.push((
+                if open {
+                    "Hide evidence".to_string()
+                } else {
+                    format!("Evidence ({})", cited.len())
+                },
+                Hit::BriefExpand(key),
+                false,
+            ));
+        }
+        if !current && !writing && !page.brief.preview && agent.is_some() {
+            buttons.push(("Update summary".to_string(), Hit::BriefWrite, false));
+        }
+        if !buttons.is_empty() {
+            r = controls(
+                pen,
+                page,
+                (x, r, right),
+                buttons
+                    .iter()
+                    .map(|(l, h, m)| (l.as_str(), h.clone(), *m))
+                    .collect(),
+            );
+        }
+        if open {
+            let start = r;
+            for fact in cited {
+                r += pen.para((x, r), &fact.text, (quiet, NOTE), right);
+                r = evidence(pen, page, &fact.links, (x, r, right));
+            }
+            pen.shown = Some((start.saturating_sub(1), r));
+        }
+    } else {
+        let said = if writing {
+            format!(
+                "{} is writing the summary from these facts…",
+                agent.unwrap_or("An agent")
+            )
+        } else if saved.is_some() {
+            "The last summary no longer matches the evidence. The facts below are current.".into()
+        } else if page.brief.preview {
+            "No summary yet: track this workspace for an agent to write one.".into()
+        } else if let Some(agent) = agent {
+            format!("No summary yet. {agent} can write one from the facts below.")
+        } else {
+            "No summary yet: one needs an agent (Claude Code, Codex or Gemini CLI). The facts below are read from the project.".into()
+        };
+        r += pen.para((x, r), &said, (quiet, NOTE), right);
+        let label = if saved.is_some() {
+            "Update summary"
+        } else {
+            "Write summary"
+        };
+        r = ask(pen, r, label);
+    }
+    r + 1
 }
 
 pub(super) fn project_brief(
@@ -277,7 +427,16 @@ pub(super) fn project_brief(
         None => checked,
     };
     r += pen.para((x, r), &freshness, (quiet, NOTE), right);
-    r += pen.para((x, r), &brief.summary, (text, 105), right.min(x + READING));
+    let saved = project.brief_synthesis.as_ref();
+    let current = local.map_or_else(
+        || compass.current_syntheses.contains(&project.root),
+        |read| read.current_synthesis,
+    );
+    // A current written summary says where the project stands; the composed headline
+    // would say it again just above it.
+    if !(current && saved.is_some_and(|s| s.written())) {
+        r += pen.para((x, r), &brief.summary, (text, 105), right);
+    }
     r += 1;
     let beside = right.saturating_sub(x) >= 102;
     let divide = x + (right - x) / 2;
@@ -287,75 +446,28 @@ pub(super) fn project_brief(
         right.min(x + READING)
     };
     let top = r;
-    let saved = project.brief_synthesis.as_ref();
-    let current = local.map_or_else(
-        || compass.current_syntheses.contains(&project.root),
-        |read| read.current_synthesis,
+    r = summary(
+        pen,
+        compass,
+        page,
+        project,
+        brief,
+        (saved, current),
+        (x, r, findings_right),
     );
-    if let Some(saved) = saved {
-        let clock = saved.at / 1000;
-        let when = format!(
-            "{} {:02}:{:02} UTC",
-            iso_date(saved.at),
-            clock / 3600 % 24,
-            clock / 60 % 60
-        );
-        let label = if current {
-            "Lead briefing"
-        } else {
-            "Earlier lead briefing · evidence changed"
-        };
-        r += pen.para(
-            (x, r),
-            &format!("{label} · {} · {when}", saved.by),
-            (pen.theme.heading, NOTE),
-            findings_right,
-        );
-        if !current {
-            r = controls(
-                pen,
-                page,
-                (x, r, findings_right),
-                vec![(
-                    "Open project journal",
-                    Hit::BriefEvidence(cellix_review::compass::LOG.into()),
-                    false,
-                )],
-            );
-        }
-        if current {
-            for (i, paragraph) in saved.narrative.iter().enumerate() {
-                r += pen.para((x, r), paragraph, (text, NOTE), findings_right);
-                if let Some(sources) = saved.evidence.get(i) {
-                    for source in sources {
-                        if brief.findings.iter().any(|f| f.evidence.contains(source)) {
-                            r = evidence(
-                                pen,
-                                page,
-                                std::slice::from_ref(source),
-                                (x, r, findings_right),
-                            );
-                        } else {
-                            r += pen.para((x, r), source, (quiet, NOTE), findings_right);
-                        }
-                    }
-                }
-            }
-        }
-        r += 1;
-    }
     pen.words((x, r), "Findings", (text, true, 105), findings_right);
     r += 1;
     for (index, finding) in brief.findings.iter().enumerate() {
         let with_table = brief.comparison_finding == Some(index) && !brief.comparisons.is_empty();
         if current
             && saved.is_some_and(|s| {
-                s.narrative.iter().any(|p| {
-                    p == &format!(
-                        "{} ({}). {}",
-                        finding.title, finding.provenance, finding.detail
-                    )
-                })
+                !s.written()
+                    && s.narrative.iter().any(|p| {
+                        p == &format!(
+                            "{} ({}). {}",
+                            finding.title, finding.provenance, finding.detail
+                        )
+                    })
             })
         {
             if with_table {
@@ -363,31 +475,66 @@ pub(super) fn project_brief(
             }
             continue;
         }
-        r += pen.para(
-            (x, r),
-            &format!("{} · {}", finding.title, finding.provenance),
-            (pen.theme.heading, 100),
-            findings_right,
-        );
-        r += pen.para((x, r), &finding.detail, (text, NOTE), findings_right);
-        if let Some(id) = &finding.source_id
-            && !finding.detail.contains(id)
-            && !finding.evidence.contains(id)
-        {
-            pen.words((x, r), id, (quiet, false, NOTE), findings_right);
-            r += 1;
+        // Its title in bold; how it was recorded only where that isn't plainly "recorded".
+        let end = pen.words((x, r), &finding.title, (text, true, 100), findings_right);
+        if finding.provenance != "recorded" {
+            let at = (end.ceil() as u16).saturating_add(1);
+            if at + 4 < findings_right {
+                pen.words(
+                    (at, r),
+                    &format!("· {}", finding.provenance),
+                    (quiet, false, NOTE),
+                    findings_right,
+                );
+            }
         }
+        r += 1;
+        r += pen.para((x, r), &finding.detail, (text, NOTE), findings_right);
         if with_table {
             r = comparisons(pen, page, &brief.comparisons, (x, r, findings_right));
         }
-        for source in &finding.evidence {
-            if !with_table || !brief.comparisons.iter().any(|row| row.evidence == *source) {
-                r = evidence(
-                    pen,
-                    page,
-                    std::slice::from_ref(source),
-                    (x, r, findings_right),
-                );
+        // Where it was read (files, notes, commits) is evidence: a press away, not the
+        // finding's words.
+        let sources: Vec<&String> = finding
+            .evidence
+            .iter()
+            .filter(|source| {
+                !with_table || !brief.comparisons.iter().any(|row| row.evidence == **source)
+            })
+            .collect();
+        let id = finding
+            .source_id
+            .as_ref()
+            .filter(|id| !finding.detail.contains(id.as_str()) && !finding.evidence.contains(id));
+        let count = sources.len() + usize::from(id.is_some());
+        if count > 0 {
+            let key = format!("finding:{}", finding.id);
+            let open = page.brief.expanded.as_ref() == Some(&key);
+            let label = if open {
+                "Hide sources".to_string()
+            } else {
+                format!("Sources ({count})")
+            };
+            r = controls(
+                pen,
+                page,
+                (x, r, findings_right),
+                vec![(&label, Hit::BriefExpand(key), false)],
+            );
+            if open {
+                let start = r;
+                if let Some(id) = id {
+                    r += pen.para((x, r), id, (quiet, NOTE), findings_right);
+                }
+                for source in sources {
+                    r = evidence(
+                        pen,
+                        page,
+                        std::slice::from_ref(source),
+                        (x, r, findings_right),
+                    );
+                }
+                pen.shown = Some((start.saturating_sub(1), r));
             }
         }
         r += 1;

@@ -100,6 +100,20 @@ pub struct Brief {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_record_digest: Option<String>,
     pub latest_evidence_at: Option<u64>,
+    /// The evidence an agent's summary may cite, by id: each a short statement read from
+    /// the project, carrying every number a summary may repeat. Only what changes the
+    /// story is here (not to-do counts, a running run's metrics or a test's time), so the
+    /// revision they make moves on meaningful evidence alone.
+    pub facts: Vec<Fact>,
+}
+
+/// One citable statement of evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Fact {
+    pub id: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -115,6 +129,8 @@ pub struct Comparison {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Finding {
+    /// A stable name for it, from its title: what a summary cites it by.
+    pub id: String,
     pub title: String,
     pub detail: String,
     pub provenance: String,
@@ -139,6 +155,7 @@ pub struct Recommendation {
 impl Brief {
     fn finding(&mut self, title: &str, detail: String, provenance: &str, evidence: Vec<String>) {
         self.findings.push(Finding {
+            id: slug(title),
             title: title.into(),
             detail,
             provenance: provenance.into(),
@@ -206,26 +223,228 @@ fn links(source: &Source) -> Vec<String> {
     }
 }
 
-fn describe_event(brief: &mut Brief, label: &str, event: &Event) {
-    let mut detail = event.title.clone();
-    if !event.why.is_empty() {
-        detail.push(' ');
-        detail.push_str(&event.why);
-    } else if !event.plain.is_empty() {
-        detail.push(' ');
-        detail.push_str(&event.plain);
+/// A stable id from a title: "Decisions and trade-offs" is `decisions-and-trade-offs`.
+fn slug(title: &str) -> String {
+    let mut out = String::new();
+    for ch in title.chars() {
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
     }
-    brief.finding(
-        label,
-        detail,
-        if event.confirmed {
-            "recorded"
+    out.trim_end_matches('-').chars().take(60).collect()
+}
+
+/// `yyyy-mm-dd` of a time in milliseconds, in UTC.
+pub fn ymd(at: u64) -> String {
+    let days = (at / super::DAY) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Whether some words read as a person's sentence, fit to quote in a summary: short, and
+/// not a commit subject's shorthand ("Docs(reviews): …"), ids, hashes or paths.
+pub fn readable(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 140 {
+        return false;
+    }
+    // A conventional commit's type and scope: `fix:`, `docs(reviews):`, `feat!:`.
+    let head = text.split_whitespace().next().unwrap_or("");
+    if let Some(kind) = head.strip_suffix(':') {
+        let kind = kind.trim_end_matches('!');
+        let kind = kind.split('(').next().unwrap_or(kind);
+        if !kind.is_empty()
+            && kind.chars().all(|c| c.is_ascii_alphabetic())
+            && (head.contains('(') || head.chars().all(|c| !c.is_uppercase()))
+        {
+            return false;
+        }
+    }
+    if text.matches(['(', ';', '—', '|']).count() > 1 {
+        return false;
+    }
+    !text.split_whitespace().any(looks_like_id)
+}
+
+/// A hash, a long hex id or a path: evidence, not words. (`recall@10` is a metric's name.)
+pub fn looks_like_id(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let hex = word.len() >= 7
+        && word.chars().all(|c| c.is_ascii_hexdigit())
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| c.is_ascii_alphabetic());
+    let path = word.contains('/') && word.contains('.');
+    hex || path || word.contains("::")
+}
+
+/// One event as a summary sentence: its title, its reason, and its day.
+fn told(event: &Event) -> String {
+    let mut text = super::sentence(&event.title);
+    let why = if event.why.is_empty() {
+        &event.plain
+    } else {
+        &event.why
+    };
+    if !why.is_empty() {
+        text.push(' ');
+        text.push_str(&super::sentence(why));
+    }
+    format!("on {}: {text}", ymd(event.at))
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// What shipped, or how far the progress file has got: the count and the latest few in
+/// plain words, not the last entry copied out.
+fn shipped(brief: &mut Brief, project: &Project) {
+    let events: Vec<&Event> = project
+        .events
+        .iter()
+        .rev()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                EventKind::Milestone | EventKind::Release | EventKind::Progress
+            )
+        })
+        .collect();
+    if events.is_empty() {
+        return;
+    }
+    let mut evidence = Vec::new();
+    for event in events.iter().take(3) {
+        for link in links(&event.source) {
+            if !evidence.contains(&link) {
+                evidence.push(link);
+            }
+        }
+    }
+    let sources: Vec<&str> = events
+        .iter()
+        .take(3)
+        .map(|e| e.source.reference.as_str())
+        .collect();
+    let releases = &project.releases;
+    let (title, detail) = if let Some(latest) = releases.last() {
+        let recent: Vec<String> = releases
+            .iter()
+            .rev()
+            .take(3)
+            .map(|r| {
+                let summary = super::sentence(&r.summary);
+                if readable(&summary) {
+                    format!("{} ({}): {summary}", r.version, ymd(r.at))
+                } else {
+                    format!("{} ({}).", r.version, ymd(r.at))
+                }
+            })
+            .collect();
+        let lead = if releases.len() == 1 {
+            "One release:".to_string()
         } else {
-            "unconfirmed"
-        },
-        links(&event.source),
-    );
-    brief.findings.last_mut().unwrap().source_id = Some(event.source.reference.clone());
+            format!(
+                "{} releases, from {} to {}. The latest:",
+                releases.len(),
+                releases[0].version,
+                latest.version
+            )
+        };
+        ("What shipped", format!("{lead} {}", recent.join(" ")))
+    } else {
+        let n = events.len();
+        let latest = events[0];
+        let mut detail = format!(
+            "{} recorded, the latest on {}.",
+            plural(n, "progress entry", "progress entries"),
+            ymd(latest.at)
+        );
+        let quoted: Vec<String> = events
+            .iter()
+            .take(2)
+            .filter(|e| readable(&e.title))
+            .map(|e| told(e))
+            .collect();
+        if quoted.is_empty() {
+            // Entries written as commit shorthand say nothing a reader can use here: the
+            // count stays in the headline and the facts, the entries in their file.
+            return;
+        }
+        detail.push_str(" Recent, ");
+        detail.push_str(&quoted.join(" And "));
+        ("Progress", detail)
+    };
+    brief.finding(title, detail, "recorded", evidence);
+    brief.findings.last_mut().unwrap().source_id = Some(sources.join(" · "));
+}
+
+/// Decisions of one family, counted, with the latest two told with their reasons.
+fn grouped(brief: &mut Brief, project: &Project, title: &str, kinds: &[EventKind]) {
+    let events: Vec<&Event> = project
+        .events
+        .iter()
+        .rev()
+        .filter(|e| kinds.contains(&e.kind))
+        .collect();
+    let Some(latest) = events.first() else {
+        return;
+    };
+    let n = events.len();
+    let lead = if kinds.contains(&EventKind::Dropped) {
+        format!(
+            "{} dropped, reversed or paused.",
+            plural(n, "approach was", "approaches were")
+        )
+    } else {
+        format!(
+            "{} on record.",
+            plural(
+                n,
+                "decision or change of plan is",
+                "decisions and changes of plan are"
+            )
+        )
+    };
+    let mut detail = format!("{lead} The latest, {}", told(latest));
+    if let Some(before) = events.get(1) {
+        detail.push_str(&format!(" Before it, {}", told(before)));
+    }
+    let unconfirmed = events.iter().filter(|e| !e.confirmed).count();
+    let provenance = match unconfirmed {
+        0 => "recorded".to_string(),
+        u if u == n => "unconfirmed".to_string(),
+        u => format!("{u} of {n} unconfirmed"),
+    };
+    let mut evidence = Vec::new();
+    for event in events.iter().take(2) {
+        for link in links(&event.source) {
+            if !evidence.contains(&link) {
+                evidence.push(link);
+            }
+        }
+    }
+    let sources: Vec<&str> = events
+        .iter()
+        .take(2)
+        .map(|e| e.source.reference.as_str())
+        .collect();
+    brief.finding(title, detail, &provenance, evidence);
+    brief.findings.last_mut().unwrap().source_id = Some(sources.join(" · "));
 }
 
 pub fn read(project: &Project) -> Brief {
@@ -383,31 +602,19 @@ pub fn read(project: &Project) -> Brief {
             vec![file.clone()],
         );
     }
-    if let Some(event) = project.events.iter().rev().find(|e| {
-        matches!(
-            e.kind,
-            EventKind::Milestone | EventKind::Release | EventKind::Progress
-        )
-    }) {
-        describe_event(&mut brief, "Latest recorded progress", event);
-    }
-    let decisions = project.events.iter().rev();
-    if let Some(event) = decisions.clone().find(|e| {
-        matches!(
-            e.kind,
-            EventKind::Decision | EventKind::Change | EventKind::Added
-        )
-    }) {
-        describe_event(&mut brief, "Decision or change", event);
-    }
-    if let Some(event) = decisions.clone().find(|e| {
-        matches!(
-            e.kind,
-            EventKind::Reversed | EventKind::Paused | EventKind::Dropped
-        )
-    }) {
-        describe_event(&mut brief, "Deferred or reconsidered work", event);
-    }
+    shipped(&mut brief, project);
+    grouped(
+        &mut brief,
+        project,
+        "Decisions and trade-offs",
+        &[EventKind::Decision, EventKind::Change, EventKind::Added],
+    );
+    grouped(
+        &mut brief,
+        project,
+        "Not pursued",
+        &[EventKind::Reversed, EventKind::Paused, EventKind::Dropped],
+    );
     if let Some(decision) = project.decisions.iter().rev().find(|d| d.open) {
         let detail = format!("{} remains open. {}", decision.title, decision.plain);
         let source = project.events.iter().find(|e| {
@@ -429,27 +636,13 @@ pub fn read(project: &Project) -> Brief {
             brief.findings.last_mut().unwrap().source_id = Some(decision.id.clone());
         }
     }
-    if let Some(event) = decisions.clone().find(|e| {
-        e.confirmed
-            && e.kind == EventKind::Decision
-            && !brief
-                .findings
-                .iter()
-                .any(|f| f.source_id.as_deref() == Some(e.source.reference.as_str()))
-            && project
-                .decisions
-                .iter()
-                .any(|d| !d.open && e.source.reference.ends_with(&format!(" {}", d.id)))
-    }) {
-        describe_event(&mut brief, "Established decision", event);
-    }
     if let Some((at, passed)) = project.engineering.check {
         let outcome = if passed { "passed" } else { "failed" };
         let path = vec![TASK_LOG.into()];
-        brief.finding("Validation evidence", format!("The latest structured test in the task log {outcome}. This records the outcome of that invocation. Acceptance of the broader work requires evidence against its criteria."), "recorded", path.clone());
+        brief.finding("Validation", format!("The latest structured test in the task log {outcome}. That is one run of the tests: accepting the broader work still needs evidence against its criteria."), "recorded", path.clone());
         brief.findings.last_mut().unwrap().source_id = Some(format!("test@{at}"));
         if !passed {
-            brief.recommend("recheck-failure", "Investigate the recorded test failure", &format!("The test event at {at} records a failure."), path,
+            brief.recommend("recheck-failure", "Investigate the recorded test failure", &format!("The test recorded on {} failed.", ymd(at)), path,
                 "Establish whether the current change meets the failing check.", "Record a rerun covering the failed behavior and the cause of the original failure.");
         }
     }
@@ -501,6 +694,7 @@ pub fn read(project: &Project) -> Brief {
             "Check subsequent changes and revise the status report with supporting references.",
         );
     }
+    let before_science = brief.summary.clone();
     if let Some(research) = &project.research {
         science(&mut brief, research);
         if publication || !production && research.paper.is_some() {
@@ -607,7 +801,432 @@ pub fn read(project: &Project) -> Brief {
     }
     brief.recommendations.sort_by_key(|r| r.priority != "high");
     brief.recommendations.truncate(5);
+    let comparison = (brief.summary != before_science).then(|| brief.summary.clone());
+    let objective = match &project.harness {
+        Some(
+            HarnessReport::Proposed { objective, .. } | HarnessReport::Approved { objective, .. },
+        ) => Some(format!(
+            "{authority} objective: {}",
+            super::sentence(objective)
+        )),
+        _ => None,
+    };
+    brief.facts = facts(project, &brief, comparison.as_deref());
+    brief.summary = headline(project, objective, comparison);
     brief
+}
+
+/// Where the project stands, in a few sentences built from its evidence: its objective
+/// where one is set, what it has shipped or how far its experiments have got, the
+/// comparison that matters, and how much was decided. Never a commit subject or a
+/// progress line copied out: those stay in the findings and their evidence.
+fn headline(project: &Project, objective: Option<String>, comparison: Option<String>) -> String {
+    let name = &project.name;
+    let mut parts: Vec<String> = objective.into_iter().collect();
+    let science_first = project
+        .research
+        .as_ref()
+        .is_some_and(|r| !r.runs.is_empty());
+    let activity_at = parts.len();
+    if let Some(latest) = project.releases.last() {
+        let n = project.releases.len();
+        let summary = super::sentence(&latest.summary);
+        let what = if readable(&summary) {
+            format!(": {summary}")
+        } else {
+            ".".to_string()
+        };
+        parts.push(if n == 1 {
+            format!(
+                "{name} has shipped one release, {} ({}){what}",
+                latest.version,
+                ymd(latest.at)
+            )
+        } else {
+            format!(
+                "{name} has shipped {n} releases; the latest is {} ({}){what}",
+                latest.version,
+                ymd(latest.at)
+            )
+        });
+    } else if let Some(latest) = project
+        .events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind, EventKind::Progress | EventKind::Milestone))
+    {
+        let n = project
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, EventKind::Progress | EventKind::Milestone))
+            .count();
+        parts.push(format!(
+            "{name} has {} recorded, the latest on {}.",
+            plural(n, "progress entry", "progress entries"),
+            ymd(latest.at)
+        ));
+    } else if let Some(latest) = project.commit_times.first() {
+        parts.push(format!(
+            "{name} has {}, the latest on {}, and no release or progress file yet.",
+            plural(project.commit_times.len(), "commit", "commits"),
+            ymd(*latest)
+        ));
+    }
+    let had_activity = parts.len() > activity_at;
+    if let Some(research) = &project.research {
+        let runs = &research.runs;
+        if runs.is_empty() {
+            if !research.reference.is_empty() {
+                parts.push(format!(
+                    "No local runs are recorded yet; the reference table holds {} published rows.",
+                    research.reference.len()
+                ));
+            }
+        } else {
+            let completed = runs.iter().filter(|r| r.completed()).count();
+            let failed = runs
+                .iter()
+                .filter(|r| r.status == Some(RunStatus::Failed))
+                .count();
+            let going = runs.iter().filter(|r| r.going()).count();
+            let mut counts = vec![format!("{completed} completed")];
+            if failed > 0 {
+                counts.push(format!("{failed} failed"));
+            }
+            if going > 0 {
+                counts.push(format!("{going} still running or queued"));
+            }
+            let last = counts.pop().unwrap_or_default();
+            let counts = if counts.is_empty() {
+                last
+            } else {
+                format!("{} and {last}", counts.join(", "))
+            };
+            parts.push(format!(
+                "{}: {counts}.",
+                plural(runs.len(), "run is recorded", "runs are recorded")
+            ));
+            match &comparison {
+                Some(text) => parts.push(text.clone()),
+                None => parts.push(
+                    "No completed candidate has a comparable baseline yet, so no result is compared."
+                        .into(),
+                ),
+            }
+        }
+    } else if let Some(text) = comparison {
+        parts.push(text);
+    }
+    if science_first && had_activity && parts.len() > activity_at + 1 {
+        // A research project leads with its runs: what shipped or was logged comes after.
+        let mut activity = parts.remove(activity_at);
+        if let Some(rest) = activity.strip_prefix(&format!("{name} has ")) {
+            activity = super::sentence(rest);
+        }
+        if activity.starts_with(name.as_str()) && !parts[activity_at].starts_with(name.as_str()) {
+            parts[activity_at] = format!("{name}: {}", parts[activity_at]);
+        }
+        parts.push(activity);
+    }
+    let kept = project
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                EventKind::Decision | EventKind::Change | EventKind::Added
+            )
+        })
+        .count();
+    let dropped = project
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                EventKind::Reversed | EventKind::Dropped | EventKind::Paused
+            )
+        })
+        .count();
+    let open = project.decisions.iter().filter(|d| d.open).count();
+    let mut said = Vec::new();
+    if kept > 0 {
+        said.push(plural(
+            kept,
+            "decision or change of plan is on record",
+            "decisions and changes of plan are on record",
+        ));
+    }
+    if dropped > 0 {
+        said.push(plural(
+            dropped,
+            "approach was dropped, reversed or paused",
+            "approaches were dropped, reversed or paused",
+        ));
+    }
+    if open > 0 {
+        said.push(plural(open, "question is open", "questions are open"));
+    }
+    if !said.is_empty() {
+        let last = said.pop().unwrap_or_default();
+        let text = if said.is_empty() {
+            last
+        } else {
+            format!("{}, and {last}", said.join(", "))
+        };
+        parts.push(super::sentence(&text));
+    }
+    let only_objective = parts.len() == 1 && project.harness.is_some();
+    if parts.is_empty() || only_objective {
+        // Nothing to count yet: what the record says, as the project's map has it.
+        let stands = project.where_it_stands.trim();
+        if !stands.is_empty() && !parts.iter().any(|p| p.contains(stands)) {
+            parts.push(stands.to_string());
+        }
+    }
+    if parts.is_empty() {
+        return "Nothing recorded yet.".into();
+    }
+    parts.join(" ")
+}
+
+/// The citable evidence: the headline and each finding, then the records behind them (the
+/// latest releases, decisions and progress, each run and published row) by stable ids. To-do
+/// counts, a test's time and a running run's numbers stay out, so that routine work doesn't
+/// make a summary stale.
+fn facts(project: &Project, brief: &Brief, comparison: Option<&str>) -> Vec<Fact> {
+    let count = |kinds: &[EventKind]| {
+        project
+            .events
+            .iter()
+            .filter(|e| kinds.contains(&e.kind))
+            .count()
+    };
+    let mut counts = vec![
+        format!(
+            "{} is a {} project",
+            project.name,
+            match project.kind {
+                super::Kind::Product => "product",
+                super::Kind::Research => "research",
+            }
+        ),
+        format!("{} releases", project.releases.len()),
+        format!(
+            "{} progress entries",
+            count(&[EventKind::Progress, EventKind::Milestone])
+        ),
+        format!(
+            "{} decisions and changes of plan",
+            count(&[EventKind::Decision, EventKind::Change, EventKind::Added])
+        ),
+        format!(
+            "{} approaches dropped, reversed or paused",
+            count(&[EventKind::Reversed, EventKind::Dropped, EventKind::Paused])
+        ),
+        format!(
+            "{} open questions",
+            project.decisions.iter().filter(|d| d.open).count()
+        ),
+    ];
+    if let Some(research) = &project.research {
+        let runs = &research.runs;
+        counts.push(format!(
+            "{} runs: {} completed, {} failed, {} running or queued, {} without a status",
+            runs.len(),
+            runs.iter().filter(|r| r.completed()).count(),
+            runs.iter()
+                .filter(|r| r.status == Some(RunStatus::Failed))
+                .count(),
+            runs.iter().filter(|r| r.going()).count(),
+            runs.iter().filter(|r| r.status.is_none()).count(),
+        ));
+        counts.push(format!(
+            "{} published reference rows",
+            research.reference.len()
+        ));
+    }
+    let mut facts = vec![Fact {
+        id: "counts".into(),
+        text: format!("{}.", counts.join("; ")),
+        links: Vec::new(),
+    }];
+    for finding in &brief.findings {
+        if finding.id == "work-remaining" {
+            continue;
+        }
+        facts.push(Fact {
+            id: finding.id.clone(),
+            text: format!("{}: {}", finding.title, finding.detail),
+            links: finding.evidence.clone(),
+        });
+    }
+    if !brief.comparisons.is_empty() {
+        let rows: Vec<String> = brief
+            .comparisons
+            .iter()
+            .map(|row| format!("{} {} {} = {}", row.role, row.name, row.metric, row.value))
+            .collect();
+        let first = &brief.comparisons[0];
+        facts.push(Fact {
+            id: "comparison".into(),
+            text: format!(
+                "On {} under {}: {}. {}",
+                first.dataset,
+                first.protocol,
+                rows.join("; "),
+                comparison.unwrap_or("")
+            )
+            .trim_end()
+            .to_string(),
+            links: brief
+                .comparisons
+                .iter()
+                .map(|r| r.evidence.clone())
+                .collect(),
+        });
+    }
+    for release in project.releases.iter().rev().take(10) {
+        let summary = super::sentence(&release.summary);
+        facts.push(Fact {
+            id: format!("release:{}", release.version),
+            text: format!(
+                "Released {} on {}. {summary}",
+                release.version,
+                ymd(release.at)
+            )
+            .trim_end()
+            .to_string(),
+            links: Vec::new(),
+        });
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for event in project
+        .events
+        .iter()
+        .rev()
+        .filter(|e| {
+            e.kind.is_change() || matches!(e.kind, EventKind::Progress | EventKind::Milestone)
+        })
+        .take(40)
+    {
+        let id = event_id(event);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let mut text = format!("{}: {}", ymd(event.at), event.title);
+        let why = if event.why.is_empty() {
+            &event.plain
+        } else {
+            &event.why
+        };
+        if !why.is_empty() {
+            text.push_str(" Why: ");
+            text.push_str(why);
+        }
+        facts.push(Fact {
+            id,
+            text,
+            links: links(&event.source),
+        });
+    }
+    for decision in project.decisions.iter().filter(|d| d.open) {
+        facts.push(Fact {
+            id: format!("open:{}", decision.id),
+            text: format!("Open question: {} {}", decision.title, decision.plain)
+                .trim_end()
+                .to_string(),
+            links: Vec::new(),
+        });
+    }
+    if let Some(research) = &project.research {
+        let mut runs: Vec<&Run> = research.runs.iter().collect();
+        runs.sort_by(|a, b| {
+            (b.finished.unwrap_or(b.at), &b.folder).cmp(&(a.finished.unwrap_or(a.at), &a.folder))
+        });
+        for run in runs.into_iter().take(80) {
+            let status = run.status.map_or("no status", |s| s.words());
+            let mut text = format!("Run {}: {status}", run.name);
+            for (label, value) in [
+                ("role", &run.role),
+                ("dataset", &run.dataset),
+                ("protocol", &run.evaluation_protocol),
+                ("primary metric", &run.primary_metric),
+            ] {
+                if let Some(value) = value {
+                    text.push_str(&format!(", {label} {value}"));
+                }
+            }
+            // A running run's numbers move every step: only final ones are evidence.
+            if !run.going() && !run.metrics.is_empty() {
+                let metrics: Vec<String> = run
+                    .metrics
+                    .iter()
+                    .take(12)
+                    .map(|(k, v)| format!("{k} {v}"))
+                    .collect();
+                text.push_str(&format!("; {}", metrics.join(", ")));
+            }
+            if !run.note.is_empty() && !run.going() {
+                text.push_str(&format!(". Note: {}", super::sentence(&run.note)));
+            }
+            facts.push(Fact {
+                id: format!("run:{}", run.folder),
+                text,
+                links: vec![run.file.clone()],
+            });
+        }
+        for reference in research.reference.iter().take(40) {
+            let metrics: Vec<String> = reference
+                .metrics
+                .iter()
+                .map(|(k, v)| format!("{k} {v}"))
+                .collect();
+            facts.push(Fact {
+                id: format!("published:{}", slug(&reference.name)),
+                text: format!(
+                    "Published{}: {} on {} under {}: {}",
+                    if reference.source.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" in {}", reference.source)
+                    },
+                    reference.name,
+                    reference.dataset.as_deref().unwrap_or("an unnamed dataset"),
+                    reference
+                        .evaluation_protocol
+                        .as_deref()
+                        .unwrap_or("an unnamed protocol"),
+                    metrics.join(", ")
+                ),
+                links: vec![super::REFERENCE.into()],
+            });
+        }
+    }
+    facts
+}
+
+/// An event's citable id, from its source: a note's id, a decision's, a commit's.
+fn event_id(event: &Event) -> String {
+    let reference = event.source.reference.trim();
+    let tail = reference.rsplit(' ').next().unwrap_or(reference);
+    let kind = match event.source.kind {
+        SourceKind::Note => return format!("note:{}", event.source.reference),
+        SourceKind::Decisions => "decision",
+        SourceKind::Commit => "commit",
+        SourceKind::Tag => "tag",
+        SourceKind::Progress | SourceKind::Status => "progress",
+        SourceKind::Changelog => "changelog",
+        _ => "record",
+    };
+    if matches!(event.source.kind, SourceKind::Progress | SourceKind::Status) {
+        return format!(
+            "progress:{}-{}",
+            ymd(event.at),
+            slug(&event.title).chars().take(24).collect::<String>()
+        );
+    }
+    format!("{kind}:{tail}")
 }
 
 fn describe_runtime(brief: &mut Brief, record: &super::runtime::Approved) {
@@ -722,7 +1341,7 @@ fn science(brief: &mut Brief, research: &Research) {
                 research.reference.len()
             )
         };
-        brief.finding("Experiment evidence", detail, "unavailable", evidence);
+        brief.finding("Experiments", detail, "unavailable", evidence);
         return;
     }
     let completed = runs.iter().filter(|r| r.completed()).count();
@@ -734,6 +1353,11 @@ fn science(brief: &mut Brief, research: &Research) {
         .iter()
         .filter(|r| r.status == Some(RunStatus::Running))
         .count();
+    let queued = runs
+        .iter()
+        .filter(|r| r.status == Some(RunStatus::Queued))
+        .count();
+    let unknown = runs.iter().filter(|r| r.status.is_none()).count();
     let measured = runs
         .iter()
         .filter(|r| r.completed() && !r.metrics.is_empty())
@@ -750,8 +1374,43 @@ fn science(brief: &mut Brief, research: &Research) {
         })
         .count();
     let evidence: Vec<_> = runs.iter().map(|r| r.file.clone()).collect();
-    brief.finding("Experiment evidence", format!("{} recorded runs. Explicit statuses indicate {declared_executed} executed. Compass lists {completed} completed, {failed} failed and {running} running, with {inferred} lifecycle states inferred from timestamps or progress. {measured} completed runs report metrics. Independent scientific validity is unverified.", runs.len()),
-        "recorded", evidence);
+    let mut states = vec![
+        format!("{completed} completed"),
+        format!("{failed} failed"),
+        format!("{running} running"),
+    ];
+    if queued > 0 {
+        states.push(format!("{queued} queued"));
+    }
+    if unknown > 0 {
+        states.push(format!("{unknown} without a status"));
+    }
+    let last = states.pop().unwrap_or_default();
+    let mut detail = format!(
+        "{}: {} and {last}, {declared_executed} of them executed by their own records. {measured} completed runs report metrics.",
+        plural(runs.len(), "recorded run", "recorded runs"),
+        states.join(", ")
+    );
+    if inferred > 0 {
+        detail.push_str(&format!(
+            " {} inferred from timestamps or progress.",
+            plural(inferred, "state was", "states were")
+        ));
+    }
+    let has_candidate = runs
+        .iter()
+        .any(|r| !r.status_inferred && r.completed() && r.role.as_deref() == Some("candidate"));
+    if !has_candidate {
+        detail.push_str(" No completed run is marked as the candidate (\"role\": \"candidate\" in its results.json), so no baseline comparison is drawn.");
+        if !research.reference.is_empty() {
+            detail.push_str(&format!(
+                " The reference table holds {} published rows to compare against once one is.",
+                research.reference.len()
+            ));
+        }
+    }
+    detail.push_str(" Independent scientific validity is unverified.");
+    brief.finding("Experiments", detail, "recorded", evidence);
     // Compare the latest explicitly designated, completed candidate. Alphabetical
     // order breaks timestamp ties; a metric is never selected by its performance.
     let candidate = runs
@@ -1137,7 +1796,7 @@ mod tests {
         );
         assert!(first.findings.iter().any(|f| {
             f.detail
-                .contains("4 executed. Compass lists 3 completed, 1 failed")
+                .contains("5 recorded runs: 3 completed, 1 failed, 0 running and 1 queued, 4 of them executed")
         }));
         assert!(
             first
@@ -1246,7 +1905,7 @@ mod tests {
         let validation = first
             .findings
             .iter()
-            .find(|f| f.title == "Validation evidence")
+            .find(|f| f.title == "Validation")
             .unwrap();
         assert_eq!(validation.source_id.as_deref(), Some("test@1000"));
         assert!(validation.detail.contains("failed"));
@@ -1258,7 +1917,7 @@ mod tests {
         let decision = first
             .findings
             .iter()
-            .find(|f| f.title == "Deferred or reconsidered work")
+            .find(|f| f.title == "Not pursued")
             .unwrap();
         assert_eq!(decision.provenance, "unconfirmed");
         assert!(decision.detail.contains("integration run"));
@@ -1275,8 +1934,268 @@ mod tests {
             second
                 .findings
                 .iter()
-                .any(|f| f.title == "Deferred or reconsidered work" && f.provenance == "recorded")
+                .any(|f| f.title == "Not pursued" && f.provenance == "recorded")
         );
         assert!(!second.recommendations.iter().any(|r| r.id == rec.id));
+    }
+
+    const COMMIT_SHORTHAND: &str = "Docs(reviews): Codex C106f — (A) approve first stock Beauty/Sports M-R (8 h); (B) two clean direct passes clear canary collection";
+
+    /// Notes with the kind already in their words, as catch-ups write them.
+    fn doubled_notes(root: &Path) {
+        for (kind, title) in [
+            (
+                NoteKind::Change,
+                "plan changed: the paper no longer reads the full corpus",
+            ),
+            (NoteKind::Dropped, "Dropped: dropped the CRDT approach"),
+            (NoteKind::Decision, "Decided: keep the original baseline"),
+            (NoteKind::Reversed, "Reversed the cache warm-up"),
+        ] {
+            let id = compass::note(
+                root,
+                kind,
+                NewNote {
+                    title: title.into(),
+                    why: "The evidence called for it.".into(),
+                    by: "claude".into(),
+                    from: Some("3f2a91c9".into()),
+                    ..NewNote::default()
+                },
+            )
+            .unwrap();
+            compass::confirm(root, &id).unwrap();
+        }
+    }
+
+    /// Ids, hashes, paths and note ids are evidence: they stay out of what the person reads
+    /// first (the headline and each finding's words) and out of a prefix said twice.
+    fn assert_plain(brief: &Brief) {
+        let body = std::iter::once(brief.summary.as_str())
+            .chain(brief.findings.iter().map(|f| f.detail.as_str()));
+        for text in body {
+            let lower = text.to_lowercase();
+            for doubled in [
+                "plan changed: plan changed",
+                "dropped: dropped",
+                "decided: decided",
+            ] {
+                assert!(!lower.contains(doubled), "{doubled:?} in {text:?}");
+            }
+            assert!(!text.contains(".cellix/"), "{text}");
+            assert!(!text.contains("3f2a91c9"), "{text}");
+            assert!(!text.contains("Docs(reviews)"), "{text}");
+            for finding in &brief.findings {
+                if let Some(id) = &finding.source_id {
+                    for part in id.split(" · ").filter(|p| p.len() > 6) {
+                        assert!(!text.contains(part), "source {part:?} in {text:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A product's headline says where it stands from its evidence (its releases counted,
+    /// the latest in plain words, decisions and what was dropped counted), not the latest
+    /// release line copied out. Its decisions are grouped and told with their reasons, the
+    /// kind never said twice, and a progress entry written as commit shorthand stays in the
+    /// evidence.
+    #[test]
+    fn a_product_brief_tells_where_it_stands_and_groups_its_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("CHANGELOG.md"),
+            "# Changelog\n\n## [0.3.0] - 2026-11-20\n\nPages can number their lines.\n\n\
+             ## [0.2.0] - 2026-11-10\n\nSync works offline.\n\n## [0.1.0] - 2026-11-01\n\nThe first release.\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::write(
+            root.join("docs/PROGRESS.md"),
+            format!("# Progress\n\n## {COMMIT_SHORTHAND} (2026-11-21)\n\nText.\n"),
+        )
+        .unwrap();
+        doubled_notes(root);
+        let tracked = Tracked::new(root, Kind::Product);
+        let project = compass::Cache::new().read(&tracked, 10000);
+        let brief = read(&project);
+        assert_ne!(brief.summary, project.where_it_stands);
+        assert!(!brief.summary.starts_with("Released"), "{}", brief.summary);
+        for words in [
+            "has shipped 3 releases; the latest is 0.3.0 (2026-11-20): Pages can number their lines.",
+            "2 decisions and changes of plan are on record, and 2 approaches were dropped, reversed or paused.",
+        ] {
+            assert!(
+                brief.summary.contains(words),
+                "{words:?} not in {:?}",
+                brief.summary
+            );
+        }
+        let shipped = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "What shipped")
+            .unwrap();
+        assert!(
+            shipped
+                .detail
+                .starts_with("3 releases, from 0.1.0 to 0.3.0."),
+            "{}",
+            shipped.detail
+        );
+        let decisions = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "Decisions and trade-offs")
+            .unwrap();
+        assert!(
+            decisions
+                .detail
+                .contains("Decided: keep the original baseline.")
+        );
+        assert!(
+            decisions
+                .detail
+                .contains("Plan changed: the paper no longer reads the full corpus.")
+        );
+        assert!(decisions.detail.contains("The evidence called for it."));
+        let dropped = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "Not pursued")
+            .unwrap();
+        assert!(
+            dropped.detail.contains("Dropped the CRDT approach."),
+            "{}",
+            dropped.detail
+        );
+        assert!(
+            dropped.detail.contains("Reversed the cache warm-up."),
+            "{}",
+            dropped.detail
+        );
+        assert_eq!(
+            brief
+                .findings
+                .iter()
+                .filter(|f| f.title == "Decisions and trade-offs")
+                .count(),
+            1
+        );
+        assert_plain(&brief);
+    }
+
+    /// A science project's headline counts its runs by state and gives the comparison that
+    /// holds under one protocol (candidate against the reproduced baseline, the published
+    /// row apart); without a designated candidate it says why nothing is compared. Neither
+    /// is the latest progress line.
+    #[test]
+    fn a_science_brief_counts_runs_and_compares_only_what_is_comparable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, "cand", "candidate", "protocol-v1", "done", 0.43);
+        run(
+            root,
+            "base",
+            "reproduced_baseline",
+            "protocol-v1",
+            "done",
+            0.41,
+        );
+        for n in 0..4 {
+            run(
+                root,
+                &format!("sweep-{n}"),
+                "ablation",
+                "protocol-v1",
+                "done",
+                0.3,
+            );
+        }
+        run(root, "oom", "ablation", "protocol-v1", "failed", 0.0);
+        run(root, "nan", "ablation", "protocol-v1", "failed", 0.0);
+        run(root, "live", "ablation", "protocol-v1", "running", 0.2);
+        run(root, "next", "ablation", "protocol-v1", "queued", 0.0);
+        fs::write(
+            root.join("runs/reference.json"),
+            json!([{"name":"Published method", "source":"Table 2", "dataset":"holdout-v1",
+                    "evaluation_protocol":"protocol-v1","metrics":{"accuracy":0.45}}])
+            .to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::write(
+            root.join("docs/PROGRESS.md"),
+            format!("# Progress\n\n## {COMMIT_SHORTHAND} (2026-11-21)\n\nText.\n"),
+        )
+        .unwrap();
+        doubled_notes(root);
+        let tracked = Tracked::new(root, Kind::Research);
+        let mut cache = compass::Cache::new();
+        let brief = read(&cache.read(&tracked, 10000));
+        for words in [
+            "1 progress entry recorded, the latest on 2026-11-21.",
+            "10 runs are recorded: 6 completed, 2 failed and 2 still running or queued.",
+            "cand reports accuracy 0.43 on holdout-v1, 4.9% higher relative to base’s 0.41 (reproduced baseline).",
+        ] {
+            assert!(
+                brief.summary.contains(words),
+                "{words:?} not in {:?}",
+                brief.summary
+            );
+        }
+        assert!(
+            !brief.summary.contains("0.45"),
+            "the published row is shown apart"
+        );
+        let roles: Vec<&str> = brief.comparisons.iter().map(|r| r.role.as_str()).collect();
+        assert_eq!(
+            roles,
+            ["Reproduced baseline", "Published reference", "Candidate"]
+        );
+        let experiments = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "Experiments")
+            .unwrap();
+        assert!(
+            experiments
+                .detail
+                .starts_with("10 recorded runs: 6 completed, 2 failed, 1 running and 1 queued"),
+            "{}",
+            experiments.detail
+        );
+        // A progress file of commit shorthand gives no finding of its own.
+        assert!(!brief.findings.iter().any(|f| f.title == "Progress"));
+        assert_plain(&brief);
+
+        // Without a designated candidate, nothing is compared, and the Brief says why.
+        fs::remove_dir_all(root.join("runs/cand")).unwrap();
+        let brief = read(&cache.read(&tracked, 10000));
+        assert!(
+            brief
+                .summary
+                .contains("No completed candidate has a comparable baseline yet"),
+            "{}",
+            brief.summary
+        );
+        let experiments = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "Experiments")
+            .unwrap();
+        assert!(
+            experiments
+                .detail
+                .contains("No completed run is marked as the candidate")
+        );
+        assert!(
+            experiments
+                .detail
+                .contains("The reference table holds 1 published rows")
+        );
+        assert!(brief.comparisons.is_empty());
+        assert_plain(&brief);
     }
 }
