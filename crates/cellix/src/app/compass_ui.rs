@@ -394,6 +394,9 @@ impl App {
                     Err(error) => self.say(format!("Couldn't read this workspace: {error}")),
                 }
             }
+            CompassHit::ManageHarness(root) => {
+                self.workspace_request = Some(WorkspaceRequest::ManageHarness(root));
+            }
             CompassHit::AdoptHarness(root) => {
                 self.workspace_request = Some(WorkspaceRequest::SetupHarness(root));
             }

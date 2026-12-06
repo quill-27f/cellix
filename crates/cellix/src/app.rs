@@ -11585,6 +11585,9 @@ impl App {
             }
             Command::CompassUntrack => self.untrack_workspace(),
             Command::CompassCatchUp => self.catch_up_workspace(),
+            Command::ManageProjectHarness => {
+                self.project_harness_terminal("Manage harness", &["manage".into()]);
+            }
             Command::SetupProjectHarness | Command::AdoptProjectHarness => {
                 self.setup_project_harness()
             }
@@ -26303,6 +26306,7 @@ pub enum WorkspaceRequest {
     Open(PathBuf),
     /// Bring the folder to the front before starting its survey.
     SetupHarness(PathBuf),
+    ManageHarness(PathBuf),
     ScheduleBrief(PathBuf, String, Vec<String>),
     /// Open the folder and start this agent in its side pane, by its command.
     OpenAndStart(PathBuf, String),

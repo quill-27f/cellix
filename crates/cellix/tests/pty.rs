@@ -7791,3 +7791,61 @@ fn a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria(
         "unverified"
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn managing_the_project_uses_its_approved_head_for_pause_resume_and_leadership() {
+    use serde_json::Value;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let proposal = cellix::harness::preview("Validate the import", &[], &[], None).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    let mut approve = Screen::start_with(&root, &["harness", "approve"], &env);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let json = |op| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", op])
+            .envs(env)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let act = |choice: &str, provider: Option<&str>, reason: &str| {
+        let mut screen = Screen::start_with(&root, &["harness", "manage"], &env);
+        screen.wait_for("Approved revision");
+        screen.send(format!("{choice}\r").as_bytes());
+        if let Some(name) = provider {
+            screen.wait_for("Provider ID");
+            screen.send(format!("{name}\r").as_bytes());
+        }
+        screen.wait_for("Reason for");
+        screen.send(format!("{reason}\r").as_bytes());
+        if provider.is_some() {
+            screen.wait_for("Type confirm");
+            screen.send(b"confirm\r");
+        }
+        screen.wait_exit();
+    };
+    act("pause", None, "Inspect pending work");
+    assert_eq!(
+        json("control")["active_pause"]["reason"],
+        "Inspect pending work"
+    );
+    act("resume", None, "Review complete");
+    assert!(json("control")["active_pause"].is_null());
+    act("transfer", Some("claude"), "Review the design");
+    act("transfer", Some("codex"), "Hand off the implementation");
+    act("available", Some("claude"), "Capacity restored");
+    assert_eq!(json("leadership")["coordination"]["lead"], "codex");
+    assert_eq!(
+        json("leadership")["coordination"]["availability"]["claude"],
+        "available"
+    );
+}

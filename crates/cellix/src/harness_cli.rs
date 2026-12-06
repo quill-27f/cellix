@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 const HARNESS_HELP: &str = "Usage: cellix harness setup [--choose-strategy]
        cellix harness survey [--choose-strategy]
+       cellix harness manage
        cellix harness workflow show PARENT_TASK
        cellix harness workflow link PARENT_TASK STAGE TASK
        cellix harness strategies
@@ -127,6 +128,8 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             #[cfg(unix)]
             ["control" | "pause" | "resume", ..] => control_command(args),
+            #[cfg(unix)]
+            ["manage"] => manage_project(),
             #[cfg(unix)]
             ["schedule-brief", revision, ids @ ..] => {
                 let root = workspace_root(None).map_err(|e| e.to_string())?;
@@ -597,6 +600,109 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
         _ => return Err(HARNESS_HELP.into()),
     };
     serde_json::to_string_pretty(&result).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn manage_project() -> Result<String, String> {
+    use cellix::harness_revisions::{History, leadership};
+    use std::io::{BufRead, IsTerminal, Read, Write};
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err("Open project management in a local terminal.".into());
+    }
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    let history = History::read(&root).map_err(|e| e.to_string())?;
+    let revision = history
+        .revisions
+        .last()
+        .ok_or("This workspace needs an approved harness. Open Harness: Set up project.")?;
+    let status = leadership::inspect(&root, None).map_err(|e| e.to_string())?;
+    let sequence = status["coordination"]["sequence"]
+        .as_u64()
+        .ok_or("Coordination history unavailable.")?
+        .to_string();
+    let lead = status["coordination"]["lead"]
+        .as_str()
+        .unwrap_or("Unassigned");
+    eprintln!(
+        "{}\n{}\nLead · {lead}\nWork · {}\nApproved revision · {}",
+        root.display(),
+        revision.proposal.contract.objective,
+        history.pause_record().map_or("Running", |_| "Paused"),
+        revision.id
+    );
+    if let Some(record) = history.pause_record() {
+        eprintln!("Paused · {}", record.reason);
+    }
+    if let Some(providers) = status["coordination"]["availability"].as_object() {
+        for (provider, state) in providers {
+            eprintln!("{provider} · {}", state.as_str().unwrap_or("unknown"));
+        }
+    }
+    let ask = |label: &str| -> Result<String, String> {
+        let mut err = std::io::stderr().lock();
+        write!(err, "{label}\n> ")
+            .and_then(|_| err.flush())
+            .map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        let count = std::io::stdin()
+            .lock()
+            .take(1026)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        if count == 0 || count == 1026 {
+            return Err("Input cancelled or too long.".into());
+        }
+        Ok(line.trim().to_owned())
+    };
+    let choice = ask(
+        "Choose pause, resume, transfer, available, unavailable, evaluation, or press Enter to close.",
+    )?;
+    if choice.is_empty() {
+        return Ok("Closed project management.".into());
+    }
+    if choice == "evaluation" {
+        return revision_command(&["evaluate", &revision.id]);
+    }
+    let id = format!(
+        "manage-{}-{}",
+        std::process::id(),
+        cellix_review::todos::now()
+    );
+    match choice.as_str() {
+        "pause" if history.pause_record().is_none() => {
+            control_command(&["pause", &id, &ask("Reason for pausing")?])
+        }
+        "resume" => {
+            let pause = history.pause_record().ok_or("This project is running.")?;
+            control_command(&["resume", &pause.id, &id, &ask("Reason for resuming")?])
+        }
+        "transfer" | "available" | "unavailable" => {
+            let provider = ask("Provider ID")?;
+            let reason = ask("Reason for this change")?;
+            if choice == "transfer" {
+                coordination_command(&[
+                    "transfer",
+                    &sequence,
+                    &revision.id,
+                    &id,
+                    &provider,
+                    &reason,
+                ])
+            } else {
+                coordination_command(&[
+                    "availability",
+                    &sequence,
+                    &revision.id,
+                    &id,
+                    &provider,
+                    &choice,
+                    &reason,
+                ])
+            }
+        }
+        "pause" => Err("This project is already paused.".into()),
+        _ => Err("Unknown management action.".into()),
+    }
 }
 
 #[cfg(unix)]

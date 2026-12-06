@@ -10127,5 +10127,12 @@
     "title": "Choose a worker by the role's provider preference and say why when falling back",
     "test": "worker_choices_follow_role_preferences_and_explain_fallbacks",
     "passes": true
+  },
+  {
+    "id": "harness-manage-project",
+    "milestone": 24,
+    "title": "Pause, resume, transfer and set provider availability from one Manage harness screen",
+    "test": "managing_the_project_uses_its_approved_head_for_pause_resume_and_leadership",
+    "passes": true
   }
 ]

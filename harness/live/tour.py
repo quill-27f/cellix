@@ -2229,6 +2229,7 @@ def compass_scenes(scratch):
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
              "257-compass-review-pattern",
              "252-compass-schedule-work", "253-compass-schedule-narrow",
+             "254-project-harness-management", "255-project-harness-management-narrow",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
              *MANY_RUNS_SCENES, *MANY_SCENES]
@@ -2355,7 +2356,8 @@ def compass_scenes(scratch):
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
-    if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow"}:
+    if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow",
+                                              "254-project-harness-management", "255-project-harness-management-narrow"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2423,6 +2425,9 @@ def approved_brief_scene(scratch, brief):
           [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
           expect="warehouse-takeover")
+    for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40")]:
+        shoot(scene, [*command("Harness: Manage project"), ["until", "Approved revision"], ["until", "Choose pause"]],
+              cwd=root, size=size, expect="warehouse")
     # The review pattern belongs to this revision; the scheduling scenes below
     # approve a newer one, which retires it.
     only = os.environ.get("TOUR_ONLY")

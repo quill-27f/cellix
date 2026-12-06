@@ -6538,3 +6538,18 @@ Tour scenes 252 and 253 render the Brief's Schedule buttons wide and narrow. The
 held worker is a shell standing in for an open provider turn; no model turn ran.
 Codex built most of this before its quota ran out; Claude finished, documented,
 integrated and gated it.
+
+## Managing a project's harness from the palette and the Brief (2026-12-06)
+
+Harness: Manage project and the Brief's Manage harness button open
+`cellix harness manage`: one screen with the objective, lead, run state, provider
+availability and approved revision, and one action at a time (pause, resume,
+transfer, available, unavailable, evaluation) through the existing control and
+coordination commands. Codex drafted it and never compiled it; the palette entry
+was conditionally compiled inside a fixed-size array, which didn't build, so it is
+now listed on every platform and the command itself says it needs Unix.
+
+The PTY test `managing_the_project_uses_its_approved_head_for_pause_resume_and_leadership`
+pauses and resumes with reasons, transfers the lead twice and restores a provider,
+checking each through `harness control` and `harness leadership`. Tour scenes 254
+and 255 render it wide and narrow.

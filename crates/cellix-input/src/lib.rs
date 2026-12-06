@@ -279,6 +279,7 @@ pub enum Command {
     CompassCatchUp,
     /// Opens the project harness survey in this workspace.
     SetupProjectHarness,
+    ManageProjectHarness,
     AdoptProjectHarness,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,

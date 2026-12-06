@@ -99,6 +99,7 @@ pub enum Hit {
     /// Track this workspace, as a product, or as research where the box is ticked.
     Track,
     AdoptHarness(PathBuf),
+    ManageHarness(PathBuf),
     PreviewBrief,
     /// The sidebar's "It's research" box.
     Research,
@@ -3126,6 +3127,16 @@ fn plan(
         pen.words((x, r), heading, (text, true, 105), right);
         r += 1;
         if let HarnessReport::Approved { runtime, .. } = report {
+            #[cfg(unix)]
+            {
+                pen.button(
+                    (x, r),
+                    "Manage harness",
+                    false,
+                    Hit::ManageHarness(project.root.clone()),
+                );
+                r += 1;
+            }
             r += pen.para(
                 (x, r),
                 runtime.draft.detail(),

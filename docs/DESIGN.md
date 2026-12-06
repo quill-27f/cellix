@@ -4653,3 +4653,14 @@ verified. A recommendation that can't be scheduled stays a To-do and is listed a
 awaiting assignment. The broker answers a `Roster` request with live sessions'
 names and providers only.
 
+### Managing a project's harness
+
+**Harness: Manage project** in the palette, and **Manage harness** on an approved
+project's Brief, open `cellix harness manage` in the workspace's terminal. It shows
+the objective, lead, whether work is running or paused, each provider's reported
+availability and the approved revision, then takes one action: pause, resume,
+transfer leadership, mark a provider available or unavailable, or show the
+revision's evaluation. Each goes through the existing control and coordination
+commands, against the approved head and the observed coordination sequence, with
+the same reason and confirmation they ask for on their own. It is Unix-only, like
+the broker it talks to.
