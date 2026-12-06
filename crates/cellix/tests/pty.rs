@@ -6431,6 +6431,99 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
     assert!(next["tasks"].as_array().unwrap().is_empty());
     action(&replacement, "ack", &single, "replaced-ack", false);
     assert_eq!(json(&["native", "show", &single])["state"], "offered");
+
+    // A real worker report makes independent inspection possible before human
+    // acceptance. Closing the checklist on its own does not produce that report.
+    confirm(
+        &[
+            "native",
+            "reconcile",
+            &single,
+            "Operator inspected the old session",
+        ],
+        "confirm",
+    );
+    let mut science = cellix::harness::preview(
+        "Review the measured retrieval baseline",
+        &["science"],
+        &[],
+        None,
+    )
+    .unwrap();
+    cellix::harness::workflow::select(&mut science, "independent-review").unwrap();
+    let mut science = serde_json::to_value(science).unwrap();
+    science["strategy"]["workflow"]["stages"].as_array_mut().unwrap().push(serde_json::json!({
+        "id":"publish","role":"lead","outcome":"Prepare a release after acceptance","after":["implement"],"max_attempts":1
+    }));
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&science).unwrap(),
+    )
+    .unwrap();
+    confirm(&["approve"], "approve");
+    let next = json(&["revisions"]);
+    let head = next["head"].as_str().unwrap();
+    let add = |title: &str| {
+        let task = cellix_review::todos::add(&root, title, "you", "you", None, "").unwrap();
+        json(&["pin", &task, head]);
+        task
+    };
+    let package = add("Evaluate retrieval on held-out examples");
+    let implementation = add("Prepare the baseline run");
+    let review = add("Independently inspect the baseline");
+    for (stage, task) in [("implement", &implementation), ("review", &review)] {
+        confirm(&["workflow", "link", &package, stage, task], "link");
+    }
+    let stage = |id: &str| {
+        json(&["workflow", "show", &package])["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["stage"] == id)
+            .unwrap()
+            .clone()
+    };
+    cellix_review::todos::set(&root, &implementation, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(stage("review")["state"], "waiting_for_dependency");
+    cellix_review::todos::set(&root, &implementation, cellix_review::todos::State::Doing).unwrap();
+    confirm(
+        &[
+            "native",
+            "bind",
+            &implementation,
+            "fake-codex",
+            "fake-codex",
+        ],
+        "confirm",
+    );
+    for op in ["delegate", "pull", "ack", "finish"] {
+        action(
+            &replacement,
+            op,
+            &implementation,
+            &format!("stage-{op}"),
+            true,
+        );
+    }
+    assert_eq!(stage("implement")["state"], "reported");
+    assert_eq!(stage("implement")["source"], "worker_report");
+    assert_eq!(stage("review")["state"], "ready");
+    assert_eq!(stage("publish")["state"], "waiting_for_dependency");
+    assert_eq!(
+        json(&["acceptance", "show", &implementation])["status"],
+        "unverified"
+    );
+    confirm(
+        &["native", "bind", &review, "fake-codex", "fake-claude"],
+        "confirm",
+    );
+    action(&replacement, "delegate", &review, "review-delegated", true);
+    let received = action(&claude, "pull", &review, "review-received", true);
+    assert_eq!(received["handoff"]["stage"]["role"], "reviewer");
+    cellix_review::todos::set(&root, &implementation, cellix_review::todos::State::Done).unwrap();
+    assert_eq!(stage("implement")["state"], "reported");
+    cellix_review::todos::set(&root, &implementation, cellix_review::todos::State::Doing).unwrap();
+    assert_eq!(stage("review")["state"], "waiting_for_dependency");
 }
 
 #[test]
@@ -6575,6 +6668,7 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
         .as_array_mut()
         .unwrap();
     stages[1]["after"] = serde_json::json!([]);
+    stages[1].as_object_mut().unwrap().remove("when");
     let roles = proposal["strategy"]["workflow"]["roles"]
         .as_array_mut()
         .unwrap();

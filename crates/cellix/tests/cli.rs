@@ -1809,6 +1809,44 @@ fn an_architect_proposes_a_bounded_workflow_against_the_current_project_contract
         "native-delegate"
     );
 
+    for (answers, expected) in [
+        (
+            "Review the baseline\nscience\npublication\nRun results can be reproduced\n",
+            Some("independent-review"),
+        ),
+        ("Review the dashboard\nui\nEvery view fits\n", None),
+    ] {
+        let mut survey = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "survey"])
+            .current_dir(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        survey
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        let reply = survey.wait_with_output().unwrap();
+        assert!(
+            reply.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reply.stderr)
+        );
+        let proposal: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        assert_eq!(proposal["strategy"]["workflow"]["id"].as_str(), expected);
+        if expected.is_some() {
+            assert_eq!(proposal["strategy"]["workflow"]["version"], 2);
+            assert_eq!(
+                proposal["strategy"]["workflow"]["stages"][1]["when"]["outcome"],
+                "reported"
+            );
+        }
+    }
+
     let base = read(&[
         "preview",
         "--objective",
@@ -1829,6 +1867,18 @@ fn an_architect_proposes_a_bounded_workflow_against_the_current_project_contract
         std::fs::write(path.join("draft.json"), request.to_string()).unwrap();
         invoke(&["architect", "propose", "draft.json"])
     };
+    let mut historical = draft.clone();
+    historical["workflow"]["version"] = json!(1);
+    historical["workflow"]["stages"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("when");
+    let legacy = submit(&historical);
+    assert!(legacy.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&legacy.stdout).unwrap()["strategy"]["workflow"],
+        historical["workflow"]
+    );
     let mut tailored = draft.clone();
     tailored["workflow"]["id"] = json!("local-review");
     tailored["workflow"]["version"] = json!(2);

@@ -1010,25 +1010,56 @@ fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> 
         ask("What measurable result would satisfy you? Press Enter to refine this later.")?;
     let criteria = (!criterion.is_empty()).then_some(criterion.as_str());
     let mut proposal = cellix::harness::preview(&objective, &modules, criteria.as_slice(), None)?;
+    let recommended = cellix::harness::workflow::recommended(&proposal);
+    let mut strategy = recommended.to_owned();
     if choose_strategy {
         let names = cellix::harness::workflow::templates()
             .into_iter()
             .map(|w| w.id)
             .collect::<Vec<_>>();
         let answer = ask(&format!(
-            "Choose a strategy: single-lead, {}. Press Enter for single-lead.",
+            "Choose a strategy: single-lead, {}. Press Enter for {recommended}.",
             names.join(", ")
         ))?;
         if !answer.is_empty() {
-            cellix::harness::workflow::select(&mut proposal, &answer)?;
+            strategy = answer;
         }
     }
+    cellix::harness::workflow::select(&mut proposal, &strategy)?;
     let json = serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?;
     if !setup {
         return Ok(json);
     }
+    let selection = proposal.strategy.workflow.as_ref().map_or_else(
+        || "Single lead".to_owned(),
+        |flow| {
+            use cellix::harness::workflow::{Execution, StageOutcome};
+            let mut summary = format!(
+                "{} v{} · {} stages",
+                flow.id,
+                flow.version,
+                flow.stages.len()
+            );
+            if let Some(stage) = flow.stages.iter().find(|stage| {
+                stage
+                    .when
+                    .as_ref()
+                    .is_some_and(|c| c.outcome == StageOutcome::Reported)
+                    && flow
+                        .roles
+                        .iter()
+                        .any(|r| r.id == stage.role && r.execution == Execution::SeparateSession)
+            }) {
+                summary.push_str(&format!(
+                    "\nA separate {} can inspect reported work.",
+                    stage.role
+                ));
+            }
+            summary
+        },
+    );
     let confirm = ask(&format!(
-        "{json}\nSave this proposal to {FILE_NAME}? Type yes to save. Press Enter to cancel."
+        "{json}\nSelected workflow · {selection}\nSave this proposal to {FILE_NAME}?\nType yes to save. Press Enter to cancel."
     ))?;
     if !confirm.eq_ignore_ascii_case("yes") {
         return Ok("Setup cancelled.".into());

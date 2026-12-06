@@ -1,13 +1,13 @@
 [
   {
-    "id": "independent-review", "version": 1, "max_parallel": 1,
+    "id": "independent-review", "version": 2, "max_parallel": 1,
     "roles": [
       {"id":"lead","execution":"lead","required_capabilities":[]},
       {"id":"reviewer","execution":"separate-session","required_capabilities":[]}
     ],
     "stages": [
       {"id":"implement","role":"lead","outcome":"Prepare the agreed deliverable and attach its validation evidence.","after":[],"max_attempts":1},
-      {"id":"review","role":"reviewer","outcome":"Inspect the deliverable and record findings against the pinned criteria.","after":["implement"],"max_attempts":1},
+      {"id":"review","role":"reviewer","outcome":"Inspect the deliverable and record findings against the pinned criteria.","after":["implement"],"when":{"stage":"implement","outcome":"reported"},"max_attempts":1},
       {"id":"remediate","role":"lead","outcome":"Address the recorded findings and return the revised evidence for validation.","after":["review"],"when":{"stage":"review","outcome":"changes-requested"},"max_attempts":2}
     ]
   },

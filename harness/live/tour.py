@@ -3915,6 +3915,20 @@ with tempfile.TemporaryDirectory() as made:
 
     shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", "What outcome"]],
           CODE_FILE, cwd=ROOT, size="150x44", expect="What outcome")
+    science_scene = "256-harness-science-strategy"
+    if not os.environ.get("TOUR_ONLY") or science_scene in os.environ["TOUR_ONLY"].split(","):
+        research = os.path.join(scratch, "baseline-study")
+        os.makedirs(research)
+        with open(os.path.join(research, "PLAN.md"), "w") as plan:
+            plan.write("# Baseline comparison\n")
+        shoot(science_scene,
+              [*command("Harness: Set up project"), ["until", "What outcome"],
+               ["keys", "Reproduce the baseline ranking metric\r"], ["until", "Which kinds of work"],
+               ["keys", "science\r"], ["until", "Which scientific deliverable"],
+               ["keys", "publication\r"], ["until", "What measurable result"],
+               ["keys", "Publish the held-out comparison\r"], ["until", "A separate reviewer can inspect reported work"],
+               ["until", "Save this proposal"]],
+              "PLAN.md", cwd=research, size="150x44", expect="independent-review v2")
     shoot("238-workspace-harness-choice",
           [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
            ["keys", "./new-harness-project"], ["until", "set up a project harness"]],

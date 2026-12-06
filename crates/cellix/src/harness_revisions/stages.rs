@@ -90,15 +90,22 @@ enum Progress<'a> {
     Unknown,
 }
 
-fn observed<'a>(root: &Path, history: &'a History, task: &str) -> Progress<'a> {
+fn observed<'a>(
+    root: &Path,
+    history: &'a History,
+    task: &str,
+    accept_report: bool,
+    log: &std::cell::OnceCell<Option<super::WorkLog>>,
+) -> Progress<'a> {
+    let journal = || log.get_or_init(|| super::work_log(root).ok()).as_ref();
     match outcomes::currently_accepted(root, history, task) {
         Ok(true) => return Progress::Observed(StageOutcome::Completed, "operator_acceptance"),
         Err(_) => {
-            let reopened = super::work_log(root).is_ok_and(|log| {
+            let reopened = journal().is_some_and(|log| {
                 history
                     .pins
                     .get(task)
-                    .is_some_and(|pin| pin.work_blocker(&log, task).is_none())
+                    .is_some_and(|pin| pin.work_blocker(log, task).is_none())
             });
             if !reopened {
                 return Progress::Unknown;
@@ -132,9 +139,27 @@ fn observed<'a>(root: &Path, history: &'a History, task: &str) -> Progress<'a> {
             _ => {}
         }
     }
-    blocked.map_or(Progress::Pending, |key| {
-        Progress::Observed(StageOutcome::Blocked, key)
-    })
+    if let Some(key) = blocked {
+        return Progress::Observed(StageOutcome::Blocked, key);
+    }
+    if accept_report
+        && let Some(binding) = history.binding(task)
+        && binding.state == super::scheduler::State::Reported
+        && let Some(witness) = &binding.reported_work_sha256
+    {
+        let matches = journal().is_some_and(|log| {
+            matches!(
+                history.pins[task].work_blocker(log, task),
+                None | Some("todo_closed")
+            ) && outcomes::report_digest(log, task).is_ok_and(|digest| &digest == witness)
+        });
+        return if matches {
+            Progress::Observed(StageOutcome::Reported, "worker_report")
+        } else {
+            Progress::Unknown
+        };
+    }
+    Progress::Pending
 }
 
 pub fn plan<'a>(root: &Path, history: &'a History, parent: &str) -> io::Result<Vec<Step<'a>>> {
@@ -145,6 +170,8 @@ pub fn plan<'a>(root: &Path, history: &'a History, parent: &str) -> io::Result<V
         .filter(|(_, link)| link.parent == parent)
         .map(|(task, link)| (link.stage.as_str(), task.as_str()))
         .collect();
+    // Every stage observes the same journal snapshot during this projection.
+    let log = std::cell::OnceCell::new();
     let mut progress = BTreeMap::new();
     let mut steps = Vec::new();
     // Graph validation requires an acyclic set of declared dependencies. Respect
@@ -166,6 +193,11 @@ pub fn plan<'a>(root: &Path, history: &'a History, parent: &str) -> io::Result<V
                 let current = progress[id.as_str()];
                 if let Some(condition) = stage.when.as_ref().filter(|c| c.stage == *id) {
                     match current {
+                        Progress::Observed(StageOutcome::Completed, _)
+                            if condition.outcome == StageOutcome::Reported => {}
+                        Progress::Observed(StageOutcome::Reported, _) => {
+                            ready &= condition.outcome == StageOutcome::Reported
+                        }
                         Progress::Observed(result, _) => skipped |= result != condition.outcome,
                         Progress::Skipped => skipped = true,
                         _ => ready = false,
@@ -183,7 +215,14 @@ pub fn plan<'a>(root: &Path, history: &'a History, parent: &str) -> io::Result<V
             } else if !ready {
                 Progress::Pending
             } else {
-                task.map_or(Progress::Pending, |task| observed(root, history, task))
+                let accept_report = graph.stages.iter().any(|next| {
+                    next.when
+                        .as_ref()
+                        .is_some_and(|c| c.stage == stage.id && c.outcome == StageOutcome::Reported)
+                });
+                task.map_or(Progress::Pending, |task| {
+                    observed(root, history, task, accept_report, &log)
+                })
             };
             let (state, source) = match current {
                 Progress::Skipped => ("skipped", None),
@@ -192,6 +231,7 @@ pub fn plan<'a>(root: &Path, history: &'a History, parent: &str) -> io::Result<V
                 Progress::Pending if task.is_none() => ("awaiting_assignment", None),
                 Progress::Pending => ("ready", None),
                 Progress::Observed(StageOutcome::Completed, key) => ("accepted", Some(key)),
+                Progress::Observed(StageOutcome::Reported, key) => ("reported", Some(key)),
                 Progress::Observed(StageOutcome::ChangesRequested, key) => {
                     ("changes_requested", Some(key))
                 }

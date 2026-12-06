@@ -6483,3 +6483,17 @@ now also reads `cellix compass brief --json` and checks the recommendation's gat
 revision, task count, receipts and evidence, and its absence after re-approval.
 Tour scene 257 renders it. Codex drafted this before its quota ran out; Claude
 finished, integrated and gated it.
+
+## Independent review of reported work (2026-12-05)
+
+The survey now proposes independent-review v2 for science and other modules
+requiring an independent gate. A reported implementation can reach its separate
+reviewer while its acceptance status remains unverified. Ordinary UI work keeps
+a single lead and its rendered-validation gates. Operators can select a different
+workflow. Portable imported workflows retain their original conditions.
+
+The native PTY regression drives two held sessions, exercises review and ordinary
+acceptance-dependent branches, checks a plain To-do closure and invalidates a
+report after reopening. The CLI regression covers default science and UI surveys
+and importing the older independent-review workflow. These fixtures simulate
+providers and exercise Cellix's actual broker.

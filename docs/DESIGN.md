@@ -4596,3 +4596,19 @@ boot or OS-confirmed termination of the original process. A stalled preflight ca
 be superseded before dispatch; its old token can never open a terminal. An ambiguous
 launch without a known PID stays blocked until a later boot. A disconnected broker,
 confirmed process opening, and confirmed hook readiness have distinct meanings.
+
+### Independent review before outcome acceptance
+
+The survey chooses a single lead for ordinary engineering and visual work and adds
+a separate reviewer when the selected modules require independent evidence. The
+operator can choose native delegation when their provider supports it. A saved or
+imported proposal retains its embedded workflow version.
+
+The independent-review template in version 2 permits its reviewer to pull work
+when the implementation stage has been reported. A report comes from the current
+worker acknowledging and finishing the pinned assignment. Its witness covers the
+To-do's identity and relevant history. Closing work preserves that witness.
+Reopening or changing its scope invalidates it. A current operator acceptance also
+satisfies the reported condition. Unconditional and completed dependencies retain
+their acceptance requirement. A report authorizes the reviewer to inspect the
+available evidence. The acceptance decision remains with the existing gates.

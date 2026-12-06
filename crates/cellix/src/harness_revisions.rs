@@ -266,7 +266,7 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=11)
+        if !matches!(history.schema_version, 1..=12)
             || history.schema_version < 10 && !history.worker_grants.is_empty()
             || history.schema_version < 8 && !history.lead_starts.is_empty()
             || history.schema_version < 9 && !history.stage_links.is_empty()

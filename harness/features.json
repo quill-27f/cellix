@@ -10092,5 +10092,19 @@
     "title": "Activate a reviewed survey and open one idle native subscription lead through its workspace broker",
     "test": "survey_opens_one_subscription_lead_without_sending_a_model_turn",
     "passes": true
+  },
+  {
+    "id": "harness-review-reported-stage",
+    "milestone": 24,
+    "title": "Let an independent reviewer pull reported work before human outcome acceptance",
+    "test": "native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_offer",
+    "passes": true
+  },
+  {
+    "id": "harness-survey-minimum-strategy",
+    "milestone": 24,
+    "title": "Choose the smallest survey workflow that supports independent acceptance",
+    "test": "an_architect_proposes_a_bounded_workflow_against_the_current_project_contract",
+    "passes": true
   }
 ]

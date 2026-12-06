@@ -129,6 +129,8 @@ pub struct Binding {
     pub state: State,
     pub events: Vec<Transition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reported_work_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconciliation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_report: Option<WorkerReport>,
@@ -320,6 +322,18 @@ pub(super) fn validate(record: &History) -> io::Result<()> {
                         && participant.start.is_some() => {}
                     None => return Err(invalid("incomplete native generation")),
                 }
+            }
+            if binding
+                .reported_work_sha256
+                .as_deref()
+                .is_some_and(|digest| {
+                    record.schema_version < 12
+                        || !record.stage_links.contains_key(task)
+                        || !super::reviews::digest(digest)
+                        || !binding.events.iter().any(|e| e.state == State::Reported)
+                })
+            {
+                return Err(invalid("invalid worker report history"));
             }
             check_bounds(task, &binding.constraints)?;
             if binding.state.active()
@@ -540,6 +554,7 @@ pub fn prepare(
         constraints,
         state: State::Bound,
         events: Vec::new(),
+        reported_work_sha256: None,
         reconciliation: None,
         worker_report: None,
         todo_completion: None,
@@ -754,6 +769,17 @@ pub(super) fn act_as(
         let completion = (action == Action::Finish)
             .then(|| super::leaf_completion::plan(root, history, binding))
             .transpose()?;
+        let reported_digest = if after == State::Reported && history.stage_links.contains_key(task)
+        {
+            let pin = &history.pins[task];
+            super::work_log(root).ok().and_then(|log| {
+                matches!(pin.work_blocker(&log, task), None | Some("todo_closed"))
+                    .then(|| outcomes::report_digest(&log, task).ok())
+                    .flatten()
+            })
+        } else {
+            None
+        };
         let current = history
             .bindings
             .get_mut(task)
@@ -764,6 +790,10 @@ pub(super) fn act_as(
             current.worker_report = report;
             current.todo_completion = completion;
             history.schema_version = history.schema_version.max(11);
+        }
+        if reported_digest.is_some() {
+            current.reported_work_sha256 = reported_digest;
+            history.schema_version = history.schema_version.max(12);
         }
         Ok(true)
     })?;
@@ -897,6 +927,7 @@ mod tests {
             constraints: Constraints::default(),
             state: State::Bound,
             events: vec![],
+            reported_work_sha256: None,
             reconciliation: None,
             worker_report: None,
             todo_completion: None,

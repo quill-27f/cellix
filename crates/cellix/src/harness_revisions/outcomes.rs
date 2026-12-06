@@ -200,6 +200,20 @@ fn findings<'a>(
 /// Changes to this task and its children identify the work the operator saw.
 /// Routing other work, or reopening Cellix, leaves that identity stable.
 fn work_identity(log: &super::WorkLog, task: &str) -> io::Result<(String, BTreeSet<String>)> {
+    work_history(log, task, false)
+}
+
+/// A worker report may be followed by closing the task or its group. Reopening,
+/// editing, reparenting or replacing the work still changes its scope witness.
+pub(super) fn report_digest(log: &super::WorkLog, task: &str) -> io::Result<String> {
+    work_history(log, task, true).map(|(history, _)| history)
+}
+
+fn work_history(
+    log: &super::WorkLog,
+    task: &str,
+    allow_closure: bool,
+) -> io::Result<(String, BTreeSet<String>)> {
     use cellix_review::todos::Event;
     use sha2::{Digest, Sha256};
     let mut subjects = BTreeSet::from([task.to_owned()]);
@@ -231,6 +245,20 @@ fn work_identity(log: &super::WorkLog, task: &str) -> io::Result<(String, BTreeS
         identify(&item.owner, &item.source);
     }
     for event in &log.events {
+        if allow_closure
+            && matches!(
+                event,
+                Event::Set {
+                    state: cellix_review::todos::State::Done,
+                    ..
+                } | Event::Group {
+                    state: cellix_review::todos::State::Done,
+                    ..
+                }
+            )
+        {
+            continue;
+        }
         let relevant = match event {
             Event::Add {
                 id,

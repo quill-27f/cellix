@@ -56,6 +56,7 @@ pub struct Condition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StageOutcome {
+    Reported,
     Completed,
     ChangesRequested,
     Blocked,
@@ -142,6 +143,16 @@ pub fn templates() -> Vec<Workflow> {
     serde_json::from_str(include_str!("workflows.json")).expect("built-in strategy templates")
 }
 
+/// Keep the default topology as small as the mandatory acceptance gates allow.
+/// Native delegation remains an explicit choice when the environment supports it.
+pub fn recommended(proposal: &Proposal) -> &'static str {
+    if proposal.contract.independent_gates().is_empty() {
+        "single-lead"
+    } else {
+        "independent-review"
+    }
+}
+
 pub fn select(proposal: &mut Proposal, id: &str) -> Result<(), String> {
     let workflow = if id == "single-lead" {
         None
@@ -198,18 +209,7 @@ pub fn context(root: &Path) -> Result<Draft, String> {
     let workflow = if base.strategy.workflow.is_some() {
         base.strategy.workflow.clone()
     } else {
-        let recommended = if !base.contract.independent_gates().is_empty() {
-            "independent-review"
-        } else if base
-            .contract
-            .required_capabilities()
-            .contains("visual-reasoning")
-        {
-            "native-design"
-        } else {
-            "single-lead"
-        };
-        templates().into_iter().find(|w| w.id == recommended)
+        templates().into_iter().find(|w| w.id == recommended(&base))
     };
     Ok(Draft { base, workflow })
 }
