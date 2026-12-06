@@ -261,7 +261,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 439
+SCENES_IN_ALL = 449
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2229,6 +2229,78 @@ def compass_home(projects, seen_days=6, track=True):
         json.dump(kept, f)
 
 
+SETUP_SCENES = ["270-setup-adopt", "271-setup-adopt-narrow", "272-setup-outcome-narrow",
+                "273-setup-team", "274-setup-team-narrow", "275-setup-review",
+                "276-setup-review-light", "277-setup-review-narrow",
+                "278-setup-review-narrow-light", "279-setup-review-offered"]
+
+
+def setup_scenes(scratch, binary):
+    """The Project setup page: an existing project's first screen, the questions answered, the
+    team, the Review of what they make, and an agent's proposal offered with its reasons."""
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(name in only.split(",") for name in SETUP_SCENES):
+        return
+    def folder(name):
+        root = os.path.join(scratch, name)
+        os.makedirs(os.path.join(root, "docs"), exist_ok=True)
+        os.makedirs(os.path.join(root, "tests"), exist_ok=True)
+        for file, text in [("README.md", "# Invoice import\nImports supplier invoices.\n"),
+                           ("AGENTS.md", "# Working here\nRun the tests before a commit.\n"),
+                           ("docs/PLAN.md", "# Plan\n\n## Reconcile with the ledger\n")]:
+            with open(os.path.join(root, file), "w") as f:
+                f.write(text)
+        return root
+    question = "What should this project deliver?"
+    adopt = folder("ranker")
+    for name, size in [("270-setup-adopt", "150x44"), ("271-setup-adopt-narrow", "72x44")]:
+        shoot(name, [*command("Workspace: Adopt harness"), ["until", "Answer the questions"]],
+              "README.md", cwd=adopt, size=size, expect="Scan with an agent")
+    answered = [
+        *command("Harness: Set up project"), ["until", question],
+        ["keys", "Import supplier invoices and reconcile them with the ledger"],
+        ["click", ["UI"]], ["click", ["Add a criterion"]], ["until", "A result you can check"],
+        ["keys", "Every invoice in the sample reconciles to the ledger\r"],
+        ["keys", "Mismatches show with the line that caused them\r"],
+        ["keys", "\x1b"], ["gone", "A result you can check"],
+    ]
+    team = [*answered, ["click", ["Next"]], ["until", "Who leads the work?"],
+            ["click", ["Claude Code"]], ["click", ["Lead + reviewer"]]]
+    review = [*team, ["click", ["Next"]], ["until", "The harness for invoice-import"]]
+    new = folder("invoice-import")
+    shoot("272-setup-outcome-narrow", answered, "README.md", cwd=new, size="72x44",
+          expect="Mismatches show with the line")
+    for name, size in [("273-setup-team", "150x44"), ("274-setup-team-narrow", "72x44")]:
+        shoot(name, team, "README.md", cwd=new, size=size, expect="How do the agents work together?")
+    for name, size, background in [("275-setup-review", "150x50", DARK),
+                                   ("276-setup-review-light", "150x50", "eff1f5"),
+                                   ("277-setup-review-narrow", "72x50", DARK),
+                                   ("278-setup-review-narrow-light", "72x50", "eff1f5")]:
+        shoot(name, review, "README.md", cwd=new, size=size, background=background,
+              expect="Draft, not saved")
+    offered = folder("baseline-ranker")
+    if not only or "279-setup-review-offered" in only.split(","):
+        drafts = os.path.join(offered, ".cellix")
+        os.makedirs(drafts, exist_ok=True)
+        with open(os.path.join(drafts, "harness-draft.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective",
+                            "Beat the reproduced baseline on Recall@10, with a paper",
+                            "--module", "science", "--module", "publication", "--module", "engineering",
+                            "--lead", "codex", "--strategy", "independent-review"],
+                           stdout=proposal, check=True, cwd=offered)
+        with open(os.path.join(drafts, "harness-draft.reasons.json"), "w") as reasons:
+            json.dump({"objective": "From PLAN.md and the paper's abstract.",
+                       "kind": "paper/main.tex and runs/ with results; 31 tests and CI.",
+                       "workflow": "Science needs a reviewer who didn't run the experiment.",
+                       "lead": "A guess: most recent commits came from Codex sessions."}, reasons)
+        shoot("279-setup-review-offered",
+              [["keys", CTRL("j")], ["until", "sh$"],
+               ["keys", f"'{binary}' harness offer .cellix/harness-draft.json\r"],
+               ["until", "Proposed by Harness Architect"]],
+              "README.md", cwd=offered, size="180x50", env={"PS1": "sh$ "},
+              expect="A guess: most recent commits")
+
+
 def compass_scenes(scratch):
     """Compass: the sidebar's view of a workspace not tracked and of one that is, with an
     agent's note to answer; All projects in the layer above the workspaces, from the bar at
@@ -4175,8 +4247,12 @@ with tempfile.TemporaryDirectory() as made:
            *command("agent task"), ["until", "Accepted the rewrite"], ["wait", 0.6]],
           size="150x46")
 
-    shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", "What outcome"]],
-          CODE_FILE, cwd=ROOT, size="150x44", expect="What outcome")
+    # The Project setup page: the questions, the team, the Review, and an existing project's
+    # first screen, each wide and narrow, the Review in both themes too.
+    question = "What should this project deliver?"
+    shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", question]],
+          CODE_FILE, cwd=ROOT, size="150x44", expect=question)
+    setup_scenes(scratch, binary)
     science_scene = "256-harness-science-strategy"
     if not os.environ.get("TOUR_ONLY") or science_scene in os.environ["TOUR_ONLY"].split(","):
         research = os.path.join(scratch, "baseline-study")
@@ -4184,13 +4260,12 @@ with tempfile.TemporaryDirectory() as made:
         with open(os.path.join(research, "PLAN.md"), "w") as plan:
             plan.write("# Baseline comparison\n")
         shoot(science_scene,
-              [*command("Harness: Set up project"), ["until", "What outcome"],
-               ["keys", "Reproduce the baseline ranking metric\r"], ["until", "Which kinds of work"],
-               ["keys", "science\r"], ["until", "Which scientific deliverable"],
-               ["keys", "publication\r"], ["until", "What measurable result"],
-               ["keys", "Publish the held-out comparison\r"], ["until", "A separate reviewer can inspect reported work"],
-               ["until", "Save this proposal"]],
-              "PLAN.md", cwd=research, size="150x44", expect="independent-review v2")
+              [*command("Harness: Set up project"), ["until", question],
+               ["keys", "Reproduce the baseline ranking metric"], ["click", ["Science"]],
+               ["until", "Publication"], ["click", ["Publication"]], ["click", ["Next"]],
+               ["until", "Who leads the work?"], ["click", ["Next"]],
+               ["until", "The harness for baseline-study"]],
+              "PLAN.md", cwd=research, size="150x44", expect="A reviewer who didn't write it agrees")
     shoot("238-workspace-harness-choice",
           [*command("Open Folder as a Workspace"), ["until", "Folder or path"],
            ["keys", "./new-harness-project"], ["until", "set up a project harness"]],
@@ -4205,8 +4280,8 @@ with tempfile.TemporaryDirectory() as made:
     shoot("239-compass-adopt-harness",
           [*command("Show Compass"), ["until", "Preview project brief"],
            ["click", ["Preview project brief"]], ["until", "No harness"],
-           ["click", ["Set up"]], ["until", "What outcome"]],
-          "AGENTS.md", cwd=adopt, size="150x44", expect="What outcome")
+           ["click", ["Set up"]], ["until", "Answer the questions"]],
+          "AGENTS.md", cwd=adopt, size="150x44", expect="Answer the questions")
     if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
         with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
             subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
@@ -4235,8 +4310,9 @@ with tempfile.TemporaryDirectory() as made:
             subprocess.run([binary, "harness", "preview", "--objective", "Inspect pressure readings",
                             "--criterion", "Flag the failed sensor", "--lead", "claude"],
                            stdout=proposal, check=True, cwd=lead_review)
-        shoot(lead_scene, [*command("Harness: Set up project"), ["until", "start codex"]],
-              "cellix-harness.json", cwd=lead_review, size="118x44", expect="start claude")
+        shoot(lead_scene, [*command("Harness: Set up project"), ["until", "Approve"]],
+              "cellix-harness.json", cwd=lead_review, size="118x44",
+              expect="Draft saved, not approved")
     compass_scenes(scratch)
 
 if FAILED:

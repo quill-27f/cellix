@@ -10386,5 +10386,54 @@
     "title": "A finished catch-up's tab closes once its agent's turn on the Brief's summary is over, written or not",
     "test": "app::compass_tests::a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab",
     "passes": true
+  },
+  {
+    "id": "setup-page-new-project",
+    "milestone": 24,
+    "title": "The Project setup page: a new project answered, changed on its Review, saved and approved",
+    "test": "a_new_project_is_set_up_on_the_page_saved_and_approved",
+    "passes": true
+  },
+  {
+    "id": "setup-page-draft",
+    "milestone": 24,
+    "title": "A saved draft reopens on the setup page's Review; an approved harness only shows, with Manage harness",
+    "test": "a_saved_draft_reopens_on_the_review_and_an_approved_one_only_shows",
+    "passes": true
+  },
+  {
+    "id": "setup-page-offer",
+    "milestone": 24,
+    "title": "An offered proposal opens on the setup page's Review with its reasons, a guess marked",
+    "test": "an_offered_proposal_opens_on_the_review_with_its_reasons",
+    "passes": true
+  },
+  {
+    "id": "setup-page-adopt",
+    "milestone": 24,
+    "title": "Adopting offers a scan by the Harness Architect or the questions; a scan starts the role",
+    "test": "adopting_offers_both_ways_and_a_scan_starts_the_harness_architect",
+    "passes": true
+  },
+  {
+    "id": "setup-page-cancel",
+    "milestone": 24,
+    "title": "Cancel and Escape leave the setup page writing nothing",
+    "test": "cancel_writes_nothing",
+    "passes": true
+  },
+  {
+    "id": "setup-page-narrow",
+    "milestone": 24,
+    "title": "A narrow setup page stacks its Review and keeps every control reachable by Tab",
+    "test": "a_narrow_page_keeps_every_control_reachable",
+    "passes": true
+  },
+  {
+    "id": "setup-page-pixels",
+    "milestone": 24,
+    "title": "The setup page draws on pixels as on cells",
+    "test": "the_page_draws_on_pixels",
+    "passes": true
   }
 ]

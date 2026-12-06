@@ -188,65 +188,80 @@ fn checked(proposal: &Proposal) -> Result<(), String> {
     crate::harness::parse(&bytes).map(|_| ())
 }
 
-/// One numbered change, asking what it needs with `ask`. A change that leaves the proposal
-/// invalid is undone and says why. Returns what to say after it.
-pub fn change(
-    proposal: &mut Proposal,
-    choice: &str,
-    ask: &mut dyn FnMut(&str) -> Result<String, String>,
-) -> Result<String, String> {
-    let before = serde_json::to_vec(proposal).map_err(|e| e.to_string())?;
-    let said = match choice {
-        "1" => {
-            let objective = ask("New objective, in one sentence:")?;
+/// A copy of a proposal, which keeps no `Clone` of its own: what it is as JSON, read back.
+pub fn copy(proposal: &Proposal) -> Proposal {
+    let bytes = serde_json::to_vec(proposal).expect("a proposal is JSON");
+    serde_json::from_slice(&bytes).expect("a proposal reads back")
+}
+
+/// A role's agent when it names none of its own: the lead's.
+pub const AS_LEAD: &str = "lead";
+
+/// The kinds of work a person picks among, as the catalog names them.
+pub const KINDS: [&str; 5] = ["engineering", "ui", "science", "publication", "production"];
+
+/// One change to a proposal, as the terminal's numbered changes and the Project setup page
+/// both make them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Objective(String),
+    AddCriterion(String),
+    /// The criterion at this place, from 0.
+    RemoveCriterion(usize),
+    /// The kinds of work asked for; what they need comes with them.
+    Kinds(Vec<String>),
+    /// `claude` or `codex`, or None for Cellix to recommend one.
+    Lead(Option<String>),
+    /// One of `WORKFLOWS`' ids.
+    Workflow(String),
+    /// A role other than the lead, and its agent: `claude` or `codex`, or `AS_LEAD` for the
+    /// lead's own, which is what a role that names none runs on.
+    RoleAgent {
+        role: String,
+        agent: String,
+    },
+}
+
+/// Makes `change`, and keeps the proposal one Cellix accepts: a change that would leave it
+/// invalid is undone. Ok says what changed; Err says why nothing did.
+pub fn apply(proposal: &mut Proposal, change: Change) -> Result<String, String> {
+    let before = copy(proposal);
+    let said = match change {
+        Change::Objective(objective) => {
+            let objective = objective.trim().to_string();
             if objective.is_empty() {
-                return Ok("Objective kept.".into());
+                return Err("An objective needs words.".into());
             }
             proposal.contract.objective = objective;
             "Objective changed.".to_string()
         }
-        "2" => {
-            let answer = ask(
-                "Type a criterion to add it, or the number of one to remove it.\nPress Enter to keep them.",
-            )?;
-            if answer.is_empty() {
-                return Ok("Criteria kept.".into());
+        Change::AddCriterion(criterion) => {
+            let criterion = criterion.trim().to_string();
+            if criterion.is_empty() {
+                return Err("A criterion needs words.".into());
             }
-            let criteria = &mut proposal.contract.acceptance_criteria;
-            match answer.parse::<usize>() {
-                Ok(n) if (1..=criteria.len()).contains(&n) => {
-                    criteria.remove(n - 1);
-                    format!("Criterion {n} removed.")
-                }
-                Ok(n) => return Ok(format!("There's no criterion {n}.")),
-                Err(_) => {
-                    criteria.push(answer);
-                    "Criterion added.".to_string()
-                }
-            }
+            proposal.contract.acceptance_criteria.push(criterion);
+            "Criterion added.".to_string()
         }
-        "3" => {
+        Change::RemoveCriterion(at) => {
+            let criteria = &mut proposal.contract.acceptance_criteria;
+            if at >= criteria.len() {
+                return Err(format!("There's no criterion {}.", at + 1));
+            }
+            criteria.remove(at);
+            format!("Criterion {} removed.", at + 1)
+        }
+        Change::Kinds(kinds) => {
             if has_extensions(proposal) {
-                return Ok("This proposal carries imported modules. Change its kinds with cellix harness preview --catalog.".into());
+                return Err("This proposal carries imported modules. Change its kinds with cellix harness preview --catalog.".into());
             }
-            let answer = ask(
-                "Kinds of work: engineering, ui, science, and for science publication or production.\nSeparate them with spaces.",
-            )?;
-            let kinds: Vec<&str> = answer
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .filter(|s| !s.is_empty())
-                .collect();
             if kinds.is_empty() {
-                return Ok("Kinds kept.".into());
+                return Err("Pick at least one kind of work.".into());
             }
-            if let Some(unknown) = kinds.iter().find(|k| {
-                !matches!(
-                    **k,
-                    "engineering" | "ui" | "science" | "publication" | "production"
-                )
-            }) {
-                return Ok(format!("{unknown:?} isn't a kind of work."));
+            if let Some(unknown) = kinds.iter().find(|k| !KINDS.contains(&k.as_str())) {
+                return Err(format!("{unknown:?} isn't a kind of work."));
             }
+            let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
             let criteria: Vec<&str> = proposal
                 .contract
                 .acceptance_criteria
@@ -268,15 +283,98 @@ pub fn change(
             *proposal = rebuilt;
             "Kinds of work changed.".to_string()
         }
+        Change::Lead(lead) => {
+            match lead.as_deref() {
+                None => proposal.strategy.preferred_lead = None,
+                Some("claude" | "codex") => proposal.strategy.preferred_lead = lead,
+                Some(other) => return Err(format!("{other:?} isn't a lead Cellix can start.")),
+            }
+            "Lead changed.".to_string()
+        }
+        Change::Workflow(id) => {
+            crate::harness::workflow::select(proposal, &id)?;
+            "Workflow changed.".to_string()
+        }
+        Change::RoleAgent { role, agent } => {
+            if !matches!(agent.as_str(), "claude" | "codex" | AS_LEAD) {
+                return Err(format!("{agent:?} isn't an agent a role can run on."));
+            }
+            let Some(found) = proposal
+                .strategy
+                .workflow
+                .as_mut()
+                .and_then(|w| w.roles.iter_mut().find(|r| r.id == role))
+                .filter(|r| r.execution != Execution::Lead)
+            else {
+                return Err(format!("This harness has no {} role.", role_title(&role)));
+            };
+            found.preferred_providers = if agent == AS_LEAD {
+                Vec::new()
+            } else {
+                vec![agent]
+            };
+            format!("{} changed.", role_title(&role))
+        }
+    };
+    if let Err(why) = checked(proposal) {
+        *proposal = before;
+        return Err(format!("That change wasn't kept: {why}"));
+    }
+    Ok(said)
+}
+
+/// One numbered change, asking what it needs with `ask`. A change that leaves the proposal
+/// invalid is undone and says why. Returns what to say after it.
+pub fn change(
+    proposal: &mut Proposal,
+    choice: &str,
+    ask: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let made = match choice {
+        "1" => {
+            let objective = ask("New objective, in one sentence:")?;
+            if objective.is_empty() {
+                return Ok("Objective kept.".into());
+            }
+            Change::Objective(objective)
+        }
+        "2" => {
+            let answer = ask(
+                "Type a criterion to add it, or the number of one to remove it.\nPress Enter to keep them.",
+            )?;
+            if answer.is_empty() {
+                return Ok("Criteria kept.".into());
+            }
+            match answer.parse::<usize>() {
+                Ok(n) if n >= 1 => Change::RemoveCriterion(n - 1),
+                Ok(n) => return Ok(format!("There's no criterion {n}.")),
+                Err(_) => Change::AddCriterion(answer),
+            }
+        }
+        "3" => {
+            if has_extensions(proposal) {
+                return Ok("This proposal carries imported modules. Change its kinds with cellix harness preview --catalog.".into());
+            }
+            let answer = ask(
+                "Kinds of work: engineering, ui, science, and for science publication or production.\nSeparate them with spaces.",
+            )?;
+            let kinds: Vec<String> = answer
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if kinds.is_empty() {
+                return Ok("Kinds kept.".into());
+            }
+            Change::Kinds(kinds)
+        }
         "4" => {
             let answer = ask("Lead: claude, codex, or recommended.")?;
             match answer.as_str() {
                 "" => return Ok("Lead kept.".into()),
-                "recommended" => proposal.strategy.preferred_lead = None,
-                "claude" | "codex" => proposal.strategy.preferred_lead = Some(answer.clone()),
-                other => return Ok(format!("{other:?} isn't a lead Cellix can start.")),
+                "recommended" => Change::Lead(None),
+                other => Change::Lead(Some(other.to_string())),
             }
-            "Lead changed.".to_string()
         }
         "5" => {
             let names: Vec<String> = WORKFLOWS
@@ -293,8 +391,7 @@ pub fn change(
             else {
                 return Ok("Workflow kept.".into());
             };
-            crate::harness::workflow::select(proposal, id)?;
-            "Workflow changed.".to_string()
+            Change::Workflow((*id).to_string())
         }
         "6" => {
             let ids: Vec<String> = roles(proposal).into_iter().skip(1).collect();
@@ -322,21 +419,290 @@ pub fn change(
             if !matches!(agent.as_str(), "claude" | "codex") {
                 return Ok("Roles kept.".into());
             }
-            if let Some(role) = proposal
-                .strategy
-                .workflow
-                .as_mut()
-                .and_then(|w| w.roles.iter_mut().find(|r| &r.id == id))
-            {
-                role.preferred_providers = vec![agent];
+            Change::RoleAgent {
+                role: id.clone(),
+                agent,
             }
-            format!("{} changed.", role_title(id))
         }
         other => return Ok(format!("{other:?} isn't one of the changes.")),
     };
-    if let Err(why) = checked(proposal) {
-        *proposal = serde_json::from_slice(&before).map_err(|e| e.to_string())?;
-        return Ok(format!("That change wasn't kept: {why}"));
+    Ok(apply(proposal, made).unwrap_or_else(|why| why))
+}
+
+/// A new proposal from setup's answers: the objective, the kinds of work, the person's own
+/// criteria, the lead (None to recommend one) and the workflow (None for the one the kinds
+/// call for).
+pub fn build(
+    objective: &str,
+    kinds: &[&str],
+    criteria: &[&str],
+    lead: Option<&str>,
+    workflow: Option<&str>,
+) -> Result<Proposal, String> {
+    let mut proposal = crate::harness::preview(objective, kinds, criteria, lead)?;
+    let id = workflow.unwrap_or_else(|| crate::harness::workflow::recommended(&proposal));
+    crate::harness::workflow::select(&mut proposal, id)?;
+    Ok(proposal)
+}
+
+/// The kinds of work a proposal has, as the catalog names them, prerequisites included.
+pub fn kinds(proposal: &Proposal) -> Vec<String> {
+    proposal
+        .contract
+        .modules
+        .iter()
+        .map(|m| m.id.clone())
+        .collect()
+}
+
+/// The workflow's id: `single-lead` where the proposal has none.
+pub fn workflow_id(proposal: &Proposal) -> &str {
+    proposal
+        .strategy
+        .workflow
+        .as_ref()
+        .map_or("single-lead", |w| w.id.as_str())
+}
+
+/// A kind of work as a person reads it.
+pub fn kind_name(id: &str) -> &str {
+    match id {
+        "engineering" => "Engineering",
+        "ui" => "UI",
+        "science" => "Science",
+        "publication" => "Publication",
+        "production" => "Production",
+        other => other,
     }
-    Ok(said)
+}
+
+/// The built-in checks, each in a few words, with the kind of work it comes from. A check a
+/// catalog of the project's own adds is its own words, under no kind.
+const CHECKS: [(&str, &str, &str); 10] = [
+    (
+        "Exercise the changed behavior against its acceptance criteria and retain the validation results.",
+        "The change checked against the criteria",
+        "engineering",
+    ),
+    (
+        "Run the application and capture the affected user journey at each required layout.",
+        "Each journey rendered and looked at",
+        "ui",
+    ),
+    (
+        "Record keyboard interaction and accessibility check results.",
+        "Keyboard and accessibility checked",
+        "ui",
+    ),
+    (
+        "Record the hypothesis, baseline and evaluation protocol before inspecting final test results.",
+        "Hypothesis and baseline set before the results",
+        "science",
+    ),
+    (
+        "Link the executed experiment and its data, configuration, results and limitations.",
+        "Each experiment linked with its data",
+        "science",
+    ),
+    (
+        "Record independent scientific and reproducibility findings.",
+        "Results checked independently",
+        "science",
+    ),
+    (
+        "Link manuscript claims to verified citations, derivations or executed experiments.",
+        "Every claim backed by a source or a run",
+        "publication",
+    ),
+    (
+        "Record an independent review of the manuscript and its limitations.",
+        "The paper reviewed independently",
+        "publication",
+    ),
+    (
+        "Measure quality, latency, throughput, memory and cost at the agreed target scale.",
+        "Quality, speed and cost measured at scale",
+        "production",
+    ),
+    (
+        "Validate integration, monitoring, rollout and rollback against the operational requirements.",
+        "Rollout, monitoring and rollback checked",
+        "production",
+    ),
+];
+
+/// The checks before acceptance, in a few words each, with what adds them: a kind of work, or
+/// the workflow, whose reviewer is a check of its own.
+pub fn checks(proposal: &Proposal) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = proposal
+        .contract
+        .required_gates
+        .iter()
+        .map(
+            |gate| match CHECKS.iter().find(|(full, _, _)| full == gate) {
+                Some((_, short, kind)) => (short.to_string(), kind_name(kind).to_string()),
+                None => (gate.clone(), String::new()),
+            },
+        )
+        .collect();
+    if workflow_id(proposal) == "independent-review" {
+        out.push((
+            "A reviewer who didn't write it agrees".into(),
+            "Workflow".into(),
+        ));
+    }
+    out
+}
+
+/// What a stage has its role do, in a word or two: "implements", "checks".
+fn stage_words(id: &str) -> String {
+    match id {
+        "implement" => "implements".into(),
+        "review" => "checks".into(),
+        "remediate" => "fixes".into(),
+        "scope" => "scopes".into(),
+        "prototype" => "prototypes".into(),
+        "prepare-checks" => "prepares checks".into(),
+        "validate-journey" => "tries the journey".into(),
+        other => other.replace('-', " "),
+    }
+}
+
+/// How many times at most, in words.
+fn times(n: u8) -> String {
+    match n {
+        2 => "twice at most".into(),
+        n => format!("{n} times at most"),
+    }
+}
+
+/// The workflow's stages in order, each as its role and what it does there: what the Review
+/// draws as tags and arrows. A single lead does the work and checks it itself.
+pub fn stages(proposal: &Proposal) -> Vec<(String, String)> {
+    let Some(flow) = &proposal.strategy.workflow else {
+        return vec![("Lead".into(), "does the work and checks it".into())];
+    };
+    flow.stages
+        .iter()
+        .map(|stage| {
+            let role = if stage.role == "lead" {
+                "Lead".to_string()
+            } else {
+                role_title(&stage.role)
+            };
+            let mut words = stage_words(&stage.id);
+            if stage.max_attempts > 1 {
+                words = format!("{words}, {}", times(stage.max_attempts));
+            }
+            (role, words)
+        })
+        .collect()
+}
+
+/// What a role does, in a few words: the lead "plans, implements, fixes"; a reviewer "checks
+/// reported work".
+pub fn role_work(proposal: &Proposal, id: &str) -> String {
+    let Some(flow) = &proposal.strategy.workflow else {
+        return "plans, does and checks the work".into();
+    };
+    let mut words: Vec<String> = Vec::new();
+    for stage in flow.stages.iter().filter(|s| s.role == id) {
+        let said = match stage.id.as_str() {
+            "review" => "checks reported work".to_string(),
+            other => stage_words(other),
+        };
+        if !words.contains(&said) {
+            words.push(said);
+        }
+    }
+    if id == "lead" && !words.iter().any(|w| w == "scopes") {
+        words.insert(0, "plans".into());
+    }
+    words.join(", ")
+}
+
+/// An agent's program as a person reads it.
+pub fn agent_name(program: &str) -> &str {
+    match program {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "recommended" => "Recommended",
+        other => other,
+    }
+}
+
+/// The agent a role other than the lead runs on, when the proposal names one.
+pub fn role_agent(proposal: &Proposal, id: &str) -> Option<String> {
+    proposal
+        .strategy
+        .workflow
+        .as_ref()
+        .and_then(|w| w.roles.iter().find(|r| r.id == id))
+        .and_then(|r| r.preferred_providers.first().cloned())
+}
+
+/// A proposer's reasons, kept beside its proposal as `<name>.reasons.json`, when it left
+/// any: a JSON object of a short sentence for each choice.
+pub fn reasons_beside(file: &std::path::Path) -> Option<serde_json::Value> {
+    let stem = file.file_stem()?.to_string_lossy().into_owned();
+    let bytes = std::fs::read(file.with_file_name(format!("{stem}.reasons.json"))).ok()?;
+    if bytes.len() > 16 * 1024 {
+        return None;
+    }
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .filter(serde_json::Value::is_object)
+}
+
+/// A reason as it's shown: one line of plain words, cut at 240 letters. None for none.
+pub fn reason(reasons: Option<&serde_json::Value>, key: &str) -> Option<String> {
+    let reason = reasons?.get(key)?.as_str()?;
+    let reason: String = reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(240)
+        .collect();
+    let reason = reason.trim().to_string();
+    (!reason.is_empty()).then_some(reason)
+}
+
+/// Whether a reason is a guess the proposer marked as one.
+pub fn is_guess(reason: &str) -> bool {
+    reason
+        .get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("a guess:"))
+}
+
+/// Tracks the saved harness in Compass, a research project as research. `reviewed`, when
+/// given, is what the person saw, which the saved file must still be.
+pub fn track_saved(root: &std::path::Path, reviewed: Option<&Proposal>) -> Result<(), String> {
+    let proposal = crate::harness::read_file(&root.join(crate::harness::FILE_NAME))
+        .map_err(|e| format!("could not read saved proposal: {e}"))?;
+    if reviewed.is_some_and(|seen| seen != &proposal) {
+        return Err("the saved proposal changed during setup; reopen it before tracking".into());
+    }
+    let scientific = proposal.contract.modules.iter().any(|m| m.id == "science");
+    crate::compass::track_harness(root, scientific).map_err(|e| e.to_string())
+}
+
+/// Approves the saved harness, as setup's `activate` and `cellix harness approve` do: tracked
+/// in Compass first, as tracking can finish on its own and an approval repeated is safe, then
+/// recorded as a revision. Gives the revision.
+#[cfg(unix)]
+pub fn activate(
+    root: &std::path::Path,
+    history: &crate::harness_revisions::History,
+    proposal: Proposal,
+) -> Result<String, String> {
+    track_saved(root, Some(&proposal))?;
+    crate::harness_revisions::approve(root, history, proposal).map_err(|e| e.to_string())
+}
+
+/// The revision a workspace approved, when the saved proposal is exactly it.
+#[cfg(unix)]
+pub fn approved_as_saved(root: &std::path::Path, current: &Proposal) -> Option<String> {
+    let history = crate::harness_revisions::History::read(root).ok()?;
+    let id = history.head()?;
+    let revision = history.revision(id).ok()?;
+    (revision.proposal == *current).then(|| id.to_string())
 }

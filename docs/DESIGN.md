@@ -4788,10 +4788,95 @@ Without a terminal (a script) setup says what it said before.
 
 `harness setup --from FILE` opens a proposal written elsewhere in the same review, with the
 proposer's reasons from `FILE`'s `.reasons.json` sibling shown as "why:" under each choice.
-`harness offer FILE` asks the Cellix serving the folder to open that in its side pane; the file
+`harness offer FILE` asks the Cellix serving the folder to open that on its Project setup page's
+Review (below; it opened the terminal's review in the side pane at first); the file
 must be a valid proposal inside the workspace. The built-in Harness Architect role reads the
 project, writes `.cellix/harness-draft.json` with `harness preview` and its reasons, and offers
 it; it saves and approves nothing.
+
+### The Project setup page
+
+Setting up a harness is a page, a tab of its own as Settings is (`setup_page.rs`, its window
+glue in `app/setup_ui.rs`), laid out from the approved Setup and Adopt boards. **Harness: Set
+up project**, **Workspace: Adopt harness**, New Workspace's "Create it and set up a project
+harness" and an agent's `cellix harness offer` all open it; `cellix harness setup` stays the
+terminal's way, for SSH and scripts, unchanged.
+
+- **Where it opens.** A workspace with a saved draft opens on its Review ("Draft saved, not
+  approved"); one approved as it's saved opens its Review to read, with Manage harness in
+  place of Approve (changing an approved harness is Manage harness's, as before). With nothing
+  saved, Set up project opens the questions and Adopt harness first offers two ways: **Scan
+  with an agent**, recommended where Claude Code or Codex is installed, and **Answer the
+  questions**. A `cellix-harness.json` Cellix can't read opens nothing, and the bar says to fix
+  or move it.
+- **Scan with an agent** starts the built-in Harness Architect role in the side pane as the
+  +'s Roles start one (`start_role`), on Claude Code, else Codex. The card says "reading…" while
+  its session runs, and the page can be left; a session that ends without offering says so.
+  Its `harness offer` opens the Review with the proposal and its `.reasons.json` reasons under
+  each choice, a reason that starts "A guess:" in the attention colour.
+- **The questions** are filled from `assessment::assess`, as the terminal's are: the kinds of
+  work it suggests are on, with "Cellix saw: …" saying why. Step 1 asks the objective, the kinds
+  (Engineering, UI, Science as toggles; for Science what it delivers) and the criteria; step 2
+  the lead and the workflow, the one the kinds call for picked until the person picks another.
+  Science's choice has **Experiments** first, as the terminal's has, beside the board's
+  Publication, Production and Both: science that delivers neither is a harness of its own.
+  Enter in the objective's box goes on; a criterion's box takes one at a time and closes on an
+  empty Enter or Escape.
+- **The Review** says the harness in words, from `harness_setup` as the terminal's summary does,
+  and every part changes in place through `harness_setup::apply`, the typed change the
+  terminal's numbered changes are now parsed into, so the two can't drift: the objective (Edit),
+  each criterion (×, Add a criterion), the kinds, the workflow with its stages as tags and
+  arrows, the lead, and each role's agent but the lead's. A change that would leave the
+  proposal invalid is undone and says why, in the error's colour, under the heading; one that
+  isn't possible (Engineering off while UI needs it) says so and changes nothing. The checks are
+  the catalog's gates in a few words each, with the kind that adds them; a gate a project's own
+  catalog adds is shown in its own words. The board's "Saved in .cellix/roles" line is left out:
+  approving writes no role files yet, and the page says only what's true.
+- **Its state** is a tag at the steps' end: "Draft, not saved", "Draft saved, not approved",
+  "Changes not saved" (a saved draft changed here), "Proposed by Harness Architect" or
+  "Approved".
+- **Save draft** saves a new draft, or saves over the one it was read from only while the file
+  is still that (`harness::replace`), as the terminal does. **Approve** saves first, then
+  approves as `cellix harness approve` and setup's `activate` do, through the same
+  `harness_setup::activate` (Compass tracking, then the revision). With **Start the lead** on,
+  the lead opens as setup's `start claude`/`start codex` does (`lead_start::request`), on a
+  thread, since it waits on the workspace's broker; a Recommended lead is Claude Code, else
+  Codex, as installed. What the broker answers is said under the heading.
+- **The foot** stays at the sheet's foot while the page scrolls: a row of air with its rule,
+  the buttons, and a row under them, so neither the rule nor the sheet's edge is within 8 px of
+  a button. Cancel or Back on its left, one filled button on its right. The Review's foot is
+  Back for a new project's (to the team, the answers kept from what the Review changed) and
+  Cancel for a draft or a proposal, which have no questions behind them; a proposal also has
+  Scan again.
+- **Keys.** Tab and Shift+Tab go through every control, scrolled out of sight or not, then the
+  foot's, the page scrolling to the one with the keyboard; the arrows do too outside a box.
+  Enter or Space presses it, and Escape closes a box opened to add or edit, otherwise the page,
+  writing nothing. The mouse presses what it's on; the wheel scrolls; × or a middle click on the
+  tab closes it.
+- **Narrow.** Under 52 columns the Review stacks each label over its value, a role's agent
+  goes under its name, a row of choices too long for its row puts each on a row of its own, and
+  a foot that doesn't fit takes two rows; every control stays reachable
+  (`a_narrow_page_keeps_every_control_reachable`).
+- **A role's agent** is a row of three: **As lead**, Claude Code, Codex. A role that names no
+  agent runs on the lead's, and with only the two the board drew, neither was lit
+  (`harness_setup::AS_LEAD` clears a role's own; the terminal's change 6 still takes only
+  `claude` or `codex`).
+- **A guess** is in the board's peach (`setup_page::guess_colour`): the dark theme's attention
+  colour is a block's red, which beside an agent's suggestion read as an error.
+- **The look, after the ui-expert's review.** Labels take the dimmer of the two quiet greys in
+  both themes and headings the stronger (in the light theme the gutter's grey is the darker,
+  and labels read as strong as their values). Buttons of words alone (Cancel, Back, Edit, Add a
+  criterion) are as wide as their words, which stand on the column, with 5 px of air only under
+  the pointer; one stood three columns left, past the sheet's edge. The foot's controls are
+  lowered a quarter row, midway between the rule and the sheet's edge. A workflow's stages
+  wrap by their ink, not their letters, with an arrow, not the tree's chevron, leading a stage
+  that wraps. Tags are half an airy row tall. The first screen's cards carry a chevron, the
+  recommended one ringed as it opens so Enter takes it. A row of choices keeps Settings' style
+  (a track with the chosen one filled), not the board's chips, so the two pages' choices are
+  one control; on pixels a choice is never fewer columns than its letters, so the screen's
+  text says it whole.
+- Approving in tests writes under a home folder of the test's own (`settings::TEST_HOME`,
+  per thread), never the person's.
 
 ### Starting the native lead from a reviewed survey
 
@@ -4887,7 +4972,10 @@ and agreed it belongs in the Agents tab. Compass keeps only a fact on the Brief:
 freshness line, **No harness yet** or **Harness drafted, not approved**, with **Set up** or
 **Review** beside it. An approved harness says nothing there; the Agents tab shows it. On the
 Brief of the project the workspace is in, the button sets up the workspace's own harness, where
-its agents run, as the sidebar's link did.
+its agents run, as the sidebar's link did. Both it and the Agents tab's **Set up a harness** open
+the Project setup page on an existing project's first screen (scan with an agent, or answer the
+questions); New Workspace's "Create it and set up a project harness" opens it on the questions.
+Approving on the page writes the harness's roles, as `cellix harness approve` does.
 
 A finished catch-up closes its tab once its agent's turn on the Brief's summary is over, written
 or not; the tab stays only while that turn runs.

@@ -6942,3 +6942,53 @@ the harness line pushed the recommendation it waits for out of view.
 
 Unverified: the Brief's line on the cell tier draws the button over the words' tail in the
 screen text dump (the pixel picture is right); the App test's measure keeps them apart.
+
+## The Project setup page (2026-12-06)
+
+The approved plan's fourth item: setting up a harness is a page, a tab of its own as Settings
+is, from the Setup and Adopt boards, in place of the terminal tab. Set up project, Adopt
+harness, New Workspace's "Create it and set up a project harness" and `cellix harness offer`
+open it; `cellix harness setup` stays the terminal's, unchanged, for SSH and scripts.
+
+An existing project first picks Scan with an agent (the built-in Harness Architect, started in
+the side pane as the +'s Roles start one, "reading…" while it runs) or Answer the questions
+(filled from `assess`). The questions are the outcome (objective, kinds, criteria) and the
+team (lead, workflow). The Review says the harness in words and changes every part in place
+through `harness_setup::apply`, the typed change the terminal's numbered changes now parse
+into, so the two stay one. An offered proposal shows its reasons under each choice, a guess in
+the attention colour. Save draft saves a new draft or over the one read (`harness::replace`);
+Approve approves through `harness_setup::activate`, which `cellix harness approve` and setup's
+`activate` now call too, and with Start the lead on opens the lead as `start claude` does. An
+approved harness opens read-only with Manage harness. Decisions, with the ones the boards
+didn't settle (Experiments beside Publication/Production/Both, no "Saved in .cellix/roles"
+line, Cancel in place of Back on a draft's Review), are in DESIGN.md, "The Project setup page".
+
+Tests (App, on cells unless said): `a_new_project_is_set_up_on_the_page_saved_and_approved`,
+`a_saved_draft_reopens_on_the_review_and_an_approved_one_only_shows`,
+`an_offered_proposal_opens_on_the_review_with_its_reasons`,
+`adopting_offers_both_ways_and_a_scan_starts_the_harness_architect`, `cancel_writes_nothing`,
+`a_narrow_page_keeps_every_control_reachable` and `the_page_draws_on_pixels`. Approving in a
+test writes under a home of the test's own (`settings::TEST_HOME`, per thread). The PTY tests
+that drove the terminal setup inside Cellix now drive the page
+(`pty_harness_setup_from_the_palette_saves_in_the_open_workspace`,
+`pty_new_workspace_harness_previews_in_its_folder_and_can_cancel`,
+`pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work`,
+`an_offered_proposal_opens_in_setup_in_the_running_cellix`). Tour scenes 230, 239, 247 and 256
+now show the page, and 270–279 add each screen wide and narrow, the Review in both themes and
+an offered proposal.
+
+Unverified: a real agent running the Harness Architect through to its offer, and Start the lead
+against a live broker (the page's path to `lead_start::request` is the setup's own, tested
+there; the page's thread and its reply are not exercised against a broker). Next: the Agents
+tab's "Set up a harness" row can open this page, and Compass's Adopt link moves to it.
+
+## 2026-12-06: The setup page joined with the roles and the Brief
+
+Integrating the Project setup page with the roles work and the Compass change: approving on
+the page now writes the harness's roles into `.cellix/roles` and says which (the page's
+end-to-end test checks `lead.md` and `reviewer.md`); `cellix harness approve` keeps writing them
+through the shared `harness_setup::activate`. The Brief's **Set up** and the Agents tab's **Set
+up a harness** open the page on Adopt's first screen (a new `WorkspaceRequest::AdoptHarness`),
+which the page's builder had left going to step 1 while the Compass link was moving. The Agents
+tab's test now finds the page instead of a terminal setup. Tour scene 239 waits for "Answer the
+questions".

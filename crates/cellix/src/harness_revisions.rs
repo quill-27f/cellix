@@ -148,7 +148,7 @@ fn owned_directory(path: &Path, create: bool) -> io::Result<()> {
 }
 
 fn record_file(workspace: &Workspace, create: bool) -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
+    let home = crate::settings::home()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user settings directory"))?;
     let home = dunce::canonicalize(home)?;
     // Versioned and deterministic across compiler releases. Unix paths may contain

@@ -84,6 +84,7 @@ mod remote;
 mod report;
 mod reviewer;
 mod roles_ui;
+mod setup_ui;
 mod side;
 mod start;
 mod team;
@@ -1877,8 +1878,8 @@ pub struct App {
     discarded: bool,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
-    /// The survey running in this workspace, if it is still open.
-    harness_survey_session: Option<u64>,
+    /// The Project setup page, while it's open: a harness's questions and its Review.
+    setup_page: Option<crate::setup_page::Page>,
     /// The home folder, where the folder finder looks and `~` leads. Tests set their own.
     pub home: Option<PathBuf>,
     /// Whether this machine ends programs at logout, once something is running to lose.
@@ -2181,7 +2182,7 @@ impl App {
             keep_running: false,
             discarded: false,
             workspace_request: None,
-            harness_survey_session: None,
+            setup_page: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
             linger: Linger::Unasked,
             linger_command: vec!["loginctl".to_string(), "enable-linger".to_string()],
@@ -2592,6 +2593,7 @@ impl App {
         }
         self.settings_page = None;
         self.compass_page = None;
+        self.setup_page = None;
         if let Some(i) = self
             .editors
             .iter()
@@ -2818,6 +2820,7 @@ impl App {
     fn offer(&self) -> Option<(&'static str, usize)> {
         if self.settings_page.is_some()
             || self.compass_page.is_some()
+            || self.setup_page.is_some()
             || self.review.is_some()
             || self.overlay_is_open()
         {
@@ -3093,6 +3096,7 @@ impl App {
     fn offering_browser(&self) -> bool {
         let busy = self.settings_page.is_some()
             || self.compass_page.is_some()
+            || self.setup_page.is_some()
             || self.review.is_some()
             || self.overlay_is_open();
         self.browser_offer && !busy
@@ -4181,6 +4185,7 @@ impl App {
             | self.poll_runs_histories()
             | self.poll_catch_up()
             | self.poll_briefing()
+            | self.poll_setup()
             | self.poll_checks();
         let mut events = Vec::new();
         for client in self.servers.values() {
@@ -6051,6 +6056,10 @@ impl App {
                     "{name} hasn't read what was sent to it, so the paste wasn't sent"
                 ));
             }
+            return;
+        }
+        // A box on the Project setup page with the keyboard takes its first line.
+        if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(text) {
             return;
         }
         // Settings' filter has what's typed there, and so what's pasted; and a search box
@@ -8578,6 +8587,9 @@ impl App {
         if self.settings_page.is_none() && self.compass_key(key) {
             return;
         }
+        if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_key(key) {
+            return;
+        }
         // A helper looked at over the pane has the keyboard.
         if self.peek_key(key) {
             return;
@@ -11081,6 +11093,7 @@ impl App {
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
             Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
+            Command::CloseTab if self.setup_page.is_some() => self.setup_page = None,
             // The Runs view's chart, by the keys: the pointer's place moves one sample, the
             // ends jump to them.
             Command::Move(cellix_input::Direction::Left, _)
@@ -11611,9 +11624,8 @@ impl App {
                     self.say(note);
                 }
             }
-            Command::SetupProjectHarness | Command::AdoptProjectHarness => {
-                self.setup_project_harness()
-            }
+            Command::SetupProjectHarness => self.open_setup_page(false),
+            Command::AdoptProjectHarness => self.open_setup_page(true),
             Command::ShowOutline if self.rail_on(Command::ShowOutline) => {
                 self.hide_sidebar();
             }
@@ -11982,44 +11994,6 @@ impl App {
             self.say(format!(
                 "Typing goes to {name}, on the right. Click the file or press Ctrl+` to switch"
             ));
-        }
-    }
-
-    /// Runs the interactive CLI in the workspace terminal. Its result stays in the pane
-    /// after exit, like a project command, and the survey has no agent identity.
-    fn setup_project_harness(&mut self) {
-        let name = "Harness setup";
-        if let Some(index) = self.dock.sessions.iter().position(|session| {
-            !session.exited && Some(session.serial()) == self.harness_survey_session
-        }) {
-            self.dock.open = true;
-            self.show_started_session(name, index);
-            return;
-        }
-        if let Some(serial) = self.project_harness_terminal(name, &["setup".into()]) {
-            self.harness_survey_session = Some(serial);
-        }
-    }
-
-    /// A harness an agent proposed, opened in setup's review in the side pane, where the
-    /// person changes and saves it: only a file inside this workspace. Says what came of it.
-    fn offer_harness(&mut self, path: &std::path::Path) -> String {
-        let root = self.workspace.root().to_path_buf();
-        let Ok(file) = dunce::canonicalize(path) else {
-            return format!("error: no proposal at {}", path.display());
-        };
-        let here = dunce::canonicalize(&root).unwrap_or(root);
-        if !file.starts_with(&here) || !file.is_file() {
-            return "error: the proposal must be a file in this workspace".into();
-        }
-        let file = file.to_string_lossy().into_owned();
-        let args = ["setup".to_string(), "--from".to_string(), file];
-        match self.project_harness_terminal("Project setup", &args) {
-            Some(serial) => {
-                self.harness_survey_session = Some(serial);
-                "Opened the proposal in Cellix's setup, for the person to review".into()
-            }
-            None => format!("error: {}", self.message.borrow()),
         }
     }
 
@@ -14226,7 +14200,9 @@ impl App {
                     Some(AgentHit::Harness) if self.agents.harness.is_some() => {
                         self.run(Command::ManageProjectHarness);
                     }
-                    Some(AgentHit::Harness) => self.run(Command::SetupProjectHarness),
+                    // The workspace is there already: setup opens on its first screen, to scan
+                    // it with an agent or answer the questions.
+                    Some(AgentHit::Harness) => self.run(Command::AdoptProjectHarness),
                     None => {}
                 }
             }
@@ -19400,6 +19376,9 @@ impl App {
             self.settings_mouse(mouse);
             return;
         }
+        if self.compass_page.is_none() && !in_sidebar && self.setup_mouse(mouse) {
+            return;
+        }
         if !in_sidebar && self.task_mouse(mouse) {
             return;
         }
@@ -21214,12 +21193,18 @@ impl App {
     }
 
     fn draw_settings_tab(&self, grid: &mut Grid) {
+        self.draw_page_tab(grid, "Settings", Icon::Settings);
+    }
+
+    /// A page's tab, standing alone on the tab row as Settings' does: its mark, its name and
+    /// its ×.
+    fn draw_page_tab(&self, grid: &mut Grid, name: &str, icon: Icon) {
         let main = self.main_area();
         let theme = &self.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         let area = self.tabs_area();
-        let wide = self.measure.width("Settings", Font::default());
+        let wide = self.measure.width(name, Font::default());
         let width = self.tab_columns(wide);
         let tab = Rect::new(area.x, area.y, width, 1);
         let style = self.front_tab();
@@ -21227,12 +21212,12 @@ impl App {
         if self.measure.in_cells() {
             let close = tab.right().saturating_sub(2);
             let (x, y) = (area.x, area.y);
-            grid.label_at(f32::from(x) + 1.5, x + 2, y, "Settings", style, close, 100);
+            grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
             grid.glyph(close as f32, area.y, Icon::Close, theme.tab.fg, "×", style);
             return;
         }
         // The accent's line under it, as under every tab in front, and the anatomy every tab
-        // has: its mark, the one Settings has on the rail, its name and its ×.
+        // has: its mark (Settings' is the one it has on the rail), its name and its ×.
         let top = tab.y as f32 + 1.0 - TAB_LINE;
         let edge = Bounds::cells(tab.x as f32, top, tab.w as f32, TAB_LINE);
         grid.panel(edge, 0, Some(theme.accent), None);
@@ -21246,13 +21231,13 @@ impl App {
         );
         grid.paint.push(cellix_render::Paint::Icon {
             bounds: mark,
-            icon: Icon::Settings,
+            icon,
             color: theme.tab.fg,
         });
         let last = tab.right().saturating_sub(1);
-        let name = lead + crate::measures::TAB_NAME;
-        grid.label_at(name, tab.x + 3, tab.y, "Settings", style, last, 100);
-        let close = name + wide + crate::measures::TAB_CLOSE_AIR + third;
+        let at = lead + crate::measures::TAB_NAME;
+        grid.label_at(at, tab.x + 3, tab.y, name, style, last, 100);
+        let close = at + wide + crate::measures::TAB_CLOSE_AIR + third;
         let at = (close, last);
         grid.glyph_in(at, tab.y, (Icon::Close, theme.tab.fg), "×", style);
     }
@@ -22096,7 +22081,7 @@ impl App {
             self.draw_tooltip(grid);
             return;
         }
-        if self.draw_compass_page(grid) {
+        if self.draw_compass_page(grid) || self.draw_setup_page(grid) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -26412,6 +26397,9 @@ pub enum WorkspaceRequest {
     Open(PathBuf),
     /// Bring the folder to the front before starting its survey.
     SetupHarness(PathBuf),
+    /// Set up an existing project's harness: its first screen, to scan with an agent or answer
+    /// the questions.
+    AdoptHarness(PathBuf),
     ManageHarness(PathBuf),
     ScheduleBrief(PathBuf, String, Vec<String>),
     /// Open the folder and start this agent in its side pane, by its command.
@@ -26620,6 +26608,8 @@ mod reply_tests;
 mod report_tests;
 #[cfg(test)]
 mod select_tests;
+#[cfg(test)]
+mod setup_tests;
 #[cfg(test)]
 mod shell_tab_tests;
 #[cfg(test)]

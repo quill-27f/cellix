@@ -2894,6 +2894,21 @@ fn draw_toggle(
     draw_switch_knob(grid, page, y, page.right(), on, (theme, measure));
 }
 
+/// The whole columns a switch's track takes.
+pub(crate) const TOGGLE_COLUMNS: u16 = 3;
+
+/// A switch on row `y`, its track's right edge at `right` cells, as Settings draws one: what
+/// the Project setup page's Start the lead is.
+pub(crate) fn switch_knob(
+    grid: &mut Grid,
+    y: u16,
+    right: u16,
+    on: bool,
+    look: (&Theme, &dyn Measure),
+) {
+    draw_switch_knob(grid, Rect::new(0, 0, 0, 0), y, right, on, look);
+}
+
 /// A switch's track and knob alone, its right edge at `right` cells: what the rows of the
 /// Your agents card carry, whose words are their own, and whose switch stands at its hit
 /// place, not the page's edge.

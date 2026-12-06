@@ -3604,7 +3604,7 @@ fn compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tr
         click(app, on_row(grid, "No harness yet", "Set up"));
         assert_eq!(
             app.workspace_request.take(),
-            Some(super::WorkspaceRequest::SetupHarness(nested.clone()))
+            Some(super::WorkspaceRequest::AdoptHarness(nested.clone()))
         );
     };
     let grid = screen(&app);

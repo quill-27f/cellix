@@ -699,20 +699,22 @@ fn pty_harness_setup_from_the_palette_saves_in_the_open_workspace() {
     screen.send(b"Set up project");
     screen.wait_for("Harness: Set up project");
     screen.send(b"\r");
-    screen.wait_for("What outcome");
-    screen.send(b"Track calibration drift\r");
-    screen.wait_for("Which kinds");
-    screen.send(b"engineering\r");
-    screen.wait_for("What measurable");
+    // The Project setup page, in place of a terminal: its questions, then the Review.
+    screen.wait_for("What should this project deliver?");
+    screen.send(b"Track calibration drift");
+    click_on(&mut screen, "+ Add a criterion");
+    screen.wait_for("A result you can check");
     screen.send(b"Three passing checks\r");
-    screen.wait_for("Save this proposal");
+    screen.wait_for("1 Three passing checks");
+    click_on(&mut screen, "[Next]");
+    screen.wait_for("Who leads the work?");
+    click_on(&mut screen, "[Next]");
+    screen.wait_for("Draft, not saved");
     let file = root.join("cellix-harness.json");
     assert!(!file.exists());
-    screen.send(b"yes\r");
+    click_on(&mut screen, "[Save draft]");
     screen.wait_for("Saved cellix-harness.json");
-    screen.wait_for("Track this workspace");
-    screen.send(b"yes\r");
-    screen.wait_for("Compass tracks");
+    screen.wait_for("Draft saved, not approved");
     let proposal = cellix::harness::read_file(&file).unwrap();
     assert_eq!(proposal.contract.objective, "Track calibration drift");
     assert_eq!(
@@ -754,6 +756,20 @@ fn pty_restores_the_terminal_on_exit() {
         assert!(Instant::now() < deadline, "still on the alternate screen");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Clicks a column into `words`, where the screen shows them, counting letters, not bytes.
+#[cfg(unix)]
+fn click_on(screen: &mut Screen, words: &str) {
+    screen.wait_for(words);
+    let contents = screen.contents();
+    let (x, y) = contents
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| Some((line[..line.find(words)?].chars().count(), row)))
+        .unwrap_or_else(|| panic!("{words:?} isn't on screen:\n{contents}"));
+    let (x, y) = (x + 2, y + 1);
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
 }
 
 /// Where `words` are on the screen, as the terminal's column and row.
@@ -4074,15 +4090,27 @@ fn pty_new_workspace_harness_previews_in_its_folder_and_can_cancel() {
     screen.send(b"~/new-study");
     screen.wait_for("set up a project harness");
     screen.send(b"\x1b[B\x1b[B\r");
-    screen.wait_for("What outcome");
-    screen.send(b"Measure signal quality\r");
-    screen.wait_for("Which kinds");
-    screen.send(b"engineering\r");
-    screen.wait_for("What measurable");
-    screen.send(b"Compare two recordings\r");
-    screen.wait_for("Save this proposal");
-    screen.send(b"\r");
-    screen.wait_for("Setup cancelled");
+    // The new workspace's Project setup page; Cancel leaves it, writing nothing.
+    screen.wait_for("Set up new-study");
+    screen.wait_for("What should this project deliver?");
+    screen.send(b"Measure signal quality");
+    click_on(&mut screen, "[Next]");
+    screen.wait_for("Who leads the work?");
+    click_on(&mut screen, "[Next]");
+    screen.wait_for("Draft, not saved");
+    click_on(&mut screen, "[Back]");
+    screen.wait_for("Who leads the work?");
+    click_on(&mut screen, "[Back]");
+    screen.wait_for("Measure signal quality");
+    click_on(&mut screen, "[Cancel]");
+    let deadline = Instant::now() + WAIT;
+    while screen
+        .contents()
+        .contains("What should this project deliver?")
+    {
+        assert!(Instant::now() < deadline, "the page stayed open");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(home.path().join("new-study").is_dir());
     assert!(
         !home
@@ -4126,11 +4154,18 @@ fn pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work() {
     screen.send(b"Adopt harness");
     screen.wait_for("Workspace: Adopt harness");
     screen.send(b"\r");
-    // The saved draft opens for review where it was left; yes keeps it unchanged.
+    // The saved draft opens on the Project setup page's Review, where it was left; Save draft
+    // keeps it byte for byte, and Cancel leaves it be.
     screen.wait_for("Draft saved, not approved");
-    screen.send(b"yes\r");
-    screen.wait_for("Track this workspace");
-    screen.send(b"\r");
+    screen.wait_for("Check the existing calibration");
+    click_on(&mut screen, "[Save draft]");
+    screen.wait_for("already holds this harness");
+    click_on(&mut screen, "[Cancel]");
+    let deadline = Instant::now() + WAIT;
+    while screen.contents().contains("Draft saved, not approved") {
+        assert!(Instant::now() < deadline, "the page stayed open");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(std::fs::read(stored).unwrap(), original);
     assert_eq!(
         std::fs::read(dir.path().join("AGENTS.md")).unwrap(),
@@ -8121,7 +8156,8 @@ fn an_offered_proposal_opens_in_setup_in_the_running_cellix() {
         String::from_utf8_lossy(&opened.stderr)
     );
     assert!(said.contains("Opened the proposal"), "{said}");
-    screen.wait_for("Proposed, not saved yet");
+    screen.wait_for("Proposed by Harness Architect");
+    screen.wait_for("Reconcile invoices");
     drop(screen);
     let _ = Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])

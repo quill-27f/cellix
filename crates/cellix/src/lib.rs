@@ -65,6 +65,7 @@ mod rows;
 mod search;
 mod settings;
 mod settings_page;
+mod setup_page;
 mod slow;
 mod snippets;
 mod source;

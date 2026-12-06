@@ -549,8 +549,8 @@ mod tests {
     }
 
     /// HARNESS stands over START. With no harness approved here, its one row sets one up,
-    /// "none yet" at its end and what a harness is under it, and a press runs the setup, as
-    /// the command does. With one approved, the row names its workflow in words, says it's
+    /// "none yet" at its end and what a harness is under it, and a press opens the Project
+    /// setup page on an existing project's first screen. With one approved, the row names its workflow in words, says it's
     /// running, has a Manage button, and under it who leads and the revision; a press on it
     /// manages it.
     #[cfg(unix)]
@@ -564,13 +564,11 @@ mod tests {
         assert!(grid.row_text(row).trim_end().ends_with("none yet"));
         let under = grid.row_text(row + 1);
         assert!(under.contains("How the agents work here"), "{under}");
-        let file = crate::app::start::tests::stand_in(&mut app, dir.path(), "setup");
         click(&mut app, x, row, MouseKind::Left);
-        assert_eq!(app.dock.sessions.len(), 1, "the setup started");
-        assert_eq!(
-            crate::app::start::tests::heard(&mut app, &file),
-            "started\nharness\nsetup\n"
-        );
+        let page = app.setup_page.as_ref().expect("the Project setup page");
+        assert_eq!(page.step, crate::setup_page::Step::Choose);
+        assert!(app.dock.sessions.is_empty(), "no terminal setup");
+        assert!(!dir.path().join(crate::harness::FILE_NAME).exists());
 
         let (_dir, _home, mut app) = project();
         app.agents.harness = Some(crate::agents::Harness {

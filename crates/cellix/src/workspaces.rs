@@ -583,12 +583,15 @@ impl Workspaces {
         if self.list.is_empty() {
             return;
         }
-        match self.app_mut().workspace_request.take() {
+        let request = self.app_mut().workspace_request.take();
+        match request {
             Some(WorkspaceRequest::Open(root)) => {
                 let index = self.open(root);
                 self.switch(index);
             }
-            Some(WorkspaceRequest::SetupHarness(root)) => match dunce::canonicalize(&root) {
+            Some(
+                WorkspaceRequest::SetupHarness(ref root) | WorkspaceRequest::AdoptHarness(ref root),
+            ) => match dunce::canonicalize(root) {
                 Ok(folder) if folder.is_dir() => {
                     let index = if self.app().workspace.root() == root {
                         self.active
@@ -596,7 +599,12 @@ impl Workspaces {
                         self.open(folder)
                     };
                     self.switch(index);
-                    self.app_mut().run(Command::SetupProjectHarness);
+                    let adopt = matches!(request, Some(WorkspaceRequest::AdoptHarness(_)));
+                    self.app_mut().run(if adopt {
+                        Command::AdoptProjectHarness
+                    } else {
+                        Command::SetupProjectHarness
+                    });
                 }
                 _ => self.app_mut().say(format!(
                     "Workspace folder is unavailable: {}",

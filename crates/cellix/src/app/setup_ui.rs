@@ -1,0 +1,883 @@
+//! The Project setup page in the window: opened by Harness: Set up project, Workspace: Adopt
+//! harness and an agent's `cellix harness offer`, with a tab of its own as Settings has, its
+//! keys and presses, and what its buttons do. What it shows is `crate::setup_page`'s.
+
+use super::*;
+use crate::harness_setup::{self as setup, Change};
+use crate::setup_page::{
+    self as page_view, Deliverable, Field, Hit as SetupHit, Kind as WorkKind, Look, Origin,
+    Page as SetupPage, Step,
+};
+
+/// What the page's tab says.
+const TAB_NAME: &str = "Project setup";
+/// The built-in role that reads a project and proposes a harness for it.
+const ARCHITECT: &str = "Harness Architect";
+
+impl App {
+    /// Opens the page: the Review of the workspace's saved harness where it has one (only to
+    /// read where it's approved as saved), and otherwise the questions, which an existing
+    /// project reaches by its first screen, to scan with an agent or answer them.
+    pub(super) fn open_setup_page(&mut self, adopt: bool) {
+        self.settings_page = None;
+        self.compass_page = None;
+        self.review = None;
+        if self.setup_page.is_some() {
+            return;
+        }
+        let root = self.workspace.root().to_path_buf();
+        let file = root.join(crate::harness::FILE_NAME);
+        let mut page = match crate::harness::read_file(&file) {
+            Ok(saved) => {
+                #[cfg(unix)]
+                let approved = setup::approved_as_saved(&root, &saved);
+                #[cfg(not(unix))]
+                let approved: Option<String> = None;
+                match approved {
+                    Some(revision) => {
+                        SetupPage::reviewing(&root, saved, Origin::Approved { revision })
+                    }
+                    None => {
+                        let shown = setup::copy(&saved);
+                        SetupPage::reviewing(&root, shown, Origin::Saved(saved))
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => SetupPage::new(&root, adopt),
+            Err(error) => {
+                self.say(format!(
+                    "{} isn't a harness Cellix accepts ({error}). Fix it or move it away, then set up again",
+                    crate::harness::FILE_NAME
+                ));
+                return;
+            }
+        };
+        page.scanner = self.harness_scanner();
+        // The first screen opens on the way recommended, ringed, so Enter takes it.
+        if page.step == Step::Choose {
+            page.focus = Some(if page.scanner.is_some() {
+                SetupHit::Scan
+            } else {
+                SetupHit::Answer
+            });
+        }
+        self.setup_page = Some(page);
+    }
+
+    /// The agent the Harness Architect runs on here: Claude Code, else Codex, where one is
+    /// installed.
+    fn harness_scanner(&mut self) -> Option<&'static str> {
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        let installed = self.agents.installed_agents();
+        ["claude", "codex"]
+            .into_iter()
+            .find(|program| installed.iter().any(|o| !o.custom && o.program == *program))
+    }
+
+    /// A harness an agent proposed, opened on the page's Review with the agent's reasons, for
+    /// the person to change, save and approve: only a file inside this workspace. Says what
+    /// came of it.
+    pub(super) fn offer_harness(&mut self, path: &std::path::Path) -> String {
+        let root = self.workspace.root().to_path_buf();
+        let Ok(file) = dunce::canonicalize(path) else {
+            return format!("error: no proposal at {}", path.display());
+        };
+        let here = dunce::canonicalize(&root).unwrap_or(root.clone());
+        if !file.starts_with(&here) || !file.is_file() {
+            return "error: the proposal must be a file in this workspace".into();
+        }
+        let proposal = match crate::harness::read_file(&file) {
+            Ok(proposal) => proposal,
+            Err(e) => return format!("error: that isn't a proposal Cellix accepts: {e}"),
+        };
+        let saved = match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
+            Ok(saved) => Some(saved),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return format!(
+                    "error: the saved {} can't be read: {e}",
+                    crate::harness::FILE_NAME
+                );
+            }
+        };
+        let mut page = SetupPage::reviewing(&root, proposal, Origin::Offered { saved });
+        page.reasons = setup::reasons_beside(&file);
+        page.scanner = self.harness_scanner();
+        self.setup_page = Some(page);
+        self.settings_page = None;
+        self.compass_page = None;
+        self.review = None;
+        "Opened the proposal in Cellix's Project setup, for the person to review".into()
+    }
+
+    fn setup_look(&self) -> Look<'_> {
+        Look {
+            hover: self.hover,
+            theme: &self.theme,
+            measure: &*self.measure,
+        }
+    }
+
+    /// Where everything on the page is, as it's drawn.
+    pub(crate) fn setup_laid(&self) -> Option<page_view::Laid> {
+        let page = self.setup_page.as_ref()?;
+        Some(page_view::lay(
+            None,
+            self.sheet_area(),
+            page,
+            &self.setup_look(),
+        ))
+    }
+
+    pub(super) fn draw_setup_page(&self, grid: &mut Grid) -> bool {
+        let Some(page) = &self.setup_page else {
+            return false;
+        };
+        self.draw_page_tab(grid, TAB_NAME, Icon::Layers);
+        page_view::lay(Some(grid), self.sheet_area(), page, &self.setup_look());
+        true
+    }
+
+    /// Where the page's tab's × is.
+    fn setup_tab_close(&self) -> Rect {
+        let area = self.tabs_area();
+        let wide = self.measure.width(TAB_NAME, Font::default());
+        let width = self.tab_columns(wide).min(area.w);
+        let end = area.x + width;
+        Rect::new(end.saturating_sub(3), area.y, 3, 1)
+    }
+
+    /// A press, the wheel or the pointer over the page or its tab. True when it was the page's.
+    pub(super) fn setup_mouse(&mut self, mouse: MouseEvent) -> bool {
+        if self.setup_page.is_none() || !self.main_area().contains(mouse.x, mouse.y) {
+            return false;
+        }
+        let on_tabs = self.tabs_area().contains(mouse.x, mouse.y);
+        match mouse.kind {
+            MouseKind::Middle if on_tabs => self.setup_page = None,
+            MouseKind::Left if on_tabs => {
+                if self.setup_tab_close().contains(mouse.x, mouse.y) {
+                    self.setup_page = None;
+                }
+            }
+            MouseKind::Left => {
+                let Some(laid) = self.setup_laid() else {
+                    return true;
+                };
+                let Some(hit) = laid.at(mouse.x, mouse.y) else {
+                    return true;
+                };
+                if let Some(field) = hit.field() {
+                    let rect = laid.rect(&hit).unwrap_or_default();
+                    let at = {
+                        let page = self.setup_page.as_ref().unwrap();
+                        page_view::press_field(page, field, rect, mouse.fine_x, &self.setup_look())
+                    };
+                    let page = self.setup_page.as_mut().unwrap();
+                    page.focus = Some(hit);
+                    if let (Some(at), Some(text)) = (at, page.field_mut()) {
+                        text.set_caret(at);
+                    }
+                    return true;
+                }
+                if let Some(page) = &mut self.setup_page {
+                    page.focus = None;
+                }
+                self.use_setup_hit(hit);
+            }
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                let delta = if mouse.kind == MouseKind::ScrollUp {
+                    -self.wheel_lines
+                } else {
+                    self.wheel_lines
+                };
+                self.scroll_setup(delta);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn scroll_setup(&mut self, delta: isize) {
+        let Some(laid) = self.setup_laid() else {
+            return;
+        };
+        let most = page_view::most(&laid);
+        if let Some(page) = &mut self.setup_page {
+            page.top = (page.top as isize + delta).clamp(0, most as isize) as u16;
+        }
+    }
+
+    /// Keeps the page scrolled within its rows, and the control with the keyboard in view.
+    fn settle_setup(&mut self) {
+        let Some(laid) = self.setup_laid() else {
+            return;
+        };
+        let most = page_view::most(&laid);
+        if let Some(page) = &mut self.setup_page {
+            page.top = page.top.min(most);
+            if let Some(focus) = page.focus.clone() {
+                page.top = page_view::reveal(&laid, page.top, &focus).min(most);
+            }
+        }
+    }
+
+    /// Moves the keyboard to the next control, or the one before.
+    fn step_setup(&mut self, delta: isize) {
+        let Some(laid) = self.setup_laid() else {
+            return;
+        };
+        let stops = laid.stops();
+        if stops.is_empty() {
+            return;
+        }
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        let at = page
+            .focus
+            .as_ref()
+            .and_then(|f| stops.iter().position(|s| s == f));
+        let next = match at {
+            Some(at) => (at as isize + delta).rem_euclid(stops.len() as isize) as usize,
+            None if delta > 0 => 0,
+            None => stops.len() - 1,
+        };
+        page.focus = Some(stops[next].clone());
+        self.settle_setup();
+    }
+
+    /// Keys while the page is in front: Tab and Shift+Tab go between its controls, Enter and
+    /// Space press the one with the keyboard, typing goes to a box that has it, Escape closes
+    /// a box opened to add or edit and otherwise the page. True when the page took the key.
+    pub(super) fn setup_key(&mut self, key: KeyEvent) -> bool {
+        if !matches!(self.overlay, Overlay::None) || self.setup_page.is_none() {
+            return false;
+        }
+        let in_field = self
+            .setup_page
+            .as_ref()
+            .and_then(|p| p.focus.as_ref())
+            .and_then(SetupHit::field);
+        if let Some(field) = in_field {
+            match key.key {
+                Key::Enter => {
+                    self.setup_enter(field);
+                    self.settle_setup();
+                    return true;
+                }
+                Key::Esc => {
+                    self.setup_escape();
+                    return true;
+                }
+                Key::Tab => {
+                    self.step_setup(1);
+                    return true;
+                }
+                Key::BackTab => {
+                    self.step_setup(-1);
+                    return true;
+                }
+                _ => {}
+            }
+            let takes = !key.mods.ctrl && !key.mods.alt || crate::field::takes_word(key);
+            let taken = takes
+                && self
+                    .setup_page
+                    .as_mut()
+                    .and_then(|p| p.field_mut())
+                    .is_some_and(|text| text.line_key(key));
+            if taken {
+                return true;
+            }
+            if matches!(key.key, Key::Up | Key::Down) && !key.mods.ctrl {
+                self.step_setup(if key.key == Key::Up { -1 } else { 1 });
+                return true;
+            }
+            return false;
+        }
+        if key.mods.ctrl || key.mods.alt {
+            return false;
+        }
+        let rows = self.sheet_area().h.saturating_sub(4) as isize;
+        match key.key {
+            Key::Esc => self.setup_escape(),
+            Key::Tab | Key::Down | Key::Right => self.step_setup(1),
+            Key::BackTab | Key::Up | Key::Left => self.step_setup(-1),
+            Key::PageDown => self.scroll_setup(rows),
+            Key::PageUp => self.scroll_setup(-rows),
+            Key::Enter | Key::Char(' ') => {
+                let focus = self.setup_page.as_ref().and_then(|p| p.focus.clone());
+                match focus {
+                    Some(hit) => self.use_setup_hit(hit),
+                    // Enter goes on, on the questions.
+                    None if key.key == Key::Enter => {
+                        let step = self.setup_page.as_ref().map(|p| p.step);
+                        if matches!(step, Some(Step::Outcome | Step::Team)) {
+                            self.use_setup_hit(SetupHit::Next);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            // Typing that isn't in a box goes nowhere behind the page.
+            Key::Char(_) => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// A paste, into the box with the keyboard: its first line. True when the page took it.
+    pub(super) fn setup_paste(&mut self, text: &str) -> bool {
+        let Some(page) = &mut self.setup_page else {
+            return false;
+        };
+        if let Some(field) = page.field_mut() {
+            field.insert(text.lines().next().unwrap_or_default());
+        }
+        true
+    }
+
+    /// Escape: a box opened to add or edit closes; otherwise the page does, writing nothing.
+    fn setup_escape(&mut self) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        if page.criterion.is_some() {
+            page.criterion = None;
+            page.focus = Some(SetupHit::AddCriterion);
+        } else if page.editing.is_some() {
+            page.editing = None;
+            page.focus = Some(SetupHit::EditObjective);
+        } else {
+            self.setup_page = None;
+        }
+    }
+
+    /// Enter in a box: the objective goes on to the team, a criterion is added, an edited
+    /// objective is kept.
+    fn setup_enter(&mut self, field: Field) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        match (field, page.step) {
+            (Field::Objective, Step::Review) => {
+                let typed = page.editing.take().map(|t| t.text().to_string());
+                page.focus = Some(SetupHit::EditObjective);
+                if let Some(typed) = typed {
+                    self.change_setup(Change::Objective(typed));
+                }
+            }
+            (Field::Objective, _) => self.use_setup_hit(SetupHit::Next),
+            (Field::Criterion, step) => {
+                let typed = page
+                    .criterion
+                    .as_ref()
+                    .map(|t| t.text().trim().to_string())
+                    .unwrap_or_default();
+                if typed.is_empty() {
+                    page.criterion = None;
+                    page.focus = Some(SetupHit::AddCriterion);
+                    return;
+                }
+                if let Some(text) = &mut page.criterion {
+                    text.clear();
+                }
+                if step == Step::Review {
+                    self.change_setup(Change::AddCriterion(typed));
+                } else {
+                    page.criteria.push(typed);
+                    page.note = None;
+                }
+            }
+        }
+    }
+
+    /// Makes a change on the Review, as the terminal's numbered changes do, and says what came
+    /// of it.
+    fn change_setup(&mut self, change: Change) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        let Some(proposal) = &mut page.proposal else {
+            return;
+        };
+        page.note = Some(match setup::apply(proposal, change) {
+            Ok(said) => (said, false),
+            Err(why) => (why, true),
+        });
+    }
+
+    /// What a press on the page does.
+    fn use_setup_hit(&mut self, hit: SetupHit) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        match hit {
+            SetupHit::Scan => {
+                if page.scanner.is_none() {
+                    page.note = Some((
+                        "Install Claude Code or Codex for an agent to read the project, or answer the questions".into(),
+                        true,
+                    ));
+                } else if page.scanning.is_none() {
+                    self.scan_with_architect();
+                }
+            }
+            SetupHit::ScanAgain => self.scan_with_architect(),
+            SetupHit::Answer => {
+                page.step = Step::Outcome;
+                page.focus = Some(SetupHit::Field(Field::Objective));
+                page.top = 0;
+            }
+            SetupHit::Step(step) => self.go_to_setup_step(step),
+            SetupHit::Field(_) => page.focus = Some(hit),
+            SetupHit::Kind(kind) => self.toggle_setup_kind(kind),
+            SetupHit::Deliverable(deliverable) => self.pick_setup_deliverable(deliverable),
+            SetupHit::RemoveCriterion(at) => {
+                if page.step == Step::Review {
+                    self.change_setup(Change::RemoveCriterion(at));
+                } else if at < page.criteria.len() {
+                    page.criteria.remove(at);
+                }
+                if let Some(page) = &mut self.setup_page {
+                    // The keyboard stays on the list: on the one that took its place, or on
+                    // adding one.
+                    let left = match page.step {
+                        Step::Review => page
+                            .proposal
+                            .as_ref()
+                            .map_or(0, |p| p.contract.acceptance_criteria.len()),
+                        _ => page.criteria.len(),
+                    };
+                    if page.focus.is_some() {
+                        page.focus = Some(if at < left {
+                            SetupHit::RemoveCriterion(at)
+                        } else {
+                            SetupHit::AddCriterion
+                        });
+                    }
+                }
+            }
+            SetupHit::AddCriterion => {
+                page.criterion = Some(crate::field::TextBox::new(""));
+                page.focus = Some(SetupHit::Field(Field::Criterion));
+            }
+            SetupHit::Lead(lead) => {
+                if page.step == Step::Review {
+                    self.change_setup(Change::Lead(lead.map(str::to_string)));
+                } else {
+                    page.lead = lead;
+                }
+            }
+            SetupHit::Workflow(id) => {
+                if page.step == Step::Review {
+                    self.change_setup(Change::Workflow(id.to_string()));
+                } else {
+                    page.workflow = Some(id);
+                }
+            }
+            SetupHit::RoleAgent(role, agent) => self.change_setup(Change::RoleAgent {
+                role,
+                agent: agent.to_string(),
+            }),
+            SetupHit::EditObjective => {
+                let objective = page
+                    .proposal
+                    .as_ref()
+                    .map(|p| p.contract.objective.clone())
+                    .unwrap_or_default();
+                page.editing = Some(crate::field::TextBox::new(objective));
+                page.focus = Some(SetupHit::Field(Field::Objective));
+            }
+            SetupHit::StartLead => page.start_lead = !page.start_lead,
+            SetupHit::Next => self.setup_next(),
+            SetupHit::Back => {
+                let back = match page.step {
+                    Step::Review => Step::Team,
+                    _ => Step::Outcome,
+                };
+                self.go_to_setup_step(back);
+            }
+            SetupHit::Cancel | SetupHit::Close => self.setup_page = None,
+            SetupHit::SaveDraft => {
+                let said = self.save_setup();
+                if let Some(page) = &mut self.setup_page {
+                    page.note = Some(match said {
+                        Ok(said) => (said, false),
+                        Err(why) => (why, true),
+                    });
+                }
+            }
+            SetupHit::Approve => self.approve_setup(),
+            SetupHit::Manage => self.run(Command::ManageProjectHarness),
+        }
+        self.settle_setup();
+    }
+
+    /// Goes to a step of a new project's: the questions keep what the Review had changed.
+    fn go_to_setup_step(&mut self, step: Step) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        if !matches!(page.origin, Origin::New) || step == page.step {
+            return;
+        }
+        if step == Step::Review {
+            // Reached as Next reaches it: through the team.
+            if page.step == Step::Outcome {
+                self.setup_next();
+            }
+            self.setup_next();
+            return;
+        }
+        if page.step == Step::Review
+            && let Some(proposal) = page.proposal.take()
+        {
+            page.answers_from(&proposal);
+            page.proposal = Some(proposal);
+        }
+        page.step = step;
+        page.note = None;
+        page.top = 0;
+        page.criterion = None;
+        page.focus = (step == Step::Outcome).then_some(SetupHit::Field(Field::Objective));
+    }
+
+    /// Next: the outcome needs its objective; the team makes the proposal the Review shows,
+    /// keeping a role's agent the Review had picked.
+    fn setup_next(&mut self) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        match page.step {
+            Step::Outcome => {
+                if page.objective.text().trim().is_empty() {
+                    page.note = Some(("Say what the project should deliver first.".into(), true));
+                    page.focus = Some(SetupHit::Field(Field::Objective));
+                    return;
+                }
+                if let Some(typed) = page.criterion.take() {
+                    let typed = typed.text().trim().to_string();
+                    if !typed.is_empty() {
+                        page.criteria.push(typed);
+                    }
+                }
+                page.step = Step::Team;
+                page.note = None;
+                page.focus = None;
+                page.top = 0;
+            }
+            Step::Team => {
+                let kinds = page.asked_kinds();
+                let criteria: Vec<&str> = page.criteria.iter().map(String::as_str).collect();
+                let workflow = page.workflow_shown();
+                match setup::build(
+                    page.objective.text().trim(),
+                    &kinds,
+                    &criteria,
+                    page.lead,
+                    Some(workflow),
+                ) {
+                    Ok(mut proposal) => {
+                        if let Some(before) = &page.proposal {
+                            for id in setup::roles(before).into_iter().skip(1) {
+                                if let Some(agent) = setup::role_agent(before, &id) {
+                                    let _ = setup::apply(
+                                        &mut proposal,
+                                        Change::RoleAgent { role: id, agent },
+                                    );
+                                }
+                            }
+                        }
+                        page.proposal = Some(proposal);
+                        page.step = Step::Review;
+                        page.note = None;
+                        page.focus = None;
+                        page.top = 0;
+                    }
+                    Err(why) => page.note = Some((why, true)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A kind of work turned on or off: on the questions, among the answers; on the Review,
+    /// as a change to the proposal, which brings what a kind needs with it.
+    fn toggle_setup_kind(&mut self, kind: WorkKind) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        if page.step != Step::Review {
+            if let Some(at) = page.kinds.iter().position(|k| *k == kind) {
+                if page.kinds.len() == 1 {
+                    page.note = Some(("Pick at least one kind of work.".into(), true));
+                    return;
+                }
+                page.kinds.remove(at);
+            } else {
+                page.kinds.push(kind);
+            }
+            page.note = None;
+            return;
+        }
+        let Some(proposal) = &page.proposal else {
+            return;
+        };
+        let mut kinds = setup::kinds(proposal);
+        let id = page_view::KINDS
+            .iter()
+            .find(|(k, _, _)| *k == kind)
+            .map_or("engineering", |(_, _, id)| *id);
+        if let Some(at) = kinds.iter().position(|k| k == id) {
+            kinds.remove(at);
+            if kind == WorkKind::Science {
+                kinds.retain(|k| k != "publication" && k != "production");
+            }
+        } else {
+            kinds.push(id.to_string());
+        }
+        // What another kind needs stays: the catalog brings it back.
+        if kind == WorkKind::Engineering && kinds.iter().any(|k| k == "ui" || k == "production") {
+            page.note = Some((
+                "UI and production work need Engineering, so it stays.".into(),
+                true,
+            ));
+            return;
+        }
+        self.change_setup(Change::Kinds(kinds));
+    }
+
+    fn pick_setup_deliverable(&mut self, deliverable: Deliverable) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        if page.step != Step::Review {
+            page.deliverable = deliverable;
+            return;
+        }
+        let Some(proposal) = &page.proposal else {
+            return;
+        };
+        let mut kinds: Vec<String> = setup::kinds(proposal)
+            .into_iter()
+            .filter(|k| k != "publication" && k != "production")
+            .collect();
+        // Production work brings Engineering with it; going back to experiments alone keeps
+        // the Engineering the person had only where they'd picked it.
+        match deliverable {
+            Deliverable::Experiments => {}
+            Deliverable::Publication => kinds.push("publication".into()),
+            Deliverable::Production => kinds.push("production".into()),
+            Deliverable::Both => kinds.extend(["publication".into(), "production".into()]),
+        }
+        self.change_setup(Change::Kinds(kinds));
+    }
+
+    /// Starts the Harness Architect in the side pane, as the +'s Roles start a role: it reads
+    /// the project and offers its proposal back with `cellix harness offer`, which opens on the
+    /// Review. The page says it's reading meanwhile, and can be left.
+    fn scan_with_architect(&mut self) {
+        let Some(program) = self.setup_page.as_ref().and_then(|p| p.scanner) else {
+            return;
+        };
+        let home = if cfg!(test) {
+            None
+        } else {
+            crate::settings::home()
+        };
+        let roles = crate::roles::find(self.workspace.root(), home.as_deref());
+        let Some(role) = roles.into_iter().find(|r| r.name == ARCHITECT) else {
+            self.say("The Harness Architect role isn't there to start");
+            return;
+        };
+        let before = self.dock.sessions.len();
+        self.start_role(program, &role.prompt);
+        let started = (self.dock.sessions.len() > before)
+            .then(|| self.dock.sessions.last().map(|s| s.serial()))
+            .flatten();
+        if let Some(page) = &mut self.setup_page {
+            if started.is_some() {
+                page.scanning = started;
+                page.step = Step::Choose;
+                page.note = None;
+                page.top = 0;
+            } else {
+                page.note = Some(("The Harness Architect couldn't be started.".into(), true));
+            }
+        }
+    }
+
+    /// Saves what the Review shows as the workspace's draft: a new one, or over the draft it
+    /// was read from, only while that's still what's saved. Says what came of it.
+    fn save_setup(&mut self) -> Result<String, String> {
+        use crate::harness::{FILE_NAME, replace, save};
+        let Some(page) = &mut self.setup_page else {
+            return Err(String::new());
+        };
+        let Some(proposal) = &page.proposal else {
+            return Err("There's nothing to save yet.".into());
+        };
+        let root = page.root.clone();
+        let fresh = |proposal: &crate::harness::Proposal| match save(&root, proposal) {
+            Ok(true) => Ok(format!("Saved {FILE_NAME}.")),
+            Ok(false) => Ok(format!("{FILE_NAME} already holds this harness.")),
+            Err(e) => Err(format!("{FILE_NAME} wasn't saved: {e}.")),
+        };
+        let said = match &page.origin {
+            Origin::New | Origin::Offered { saved: None } => fresh(proposal)?,
+            Origin::Saved(before)
+            | Origin::Offered {
+                saved: Some(before),
+            } => {
+                if before == proposal {
+                    format!("{FILE_NAME} already holds this harness.")
+                } else {
+                    replace(&root, before, proposal)
+                        .map_err(|e| format!("{FILE_NAME} wasn't saved: {e}."))?;
+                    format!("Saved the changes to {FILE_NAME}.")
+                }
+            }
+            Origin::Approved { .. } => return Ok(String::new()),
+        };
+        page.origin = Origin::Saved(setup::copy(proposal));
+        Ok(said)
+    }
+
+    /// Approve: saved first, then approved as `cellix harness approve` approves it, tracked in
+    /// Compass; with Start the lead on, the lead opens as setup's `start claude` opens it.
+    fn approve_setup(&mut self) {
+        if let Err(why) = self.save_setup() {
+            if let Some(page) = &mut self.setup_page {
+                page.note = Some((why, true));
+            }
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let installed: Vec<String> = self
+                .agents
+                .installed_agents()
+                .iter()
+                .filter(|o| !o.custom)
+                .map(|o| o.program.clone())
+                .collect();
+            let Some(page) = &mut self.setup_page else {
+                return;
+            };
+            let Some(proposal) = &page.proposal else {
+                return;
+            };
+            let root = page.root.clone();
+            let approved = crate::harness_revisions::History::read(&root)
+                .map_err(|e| e.to_string())
+                .and_then(|history| setup::activate(&root, &history, setup::copy(proposal)));
+            let revision = match approved {
+                Ok(revision) => revision,
+                Err(why) => {
+                    page.note = Some((format!("Not approved: {why}."), true));
+                    return;
+                }
+            };
+            let lead = proposal.strategy.preferred_lead.clone().or_else(|| {
+                ["claude", "codex"]
+                    .into_iter()
+                    .find(|p| installed.iter().any(|i| i == p))
+                    .map(str::to_string)
+            });
+            page.origin = Origin::Approved {
+                revision: revision.clone(),
+            };
+            page.focus = None;
+            let mut said = format!("Approved. Compass tracks {}.", page.name);
+            // Its roles, as every approval writes them: what's there already is kept.
+            match crate::harness_revisions::roles::write(&root, &revision) {
+                Ok(written) if !written.is_empty() => {
+                    let names: Vec<String> = written
+                        .iter()
+                        .filter_map(|path| path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .collect();
+                    said.push_str(&format!(
+                        " Its roles are in .cellix/roles: {}.",
+                        names.join(", ")
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) => said.push_str(&format!(" Its roles weren't written: {e}.")),
+            }
+            if page.start_lead {
+                match lead.as_deref().and_then(crate::ask::Cli::from_setting) {
+                    Some(cli) => {
+                        said.push_str(&format!(
+                            " Starting {} as the lead…",
+                            setup::agent_name(cli.program())
+                        ));
+                        let (send, heard) = crate::wake::channel();
+                        #[cfg(test)]
+                        let home = crate::settings::TEST_HOME.with(|h| h.borrow().clone());
+                        std::thread::spawn(move || {
+                            #[cfg(test)]
+                            crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = home);
+                            let started = crate::harness_revisions::lead_start::request(
+                                &root, &revision, cli, false,
+                            );
+                            let _ = send.send(started.map_err(|e| e.to_string()));
+                        });
+                        page.lead_start = Some(heard);
+                    }
+                    None => {
+                        said.push_str(" Neither Claude Code nor Codex is installed to lead it.")
+                    }
+                }
+            }
+            page.note = Some((said, false));
+        }
+        #[cfg(not(unix))]
+        if let Some(page) = &mut self.setup_page {
+            page.note = Some(("Approving a harness needs macOS or Linux.".into(), true));
+        }
+    }
+
+    /// Hears how starting the lead went, and whether the Harness Architect stopped without
+    /// proposing anything.
+    pub(super) fn poll_setup(&mut self) -> bool {
+        let Some(page) = &mut self.setup_page else {
+            return false;
+        };
+        let mut changed = false;
+        if let Some(heard) = &page.lead_start
+            && let Ok(started) = heard.try_recv()
+        {
+            page.lead_start = None;
+            page.note = Some(match started {
+                Ok(said) => (format!("Approved. {}", said.trim()), false),
+                Err(why) => (format!("Approved, but the lead didn't start: {why}"), true),
+            });
+            changed = true;
+        }
+        if let Some(serial) = page.scanning {
+            let running = self
+                .dock
+                .sessions
+                .iter()
+                .any(|s| s.serial() == serial && !s.exited);
+            if !running {
+                page.scanning = None;
+                if page.step == Step::Choose {
+                    page.note = Some((
+                        "The Harness Architect stopped without proposing a harness.".into(),
+                        true,
+                    ));
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+}

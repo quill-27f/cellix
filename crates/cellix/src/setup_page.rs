@@ -1,0 +1,2137 @@
+//! The Project setup page: a harness set up in a tab of its own, as Settings is, in place of
+//! the terminal's questions. An existing project first picks between an agent that reads it
+//! and the questions; a new one answers them (the outcome, then the team); and every way ends
+//! on the Review, where the harness is shown in words and any part of it changes in place,
+//! through the same `harness_setup::apply` the terminal's numbered changes use.
+//!
+//! Laid out once by a pen that either draws or only notes where its controls are, so what's
+//! pressed is what was drawn there, as Compass's page is.
+
+use std::path::{Path, PathBuf};
+
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
+
+use crate::field::TextBox;
+use crate::harness::Proposal;
+use crate::harness_setup as setup;
+use crate::palette::Input;
+use crate::theme::{Theme, mix};
+
+/// Words that explain, smaller than a row's own.
+const NOTE: u8 = 90;
+/// A page's title, as Settings' is.
+const TITLE: u8 = 160;
+/// The Review's own heading, a little smaller than the questions' title.
+const HEADING: u8 = 115;
+/// A section's heading in capitals.
+const CAPS: u8 = 80;
+/// The questions' column, and the Review's, at most: 60 and 70 columns, the boards' 540 and
+/// 630 px.
+const QUESTIONS_WIDTH: u16 = 60;
+const REVIEW_WIDTH: u16 = 70;
+/// The Review's labels' column, with the cell after it: the board's 108 px and its gap.
+const LABEL: u16 = 13;
+/// A role's name's column.
+const ROLE_NAME: u16 = 15;
+/// Under this many columns the Review stacks a label over what it labels, and a row of
+/// choices too long for its row puts each on a row of its own.
+const NARROW: u16 = 52;
+/// The rows the foot takes: a row of air with its rule, the buttons, and a row of air under
+/// them, so neither the rule nor the sheet's edge stands within 8 px of a button.
+const FOOT_ROWS: u16 = 3;
+/// A tag's air either side of its words, in columns where there are pixels: about 10 px.
+const TAG_PAD: f32 = 0.6;
+/// A ghost button's air either side of its words under the pointer, in columns: 5 px.
+const GHOST_AIR: f32 = 0.3;
+/// How far the foot's controls are lowered in their row, so they stand midway between the
+/// foot's rule and the sheet's edge: 28 px over them and 54 under left the space at the
+/// foot the person has faulted before.
+const FOOT_DROP: f32 = 0.25;
+/// The switch at the Review's foot.
+const START_LEAD: &str = "Start the lead";
+
+/// Where the page is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// An existing project's first screen: scan with an agent, or answer the questions.
+    Choose,
+    Outcome,
+    Team,
+    Review,
+}
+
+/// The kinds of work, as the toggles name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Engineering,
+    Ui,
+    Science,
+}
+
+pub const KINDS: [(Kind, &str, &str); 3] = [
+    (Kind::Engineering, "Engineering", "engineering"),
+    (Kind::Ui, "UI", "ui"),
+    (Kind::Science, "Science", "science"),
+];
+
+/// What science delivers: experiments alone, or a paper, a system in production, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deliverable {
+    Experiments,
+    Publication,
+    Production,
+    Both,
+}
+
+pub const DELIVERABLES: [(Deliverable, &str); 4] = [
+    (Deliverable::Experiments, "Experiments"),
+    (Deliverable::Publication, "Publication"),
+    (Deliverable::Production, "Production"),
+    (Deliverable::Both, "Both"),
+];
+
+/// The leads a person picks among: None for Cellix to recommend one.
+pub const LEADS: [(Option<&str>, &str); 3] = [
+    (None, "Recommended"),
+    (Some("claude"), "Claude Code"),
+    (Some("codex"), "Codex"),
+];
+
+/// Where what the Review shows came from.
+#[derive(Debug)]
+pub enum Origin {
+    /// Answers given here, not saved yet.
+    New,
+    /// The workspace's saved draft, as it was read: changes are saved over only it.
+    Saved(Proposal),
+    /// An agent's proposal, and the draft that was saved when it was offered, if any.
+    Offered { saved: Option<Proposal> },
+    /// Approved as it's saved, at this revision: shown, not changed here.
+    Approved { revision: String },
+}
+
+/// A text box on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// The objective, on the Outcome step, or on the Review while it's being edited.
+    Objective,
+    /// A criterion being added.
+    Criterion,
+}
+
+/// What a press lands on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Scan,
+    Answer,
+    Step(Step),
+    Field(Field),
+    Kind(Kind),
+    Deliverable(Deliverable),
+    RemoveCriterion(usize),
+    AddCriterion,
+    Lead(Option<&'static str>),
+    Workflow(&'static str),
+    RoleAgent(String, &'static str),
+    EditObjective,
+    StartLead,
+    Next,
+    Back,
+    Cancel,
+    SaveDraft,
+    Approve,
+    Manage,
+    ScanAgain,
+    Close,
+}
+
+impl Hit {
+    /// Whether the keyboard stops on it: a text box takes typing, the rest a press.
+    pub fn field(&self) -> Option<Field> {
+        match self {
+            Hit::Field(field) => Some(*field),
+            _ => None,
+        }
+    }
+}
+
+/// What a project's folder says of itself, as setup reads it: the paths it found and why it
+/// suggests a kind of work.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub paths: Vec<String>,
+    pub hints: Vec<String>,
+}
+
+impl Seen {
+    /// Reads `root` as the terminal's setup does (`harness::assessment::assess`), and the
+    /// tests and CI the Harness Architect reads too.
+    pub fn read(root: &Path) -> (Self, Vec<Kind>, Deliverable) {
+        let report = crate::harness::assessment::assess(root);
+        let mut kinds = Vec::new();
+        let mut deliverable = Deliverable::Experiments;
+        let mut hints = Vec::new();
+        for suggestion in &report.inferred_modules {
+            hints.push(suggestion.reason.to_string());
+            match suggestion.module {
+                "publication" => {
+                    kinds.push(Kind::Science);
+                    deliverable = Deliverable::Publication;
+                }
+                "ui" => kinds.push(Kind::Ui),
+                "science" => kinds.push(Kind::Science),
+                "engineering" => kinds.push(Kind::Engineering),
+                _ => {}
+            }
+        }
+        if kinds.is_empty() {
+            kinds.push(Kind::Engineering);
+        }
+        let mut paths: Vec<String> = report
+            .observed_paths
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
+        for extra in ["tests", ".github/workflows", ".gitlab-ci.yml", "test"] {
+            if root.join(extra).exists() {
+                paths.push(extra.to_string());
+            }
+        }
+        (Self { paths, hints }, kinds, deliverable)
+    }
+
+    fn has(&self, any: &[&str]) -> bool {
+        self.paths.iter().any(|p| {
+            any.iter()
+                .any(|a| p == a || p.starts_with(&format!("{a}/")))
+        })
+    }
+}
+
+/// The page.
+pub struct Page {
+    pub root: PathBuf,
+    /// The project's name: its folder's.
+    pub name: String,
+    pub step: Step,
+    /// Answers to the questions.
+    pub objective: TextBox,
+    pub kinds: Vec<Kind>,
+    pub deliverable: Deliverable,
+    pub criteria: Vec<String>,
+    pub lead: Option<&'static str>,
+    /// The workflow picked, or None for the one the kinds call for.
+    pub workflow: Option<&'static str>,
+    /// What the Review shows and changes.
+    pub proposal: Option<Proposal>,
+    pub origin: Origin,
+    /// An agent's reasons for its choices, as `harness_setup::reason` reads them.
+    pub reasons: Option<serde_json::Value>,
+    /// The box a criterion is typed into, while it's open.
+    pub criterion: Option<TextBox>,
+    /// The Review's objective, while it's being edited.
+    pub editing: Option<TextBox>,
+    pub start_lead: bool,
+    /// The control with the keyboard.
+    pub focus: Option<Hit>,
+    /// Rows of the page scrolled past its top.
+    pub top: u16,
+    /// What the last thing done came to, and whether it's a problem.
+    pub note: Option<(String, bool)>,
+    /// The Harness Architect's session while it reads, by its serial.
+    pub scanning: Option<u64>,
+    /// The agent a scan starts: None where neither Claude Code nor Codex is installed.
+    pub scanner: Option<&'static str>,
+    pub seen: Seen,
+    /// What starting the lead came to, once the broker answers.
+    pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+}
+
+impl Page {
+    /// A page for `root`, on the questions, or for an existing project on its first screen.
+    pub fn new(root: &Path, adopt: bool) -> Self {
+        let (seen, kinds, deliverable) = Seen::read(root);
+        Self {
+            root: root.to_path_buf(),
+            name: crate::compass_view::folder_name(root),
+            step: if adopt { Step::Choose } else { Step::Outcome },
+            objective: TextBox::new(""),
+            kinds,
+            deliverable,
+            criteria: Vec::new(),
+            lead: None,
+            workflow: None,
+            proposal: None,
+            origin: Origin::New,
+            reasons: None,
+            criterion: None,
+            editing: None,
+            start_lead: true,
+            focus: (!adopt).then_some(Hit::Field(Field::Objective)),
+            top: 0,
+            note: None,
+            scanning: None,
+            scanner: None,
+            seen,
+            lead_start: None,
+        }
+    }
+
+    /// The page on the Review of `proposal`, which came from `origin`.
+    pub fn reviewing(root: &Path, proposal: Proposal, origin: Origin) -> Self {
+        let mut page = Self::new(root, false);
+        page.answers_from(&proposal);
+        page.proposal = Some(proposal);
+        page.origin = origin;
+        page.step = Step::Review;
+        page.focus = None;
+        page
+    }
+
+    /// Whether the Review only shows: an approved harness changes in Manage harness.
+    pub fn read_only(&self) -> bool {
+        matches!(self.origin, Origin::Approved { .. })
+    }
+
+    /// The kinds of work the answers ask for, as the catalog names them.
+    pub fn asked_kinds(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = KINDS
+            .iter()
+            .filter(|(kind, _, _)| self.kinds.contains(kind))
+            .map(|(_, _, id)| *id)
+            .collect();
+        if self.kinds.contains(&Kind::Science) {
+            match self.deliverable {
+                Deliverable::Experiments => {}
+                Deliverable::Publication => out.push("publication"),
+                Deliverable::Production => out.push("production"),
+                Deliverable::Both => out.extend(["publication", "production"]),
+            }
+        }
+        out
+    }
+
+    /// The answers as a proposal shows them, so the questions open on what the Review had.
+    pub fn answers_from(&mut self, proposal: &Proposal) {
+        self.objective = TextBox::new(&proposal.contract.objective);
+        self.criteria = proposal.contract.acceptance_criteria.clone();
+        let kinds = setup::kinds(proposal);
+        let has = |id: &str| kinds.iter().any(|k| k == id);
+        self.kinds = KINDS
+            .iter()
+            .filter(|(_, _, id)| has(id))
+            .map(|(kind, _, _)| *kind)
+            .collect();
+        self.deliverable = match (has("publication"), has("production")) {
+            (true, true) => Deliverable::Both,
+            (true, false) => Deliverable::Publication,
+            (false, true) => Deliverable::Production,
+            (false, false) => Deliverable::Experiments,
+        };
+        self.lead = LEADS
+            .iter()
+            .find(|(id, _)| *id == proposal.strategy.preferred_lead.as_deref())
+            .and_then(|(id, _)| *id);
+        self.workflow = setup::WORKFLOWS
+            .iter()
+            .find(|(id, _)| *id == setup::workflow_id(proposal))
+            .map(|(id, _)| *id);
+    }
+
+    /// The workflow the Team step shows as picked: the person's, or the one the kinds call
+    /// for.
+    pub fn workflow_shown(&self) -> &'static str {
+        self.workflow.unwrap_or_else(|| {
+            let kinds = self.asked_kinds();
+            crate::harness::preview("x", &kinds, &[], None)
+                .map(|p| crate::harness::workflow::recommended(&p))
+                .unwrap_or("single-lead")
+        })
+    }
+
+    /// The Review's state, as its tag says it.
+    pub fn state(&self) -> &'static str {
+        match &self.origin {
+            Origin::New => "Draft, not saved",
+            Origin::Saved(saved) if self.proposal.as_ref() == Some(saved) => {
+                "Draft saved, not approved"
+            }
+            Origin::Saved(_) => "Changes not saved",
+            Origin::Offered { .. } => "Proposed by Harness Architect",
+            Origin::Approved { .. } => "Approved",
+        }
+    }
+
+    /// The text box with the keyboard, if one has it.
+    pub fn field_mut(&mut self) -> Option<&mut TextBox> {
+        match self.focus.as_ref()?.field()? {
+            Field::Objective if self.step == Step::Review => self.editing.as_mut(),
+            Field::Objective => Some(&mut self.objective),
+            Field::Criterion => self.criterion.as_mut(),
+        }
+    }
+
+    fn field(&self, field: Field) -> Option<&TextBox> {
+        match field {
+            Field::Objective if self.step == Step::Review => self.editing.as_ref(),
+            Field::Objective => Some(&self.objective),
+            Field::Criterion => self.criterion.as_ref(),
+        }
+    }
+}
+
+/// What the page is drawn with.
+pub struct Look<'a> {
+    pub hover: Option<(u16, u16)>,
+    pub theme: &'a Theme,
+    pub measure: &'a dyn Measure,
+}
+
+/// Where everything was laid: each control's place on screen, the page's rows and the rows
+/// it shows, and each control's row on the page, to scroll to it.
+pub struct Laid {
+    pub spots: Vec<(Rect, Hit)>,
+    pub rows: u16,
+    pub shown: u16,
+    pub places: Vec<(u16, Hit)>,
+    /// The foot's controls, which stay where they are.
+    pub foot: Vec<Hit>,
+}
+
+impl Laid {
+    /// What the keyboard steps through, in order: every control on the page, scrolled out of
+    /// sight or not, then the foot's, each once.
+    pub fn stops(&self) -> Vec<Hit> {
+        let mut out: Vec<Hit> = Vec::new();
+        for hit in self.places.iter().map(|(_, h)| h).chain(&self.foot) {
+            if !out.contains(hit) {
+                out.push(hit.clone());
+            }
+        }
+        out
+    }
+
+    /// What's at `(x, y)`.
+    pub fn at(&self, x: u16, y: u16) -> Option<Hit> {
+        self.spots
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, hit)| hit.clone())
+    }
+
+    /// Where `hit` is on screen.
+    pub fn rect(&self, hit: &Hit) -> Option<Rect> {
+        self.spots.iter().find(|(_, h)| h == hit).map(|(r, _)| *r)
+    }
+}
+
+/// How a button looks: the one filled per row, a quiet one, or words alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weight {
+    Primary,
+    Quiet,
+    Ghost,
+}
+
+/// Lays a surface out a row at a time: draws where it has a grid, and notes where each control
+/// is either way. Rows are the surface's own, counted from its top.
+struct Pen<'g> {
+    grid: Option<&'g mut Grid>,
+    theme: &'g Theme,
+    measure: &'g dyn Measure,
+    hover: Option<(u16, u16)>,
+    focus: Option<&'g Hit>,
+    ground: Rgb,
+    area: Rect,
+    top: u16,
+    spots: Vec<(Rect, Hit)>,
+    places: Vec<(u16, Hit)>,
+}
+
+impl Pen<'_> {
+    fn y(&self, r: u16) -> Option<u16> {
+        let y = (self.area.y + r).checked_sub(self.top)?;
+        (y >= self.area.y && y < self.area.bottom()).then_some(y)
+    }
+
+    fn cells(&self) -> bool {
+        self.measure.in_cells()
+    }
+
+    fn style(&self, fg: Rgb, bold: bool) -> Style {
+        Style {
+            fg,
+            bg: self.ground,
+            bold,
+            italic: false,
+            underline: false,
+            painted: false,
+        }
+    }
+
+    /// The dimmer of the two quiet greys, for labels and asides, in either theme. The gutter's
+    /// is the dimmer in the dark and the darker in the light, where labels read as strong as
+    /// what they label (the ui-expert's review of the page, 276 and 278).
+    fn quiet(&self) -> Rgb {
+        if self.theme.is_light() {
+            self.theme.secondary_words()
+        } else {
+            self.theme.gutter.fg
+        }
+    }
+
+    /// The stronger quiet grey, for headings and what explains.
+    fn second(&self) -> Rgb {
+        if self.theme.is_light() {
+            self.theme.gutter.fg
+        } else {
+            self.theme.secondary_words()
+        }
+    }
+
+    /// Notes a control a row tall from `x`, `w` wide, on row `r`; true when the pointer is on
+    /// it.
+    fn spot(&mut self, (x, r): (u16, u16), w: u16, hit: Hit) -> bool {
+        self.places.push((r, hit.clone()));
+        let Some(y) = self.y(r) else {
+            return false;
+        };
+        let rect = Rect::new(x, y, w, 1);
+        self.spots.push((rect, hit));
+        self.hover.is_some_and(|(hx, hy)| rect.contains(hx, hy))
+    }
+
+    /// A control several rows tall, as a card.
+    fn spot_rows(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), hit: Hit) -> bool {
+        self.places.push((r, hit.clone()));
+        let Some(top) = (0..rows).find_map(|i| self.y(r + i)) else {
+            return false;
+        };
+        let bottom = ((self.area.y + r + rows).saturating_sub(self.top)).min(self.area.bottom());
+        let rect = Rect::new(x, top, w, bottom.saturating_sub(top));
+        self.spots.push((rect, hit));
+        self.hover.is_some_and(|(hx, hy)| rect.contains(hx, hy))
+    }
+
+    fn focused(&self, hit: &Hit) -> bool {
+        self.focus == Some(hit)
+    }
+
+    /// The ring round a control with the keyboard: its row's height, a little wider than the
+    /// control, so it stands a few pixels clear of the chip inside it. Settings' ring, a fifth
+    /// of a row past the row, stood far round a small button on a tall row.
+    fn ring(&mut self, rect: Rect) {
+        let focus = self.theme.focus;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let ring = Bounds::cells(
+                f32::from(rect.x) - 0.3,
+                f32::from(rect.y),
+                f32::from(rect.w) + 0.6,
+                1.0,
+            );
+            grid.panel(ring, 26, None, Some(focus));
+        }
+    }
+
+    /// Words from `x` on row `r`, cut at `right`; gives where they end, in columns.
+    fn words(
+        &mut self,
+        (x, r): (u16, u16),
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> f32 {
+        let font = Font {
+            bold,
+            size,
+            ..Font::default()
+        };
+        let room = f32::from(right.saturating_sub(x));
+        let shown = crate::context::elide_in(text, room, font, self.measure);
+        let end = f32::from(x) + self.measure.width(&shown, font);
+        let Some(y) = self.y(r) else {
+            return end;
+        };
+        let style = self.style(fg, bold);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_at(f32::from(x), x, y, &shown, style, right, size);
+        }
+        end
+    }
+
+    /// Words whose right edge is at `right`.
+    fn words_right(&mut self, (right, r): (u16, u16), text: &str, (fg, size): (Rgb, u8)) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let style = self.style(fg, false);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_right(right, y, text, style, size);
+        }
+    }
+
+    /// A paragraph wrapped between `x` and `right` from row `r`: the rows it took.
+    fn para(&mut self, (x, r): (u16, u16), text: &str, (fg, size): (Rgb, u8), right: u16) -> u16 {
+        let font = Font {
+            size,
+            ..Font::default()
+        };
+        let width = f32::from(right.saturating_sub(x).max(8));
+        let lines = crate::threads::wrap_in(text, width, font, self.measure);
+        for (i, line) in lines.iter().enumerate() {
+            self.words((x, r + i as u16), line, (fg, false, size), right);
+        }
+        (lines.len() as u16).max(1)
+    }
+
+    /// A section's heading in small capitals, with a rule from its end to `right`.
+    fn heading(&mut self, (x, r): (u16, u16), name: &str, right: u16) {
+        let caps = name.to_uppercase();
+        let fg = self.second();
+        let end = self.words((x, r), &caps, (fg, true, CAPS), right);
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let line = self.theme.border;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let from = end + 1.0;
+            let to = f32::from(right);
+            if to > from {
+                grid.hairline(
+                    Bounds::cells(from, f32::from(y) + 0.5, to - from, 0.0),
+                    line,
+                );
+            }
+        }
+    }
+
+    /// A rule across from `x` to `right`, `at` of a row under row `r`'s top.
+    fn rule(&mut self, (x, r): (u16, u16), right: u16, at: f32) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let color = self.theme.border;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let line = Bounds::cells(f32::from(x), f32::from(y) + at, f32::from(right - x), 0.0);
+            grid.hairline(line, color);
+        }
+    }
+
+    /// How wide a button with these words is.
+    fn button_width(&self, label: &str) -> u16 {
+        crate::measures::button_cells(label, self.measure)
+            .chars()
+            .count() as u16
+    }
+
+    /// How wide a button of words alone is where there are pixels, in columns: its words, as
+    /// the kit's ghost button is, with 5 px of air either side only under the pointer.
+    fn ghost_words(&self, label: &str) -> f32 {
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        self.measure.width(label, font)
+    }
+
+    /// A button of words alone, its words from `x` (or, with `end`, ending there), so they
+    /// stand on the column as the words round them do and nothing of it reaches past the
+    /// column; the board's ghost buttons. Gives the column after it.
+    fn ghost(&mut self, (x, r): (u16, u16), label: &str, hit: Hit, end: bool) -> u16 {
+        if self.cells() {
+            let x = if end {
+                x.saturating_sub(self.button_width(label))
+            } else {
+                x
+            };
+            return self.button((x, r), label, Weight::Quiet, hit);
+        }
+        let words = self.ghost_words(label);
+        let letters = label.chars().count() as u16;
+        let width = (words.ceil() as u16).max(letters);
+        let (ink, cell) = if end {
+            (f32::from(x) - words, x.saturating_sub(width))
+        } else {
+            (f32::from(x), x)
+        };
+        let focused = self.focused(&hit);
+        let on = self.spot((cell, r), width, hit);
+        let theme = self.theme;
+        let fg = if on { theme.text.fg } else { self.second() };
+        let style = Style {
+            painted: true,
+            ..self.style(fg, false)
+        };
+        let ground = self.ground;
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            if on {
+                let chip = Bounds::cells(
+                    ink - GHOST_AIR,
+                    f32::from(y) + 0.06,
+                    words + 2.0 * GHOST_AIR,
+                    0.88,
+                );
+                grid.panel(chip, 22, Some(theme.quiet_button(ground)), None);
+            }
+            grid.put_str(cell, y, label, style, cell + letters);
+            grid.button_words(ink + words / 2.0, y, label, fg);
+        }
+        if focused && let Some(y) = self.y(r) {
+            let focus = theme.focus;
+            if let Some(grid) = self.grid.as_deref_mut() {
+                let ring = Bounds::cells(
+                    ink - GHOST_AIR - 0.3,
+                    f32::from(y),
+                    words + 2.0 * GHOST_AIR + 0.6,
+                    1.0,
+                );
+                grid.panel(ring, 26, None, Some(focus));
+            }
+        }
+        if end { x } else { x + width }
+    }
+
+    /// A button from `x` on row `r`; gives the column after it.
+    fn button(&mut self, (x, r): (u16, u16), label: &str, weight: Weight, hit: Hit) -> u16 {
+        if weight == Weight::Ghost {
+            return self.ghost((x, r), label, hit, false);
+        }
+        let cells = crate::measures::button_cells(label, self.measure);
+        let width = cells.chars().count() as u16;
+        let focused = self.focused(&hit);
+        let on = self.spot((x, r), width, hit);
+        let theme = self.theme;
+        let (fill, fg) = match weight {
+            Weight::Primary => (theme.button, theme.button_text),
+            Weight::Quiet => (theme.quiet_button(self.ground), theme.text.fg),
+            Weight::Ghost => (self.ground, self.second()),
+        };
+        let fill = if on { theme.quiet_button(fill) } else { fill };
+        let fg = if on && weight == Weight::Ghost {
+            theme.text.fg
+        } else {
+            fg
+        };
+        let style = self.style(fg, false);
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.button(x, y, &cells, label, fill, style);
+        }
+        if focused && let Some(y) = self.y(r) {
+            self.ring(Rect::new(x, y, width, 1));
+        }
+        x + width
+    }
+
+    /// The width of a toggle button: its words, and a check before them when it's on.
+    fn toggle_width(&self, label: &str, on: bool) -> u16 {
+        let check = if on { 2 } else { 0 };
+        let letters = label.chars().count() as u16 + check;
+        if self.cells() {
+            letters + 2
+        } else {
+            // Never fewer cells than its words have letters, so the screen's text says them.
+            (crate::measures::button_width(label, self.measure) + check).max(letters)
+        }
+    }
+
+    /// A kind of work's toggle: filled with a check when it's on, quiet when it's off.
+    fn toggle_button(&mut self, (x, r): (u16, u16), label: &str, on: bool, hit: Hit) -> u16 {
+        let width = self.toggle_width(label, on);
+        let focused = self.focused(&hit);
+        let hovered = self.spot((x, r), width, hit);
+        let theme = self.theme;
+        let (fill, fg) = if on {
+            (theme.button, theme.button_text)
+        } else {
+            (theme.quiet_button(self.ground), theme.text.fg)
+        };
+        let fill = if hovered {
+            theme.quiet_button(fill)
+        } else {
+            fill
+        };
+        let cells = if on {
+            format!("[✓ {label}]")
+        } else {
+            format!("[{label}]")
+        };
+        let cells = if self.cells() {
+            cells
+        } else {
+            let text = if on {
+                format!("✓ {label}")
+            } else {
+                label.to_string()
+            };
+            let held: String = text.chars().take(width as usize).collect();
+            format!("{held:^w$}", w = width as usize)
+        };
+        let style = self.style(fg, false);
+        let in_cells = self.cells();
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.button(x, y, &cells, "", fill, style);
+            if !in_cells {
+                let middle = f32::from(x) + f32::from(width) / 2.0 + if on { 0.9 } else { 0.0 };
+                grid.button_words(middle, y, label, fg);
+                if on {
+                    let words = crate::measures::button_width(label, self.measure);
+                    let at = middle - f32::from(words) / 2.0 - 0.4;
+                    grid.small_glyph(at, y, Icon::Check, fg, "✓", style);
+                }
+            }
+        }
+        if focused && let Some(y) = self.y(r) {
+            self.ring(Rect::new(x, y, width, 1));
+        }
+        x + width
+    }
+
+    /// A choice's width in a row of choices.
+    fn choice_width(&self, label: &str) -> u16 {
+        let letters = label.chars().count() as u16;
+        if self.cells() {
+            return letters + 2;
+        }
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        // Never fewer cells than its letters, so the screen's text says it whole.
+        ((self.measure.width(label, font) + 2.4).ceil() as u16).max(letters)
+    }
+
+    /// A row of choices from `x`, one of them picked, as Settings draws them. Too wide for
+    /// `right`, each takes a row of its own. Gives the rows it took.
+    fn choices(&mut self, (x, r): (u16, u16), options: &[(String, bool, Hit)], right: u16) -> u16 {
+        let widths: Vec<u16> = options
+            .iter()
+            .map(|(l, _, _)| self.choice_width(l))
+            .collect();
+        let total: u16 = widths.iter().sum();
+        let stacked = x + total > right;
+        let mut row = r;
+        let mut at = x;
+        let mut laid: Vec<Vec<(Rect, String, bool, Hit)>> = vec![Vec::new()];
+        for ((label, on, hit), width) in options.iter().zip(widths) {
+            if stacked && at > x {
+                row += 1;
+                at = x;
+                laid.push(Vec::new());
+            }
+            let focused = self.focused(hit);
+            self.spot((at, row), width, hit.clone());
+            if let Some(y) = self.y(row) {
+                laid.last_mut().unwrap().push((
+                    Rect::new(at, y, width, 1),
+                    label.clone(),
+                    *on,
+                    hit.clone(),
+                ));
+                if focused {
+                    self.ring(Rect::new(at, y, width, 1));
+                }
+            }
+            at += width;
+        }
+        let (hover, ground, cells) = (self.hover, self.ground, self.cells());
+        let theme = self.theme;
+        if let Some(grid) = self.grid.as_deref_mut() {
+            for line in &laid {
+                let segments: Vec<(Rect, &str, bool)> = line
+                    .iter()
+                    .map(|(rect, label, on, _)| (*rect, label.as_str(), *on))
+                    .collect();
+                crate::settings_page::draw_segments(grid, &segments, (hover, ground, cells), theme);
+            }
+        }
+        row - r + 1
+    }
+
+    /// A text box from `x`, `w` wide, on row `r`.
+    fn field(&mut self, (x, r): (u16, u16), w: u16, (text, hint): (&TextBox, &str), hit: Hit) {
+        let focused = self.focused(&hit);
+        self.spot((x, r), w, hit);
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let (ground, theme, measure) = (self.ground, self.theme, self.measure);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let input = Input::of(text, hint, focused, ground);
+            crate::palette::input(grid, Rect::new(x, y, w, 1), &input, measure, theme);
+        }
+    }
+
+    /// Words whose ink starts at `ink` and whose letters start in cell `cell`: on pixels the
+    /// ink keeps its painted spacing while the cells read whole, as Compass's do. Gives both
+    /// ends.
+    fn say(
+        &mut self,
+        (ink, cell): (f32, u16),
+        r: u16,
+        text: &str,
+        (fg, bold, size): (Rgb, bool, u8),
+        right: u16,
+    ) -> (f32, u16) {
+        let font = Font {
+            bold,
+            size,
+            ..Font::default()
+        };
+        let ends = (
+            ink + self.measure.width(text, font),
+            cell + text.chars().count() as u16,
+        );
+        let Some(y) = self.y(r) else {
+            return ends;
+        };
+        let style = self.style(fg, bold);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.label_at(ink, cell, y, text, style, right, size);
+        }
+        ends
+    }
+
+    /// A tag of quiet words on a chip, its ink from `x` and its letters from cell `cell`;
+    /// gives where each ends.
+    fn tag(&mut self, (x, cell): (f32, u16), r: u16, text: &str, fg: Rgb) -> (f32, u16) {
+        let font = Font {
+            size: CAPS,
+            ..Font::default()
+        };
+        let pad = if self.cells() { 1.0 } else { TAG_PAD };
+        let wide = if self.cells() {
+            text.chars().count() as f32
+        } else {
+            self.measure.width(text, font)
+        };
+        let end = x + wide + pad * 2.0;
+        let ends = if self.cells() {
+            (end, end.ceil() as u16)
+        } else {
+            (end, cell + text.chars().count() as u16 + 2)
+        };
+        let Some(y) = self.y(r) else {
+            return ends;
+        };
+        let fill = self.theme.quiet_button(self.ground);
+        let style = Style {
+            painted: true,
+            ..self.style(fg, false)
+        };
+        let cells = self.cells();
+        let edge = self.area.right();
+        if let Some(grid) = self.grid.as_deref_mut() {
+            if !cells {
+                // Just under what makes it a chip a taller row grows (`stood`): about half
+                // an airy row, its words with air over and under them.
+                let chip = Bounds::cells(x, f32::from(y) + 0.16, wide + pad * 2.0, 0.68);
+                grid.panel(chip, 20, Some(fill), None);
+            }
+            let first = if cells { x.ceil() as u16 + 1 } else { cell + 1 };
+            let last = (first + text.chars().count() as u16).min(edge);
+            grid.put_str(first, y, text, style, last);
+            grid.text_run((x + pad, f32::from(y)), end, text, (fg, false), font);
+            grid.centre_span_since(grid.paint.len() - 1);
+        }
+        ends
+    }
+
+    /// A small icon, its left at `x`.
+    fn icon(&mut self, (x, r): (f32, u16), icon: Icon, color: Rgb, fallback: &str) {
+        let Some(y) = self.y(r) else {
+            return;
+        };
+        let style = self.style(color, false);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.small_glyph(x, y, icon, color, fallback, style);
+        }
+    }
+
+    /// How wide a switch with these words is: its track, a column, and its words, never fewer
+    /// cells than their letters.
+    fn switch_width(&self, label: &str) -> u16 {
+        let words = self.measure.width(
+            label,
+            Font {
+                size: NOTE,
+                ..Font::default()
+            },
+        );
+        let track = crate::settings_page::TOGGLE_COLUMNS;
+        // On pixels its words' own width, so it stands two columns from the button after it
+        // as the buttons stand from each other; it drifted off by itself at its letters'.
+        let words = if self.cells() {
+            label.chars().count() as u16
+        } else {
+            words.ceil() as u16
+        };
+        track + 1 + words
+    }
+
+    /// A switch, its track from `x`, and its words after it.
+    fn switch(&mut self, (x, r): (u16, u16), label: &str, on: bool, hit: Hit) -> u16 {
+        let track = crate::settings_page::TOGGLE_COLUMNS;
+        let width = self.switch_width(label);
+        let focused = self.focused(&hit);
+        self.spot((x, r), width, hit);
+        let Some(y) = self.y(r) else {
+            return x + width;
+        };
+        let (theme, measure) = (self.theme, self.measure);
+        if let Some(grid) = self.grid.as_deref_mut() {
+            crate::settings_page::switch_knob(grid, y, x + track, on, (theme, measure));
+        }
+        let fg = self.second();
+        self.words((x + track + 1, r), label, (fg, false, NOTE), x + width + 1);
+        if focused {
+            self.ring(Rect::new(x, y, width, 1));
+        }
+        x + width
+    }
+
+    /// A raised card from `x` to `right`, `rows` tall from row `r`, its line brighter under the
+    /// pointer.
+    fn card(
+        &mut self,
+        (x, r): (u16, u16),
+        (right, rows): (u16, u16),
+        hovered: bool,
+        focused: bool,
+    ) {
+        let top = f32::from(self.area.y + r) - f32::from(self.top);
+        let theme = self.theme;
+        let fill = mix(self.ground, theme.text.fg, 0.035);
+        let edge = if focused {
+            theme.focus
+        } else if hovered {
+            theme.popup_border
+        } else {
+            theme.border
+        };
+        if top + f32::from(rows) <= f32::from(self.area.y) || top >= f32::from(self.area.bottom()) {
+            return;
+        }
+        if let Some(grid) = self.grid.as_deref_mut() {
+            let bounds = Bounds::cells(
+                f32::from(x),
+                top - 0.3,
+                f32::from(right - x),
+                f32::from(rows) + 0.6,
+            );
+            grid.panel(bounds, 30, Some(fill), Some(edge));
+        }
+    }
+}
+
+/// Lays the page out in `area`, the sheet: its body, scrolled, and its foot, fixed at the
+/// sheet's foot. Draws it where there's a grid.
+pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Laid {
+    let foot_rows = foot_rows(page, area, look.measure);
+    let body = Rect::new(area.x, area.y, area.w, area.h.saturating_sub(foot_rows));
+    let foot = Rect::new(area.x, body.bottom(), area.w, area.bottom() - body.bottom());
+    let mut grid = grid;
+    if let Some(grid) = grid.as_deref_mut() {
+        grid.fill(area, look.theme.text);
+    }
+    let mut pen = Pen {
+        grid,
+        theme: look.theme,
+        measure: look.measure,
+        hover: look.hover,
+        focus: page.focus.as_ref(),
+        ground: look.theme.text.bg,
+        area: body,
+        top: page.top,
+        spots: Vec::new(),
+        places: Vec::new(),
+    };
+    let width = match page.step {
+        Step::Review => REVIEW_WIDTH,
+        _ => QUESTIONS_WIDTH,
+    };
+    let width = width.min(area.w.saturating_sub(4));
+    let x = area.x + (area.w - width) / 2;
+    let right = x + width;
+    let rows = match page.step {
+        Step::Choose => choose(&mut pen, page, (x, right)),
+        Step::Outcome => outcome(&mut pen, page, (x, right)),
+        Step::Team => team(&mut pen, page, (x, right)),
+        Step::Review => review(&mut pen, page, (x, right)),
+    };
+    let rows = rows + 1;
+    // The foot, on rows of its own that don't scroll.
+    pen.area = foot;
+    pen.top = 0;
+    let shown = body.h;
+    let before = pen.places.len();
+    foot_row(&mut pen, page, (x, right));
+    // A foot's place is its own: scrolling never brings it into view.
+    let foot: Vec<Hit> = pen.places.drain(before..).map(|(_, hit)| hit).collect();
+    // A thumb at the sheet's edge where the page is longer than it shows.
+    if rows > shown
+        && let Some(grid) = pen.grid.as_deref_mut()
+    {
+        let length = (f32::from(shown) * f32::from(shown) / f32::from(rows)).max(1.2);
+        let room = f32::from(shown) - length;
+        let most = f32::from(rows - shown).max(1.0);
+        let at = f32::from(body.y) + room * f32::from(page.top.min(rows - shown)) / most;
+        let bar = Bounds::cells(f32::from(area.right()) - 0.5, at, 0.25, length);
+        grid.panel(bar, 10, Some(look.theme.scrollbar), None);
+    }
+    Laid {
+        spots: pen.spots,
+        rows,
+        shown,
+        places: pen.places,
+        foot,
+    }
+}
+
+/// The rows the foot takes: its buttons on one row where they fit, on two where they don't.
+fn foot_rows(page: &Page, area: Rect, measure: &dyn Measure) -> u16 {
+    let width = match page.step {
+        Step::Review => REVIEW_WIDTH,
+        _ => QUESTIONS_WIDTH,
+    }
+    .min(area.w.saturating_sub(4));
+    let (left, middle, buttons) = foot_parts(page);
+    let wide = |label: &str| {
+        crate::measures::button_cells(label, measure)
+            .chars()
+            .count() as u16
+    };
+    let all: u16 = left.iter().map(|(l, _, _)| wide(l) + 2).sum::<u16>()
+        + middle.map_or(0, |_| {
+            crate::settings_page::TOGGLE_COLUMNS + 1 + START_LEAD.chars().count() as u16 + 2
+        })
+        + buttons.iter().map(|(l, _, _)| wide(l) + 2).sum::<u16>();
+    if all <= width {
+        FOOT_ROWS
+    } else {
+        FOOT_ROWS + 1
+    }
+}
+
+type FootButton = (&'static str, Weight, Hit);
+
+/// What the foot holds: the button on its left, the switch, and the buttons on its right, the
+/// last of them the one filled.
+fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
+    let new = matches!(page.origin, Origin::New);
+    match page.step {
+        Step::Choose => (vec![("Cancel", Weight::Ghost, Hit::Cancel)], None, vec![]),
+        Step::Outcome => (
+            vec![("Cancel", Weight::Ghost, Hit::Cancel)],
+            None,
+            vec![("Next", Weight::Primary, Hit::Next)],
+        ),
+        Step::Team => (
+            vec![("Back", Weight::Ghost, Hit::Back)],
+            None,
+            vec![("Next", Weight::Primary, Hit::Next)],
+        ),
+        Step::Review if page.read_only() => (
+            vec![("Close", Weight::Ghost, Hit::Close)],
+            None,
+            vec![("Manage harness", Weight::Primary, Hit::Manage)],
+        ),
+        Step::Review => {
+            let left = if new {
+                ("Back", Weight::Ghost, Hit::Back)
+            } else {
+                ("Cancel", Weight::Ghost, Hit::Cancel)
+            };
+            let mut right = Vec::new();
+            if matches!(page.origin, Origin::Offered { .. }) {
+                right.push(("Scan again", Weight::Quiet, Hit::ScanAgain));
+            }
+            right.push(("Save draft", Weight::Quiet, Hit::SaveDraft));
+            right.push(("Approve", Weight::Primary, Hit::Approve));
+            (vec![left], Some(page.start_lead), right)
+        }
+    }
+}
+
+fn foot_row(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
+    pen.rule((pen.area.x + 1, 0), pen.area.right().saturating_sub(1), 0.5);
+    let controls = pen.grid.as_deref().map(Grid::painted_so_far);
+    let (left, switch, buttons) = foot_parts(page);
+    let two = pen.area.h > FOOT_ROWS;
+    let mut at = x;
+    for (label, weight, hit) in &left {
+        at = pen.button((at, 1), label, *weight, hit.clone()) + 2;
+    }
+    let button_row = if two { 2 } else { 1 };
+    let widths: u16 = buttons
+        .iter()
+        .map(|(l, _, _)| pen.button_width(l) + 2)
+        .sum::<u16>();
+    let mut start = right.saturating_sub(widths.saturating_sub(2));
+    if let Some(on) = switch {
+        let words = START_LEAD;
+        let wide = pen.switch_width(words);
+        let place = if two {
+            right.saturating_sub(wide)
+        } else {
+            start.saturating_sub(wide + 2)
+        };
+        pen.switch((place, 1), words, on, Hit::StartLead);
+    } else if matches!(page.step, Step::Outcome | Step::Team) && !two {
+        let fg = pen.quiet();
+        let hint = "Enter goes on";
+        let w = pen.measure.width(
+            hint,
+            Font {
+                size: NOTE,
+                ..Font::default()
+            },
+        );
+        let end = start.saturating_sub(2);
+        if f32::from(end) - w > f32::from(at) {
+            pen.words_right((end, 1), hint, (fg, NOTE));
+        }
+    }
+    start = start.max(if two { x } else { at });
+    for (label, weight, hit) in buttons {
+        start = pen.button((start, button_row), label, weight, hit) + 2;
+    }
+    // Midway between the rule and the sheet's edge, where there are pixels to move.
+    if let (Some(from), Some(grid)) = (controls, pen.grid.as_deref_mut())
+        && !pen.measure.in_cells()
+    {
+        grid.lift_since(from, -FOOT_DROP);
+    }
+}
+
+/// The steps across the top: where the page is, and on a new project's way, a press goes back
+/// to one.
+fn steps(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
+    let new = matches!(page.origin, Origin::New);
+    let options: Vec<(String, bool, Hit)> = [
+        (Step::Outcome, "1 Outcome"),
+        (Step::Team, "2 Team"),
+        (Step::Review, "3 Review"),
+    ]
+    .iter()
+    .filter(|(step, _)| new || *step == page.step || page.step == Step::Review)
+    .map(|(step, label)| (label.to_string(), *step == page.step, Hit::Step(*step)))
+    .collect();
+    let rows = pen.choices((x, r), &options, right);
+    if !new {
+        // Only the Review's: its steps say where it is, and a press does nothing.
+        pen.spots.retain(|(_, hit)| !matches!(hit, Hit::Step(_)));
+        pen.places.retain(|(_, hit)| !matches!(hit, Hit::Step(_)));
+    }
+    rows
+}
+
+/// What the steps row has at its right end: the folder on the questions, the state on the
+/// Review.
+fn steps_tail(pen: &mut Pen, page: &Page, r: u16, (x, right): (u16, u16)) {
+    if page.step == Step::Review {
+        let state = page.state();
+        // Who proposed it is said in small quiet words, as the Adopt board has it; a draft's
+        // state is a tag.
+        if matches!(page.origin, Origin::Offered { .. }) {
+            let quiet = pen.quiet();
+            pen.words_right((right, r), state, (quiet, NOTE));
+            return;
+        }
+        let fg = if page.read_only() {
+            pen.theme.git_added
+        } else {
+            pen.second()
+        };
+        let font = Font {
+            size: CAPS,
+            ..Font::default()
+        };
+        let pad = if pen.cells() { 2.0 } else { TAG_PAD * 2.0 };
+        let wide = if pen.cells() {
+            state.chars().count() as f32
+        } else {
+            pen.measure.width(state, font)
+        };
+        let cell = right.saturating_sub(state.chars().count() as u16 + 2);
+        pen.tag((f32::from(right) - wide - pad, cell), r, state, fg);
+    } else {
+        // The folder, after the steps and clear of them: the whole path where it fits, else its
+        // name.
+        let fg = pen.quiet();
+        let steps: u16 = ["1 Outcome", "2 Team", "3 Review"]
+            .iter()
+            .map(|label| pen.choice_width(label))
+            .sum();
+        let room = f32::from(right.saturating_sub(x + steps + 2));
+        let home = crate::settings::home();
+        let path = match home.as_deref().and_then(|h| page.root.strip_prefix(h).ok()) {
+            Some(rest) => format!("~/{}", rest.display()),
+            None => page.root.display().to_string(),
+        };
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        let shown = [path, page.name.clone()]
+            .into_iter()
+            .find(|words| pen.measure.width(words, font) <= room);
+        if let Some(shown) = shown {
+            pen.words_right((right, r), &shown, (fg, NOTE));
+        }
+    }
+}
+
+/// An existing project's first screen: an agent reads it, or the questions, and what the agent
+/// would read.
+fn choose(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let heading = pen.theme.heading;
+    pen.words(
+        (x, 1),
+        &format!("Adopt a harness for {}", page.name),
+        (heading, true, TITLE),
+        right,
+    );
+    let second = pen.second();
+    let said = pen.para(
+        (x, 2),
+        "Nothing in the project changes until you approve.",
+        (second, 100),
+        right,
+    );
+    let at = 2 + said;
+    let mut r = at + note(pen, page, (x, at), right) + 1;
+    let usable = page.scanner.is_some();
+    let state = if page.scanning.is_some() {
+        Some(("reading…", pen.theme.git_added))
+    } else if !usable {
+        Some(("needs Claude Code or Codex", pen.quiet()))
+    } else {
+        None
+    };
+    let said = if page.scanning.is_some() {
+        "Harness Architect is reading the project in the side pane. Its proposal opens here."
+    } else {
+        "Harness Architect reads the repository and proposes a setup, with its reasons."
+    };
+    let icon = if usable {
+        pen.theme.accent
+    } else {
+        pen.quiet()
+    };
+    r += choice_card(
+        pen,
+        (x, r, right),
+        (Icon::Search, icon, "⌕"),
+        ("Scan with an agent", usable, state),
+        said,
+        Hit::Scan,
+    ) + 2;
+    r += choice_card(
+        pen,
+        (x, r, right),
+        (Icon::ListTask, second, "☐"),
+        ("Answer the questions", !usable, None),
+        "The new-project steps, filled in from what Cellix could see.",
+        Hit::Answer,
+    ) + 1;
+    pen.heading((x, r), "What it reads", right);
+    r += 1;
+    let seen = &page.seen;
+    let docs: Vec<&str> = std::iter::once("docs")
+        .chain(cellix_review::compass::PLAN_FILES.iter().copied())
+        .chain(["DECISIONS.md", "PROGRESS.md"])
+        .collect();
+    for (words, found) in [
+        (
+            "README, AGENTS.md and CLAUDE.md",
+            seen.has(&["README.md", "AGENTS.md", "CLAUDE.md"]),
+        ),
+        ("docs and plans", seen.has(&docs)),
+        (
+            "tests and CI",
+            seen.has(&[
+                "tests",
+                "test",
+                ".github/workflows",
+                ".gitlab-ci.yml",
+                "Cargo.toml",
+                "package.json",
+                "pyproject.toml",
+            ]),
+        ),
+        ("runs and the paper", seen.has(&["runs", "paper/main.tex"])),
+        (
+            "git history and to-dos",
+            seen.has(&[".git", ".cellix/todos.jsonl"]),
+        ),
+    ] {
+        if found {
+            let green = pen.theme.git_added;
+            pen.icon((f32::from(x), r), Icon::Check, green, "✓");
+            pen.words((x + 2, r), words, (pen.theme.text.fg, false, 100), right);
+        } else {
+            let quiet = pen.quiet();
+            // A dot in the middle of the checks' column, as the board's 7 px one.
+            if let Some(y) = pen.y(r) {
+                let style = pen.style(quiet, false);
+                let cells = pen.cells();
+                if let Some(grid) = pen.grid.as_deref_mut() {
+                    if cells {
+                        grid.put_str(x, y, "·", style, x + 1);
+                    } else {
+                        let dot =
+                            Bounds::cells(f32::from(x) + 0.36, f32::from(y) + 0.37, 0.76, 0.26);
+                        grid.panel(dot, 60, Some(quiet), None);
+                    }
+                }
+            }
+            pen.words(
+                (x + 2, r),
+                &format!("{words}, none here"),
+                (quiet, false, 100),
+                right,
+            );
+        }
+        r += 1;
+    }
+    r
+}
+
+/// One of the first screen's two ways in, a card a press takes: its mark, its name, a tag
+/// when it's the one recommended, its state at the right, and what it does, wrapped under.
+/// Gives the rows it took.
+fn choice_card(
+    pen: &mut Pen,
+    (x, r, right): (u16, u16, u16),
+    (icon, colour, fallback): (Icon, Rgb, &str),
+    (name, recommended, state): (&str, bool, Option<(&str, Rgb)>),
+    said: &str,
+    hit: Hit,
+) -> u16 {
+    let inner = x + 2;
+    // A chevron at its right end says a press goes on from it; its words stop short of it.
+    let arrow = right.saturating_sub(3);
+    let end = arrow.saturating_sub(1);
+    let font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    let width = f32::from(end.saturating_sub(inner).max(8));
+    let lines = crate::threads::wrap_in(said, width, font, pen.measure);
+    let rows = 1 + (lines.len() as u16).max(1);
+    let focused = pen.focused(&hit);
+    let hovered = pen.spot_rows((x, r), (right - x, rows), hit);
+    pen.card((x, r), (right, rows), hovered, focused);
+    pen.icon((f32::from(inner), r), icon, colour, fallback);
+    let quiet = pen.quiet();
+    let middle = r + (rows - 1) / 2;
+    pen.icon((f32::from(arrow), middle), Icon::ChevronRight, quiet, "›");
+    let fg = pen.theme.text.fg;
+    let second = pen.second();
+    let (ink, cell) = pen.say(
+        (f32::from(inner + 2), inner + 2),
+        r,
+        name,
+        (fg, true, 100),
+        end,
+    );
+    // The state outranks the tag where the row has room for one of them.
+    let state_room = state.map_or(0, |(words, _)| words.chars().count() as u16 + 2);
+    if recommended && cell + 1 + "recommended".len() as u16 + 2 + state_room <= end {
+        pen.tag((ink + 1.0, cell + 1), r, "recommended", second);
+    }
+    if let Some((words, fg)) = state {
+        pen.words_right((end, r), words, (fg, NOTE));
+    }
+    for (i, line) in lines.iter().enumerate() {
+        pen.words((inner, r + 1 + i as u16), line, (second, false, NOTE), end);
+    }
+    rows
+}
+
+/// The title over the questions, its note and the steps.
+fn questions_head(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let heading = pen.theme.heading;
+    pen.words(
+        (x, 1),
+        &format!("Set up {}", page.name),
+        (heading, true, TITLE),
+        right,
+    );
+    let second = pen.second();
+    let said = pen.para(
+        (x, 2),
+        "A few questions, then a harness you can change before it starts.",
+        (second, 100),
+        right,
+    );
+    let at = 3 + said;
+    let rows = steps(pen, page, (x, at), right);
+    if rows == 1 {
+        steps_tail(pen, page, at, (x, right));
+    }
+    let r = at + rows;
+    r + note(pen, page, (x, r), right) + 1
+}
+
+/// What the last thing done came to, under what it's about: a problem in the error's colour.
+/// The rows it took.
+fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
+    let Some((note, problem)) = &page.note else {
+        return 0;
+    };
+    let fg = if *problem {
+        pen.theme.error
+    } else {
+        pen.theme.git_added
+    };
+    pen.para((x, r), note, (fg, NOTE), right)
+}
+
+/// A question in bold, with quiet words at its right end.
+fn question(pen: &mut Pen, (x, r): (u16, u16), words: &str, aside: Option<&str>, right: u16) {
+    let fg = pen.theme.text.fg;
+    pen.words((x, r), words, (fg, true, 100), right);
+    if let Some(aside) = aside {
+        let quiet = pen.quiet();
+        pen.words_right((right, r), aside, (quiet, NOTE));
+    }
+}
+
+/// Step 1: what the project should deliver, the kinds of work, and how it's known to be done.
+fn outcome(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let mut r = questions_head(pen, page, (x, right));
+    question(
+        pen,
+        (x, r),
+        "What should this project deliver?",
+        None,
+        right,
+    );
+    pen.field(
+        (x, r + 1),
+        right - x,
+        (&page.objective, "Say it in one sentence"),
+        Hit::Field(Field::Objective),
+    );
+    let quiet = pen.second();
+    r += 2;
+    r += pen.para(
+        (x, r),
+        "One sentence. It becomes the approved objective, which agents can't change.",
+        (quiet, NOTE),
+        right,
+    );
+    r += 1;
+    r = kinds_rows(pen, page, (x, r), right, &page.kinds, page.deliverable);
+    r += 1;
+    question(
+        pen,
+        (x, r),
+        "How will you know it's done?",
+        Some("optional"),
+        right,
+    );
+    r += 1;
+    r = criteria_rows(pen, page, (x, r), right, &page.criteria);
+    r
+}
+
+/// The kinds of work: a question, the toggles, and for science what it delivers.
+fn kinds_rows(
+    pen: &mut Pen,
+    page: &Page,
+    (x, r): (u16, u16),
+    right: u16,
+    on: &[Kind],
+    deliverable: Deliverable,
+) -> u16 {
+    let mut r = r;
+    if page.step != Step::Review {
+        question(
+            pen,
+            (x, r),
+            "What kind of work is it?",
+            Some("pick any"),
+            right,
+        );
+        r += 1;
+    }
+    r += toggles(pen, (x, r), right, on);
+    if on.contains(&Kind::Science) {
+        let options: Vec<(String, bool, Hit)> = DELIVERABLES
+            .iter()
+            .map(|(d, label)| (label.to_string(), *d == deliverable, Hit::Deliverable(*d)))
+            .collect();
+        r += pen.choices((x, r), &options, right);
+    }
+    if page.step != Step::Review {
+        let quiet = pen.second();
+        r += pen.para(
+            (x, r),
+            "UI adds rendered checks of each journey; Science adds experiments and baselines.",
+            (quiet, NOTE),
+            right,
+        );
+        // Why a kind is already on, in the dimmer grey, as a sentence of its own.
+        for hint in &page.seen.hints {
+            let quiet = pen.quiet();
+            let mut letters = hint.chars();
+            let hint: String = letters
+                .next()
+                .map(|first| first.to_lowercase().chain(letters).collect())
+                .unwrap_or_default();
+            let said = format!("On because Cellix saw: {hint}");
+            r += pen.para((x, r), &said, (quiet, NOTE), right);
+        }
+    }
+    r
+}
+
+/// The kinds' toggles on a row, wrapped where the row is short: the rows they took.
+fn toggles(pen: &mut Pen, (x, r): (u16, u16), right: u16, on: &[Kind]) -> u16 {
+    let mut at = x;
+    let mut row = r;
+    for (kind, label, _) in KINDS {
+        let picked = on.contains(&kind);
+        let width = pen.toggle_width(label, picked);
+        if at > x && at + width > right {
+            row += 1;
+            at = x;
+        }
+        at = pen.toggle_button((at, row), label, picked, Hit::Kind(kind)) + 2;
+    }
+    row - r + 1
+}
+
+/// The criteria, each with its ×, and a box or a button to add one: the row after them.
+fn criteria_rows(
+    pen: &mut Pen,
+    page: &Page,
+    (x, r): (u16, u16),
+    right: u16,
+    criteria: &[String],
+) -> u16 {
+    let mut r = r;
+    let quiet = pen.quiet();
+    let fg = pen.theme.text.fg;
+    for (index, criterion) in criteria.iter().enumerate() {
+        pen.words((x, r), &(index + 1).to_string(), (quiet, false, 100), right);
+        let close = right.saturating_sub(3);
+        pen.words(
+            (x + 2, r),
+            criterion,
+            (fg, false, 100),
+            close.saturating_sub(1),
+        );
+        if !page.read_only() {
+            let hit = Hit::RemoveCriterion(index);
+            let focused = pen.focused(&hit);
+            let hovered = pen.spot((close, r), 3, hit);
+            let colour = if hovered { fg } else { quiet };
+            if let Some(y) = pen.y(r) {
+                let style = pen.style(colour, false);
+                let cells = pen.cells();
+                if let Some(grid) = pen.grid.as_deref_mut() {
+                    if hovered && !cells {
+                        grid.panel(
+                            crate::measures::glyph_chip(f32::from(close) + 2.0, y, pen.measure),
+                            30,
+                            Some(pen.theme.quiet_button(pen.ground)),
+                            None,
+                        );
+                    }
+                    grid.glyph(f32::from(close) + 1.5, y, Icon::Close, colour, "×", style);
+                }
+                if focused {
+                    pen.ring(Rect::new(close, y, 3, 1));
+                }
+            }
+        }
+        r += 1;
+    }
+    if page.read_only() {
+        if criteria.is_empty() {
+            pen.words((x, r), "None of your own", (quiet, false, 100), right);
+            r += 1;
+        }
+        return r;
+    }
+    match &page.criterion {
+        Some(box_) => {
+            pen.field(
+                (x, r),
+                right - x,
+                (box_, "A result you can check, then Enter"),
+                Hit::Field(Field::Criterion),
+            );
+        }
+        None => {
+            pen.button(
+                (x, r),
+                "+ Add a criterion",
+                Weight::Ghost,
+                Hit::AddCriterion,
+            );
+        }
+    }
+    r + 1
+}
+
+/// Step 2: who leads, and how the agents work together.
+fn team(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let mut r = questions_head(pen, page, (x, right));
+    question(pen, (x, r), "Who leads the work?", None, right);
+    r += 1;
+    let options: Vec<(String, bool, Hit)> = LEADS
+        .iter()
+        .map(|(id, label)| (label.to_string(), *id == page.lead, Hit::Lead(*id)))
+        .collect();
+    r += pen.choices((x, r), &options, right);
+    let second = pen.second();
+    r += pen.para((x, r), lead_note(page.lead), (second, NOTE), right);
+    r += 1;
+    question(pen, (x, r), "How do the agents work together?", None, right);
+    r += 1;
+    let picked = page.workflow_shown();
+    let options: Vec<(String, bool, Hit)> = setup::WORKFLOWS
+        .iter()
+        .map(|(id, label)| (label.to_string(), *id == picked, Hit::Workflow(id)))
+        .collect();
+    r += pen.choices((x, r), &options, right);
+    let kinds = page.asked_kinds();
+    let shown = crate::harness::preview("x", &kinds, &[], None)
+        .and_then(|mut p| crate::harness::workflow::select(&mut p, picked).map(|()| p));
+    if let Ok(proposal) = &shown {
+        r += stage_line(pen, proposal, (x, r), right);
+    }
+    let note = workflow_note(picked, page.workflow.is_none());
+    r += pen.para((x, r), &note, (second, NOTE), right);
+    r
+}
+
+fn lead_note(lead: Option<&str>) -> &'static str {
+    match lead {
+        None => {
+            "Cellix picks the agent that's signed in, and moves the work to the other if it runs out."
+        }
+        Some("claude") => {
+            "Claude Code leads. You can move the work to Codex later in Manage harness."
+        }
+        _ => "Codex leads. You can move the work to Claude Code later in Manage harness.",
+    }
+}
+
+fn workflow_note(id: &str, recommended: bool) -> String {
+    let said = match id {
+        "independent-review" => {
+            "A second agent, in a session of its own, checks what the lead reports."
+        }
+        "native-design" => {
+            "The lead hands the journey to a designer it starts itself, then tries the prototype."
+        }
+        _ => "One agent does the work and checks it against the criteria.",
+    };
+    if recommended {
+        format!("{said} Recommended for these kinds of work.")
+    } else {
+        said.to_string()
+    }
+}
+
+/// The workflow's stages as tags and arrows, wrapped at `right`: the rows they took.
+fn stage_line(pen: &mut Pen, proposal: &Proposal, (x, r): (u16, u16), right: u16) -> u16 {
+    let stages = setup::stages(proposal);
+    // The ink and the cells go along apart: on pixels the ink keeps its painted spacing and
+    // the cells keep every letter, so the screen's text reads whole.
+    let (mut ink, mut cell) = (f32::from(x), x);
+    let mut row = r;
+    let second = pen.second();
+    let quiet = pen.quiet();
+    for (index, (role, words)) in stages.iter().enumerate() {
+        // An arrow leads each stage after the first, so a stage that goes to the next row
+        // takes its arrow with it rather than leaving it at the end of the row before.
+        let arrow = if index > 0 { 2 } else { 0 };
+        // On cells a stage takes its letters; on pixels its ink, and the cells under it, which
+        // only the screen's text reads, may be cut at the row's end. Wrapping at the letters
+        // on pixels broke the line on every pane, wide or not (the ui-expert's review).
+        let wraps = if pen.cells() {
+            let needs = arrow + role.chars().count() as u16 + 3 + words.chars().count() as u16;
+            cell + needs > right
+        } else {
+            let tag = pen.measure.width(
+                role,
+                Font {
+                    size: CAPS,
+                    ..Font::default()
+                },
+            ) + TAG_PAD * 2.0;
+            let said = pen.measure.width(
+                words,
+                Font {
+                    size: NOTE,
+                    ..Font::default()
+                },
+            );
+            ink + f32::from(arrow) + tag + 0.6 + said > f32::from(right)
+        };
+        if cell > x && wraps {
+            row += 1;
+            (ink, cell) = (f32::from(x), x);
+        }
+        if index > 0 {
+            // An arrow, not the tree's chevron, which at a row's start reads as one to fold.
+            let (_, after) = pen.say((ink, cell), row, "→", (quiet, false, NOTE), right);
+            (ink, cell) = (ink + 1.6, after + 1);
+        }
+        let (tag_ink, tag_cell) = pen.tag((ink, cell), row, role, second);
+        let at = (tag_ink + 0.6, tag_cell + 1);
+        let (words_ink, words_cell) = pen.say(at, row, words, (second, false, NOTE), right);
+        (ink, cell) = (words_ink + 0.8, words_cell + 1);
+    }
+    row - r + 1
+}
+
+/// Where the Review's values start, and whether each label stands over its value.
+fn columns(x: u16, right: u16) -> (u16, bool) {
+    if right - x < NARROW {
+        (x, true)
+    } else {
+        (x + LABEL, false)
+    }
+}
+
+/// A label in the Review's left column; stacked, on a row of its own. Gives the row its value
+/// starts on.
+fn label(pen: &mut Pen, (x, r): (u16, u16), words: &str, stacked: bool) -> u16 {
+    let quiet = pen.quiet();
+    pen.words((x, r), words, (quiet, false, 100), x + LABEL - 1);
+    if stacked { r + 1 } else { r }
+}
+
+/// An agent's reason for a choice, under it, a guess in the colour of what needs a look.
+fn reason(pen: &mut Pen, page: &Page, key: &str, (x, r): (u16, u16), right: u16) -> u16 {
+    let Some(reason) = setup::reason(page.reasons.as_ref(), key) else {
+        return 0;
+    };
+    let fg = if setup::is_guess(&reason) {
+        guess_colour(pen.theme)
+    } else {
+        pen.quiet()
+    };
+    pen.para((x, r), &reason, (fg, NOTE), right)
+}
+
+/// What a guess is said in: the board's peach, the colour of what wants a look, in either
+/// theme. The dark theme's attention is the red of a block, which beside an agent's
+/// suggestion read as an error (the ui-expert's review, 279).
+pub fn guess_colour(theme: &Theme) -> Rgb {
+    if theme.is_light() {
+        theme.attention
+    } else {
+        theme.git_modified
+    }
+}
+
+/// Step 3: the harness in words, every part changed in place.
+fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let Some(proposal) = &page.proposal else {
+        return 0;
+    };
+    let rows = steps(pen, page, (x, 1), right);
+    let mut r = 1 + rows;
+    if rows == 1 {
+        steps_tail(pen, page, 1, (x, right));
+    } else {
+        steps_tail(pen, page, r, (x, right));
+        r += 1;
+    }
+    r += 1;
+    let heading = pen.theme.heading;
+    pen.words(
+        (x, r),
+        &format!("The harness for {}", page.name),
+        (heading, true, HEADING),
+        right,
+    );
+    r += 1;
+    let second = pen.second();
+    let said = match &page.origin {
+        Origin::Approved { revision } => format!(
+            "Approved at revision {}. Change it in Manage harness.",
+            &revision[..revision.len().min(12)]
+        ),
+        Origin::Offered { .. } => {
+            "Each choice says why. Change any of them; your answer wins.".into()
+        }
+        _ => "Change anything here. Nothing starts until you approve it.".into(),
+    };
+    r += pen.para((x, r), &said, (second, NOTE), right);
+    r += note(pen, page, (x, r), right);
+    r += 1;
+    let (value, stacked) = columns(x, right);
+    let fg = pen.theme.text.fg;
+    let editable = !page.read_only();
+
+    // What counts as done.
+    pen.heading((x, r), "What counts as done", right);
+    r += 1;
+    let at = label(pen, (x, r), "Objective", stacked);
+    match &page.editing {
+        Some(box_) => {
+            pen.field(
+                (value, at),
+                right - value,
+                (box_, "One sentence, then Enter"),
+                Hit::Field(Field::Objective),
+            );
+            r = at + 1;
+        }
+        None => {
+            let edit = pen.button_width("Edit");
+            let stop = if editable {
+                right.saturating_sub(edit + 1)
+            } else {
+                right
+            };
+            let rows = pen.para((value, at), &proposal.contract.objective, (fg, 100), stop);
+            if editable {
+                // Its words end at the column's end, as the words beside it do at theirs.
+                pen.ghost((right, at), "Edit", Hit::EditObjective, true);
+            }
+            r = at + rows;
+        }
+    }
+    r += reason(pen, page, "objective", (value, r), right);
+    let at = label(pen, (x, r), "Criteria", stacked);
+    r = criteria_rows(
+        pen,
+        page,
+        (value, at),
+        right,
+        &proposal.contract.acceptance_criteria,
+    );
+    r += reason(pen, page, "criteria", (value, r), right);
+    let at = label(pen, (x, r), "Kind", stacked);
+    let kinds = setup::kinds(proposal);
+    let on: Vec<Kind> = KINDS
+        .iter()
+        .filter(|(_, _, id)| kinds.iter().any(|k| k == id))
+        .map(|(kind, _, _)| *kind)
+        .collect();
+    let deliverable = match (
+        kinds.iter().any(|k| k == "publication"),
+        kinds.iter().any(|k| k == "production"),
+    ) {
+        (true, true) => Deliverable::Both,
+        (true, false) => Deliverable::Publication,
+        (false, true) => Deliverable::Production,
+        (false, false) => Deliverable::Experiments,
+    };
+    if editable {
+        r = kinds_rows(pen, page, (value, at), right, &on, deliverable);
+    } else {
+        let names: Vec<&str> = kinds.iter().map(|k| setup::kind_name(k)).collect();
+        pen.words((value, at), &names.join(", "), (fg, false, 100), right);
+        r = at + 1;
+    }
+    r += reason(pen, page, "kind", (value, r), right);
+    r += 1;
+
+    // How the agents work.
+    pen.heading((x, r), "How the agents work", right);
+    r += 1;
+    let at = label(pen, (x, r), "Workflow", stacked);
+    let id = setup::workflow_id(proposal);
+    if editable {
+        let options: Vec<(String, bool, Hit)> = setup::WORKFLOWS
+            .iter()
+            .map(|(known, name)| (name.to_string(), *known == id, Hit::Workflow(known)))
+            .collect();
+        r = at + pen.choices((value, at), &options, right);
+    } else {
+        pen.words(
+            (value, at),
+            &setup::workflow_name(proposal),
+            (fg, false, 100),
+            right,
+        );
+        r = at + 1;
+    }
+    r += stage_line(pen, proposal, (value, r), right);
+    r += reason(pen, page, "workflow", (value, r), right);
+    let at = label(pen, (x, r), "Lead", stacked);
+    let lead = proposal.strategy.preferred_lead.as_deref();
+    if editable {
+        let options: Vec<(String, bool, Hit)> = LEADS
+            .iter()
+            .map(|(known, name)| (name.to_string(), *known == lead, Hit::Lead(*known)))
+            .collect();
+        r = at + pen.choices((value, at), &options, right);
+    } else {
+        let name = setup::agent_name(lead.unwrap_or("recommended"));
+        pen.words((value, at), name, (fg, false, 100), right);
+        r = at + 1;
+    }
+    let quiet = pen.quiet();
+    r += pen.para((value, r), lead_note(lead), (quiet, NOTE), right);
+    r += reason(pen, page, "lead", (value, r), right);
+    r += 1;
+
+    // Roles.
+    pen.heading((x, r), "Roles it adds to this project", right);
+    r += 1;
+    for id in setup::roles(proposal) {
+        r = role_row(pen, page, proposal, &id, (x, r), right);
+    }
+    r += 1;
+
+    // Checks.
+    pen.heading((x, r), "Checks before acceptance", right);
+    r += 1;
+    let green = pen.theme.git_added;
+    let checks = setup::checks(proposal);
+    // What adds each check is said on every row or, where one row hasn't room, on none.
+    let with_kinds = checks.iter().all(|(words, from)| {
+        x + 2 + words.chars().count() as u16 + 2 + from.chars().count() as u16 <= right
+    });
+    for (words, from) in checks {
+        pen.icon((f32::from(x), r), Icon::Check, green, "✓");
+        if with_kinds {
+            // The check, and quietly after it what adds it.
+            let (ink, cell) = pen.say(
+                (f32::from(x + 2), x + 2),
+                r,
+                &words,
+                (fg, false, 100),
+                right,
+            );
+            let quiet = pen.quiet();
+            pen.say((ink + 0.8, cell + 2), r, &from, (quiet, false, NOTE), right);
+        } else {
+            // Too long for the row with its kind: the check alone, cut short where it must be.
+            pen.words((x + 2, r), &words, (fg, false, 100), right);
+        }
+        r += 1;
+    }
+    r
+}
+
+/// A role: its mark, its name, what it does, and its agent, which a role other than the lead
+/// picks on a row of two choices.
+fn role_row(
+    pen: &mut Pen,
+    page: &Page,
+    proposal: &Proposal,
+    id: &str,
+    (x, r): (u16, u16),
+    right: u16,
+) -> u16 {
+    let lead = id == "lead";
+    let agent = if lead {
+        proposal
+            .strategy
+            .preferred_lead
+            .clone()
+            .unwrap_or_else(|| "recommended".into())
+    } else {
+        setup::role_agent(proposal, id).unwrap_or_default()
+    };
+    // A role that names no agent runs on the lead's, and carries the lead's mark.
+    let runs_on = match agent.as_str() {
+        "" => proposal.strategy.preferred_lead.clone().unwrap_or_default(),
+        other => other.to_string(),
+    };
+    let (icon, colour) = match runs_on.as_str() {
+        "claude" => crate::agents::mark("claude", pen.theme),
+        "codex" => crate::agents::mark("codex", pen.theme),
+        _ => (Icon::Agents, pen.quiet()),
+    };
+    pen.icon((f32::from(x), r), icon, colour, "•");
+    let fg = pen.theme.text.fg;
+    let name = setup::role_title(id);
+    pen.words((x + 2, r), &name, (fg, true, 100), x + 2 + ROLE_NAME - 1);
+    let narrow = right - x < NARROW;
+    let choosing = !lead && !page.read_only();
+    // One is always lit: As lead where the role names no agent of its own.
+    let options: Vec<(String, bool, Hit)> = [
+        (setup::AS_LEAD, "As lead"),
+        ("claude", "Claude Code"),
+        ("codex", "Codex"),
+    ]
+    .iter()
+    .map(|(program, label)| {
+        let picked = agent == *program || (agent.is_empty() && *program == setup::AS_LEAD);
+        (
+            label.to_string(),
+            picked,
+            Hit::RoleAgent(id.to_string(), program),
+        )
+    })
+    .collect();
+    let choice_width: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
+    let second = pen.second();
+    let work = setup::role_work(proposal, id);
+    if narrow {
+        // Its work under its name, with its agent after it in the same quiet words, or its
+        // choices on a row of their own.
+        if choosing {
+            pen.words((x + 2, r + 1), &work, (second, false, NOTE), right);
+            let at = r + 2;
+            return at + pen.choices((x + 2, at), &options, right);
+        }
+        let shown = format!("{work} · {}", agent_words(&agent));
+        pen.words((x + 2, r + 1), &shown, (second, false, NOTE), right);
+        return r + 2;
+    }
+    let stop = if choosing {
+        right.saturating_sub(choice_width + 1)
+    } else {
+        right.saturating_sub(14)
+    };
+    pen.words((x + 2 + ROLE_NAME, r), &work, (second, false, NOTE), stop);
+    if choosing {
+        pen.choices((right - choice_width, r), &options, right);
+    } else {
+        let quiet = pen.quiet();
+        pen.words_right((right, r), &agent_words(&agent), (quiet, NOTE));
+    }
+    r + 1
+}
+
+fn agent_words(agent: &str) -> String {
+    match agent {
+        "" => "as the lead".into(),
+        other => setup::agent_name(other).to_string(),
+    }
+}
+
+/// The rows from a control's place to bring it into view, scrolled as little as does: the new
+/// top.
+pub fn reveal(laid: &Laid, top: u16, hit: &Hit) -> u16 {
+    let Some((r, _)) = laid.places.iter().find(|(_, h)| h == hit) else {
+        return top;
+    };
+    let r = *r;
+    let shown = laid.shown.max(1);
+    if r < top + 1 {
+        r.saturating_sub(1)
+    } else if r + 2 > top + shown {
+        (r + 2).saturating_sub(shown)
+    } else {
+        top
+    }
+}
+
+/// The furthest the page scrolls.
+pub fn most(laid: &Laid) -> u16 {
+    laid.rows.saturating_sub(laid.shown)
+}
+
+/// The text of the box `field` while it shows, for a press to place the caret in.
+pub fn press_field(page: &Page, field: Field, rect: Rect, x: f32, look: &Look) -> Option<usize> {
+    let text = page.field(field)?;
+    let input = Input::of(text, "", true, look.theme.text.bg);
+    Some(crate::palette::input_press(rect, &input, x, look.measure))
+}

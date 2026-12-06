@@ -143,6 +143,24 @@ fn read(path: &Path) -> Option<Settings> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A home folder of a test's own, for what it does on this thread: approving a harness
+    /// writes its record and Compass's tracking under the home folder, which a test must never
+    /// reach. Unset, it's `$HOME`, as outside tests.
+    pub(crate) static TEST_HOME: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The person's home folder, where `.config/cellix` is.
+pub(crate) fn home() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with(|home| home.borrow().clone()) {
+        return Some(home);
+    }
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
 impl Settings {
     fn merge(&mut self, other: Self) {
         self.theme = other.theme.or(self.theme.take());
@@ -191,8 +209,7 @@ impl Settings {
 
     /// The user's own settings file.
     pub(crate) fn user_file() -> Option<PathBuf> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        Some(home.join(".config/cellix/settings.json"))
+        Some(home()?.join(".config/cellix/settings.json"))
     }
 
     /// Saves one setting to the user's file, keeping everything else in it.

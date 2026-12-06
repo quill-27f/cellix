@@ -1,0 +1,553 @@
+//! The Project setup page, driven as a person would: a new project answered and its harness
+//! changed, saved and approved; a saved draft reopened; an agent's proposal with its reasons;
+//! an existing project's two ways in; Cancel; a narrow pane; and the page on pixels. Each on a
+//! folder the test makes, read off the drawn grid, with a home folder of the test's own.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::{Grid, Paint};
+use tempfile::TempDir;
+
+use super::App;
+use crate::harness::{self, FILE_NAME};
+use crate::setup_page::Hit;
+
+/// A home folder of the test's own for what this thread approves and tracks, given back as
+/// it was when the test ends.
+struct Home(#[allow(dead_code)] TempDir);
+
+impl Home {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dunce::canonicalize(dir.path()).unwrap();
+        crate::settings::TEST_HOME.with(|home| *home.borrow_mut() = Some(path));
+        Self(dir)
+    }
+
+    fn path(&self) -> PathBuf {
+        dunce::canonicalize(self.0.path()).unwrap()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        crate::settings::TEST_HOME.with(|home| *home.borrow_mut() = None);
+    }
+}
+
+/// A project folder, by its real path, as Cellix opens one.
+fn project() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path())
+        .unwrap()
+        .join("invoice-import");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("README.md"), "# Invoice import\n").unwrap();
+    (dir, root)
+}
+
+fn screen(app: &App) -> Grid {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    grid
+}
+
+/// Where `words` start on screen, on the first row with them.
+fn place(grid: &Grid, words: &str) -> (u16, u16) {
+    let y = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains(words))
+        .unwrap_or_else(|| panic!("{words:?} isn't drawn:\n{}", grid.text()));
+    let text = grid.row_text(y);
+    let at = text.find(words).unwrap();
+    (text[..at].chars().count() as u16, y)
+}
+
+/// Where `words` are on the row that also has `row`.
+fn on_row(grid: &Grid, row: &str, words: &str) -> (u16, u16) {
+    let (_, y) = place(grid, row);
+    let text = grid.row_text(y);
+    let at = text
+        .find(words)
+        .unwrap_or_else(|| panic!("{words:?} isn't on the row of {row:?}: {text}"));
+    (text[..at].chars().count() as u16, y)
+}
+
+fn click(app: &mut App, (x, y): (u16, u16)) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// Presses what shows `words`, a column into them.
+fn press(app: &mut App, words: &str) {
+    let (x, y) = place(&screen(app), words);
+    click(app, (x + 1, y));
+}
+
+fn key(app: &mut App, key: Key) {
+    app.handle(Event::Key(KeyEvent::plain(key)));
+}
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, Key::Char(c));
+    }
+}
+
+/// A new project answered through its two steps and changed on its Review: the workflow and
+/// a role's agent change in place, Save draft writes those choices to the workspace's file,
+/// and Approve records the revision and tracks the project in Compass.
+#[cfg(unix)]
+#[test]
+fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
+    let home = Home::new();
+    let (_dir, root) = project();
+    let mut app = App::new(root.clone(), (150, 60));
+    assert!(
+        app.measure.in_cells(),
+        "the cell tier, where every row is text"
+    );
+    app.run(Command::SetupProjectHarness);
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Project setup",
+        "Set up invoice-import",
+        "1 Outcome",
+        "What should this project deliver?",
+        "What kind of work is it?",
+        "How will you know it's done?",
+        "[Cancel]",
+        "[Next]",
+    ] {
+        assert!(text.contains(words), "{words:?} isn't on the page:\n{text}");
+    }
+    assert!(app.dock.sessions.is_empty(), "no terminal runs the setup");
+    // The objective's box has the keyboard as the page opens.
+    typed(&mut app, "Import supplier invoices and reconcile them");
+    press(&mut app, "[UI]");
+    press(&mut app, "+ Add a criterion");
+    typed(&mut app, "Every sample invoice reconciles");
+    key(&mut app, Key::Enter);
+    typed(&mut app, "Mismatches show their line");
+    key(&mut app, Key::Enter);
+    let grid = screen(&app);
+    assert!(grid.text().contains("[✓ UI]"), "{}", grid.text());
+    assert!(grid.text().contains("2 Mismatches show their line"));
+    press(&mut app, "[Next]");
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Who leads the work?"),
+        "{}",
+        grid.text()
+    );
+    press(&mut app, "Codex");
+    press(&mut app, "Single lead");
+    press(&mut app, "[Next]");
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "The harness for invoice-import",
+        "Draft, not saved",
+        "WHAT COUNTS AS DONE",
+        "Import supplier invoices and reconcile them",
+        "Every sample invoice reconciles",
+        "HOW THE AGENTS WORK",
+        "ROLES IT ADDS TO THIS PROJECT",
+        "Project lead",
+        "CHECKS BEFORE ACCEPTANCE",
+        "Each journey rendered and looked at",
+        "Start the lead",
+        "[Save draft]",
+        "[Approve]",
+    ] {
+        assert!(
+            text.contains(words),
+            "{words:?} isn't on the Review:\n{text}"
+        );
+    }
+    assert!(!text.contains("Reviewer"), "a single lead adds no reviewer");
+    // The workflow changes in place, and adds its reviewer, whose agent changes too.
+    press(&mut app, "Lead + reviewer");
+    let grid = screen(&app);
+    assert!(grid.text().contains("Workflow changed."), "{}", grid.text());
+    // A reviewer that names no agent runs on the lead's, and says so.
+    on_row(&grid, "checks reported work", "As lead");
+    let at = on_row(&grid, "checks reported work", "Claude Code");
+    click(&mut app, (at.0 + 1, at.1));
+    assert!(screen(&app).text().contains("Reviewer changed."));
+    assert!(
+        !root.join(FILE_NAME).exists(),
+        "nothing's written before Save"
+    );
+    press(&mut app, "[Save draft]");
+    let saved = harness::read_file(&root.join(FILE_NAME)).unwrap();
+    assert_eq!(
+        saved.contract.objective,
+        "Import supplier invoices and reconcile them"
+    );
+    assert_eq!(
+        saved.contract.acceptance_criteria,
+        [
+            "Every sample invoice reconciles",
+            "Mismatches show their line"
+        ]
+    );
+    assert!(saved.contract.modules.iter().any(|m| m.id == "ui"));
+    assert_eq!(saved.strategy.preferred_lead.as_deref(), Some("codex"));
+    let flow = saved.strategy.workflow.as_ref().unwrap();
+    assert_eq!(flow.id, "independent-review");
+    let reviewer = flow.roles.iter().find(|r| r.id == "reviewer").unwrap();
+    assert_eq!(reviewer.preferred_providers, ["claude"]);
+    assert!(screen(&app).text().contains("Draft saved, not approved"));
+    // Approved with the lead left for later: the revision is recorded, and Compass tracks it.
+    press(&mut app, "Start the lead");
+    press(&mut app, "[Approve]");
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    assert_eq!(history.revisions.len(), 1);
+    assert_eq!(history.revisions[0].proposal, saved);
+    let tracked = fs::read_to_string(home.path().join(".config/cellix/settings.json")).unwrap();
+    assert!(tracked.contains("invoice-import"), "{tracked}");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Approved. Compass tracks invoice-import."),
+        "{text}"
+    );
+    assert!(text.contains("[Manage harness]"), "{text}");
+    assert!(
+        !text.contains("[Approve]"),
+        "an approved harness only shows"
+    );
+    // Its roles are written for the project, as every approval writes them.
+    let roles = root.join(".cellix/roles");
+    let lead = fs::read_to_string(roles.join("lead.md")).unwrap();
+    assert!(lead.contains("agent: codex"), "{lead}");
+    let reviewer = fs::read_to_string(roles.join("reviewer.md")).unwrap();
+    assert!(reviewer.contains("agent: claude"), "{reviewer}");
+}
+
+/// A saved draft opens on its Review, a change to it says it isn't saved, and Escape leaves the
+/// file as it was. A harness approved as it's saved opens to be read, with Manage harness.
+#[cfg(unix)]
+#[test]
+fn a_saved_draft_reopens_on_the_review_and_an_approved_one_only_shows() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        None,
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let before = fs::read(root.join(FILE_NAME)).unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::AdoptProjectHarness);
+    let text = screen(&app).text();
+    assert!(text.contains("Draft saved, not approved"), "{text}");
+    assert!(text.contains("Check the calibration"), "{text}");
+    assert!(
+        text.contains("[Cancel]"),
+        "a draft's Review is left by Cancel"
+    );
+    press(&mut app, "[Edit]");
+    for _ in 0.."calibration".len() {
+        key(&mut app, Key::Backspace);
+    }
+    typed(&mut app, "pressure readings");
+    key(&mut app, Key::Enter);
+    let text = screen(&app).text();
+    assert!(text.contains("Check the pressure readings"), "{text}");
+    assert!(text.contains("Changes not saved"), "{text}");
+    key(&mut app, Key::Esc);
+    assert!(app.setup_page.is_none(), "Escape closes the page");
+    assert_eq!(fs::read(root.join(FILE_NAME)).unwrap(), before);
+    // Approved as saved: read only, Manage harness in place of Approve.
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    app.run(Command::SetupProjectHarness);
+    let text = screen(&app).text();
+    assert!(text.contains("Approved at revision"), "{text}");
+    assert!(text.contains("[Manage harness]"), "{text}");
+    for gone in ["[Approve]", "[Save draft]", "[Edit]", "Start the lead"] {
+        assert!(
+            !text.contains(gone),
+            "{gone:?} on an approved harness:\n{text}"
+        );
+    }
+}
+
+/// An agent's proposal opens on the Review with the reasons it gave under each choice, a
+/// guess in the colour of what needs a look. One outside the workspace is refused.
+#[test]
+fn an_offered_proposal_opens_on_the_review_with_its_reasons() {
+    let (_dir, root) = project();
+    let drafts = root.join(".cellix");
+    fs::create_dir_all(&drafts).unwrap();
+    let mut proposal = harness::preview(
+        "Beat the reproduced baseline",
+        &["science", "publication"],
+        &[],
+        None,
+    )
+    .unwrap();
+    harness::workflow::select(&mut proposal, "independent-review").unwrap();
+    fs::write(
+        drafts.join("harness-draft.json"),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    let reasons = serde_json::json!({
+        "objective": "From PLAN.md and the paper's abstract.",
+        "workflow": "Science needs a reviewer who didn't run the experiment.",
+        "lead": "A guess: most recent commits came from Codex sessions.",
+    });
+    fs::write(
+        drafts.join("harness-draft.reasons.json"),
+        serde_json::to_vec(&reasons).unwrap(),
+    )
+    .unwrap();
+    let mut app = App::new(root.clone(), (150, 70));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("draft.json");
+    fs::write(&outside, serde_json::to_vec(&proposal).unwrap()).unwrap();
+    let refused = app.offer_harness(&outside);
+    assert!(refused.contains("in this workspace"), "{refused}");
+    assert!(app.setup_page.is_none());
+    let said = app.offer_harness(&drafts.join("harness-draft.json"));
+    assert!(said.contains("Opened the proposal"), "{said}");
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Proposed by Harness Architect",
+        "Each choice says why",
+        "From PLAN.md and the paper's abstract.",
+        "Science needs a reviewer who didn't run the experiment.",
+        "A guess: most recent commits came from Codex sessions.",
+        "[Scan again]",
+    ] {
+        assert!(
+            text.contains(words),
+            "{words:?} isn't on the Review:\n{text}"
+        );
+    }
+    let colour_of = |words: &str| {
+        grid.paint.iter().find_map(|p| match p {
+            Paint::Text { text, color, .. } if text.contains(words) => Some(*color),
+            _ => None,
+        })
+    };
+    let guess = crate::setup_page::guess_colour(&app.theme);
+    assert_eq!(
+        colour_of("A guess: most recent"),
+        Some(guess),
+        "a guess is marked"
+    );
+    assert_ne!(colour_of("From PLAN.md"), Some(guess));
+    // Saved, it's the workspace's draft, and nothing else in the project changed.
+    press(&mut app, "[Save draft]");
+    assert_eq!(harness::read_file(&root.join(FILE_NAME)).unwrap(), proposal);
+}
+
+/// A stand-in for an agent's program, which writes the arguments it was started with, one a
+/// line, to the file this returns.
+#[cfg(unix)]
+fn stand_in(app: &mut App, dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let heard = dir.join("heard.txt");
+    let fake = dir.join("agent");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' started \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 9\n",
+        heard.display()
+    );
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    app.agent_program = Some(fake.display().to_string());
+    heard
+}
+
+/// An existing project offers both ways in. Scan with an agent starts the Harness Architect
+/// role in the side pane, given its prompt, and says it's reading; Answer the questions goes
+/// to the new-project steps, filled from what Cellix saw.
+#[cfg(unix)]
+#[test]
+fn adopting_offers_both_ways_and_a_scan_starts_the_harness_architect() {
+    let (dir, root) = project();
+    fs::create_dir(root.join(".storybook")).unwrap();
+    let mut app = App::new(root.clone(), (150, 50));
+    app.agents.pretend_installed(&["claude"]);
+    let heard = stand_in(&mut app, dir.path());
+    app.run(Command::AdoptProjectHarness);
+    let text = screen(&app).text();
+    for words in [
+        "Adopt a harness for invoice-import",
+        "Scan with an agent",
+        "recommended",
+        "Answer the questions",
+        "WHAT IT READS",
+        "README, AGENTS.md and CLAUDE.md",
+    ] {
+        assert!(text.contains(words), "{words:?} isn't on the page:\n{text}");
+    }
+    press(&mut app, "Scan with an agent");
+    assert_eq!(app.dock.sessions.len(), 1, "the Harness Architect starts");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let said = loop {
+        app.poll();
+        if let Ok(said) = fs::read_to_string(&heard)
+            && said.ends_with('\n')
+        {
+            break said;
+        }
+        assert!(std::time::Instant::now() < deadline, "the agent never ran");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let role = crate::roles::find(&root, None)
+        .into_iter()
+        .find(|r| r.name == "Harness Architect")
+        .unwrap();
+    assert!(said.contains(&role.prompt), "{said}");
+    assert!(screen(&app).text().contains("reading…"));
+    // The page stays while the agent reads, and the questions are a press away.
+    press(&mut app, "Answer the questions");
+    let text = screen(&app).text();
+    assert!(text.contains("What should this project deliver?"), "{text}");
+    assert!(
+        text.contains("[✓ UI]"),
+        "filled from the .storybook it saw:\n{text}"
+    );
+    assert!(text.contains("Cellix saw:"), "{text}");
+}
+
+/// Cancel on the questions and Escape on the Review close the page, and nothing is written.
+#[test]
+fn cancel_writes_nothing() {
+    let (_dir, root) = project();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    typed(&mut app, "Ship the importer");
+    press(&mut app, "[Cancel]");
+    assert!(app.setup_page.is_none());
+    app.run(Command::SetupProjectHarness);
+    typed(&mut app, "Ship the importer");
+    key(&mut app, Key::Enter);
+    key(&mut app, Key::Enter);
+    assert!(screen(&app).text().contains("Draft, not saved"));
+    key(&mut app, Key::Esc);
+    assert!(app.setup_page.is_none());
+    let left: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [std::ffi::OsString::from("README.md")]);
+}
+
+/// In a narrow pane the Review stacks its labels over what they label and puts a row of
+/// choices too long for its row one under another; every control is still reached by Tab,
+/// in view when it has the keyboard, and none stands on another.
+#[test]
+fn a_narrow_page_keeps_every_control_reachable() {
+    let (_dir, root) = project();
+    let mut proposal =
+        harness::preview("Reconcile the ledgers", &["ui"], &["Totals match"], None).unwrap();
+    harness::workflow::select(&mut proposal, "independent-review").unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let mut app = App::new(root, (56, 30));
+    app.run(Command::SetupProjectHarness);
+    let laid = app.setup_laid().unwrap();
+    let stops = laid.stops();
+    for wanted in [
+        Hit::EditObjective,
+        Hit::AddCriterion,
+        Hit::Workflow("native-design"),
+        Hit::Lead(Some("codex")),
+        Hit::RoleAgent("reviewer".into(), "codex"),
+        Hit::StartLead,
+        Hit::SaveDraft,
+        Hit::Approve,
+        Hit::Cancel,
+    ] {
+        let mut seen = false;
+        for _ in 0..stops.len() + 2 {
+            key(&mut app, Key::Tab);
+            if app.setup_page.as_ref().unwrap().focus.as_ref() == Some(&wanted) {
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "Tab never reached {wanted:?}");
+        let laid = app.setup_laid().unwrap();
+        let rect = laid
+            .rect(&wanted)
+            .unwrap_or_else(|| panic!("{wanted:?} isn't in view with the keyboard on it"));
+        let sheet = app.sheet_area();
+        assert!(
+            rect.x >= sheet.x && rect.right() <= sheet.right(),
+            "{wanted:?} at {rect:?} runs off the sheet {sheet:?}"
+        );
+        for (other, hit) in &laid.spots {
+            if hit != &wanted {
+                let apart = other.right() <= rect.x || rect.right() <= other.x || other.y != rect.y;
+                assert!(
+                    apart,
+                    "{wanted:?} at {rect:?} stands on {hit:?} at {other:?}"
+                );
+            }
+        }
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("Lead + designer"), "{text}");
+}
+
+/// Where there are pixels the page draws as it does on cells: the tab's mark, the words of
+/// the Review, and the switch.
+#[test]
+fn the_page_draws_on_pixels() {
+    let (_dir, root) = project();
+    let proposal = harness::preview("Reconcile the ledgers", &["ui"], &[], None).unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let mut app = App::new(root, (150, 50));
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 50)));
+    app.run(Command::SetupProjectHarness);
+    let grid = screen(&app);
+    let icons: Vec<_> = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Icon { icon, .. } => Some(*icon),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        icons.contains(&cellix_render::Icon::Layers),
+        "the tab's mark"
+    );
+    let words: String = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    for said in [
+        "Project setup",
+        "The harness for invoice-import",
+        "Reconcile the ledgers",
+        "Start the lead",
+        "Approve",
+    ] {
+        assert!(words.contains(said), "{said:?} isn't painted: {words}");
+    }
+}

@@ -145,7 +145,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             ["track", workspace @ ..] if workspace.len() <= 1 => {
                 let root = workspace_root(workspace.first().copied()).map_err(|e| e.to_string())?;
-                track_saved_harness(&root, None)?;
+                review::track_saved(&root, None)?;
                 Ok(format!("Compass tracks {}.", root.display()))
             }
             #[cfg(unix)]
@@ -904,32 +904,16 @@ fn diff_values(
         .map_err(|e| e.to_string())
 }
 
-fn track_saved_harness(
-    root: &std::path::Path,
-    reviewed: Option<&cellix::harness::Proposal>,
-) -> Result<(), String> {
-    let proposal = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
-        .map_err(|e| format!("could not read saved proposal: {e}"))?;
-    if reviewed.is_some_and(|seen| seen != &proposal) {
-        return Err("the saved proposal changed during setup; reopen it before tracking".into());
-    }
-    let scientific = proposal.contract.modules.iter().any(|m| m.id == "science");
-    cellix::compass::track_harness(root, scientific).map_err(|e| e.to_string())
-}
-
 /// Saving and opting in to machine-local Compass tracking are separate decisions.
 /// Print the save result or existing JSON before this optional prompt, including on a PTY.
+/// Approving is the Project setup page's own approval (`harness_setup::activate`).
 #[cfg(unix)]
 fn approve_and_track(
     root: &std::path::Path,
     history: &cellix::harness_revisions::History,
     proposal: cellix::harness::Proposal,
 ) -> Result<String, String> {
-    // Tracking can complete independently. An interruption before approval leaves
-    // an ordinary Compass workspace, and retrying an identical approval is safe.
-    track_saved_harness(root, Some(&proposal))?;
-    let id =
-        cellix::harness_revisions::approve(root, history, proposal).map_err(|e| e.to_string())?;
+    let id = review::activate(root, history, proposal)?;
     write_harness_roles(root, &id);
     Ok(id)
 }
@@ -1052,7 +1036,7 @@ fn offer_harness_tracking(
     }
     if answer.trim().eq_ignore_ascii_case("yes") {
         let root = workspace_root(None).map_err(|e| e.to_string())?;
-        track_saved_harness(&root, Some(proposal))?;
+        review::track_saved(&root, Some(proposal))?;
         writeln!(err, "Compass tracks {}.", root.display()).map_err(|e| e.to_string())?;
     }
     Ok(String::new())
@@ -1274,13 +1258,7 @@ fn review_proposal(
 /// The revision a workspace approved, when the saved proposal is exactly it.
 #[cfg(unix)]
 fn approved_as_saved(root: &std::path::Path, current: &cellix::harness::Proposal) -> bool {
-    let Ok(history) = cellix::harness_revisions::History::read(root) else {
-        return false;
-    };
-    history
-        .head()
-        .and_then(|id| history.revision(id).ok())
-        .is_some_and(|revision| revision.proposal == *current)
+    review::approved_as_saved(root, current).is_some()
 }
 
 /// Setup on a workspace that already has a proposal. One approved as it is goes to the last
@@ -1342,14 +1320,7 @@ fn harness_setup_from(file: &str) -> Result<String, String> {
         Err(error) => return Err(format!("existing {FILE_NAME}: {error}")),
     };
     // The proposer's reasons, kept beside it as `<name>.reasons.json`, when it left any.
-    let reasons: Option<serde_json::Value> = {
-        let path = std::path::Path::new(file);
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-        stem.map(|stem| path.with_file_name(format!("{stem}.reasons.json")))
-            .and_then(|p| std::fs::read(p).ok())
-            .filter(|bytes| bytes.len() <= 16 * 1024)
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-    };
+    let reasons = review::reasons_beside(std::path::Path::new(file));
     let mut input = std::io::stdin().lock();
     let mut err = std::io::stderr().lock();
     let keep = review_proposal(
