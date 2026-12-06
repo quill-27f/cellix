@@ -924,7 +924,19 @@ impl App {
         // has said the work went in, whichever of the two was heard first. One taken on from an
         // earlier window may be mid-turn with its start unheard here: any word since that it's
         // done ends it.
+        // Or its hooks said its turn finished after the work went in, though its start of
+        // work wasn't heard: given the work as it started, an agent is at it before its tab
+        // joins this window, and that first word goes unheard. A turn ends with "Finished",
+        // or "Stopped…" on an error; being up says "Ready", and a question doesn't end it.
+        let finished_after = |at: Instant| {
+            self.team.heard.get(&member).is_some_and(|(event, when)| {
+                *when > at
+                    && event.state == cellix_agent::AgentState::Idle
+                    && (event.detail == "Finished" || event.detail.starts_with("Stopped"))
+            })
+        };
         let over = sent && self.team.turns.get(&member).copied().unwrap_or(0) > turns
+            || sent && sent_at.is_some_and(finished_after)
             || adopted.is_some_and(|at| {
                 self.team
                     .heard
@@ -1153,6 +1165,13 @@ impl App {
             return false;
         };
         self.compass.running = None;
+        // Finished, its notes wait in Compass and its agent has nothing more to do here: its
+        // tab closes, rather than stay for the person to close, which read as stopping it.
+        if end == model::CatchUpEnd::Finished
+            && let Some(index) = self.member_index(&run.member)
+        {
+            self.dock.close(index);
+        }
         if let Err(e) = model::end_catch_up(&run.root, &run.id, end, &detail) {
             self.say(format!("Compass couldn't keep how the catch-up ended: {e}"));
         }

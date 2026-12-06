@@ -6699,3 +6699,19 @@ and the light theme's quieter numbers share the code gutter's grey (6.2:1).
 Line numbers on pages, asked for while 0.27.0 was going out. 0.27.0 itself needed two
 fixes before CI passed: a range loop CI's newer clippy refused, and the external work
 journal's lock (see above).
+
+## A catch-up finishes when its agent does, and closes its tab (2026-12-06)
+
+You reported that a Compass catch-up whose agent had done its work stayed open, and closing
+its tab made Compass say it hadn't finished. A catch-up ended only on a turn Cellix counted,
+which takes hearing the agent start working and then stop. Given its work as it starts
+(Claude Code's first prompt, since 0.25.5), the agent is at work before its tab joins the
+window, so that start went unheard and the turn never counted. A "Finished" (or "Stopped…")
+heard from the agent after its work went in now ends it too; "Ready" and a question don't.
+Finished, its tab closes on its own, since its notes wait in Compass.
+
+`a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_guess`, which
+failed on CI and twice in the gate here, pressed "Send instructions now" where the button
+had been on a screen read before a poll; run beside other tests, a notice moved it and the
+press missed. It now presses the button where it is. Five runs of the catch-up tests together
+passed. New test: `a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab`.

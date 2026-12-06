@@ -10155,5 +10155,12 @@
     "title": "Number a typeset page's source lines when asked, at the pane's edge",
     "test": "a_page_numbers_its_source_lines_when_asked_on_pixels",
     "passes": true
+  },
+  {
+    "id": "catch-up-finish-unheard-start",
+    "milestone": 21,
+    "title": "A catch-up finishes on its agent's turn end though its start went unheard, and closes its tab",
+    "test": "a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab",
+    "passes": true
   }
 ]

@@ -2315,6 +2315,57 @@ fn a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes() {
     });
 }
 
+/// Given the work as it starts, the agent is at it before its tab joins this window, so its
+/// start of work can go unheard; its turn's end still finishes the catch-up (it stayed
+/// "catching up" for good, and closing its tab then said it hadn't finished). Finished, its
+/// tab closes on its own: its notes wait in Compass.
+#[test]
+#[cfg(unix)]
+fn a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab() {
+    use cellix_agent::AgentState;
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "noted two");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.catch_up.as_ref().is_some_and(|run| run.work_sent()) {
+        assert!(
+            Instant::now() < deadline,
+            "its start never said the work went in"
+        );
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        app.member_index("catch-up").is_some(),
+        "its tab is open while it works"
+    );
+    // No word of working: only its turn's end.
+    std::thread::sleep(Duration::from_millis(20));
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        app.poll();
+        let said = app.message.borrow().clone();
+        if said.contains("Claude Code finished catching up: 2 notes wait for you in Compass") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never finished: {said}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.member_index("catch-up"), None, "its tab closed");
+    let ended = model::load(dir.path());
+    assert!(
+        ended
+            .iter()
+            .any(|l| l.kind == "catch_up_end" && l.title == "finished"),
+        "{ended:?}"
+    );
+    let text = until(&mut app, "said what it left", |t| t.contains("Review them")).text();
+    assert!(!text.contains("ended before it finished"), "{text}");
+}
+
 /// Try again in a window whose agents the folder's broker runs: the last catch-up's tab was
 /// closed, and the new one's agent, called as that one was, only joins this window once the
 /// broker has started it. Until then the closed tab is the last one's, not the new one's, so
@@ -2797,6 +2848,11 @@ fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_g
     let screen = agent_screen(&app);
     assert!(!screen.contains("got:"), "nothing was typed:\n{screen}");
     // The person sends it: the whole prompt is typed in, and the stand-in notes it again.
+    // Pressed where the button is now: the polls since the card was read can move it (a
+    // notice joins the foot), and a press on where it was went elsewhere.
+    let grid = until(&mut app, "still offered the button", |t| {
+        t.contains("Send instructions now")
+    });
     let (x, y) = place(&grid, "[Send instructions now]", false);
     click(&mut app, (x, y));
     let deadline = Instant::now() + Duration::from_secs(30);
