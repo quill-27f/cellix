@@ -2,6 +2,28 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.28.0] - 2026-12-06
+
+Roles live in the Agents tab, a harness is set up on a page of its own (or proposed by an agent that reads the project), open files zoom, and the Compass Brief says where a project stands with an agent's summary.
+
+### Added
+- **Roles in the Agents tab.** ROLES lists every role with where it lives (this project, yours, built in); a press starts it. **New Role…** writes a role for this project or all your projects and opens it; a right click edits it, copies it to the other place or deletes it, and a built-in one is copied before it's edited. HARNESS, above them, sets up the project's harness or, once one is approved, names its workflow and opens **Manage harness**.
+- **An approved harness writes its roles.** Approving writes `.cellix/roles/<role>.md` for the lead and each part of the workflow, with the agent it prefers, its stages and how it takes work. A role file you already have, or edited, is never overwritten.
+- **Project setup, a page of its own.** Set up and Adopt open a page instead of a terminal. An existing project chooses **Scan with an agent** or **Answer the questions**; a new one goes through its outcome and team to a Review that shows the harness in plain words and changes any part in place. Save a draft, or approve it and start the lead from the same page. A saved draft reopens on its Review; an approved harness opens read-only.
+- **An agent proposes a harness.** The built-in **Harness Architect** role reads the project (instructions, docs, plans, tests, CI, history, to-dos) and offers a proposal with its reasons, which opens on the setup page with each reason under its choice and guesses marked.
+- **Setup in a terminal takes changes too.** `cellix harness setup` shows the proposal in words and changes the objective, criteria, kinds of work, lead, workflow or a role's agent by number before `yes` saves it; `--from FILE` opens a proposal written elsewhere, and `cellix harness offer FILE` opens it in the running Cellix.
+- **Zoom for open files.** Ctrl+= and Ctrl+0, **View: Zoom In / Zoom Out / Reset Zoom** and Ctrl with the wheel zoom a Markdown or LaTeX page (words, formulas, tables, code boxes) or code (larger letters, with clicks, selections and Find on them), per tab, kept across restarts and shown in the status bar.
+- **The Brief says where a project stands.** It opens with a line built from the evidence (the objective, runs and the comparison that holds, releases, decisions) instead of the last commit; findings are grouped (what shipped, decisions and trade-offs, not pursued, validation, experiments) with their sources behind a button, and no kind is said twice.
+- **An agent's summary on the Brief.** A catch-up writes a 150–300-word summary as its last step; **Write summary** or **Update summary** asks your default agent. Compass keeps it only when every paragraph cites real facts and every number appears in them. `cellix compass brief prompt` gives an agent the facts and the instructions for a science or product project.
+
+### Changed
+- **Setting up a harness moved from Compass to the Agents tab.** Compass's sidebar no longer offers Adopt harness; the Brief says when a project has no harness, with **Set up** beside it.
+
+### Fixed
+- **A finished catch-up closes its tab.** The catch-up agent's tab stayed open after it finished, and closing it said it hadn't. It now finishes when its turn ends, even if its start of work went unheard, and its tab closes once it's had its turn on the summary.
+- **Claude Code inside Cellix opens no second Cellix.** Run in Cellix's side pane, Claude Code tried to open a Cellix pane of its own, which stayed on "Cellix". It now knows it's inside one; `/cellix <file>` opens the file in the Cellix around it.
+- **To-do and journal locks wait their turn.** A lock taken in one try could fail when a forked process still held it; locks now wait briefly and are released explicitly.
+
 ## [0.27.1] - 2026-12-06
 
 Markdown and LaTeX pages can number their lines.

@@ -337,7 +337,17 @@ In **New Workspace**, type a new folder path and choose **Create it and set up a
 For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
 **Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
 none, with **Set up** beside it.
-You can also run `cellix harness setup` from the project directory. Setup shows the harness in
+
+Setup is a page of its own, **Project setup**. An existing project's first screen offers **Scan
+with an agent** (the Harness Architect reads the project and proposes a harness, with its reasons)
+or **Answer the questions**, filled in from what Cellix could see. A new project's steps are the
+outcome (objective, kinds of work, criteria), the team (lead, workflow) and a Review that shows the
+harness in plain words, where any part changes in place: the workflow and its stages, the lead, a
+role's agent. **Save draft** writes `cellix-harness.json`; **Approve** records the revision, writes
+the roles it adds into `.cellix/roles` (an existing one is kept) and, with **Start the lead** on,
+opens the lead. An approved harness opens read-only, with **Manage harness**.
+
+Over SSH or in a script, run `cellix harness setup` from the project directory. Setup shows the harness in
 plain words (what counts as done, the kinds of work, the workflow, the roles it adds) and lets you
 change any part by its number before you type `yes` to save it: 1 the objective, 2 the criteria,
 3 the kinds of work, 4 the lead, 5 the workflow, 6 a role's agent. Run it again on a saved draft
@@ -346,10 +356,11 @@ you start or restart the lead. A separate prompt
 offers to track the project in Compass.
 
 For an existing project, an agent can read it and propose: start the **Harness Architect** role
-(in the + menu's ROLES). It reads the README, AGENTS.md and CLAUDE.md, docs, plans, tests, CI, the
+(in the Agents tab's ROLES, or the + menu's). It reads the README, AGENTS.md and CLAUDE.md, docs, plans, tests, CI, the
 history and the to-dos, writes a proposal to `.cellix/harness-draft.json` with its reasons beside
 it, and runs `cellix harness offer .cellix/harness-draft.json`, which opens it in setup in the side
-pane, each choice with the reason for it and guesses marked. Nothing is saved until you type `yes`.
+Project setup on its Review, each choice with the reason for it and guesses marked. Nothing is saved
+until you save or approve it.
 `cellix harness setup --from FILE` opens any proposal the same way.
 
 For a JSON preview, run `cellix harness survey` to describe an outcome and choose engineering, UI
@@ -817,6 +828,14 @@ at the pane's left edge, as code's are, so a reviewer or an agent can point at "
 Each row that shows something carries the source line it starts on, the caret's brighter. The choice
 is kept for every page, and the same command turns it off.
 
+**Zoom.** Ctrl+= zooms the open file in, Ctrl+0 back to 100%, and **View: Zoom Out** (or Ctrl with
+the wheel) out, per tab, as a browser does. A Markdown or LaTeX page lays its words, formulas,
+tables and code boxes out again at the larger size; code is drawn with larger letters, and clicks,
+selections and Find land on them. Each tab keeps its zoom across restarts and the status bar shows
+it. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
+110% for code on Airy rows; Settings → Row height gives more). On the cell tier the terminal's own
+zoom is the one to use, and Cellix says so.
+
 **Math.** Formulas are typeset as you write them, from pure Rust and fonts in the binary, so they
 work on a server with no TeX. Click one and its source opens with the result under it.
 
@@ -1016,7 +1035,12 @@ lists the agents with a tab here and their helpers, so a press on any row opens 
 
 The + after the tabs starts things: a terminal, any agent you have (keys 1–9), or a role. A role is
 a prompt for an agent, as a file in `.cellix/roles` or `~/.config/cellix/roles` with the agent named
-at its top; Reviewer and Tester come with Cellix. New Worktree… makes a branch of its own for an
+at its top; Reviewer, Tester and Harness Architect come with Cellix. The Agents tab lists the roles
+under ROLES, each with where it lives (this project, yours, built in): a press starts it, **New
+Role…** writes one for this project or all yours and opens it, and a right click edits, copies to
+the other place or deletes it (a built-in one is copied before it's edited). Above them, HARNESS
+sets up the project's harness or, once one is approved, names its workflow and manages it; an
+approved harness writes a role for its lead and each part of its workflow. New Worktree… makes a branch of its own for an
 agent beside the project, opens it as a workspace and starts the agent there.
 
 Agents can run agents. In a terminal of the side pane, an agent can use:

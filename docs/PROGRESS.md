@@ -6992,3 +6992,13 @@ up a harness** open the page on Adopt's first screen (a new `WorkspaceRequest::A
 which the page's builder had left going to step 1 while the Compass link was moving. The Agents
 tab's test now finds the page instead of a terminal setup. Tour scene 239 waits for "Answer the
 questions".
+
+## 2026-12-06: Release 0.28.0
+
+Roles in the Agents tab, harness-written roles, the Project setup page with the Harness
+Architect, the steerable terminal setup, page and code zoom, the Brief that says where a project
+stands with an agent's summary, the harness moved out of Compass, and the catch-up and nested
+Cellix fixes, integrated on one branch and gated together (1491 of 1491). Unverified: a real
+agent running the Harness Architect through to its offer, Start the lead against a live broker,
+a real model's summary through the new prompt, and Ctrl+= / Ctrl+0 outside terminals with the
+Kitty keyboard protocol. Next: the shared-component review items the agents logged above.
