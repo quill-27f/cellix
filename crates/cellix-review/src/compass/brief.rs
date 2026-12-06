@@ -608,6 +608,39 @@ fn describe_runtime(brief: &mut Brief, record: &super::runtime::Approved) {
         brief.findings.last_mut().unwrap().source_id = Some(format!("Receipt {}", event.request));
         brief.latest_evidence_at = brief.latest_evidence_at.max(Some(event.recorded_at));
     }
+    if let Some(signal) = &record.recurring_finding {
+        let detail = format!(
+            "Independent reviewers requested changes on {} separate tasks at the gate “{}”.",
+            signal.tasks, signal.gate
+        );
+        let receipts = signal
+            .examples
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let evidence: Vec<_> = signal
+            .examples
+            .values()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        brief.finding(
+            "Repeated review findings",
+            detail.clone(),
+            "review receipts",
+            evidence.clone(),
+        );
+        brief.findings.last_mut().unwrap().source_id =
+            Some(format!("{} / {}", record.revision, receipts));
+        brief.recommend(
+            "review-recurring-finding", "Investigate a repeated review finding",
+            &format!("{detail} Review receipts on revision {} include {receipts}.", record.revision),
+            evidence, "Identify a check that could reduce repeat corrections.",
+            "Compare the cited findings and record whether a targeted earlier check is justified, while preserving the approved gate.",
+        );
+    }
     for outcome in record.recent_outcomes.iter().take(2) {
         let detail = format!(
             "The operator accepted “{}” for its pinned revision. This receipt records the evidence at acceptance. Current artifact contents require revalidation.",

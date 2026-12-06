@@ -160,6 +160,29 @@ pub(super) fn read(root: &Path, draft: &io::Result<Proposal>) -> Option<HarnessR
         };
         recommendation_states.insert(id.to_owned(), state);
     }
+    let Ok(evaluation) = crate::harness_revisions::evaluation::evaluate(&history, &approved.id)
+    else {
+        return Some(HarnessReport::ApprovalUnavailable);
+    };
+    let recurring_finding = evaluation.recommendations.first().map(|signal| {
+        let mut tasks = std::collections::BTreeSet::new();
+        let examples = signal
+            .reviews
+            .iter()
+            .filter_map(|&key| {
+                let review = history.reviews.get(key)?;
+                tasks
+                    .insert(&review.task)
+                    .then(|| (key.to_owned(), review.evidence.path.clone()))
+            })
+            .take(3)
+            .collect();
+        RecurringFinding {
+            gate: signal.gate.to_owned(),
+            tasks: signal.affected_tasks,
+            examples,
+        }
+    });
     let contract = &approved.proposal.contract;
     Some(HarnessReport::Approved {
         objective: contract.objective.clone(),
@@ -178,6 +201,7 @@ pub(super) fn read(root: &Path, draft: &io::Result<Proposal>) -> Option<HarnessR
             coordination_count: receipts.len(),
             recent_coordination: events,
             recommendation_states,
+            recurring_finding,
             outcome_count: count,
             recent_outcomes,
         }),

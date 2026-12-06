@@ -108,6 +108,15 @@ impl Outcome {
     }
 }
 
+/// A recurring finding in independent reviews of work pinned to this revision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RecurringFinding {
+    pub gate: String,
+    pub tasks: usize,
+    /// Receipt keys and workspace-relative evidence paths, bounded for the Brief.
+    pub examples: BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Approved {
     pub revision: String,
@@ -119,6 +128,7 @@ pub struct Approved {
     pub recent_coordination: Vec<Coordination>,
     /// Native task and approval records keyed by the recommendation ID.
     pub recommendation_states: BTreeMap<String, crate::brief_actions::State>,
+    pub recurring_finding: Option<RecurringFinding>,
     pub outcome_count: usize,
     pub recent_outcomes: Vec<Outcome>,
 }

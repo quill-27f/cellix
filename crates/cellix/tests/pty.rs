@@ -5556,6 +5556,22 @@ fn revision_evaluation_links_repeated_review_findings_without_counting_task_acti
         assert_eq!(report["recommendations"].as_array().unwrap().len(), index);
         assert!(report["paid_cost_per_accepted_outcome"].is_null());
     }
+    let brief = || cli(&["compass", "brief", ".", "--json"])["brief"].clone();
+    let repeated = |brief: &Value| {
+        brief["recommendations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["title"] == "Investigate a repeated review finding")
+            .cloned()
+    };
+    let observed = brief();
+    let guidance = repeated(&observed).unwrap();
+    assert_eq!(guidance["evidence"], json!([file]));
+    let reason = guidance["reason"].as_str().unwrap();
+    for witness in [gate, revision.as_str(), "2 separate tasks", "first, second"] {
+        assert!(reason.contains(witness), "{reason}");
+    }
     let report = cli(&["harness", "evaluate", &revision]);
     assert_eq!(report["recommendations"][0]["gate"], gate);
     assert_eq!(
@@ -5563,6 +5579,7 @@ fn revision_evaluation_links_repeated_review_findings_without_counting_task_acti
         json!(["first", "second"])
     );
     assert_ne!(approve("claude"), revision);
+    assert!(repeated(&brief()).is_none());
     assert_eq!(cli(&["harness", "evaluate"])["pinned_tasks"], 0);
     assert_eq!(cli(&["harness", "evaluate", &revision]), report);
 }

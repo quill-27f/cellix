@@ -6468,3 +6468,18 @@ links the source separately from the evidence needed for acceptance. The headles
 tour exercised the portfolio at two widths and this read-only entry in scenes
 202, 215 and 244. The App assertion for the evidence requirement checks both
 parts of the sentence because the Findings column wraps it over two rows.
+
+## A repeated review finding becomes a Brief recommendation (2026-12-06)
+
+When the Harness Evaluator finds independent reviewers requesting changes at the
+same gate on separate tasks of the approved revision, the project Brief now says so
+as a finding and recommends investigating it, citing the review receipts and their
+evidence files. The recommendation keeps the approved gate; it asks whether an
+earlier targeted check would reduce the repeat corrections. Approving a newer
+revision clears it, since its receipts belong to the old one.
+
+The PTY regression `revision_evaluation_links_repeated_review_findings_without_counting_task_activity_as_acceptance`
+now also reads `cellix compass brief --json` and checks the recommendation's gate,
+revision, task count, receipts and evidence, and its absence after re-approval.
+Tour scene 257 renders it. Codex drafted this before its quota ran out; Claude
+finished, integrated and gated it.

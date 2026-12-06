@@ -2227,6 +2227,7 @@ def compass_scenes(scratch):
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
+             "257-compass-review-pattern",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *MANY_RUNS_SCENES, *MANY_SCENES]
     only = os.environ.get("TOUR_ONLY")
@@ -2332,7 +2333,7 @@ def compass_scenes(scratch):
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
-    if not only or "243-compass-approved-brief" in only.split(","):
+    if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2383,6 +2384,50 @@ def approved_brief_scene(scratch, brief):
           [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
           expect="warehouse-takeover")
+
+    only = os.environ.get("TOUR_ONLY")
+    if not only or "257-compass-review-pattern" in only.split(","):
+        review_pattern_scene(root, env, state["head"], brief)
+
+
+def review_pattern_scene(root, env, revision, brief):
+    """Two assigned reviewers report the same gate on distinct pinned work."""
+    exe = os.path.abspath(binary)
+
+    def cli(*args):
+        return subprocess.check_output([exe, *args], env=env, cwd=root, text=True, timeout=10)
+
+    def review(actor, arguments):
+        messages = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+             "capabilities": {}, "clientInfo": {"name": "tour", "version": "1"}}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/call", "params": {
+             "name": "review_assignment", "arguments": arguments}},
+        ]
+        payload = "".join(json.dumps(dict(jsonrpc="2.0", **msg)) + "\n" for msg in messages)
+        out = subprocess.check_output([exe, "mcp", "serve", "--workspace", root,
+                                      "--allow-reviews", actor], cwd=root, env=env,
+                                     text=True, input=payload, timeout=10)
+        return json.loads(out.splitlines()[-1])["result"]["structuredContent"]
+
+    subprocess.run(["git", "init", "-q", root], check=True)
+    for name in ("subtotal", "refund"):
+        filename = f"{name}-review.md"
+        with open(os.path.join(root, filename), "w") as evidence:
+            evidence.write("The invoice total differs from the ledger.\n")
+        number = cli("todo", "add", f"Reconcile {name} rows", "--owner", "engineer").strip()
+        task = json.loads(cli("harness", "pin", number, revision))["todo_id"]
+        cli("todo", "set", number, "done")
+        cli("harness", "review", "assign", name, task, name + "-qa", filename,
+            "--gate", "Reconcile every invoice in the sample.")
+        claim = review(name + "-qa", {"action": "claim", "key": name, "claim": "tour"})
+        result = review(name + "-qa", {"action": "report", "key": name, "claim": "tour",
+            "verdict": "changes_requested", "finding": "The invoice total differs from the ledger.",
+            "evidence_sha256": claim["evidence"]["sha256"]})
+        assert result["status"] == "reported"
+    shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review findings"]],
+          cwd=root, size="160x52", expect="2 separate tasks")
 
 
 def science_brief_scene(scratch, brief):
