@@ -6780,3 +6780,18 @@ disabled colour (2.6:1, shared with the + menu's greyed rows); New Role…'s men
 the pane's right edge, so "8 changed" stands beside it; the docked pane's list has no scrollbar
 when it overflows; the gap after a two-row group is 13 px more than after others; the Manage
 button's top is 7 px over its capitals and its right edge 6 px short of the trailing column.
+
+## A harness writes its project's roles (2026-12-06)
+
+Approving a harness, by `harness approve`, the survey's activate or start, or a strategy's
+activation or rollback, writes `.cellix/roles/<role>.md` for the lead and each workflow role,
+never over a file already there (`harness_revisions::roles`). Each says which agent runs it, its
+stages, the approved revision and how to take assigned work through `cellix harness native`, and
+no task. The PTY test `approving_a_harness_writes_its_roles_and_keeps_edited_ones` approves an
+independent-review harness in the real binary, finds `lead.md` (Codex, the proposed lead) and
+`reviewer.md` (Claude Code, its first preference Cellix starts), approves again and finds an
+edited reviewer kept byte for byte and a deleted lead written back, then opens the real binary's
+Agents tab and sees both as the project's under "Lead + reviewer". The unit test
+`each_role_says_its_stages_and_how_to_take_work` checks the text. Tour scene `14-agents-harness`
+now shows the roles the approval wrote. Unverified: activate-strategy and rollback write roles
+through the same call, but no test drives them.

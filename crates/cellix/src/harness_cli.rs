@@ -503,6 +503,7 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
                 }
                 let id = revisions::select_strategy(&root, &history, source, proposed)
                     .map_err(|e| e.to_string())?;
+                write_harness_roles(&root, &id);
                 serde_json::json!({"head":id,"strategy_from":target})
             }
         }
@@ -927,7 +928,32 @@ fn approve_and_track(
     // Tracking can complete independently. An interruption before approval leaves
     // an ordinary Compass workspace, and retrying an identical approval is safe.
     track_saved_harness(root, Some(&proposal))?;
-    cellix::harness_revisions::approve(root, history, proposal).map_err(|e| e.to_string())
+    let id =
+        cellix::harness_revisions::approve(root, history, proposal).map_err(|e| e.to_string())?;
+    write_harness_roles(root, &id);
+    Ok(id)
+}
+
+/// Writes the approved strategy's roles that `.cellix/roles` has no file for, and says which.
+/// The approval stands whatever happens here: a role that can't be written is said, not an
+/// error.
+#[cfg(unix)]
+fn write_harness_roles(root: &std::path::Path, revision: &str) {
+    match cellix::harness_revisions::roles::write(root, revision) {
+        Ok(written) if written.is_empty() => {}
+        Ok(written) => {
+            let names: Vec<String> = written
+                .iter()
+                .filter_map(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect();
+            eprintln!(
+                "Roles for this harness, in .cellix/roles: {}",
+                names.join(", ")
+            );
+        }
+        Err(e) => eprintln!("The harness is approved, but its roles weren't written: {e}"),
+    }
 }
 
 fn offer_harness_tracking(

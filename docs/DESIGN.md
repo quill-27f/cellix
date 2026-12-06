@@ -4733,3 +4733,29 @@ revision's evaluation. Each goes through the existing control and coordination
 commands, against the approved head and the observed coordination sequence, with
 the same reason and confirmation they ask for on their own. It is Unix-only, like
 the broker it talks to.
+
+### A harness writes its project's roles (decided 6 December 2026)
+
+Approving a harness (`cellix harness approve`, the survey's `activate` or `start`, and
+`activate-strategy` or `rollback`, which approve a strategy) writes `.cellix/roles/<role>.md` for
+the lead and each role the approved strategy's workflow names; a strategy with no workflow gets
+the lead's alone, `lead.md`. Each is an ordinary role, so the Agents tab and the + list it as the
+project's and start it as any other:
+
+- `agent`: the role's first preferred provider that Cellix starts (`claude`, `codex`, `gemini`),
+  else the lead's: the recorded logical lead, else the proposed one. With none, it's left out,
+  which is the first agent installed.
+- `name`: "Project lead" for the lead, otherwise the role's id in words ("Reviewer", "Designer").
+- `description`: its stages in a line ("leads the harness: implement, remediate", "harness stage:
+  review").
+- The body: whose part it is and the approved revision (with `cellix harness revision ID` to
+  read it), how it runs (a session of its own, or handed work by the lead), each of its stages
+  with when it comes and its outcome, and how to take assigned work: `cellix harness native
+  inbox`, then `delegate` for the lead, and `pull`, `ack` and `finish` for work of its own, with
+  `--workspace` from a linked worktree. It names no task, so it stays true as the work changes.
+
+A file already there is never written over, edited or not: approving again writes only what's
+missing, so the person's edits survive and a deleted role comes back. Files are written with
+`create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
+time that refuses a link on the way, so nothing lands outside the project. The approval stands
+whatever happens to the roles: one that can't be written is said on stderr, not an error.

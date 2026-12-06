@@ -7,6 +7,7 @@ mod leaf_completion;
 pub mod external;
 pub mod outcomes;
 pub mod reviews;
+pub mod roles;
 pub mod run_control;
 pub mod scheduler;
 pub mod stages;

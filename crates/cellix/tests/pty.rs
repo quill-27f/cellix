@@ -5259,6 +5259,85 @@ fn activating_a_strategy_candidate_preserves_all_approved_gates_and_rechecks_the
     );
 }
 
+/// Approving a harness writes a role for its lead and each role its workflow names, in
+/// `.cellix/roles`: an independent review's lead, run by the proposed lead's Codex, and its
+/// reviewer, by the first provider it prefers that Cellix starts. Approving again writes
+/// only what's missing: an edited reviewer stays byte for byte. The real binary's Agents tab
+/// then lists both as the project's, under the approved harness.
+#[test]
+#[cfg(unix)]
+fn approving_a_harness_writes_its_roles_and_keeps_edited_ones() {
+    let project = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let mut proposal =
+        cellix::harness::preview("Correct customer totals", &[], &[], Some("codex")).unwrap();
+    cellix::harness::workflow::select(&mut proposal, "independent-review").unwrap();
+    let workflow = proposal.strategy.workflow.as_mut().unwrap();
+    workflow.roles[1].preferred_providers = vec!["future-runner".into(), "claude".into()];
+    cellix::harness::save(root, &proposal).unwrap();
+    let approve = || {
+        let mut screen =
+            Screen::start_with(root, &["harness", "approve"], &[("HOME", home.path())]);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        screen.wait_exit();
+    };
+    approve();
+    let revisions = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["harness", "revisions"])
+        .env("HOME", home.path())
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let revisions: serde_json::Value = serde_json::from_slice(&revisions.stdout).unwrap();
+    let head = revisions["head"].as_str().unwrap().to_string();
+    let roles = root.join(".cellix/roles");
+    let lead = std::fs::read_to_string(roles.join("lead.md")).unwrap();
+    assert!(lead.starts_with("---\nagent: codex\n"), "{lead}");
+    assert!(lead.contains("\nname: Project lead\n"), "{lead}");
+    assert!(lead.contains(&format!("revision {head}")), "{lead}");
+    assert!(lead.contains("cellix harness native inbox"), "{lead}");
+    let reviewer = std::fs::read_to_string(roles.join("reviewer.md")).unwrap();
+    assert!(reviewer.starts_with("---\nagent: claude\n"), "{reviewer}");
+    assert!(reviewer.contains("\nname: Reviewer\n"), "{reviewer}");
+    assert!(reviewer.contains("- review (after implement, when implement reports)"));
+    assert!(
+        !reviewer.contains("Correct customer totals"),
+        "no task text"
+    );
+
+    // Edited, and the lead's file gone: approving again brings back only the lead's.
+    let edited = "---\nagent: codex\nname: Reviewer\n---\nReview it my way.\n";
+    std::fs::write(roles.join("reviewer.md"), edited).unwrap();
+    std::fs::remove_file(roles.join("lead.md")).unwrap();
+    approve();
+    assert_eq!(
+        std::fs::read(roles.join("reviewer.md")).unwrap(),
+        edited.as_bytes()
+    );
+    assert_eq!(
+        std::fs::read_to_string(roles.join("lead.md")).unwrap(),
+        lead
+    );
+
+    // The Agents tab lists them, the project's own, under the approved harness.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(root, &[], &env);
+    screen.wait_for("cellix-harness.json");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"List Agents");
+    screen.wait_for("Agent: List Agents");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_gone("Type to search");
+    screen.wait_for("Lead + reviewer");
+    screen.wait_for("Project lead");
+    screen.wait_for("this project");
+}
+
 #[test]
 #[cfg(unix)]
 fn workflow_stages_follow_pinned_evidence_and_scoped_review_findings_across_restart() {

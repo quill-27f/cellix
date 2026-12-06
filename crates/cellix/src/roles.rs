@@ -102,7 +102,7 @@ fn body(text: &str) -> &str {
 }
 
 /// A file's name as a role's: words parted by `-` or `_`, the first capitalised.
-fn title(stem: &str) -> String {
+pub(crate) fn title(stem: &str) -> String {
     let words = stem.replace(['-', '_'], " ");
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |first| {

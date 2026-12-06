@@ -10218,5 +10218,19 @@
     "title": "The Agents tab's HARNESS sets one up, or manages the one approved with its workflow, state, lead and revision",
     "test": "the_harness_group_sets_one_up_or_manages_the_one_approved",
     "passes": true
+  },
+  {
+    "id": "harness-writes-roles",
+    "milestone": 15,
+    "title": "Approving a harness writes a role file for its lead and each workflow role, never over one that's there",
+    "test": "approving_a_harness_writes_its_roles_and_keeps_edited_ones",
+    "passes": true
+  },
+  {
+    "id": "harness-role-text",
+    "milestone": 15,
+    "title": "A harness role names its stages, the revision and how to take assigned work, with no task text",
+    "test": "each_role_says_its_stages_and_how_to_take_work",
+    "passes": true
   }
 ]
