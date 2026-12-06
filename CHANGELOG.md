@@ -2,6 +2,13 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.27.1] - 2026-12-06
+
+Markdown and LaTeX pages can number their lines.
+
+### Added
+- **Line numbers on pages.** **View: Toggle Line Numbers on Pages** numbers a typeset Markdown or LaTeX page's source lines beside it, as code's are, so you or an agent can point at "line 42" of a paper. Each row that shows something carries the line it starts on, in the page's own font, the caret's line brighter; rows the page keeps empty carry none. The choice is kept for every page, and the same command turns it off.
+
 ## [0.27.0] - 2026-12-06
 
 Each project gets a harness of its own: a short survey proposes how its agents should work and what counts as done, Compass opens on a Brief that says where the project stands and what to do next, and the work it recommends goes to your Claude Code and Codex sessions, or to a client like Claude Desktop, under one project state.

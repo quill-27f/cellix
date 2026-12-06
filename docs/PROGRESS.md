@@ -6693,3 +6693,9 @@ one is the caret's source line. Left for later from that review: a number stands
 row's baseline, a few pixels under a large heading's and above a display equation's
 axis; labels such as "Abstract", "References" and a folded preamble carry no number;
 and the light theme's quieter numbers share the code gutter's grey (6.2:1).
+
+## Release 0.27.1 (2026-12-06)
+
+Line numbers on pages, asked for while 0.27.0 was going out. 0.27.0 itself needed two
+fixes before CI passed: a range loop CI's newer clippy refused, and the external work
+journal's lock (see above).
