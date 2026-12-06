@@ -4594,6 +4594,31 @@ gates. Existing histories without an intent keep their original native To-do
 state. Older readers of the native To-do log skip its new event. The current
 To-dos view supplies its journal cursor for incremental replay.
 
+### Setup you can steer, and an agent that proposes
+
+Setup no longer prints the proposal's JSON and asks "Save? yes". It shows the harness in plain
+words, in short lines a narrow side pane shows whole (`cellix::harness_setup::summary`): the
+objective, the project's own criteria, the kinds of work and how many checks they add, the
+workflow and its stages, and the roles it will add with their agents. Numbered changes edit the
+proposal in place (`harness_setup::change`); one that leaves it invalid is undone and says why.
+`yes` saves and Enter cancels, as before, so a script that piped `yes` still works. The library
+module is shared with the Project setup page.
+
+Setup on a workspace with a saved draft opens that draft, and its changes are saved over it only
+while the file is still the one loaded (`harness::replace`); someone else's edit meanwhile is
+refused, not overwritten. On a harness approved as it's saved, setup goes straight to its last
+step, where the lead is started or restarted (`start claude`, `restart codex`); there is nothing
+to review, and Manage harness is in the Agents tab. (A first version sent it to Manage, which
+cut off starting the lead from setup; the lead-start tests caught it.)
+Without a terminal (a script) setup says what it said before.
+
+`harness setup --from FILE` opens a proposal written elsewhere in the same review, with the
+proposer's reasons from `FILE`'s `.reasons.json` sibling shown as "why:" under each choice.
+`harness offer FILE` asks the Cellix serving the folder to open that in its side pane; the file
+must be a valid proposal inside the workspace. The built-in Harness Architect role reads the
+project, writes `.cellix/harness-draft.json` with `harness preview` and its reasons, and offers
+it; it saves and approves nothing.
+
 ### Starting the native lead from a reviewed survey
 
 On Unix the operator can pair activation with a grant to open a single idle Claude

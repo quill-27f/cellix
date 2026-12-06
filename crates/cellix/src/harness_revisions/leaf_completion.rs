@@ -147,7 +147,7 @@ impl Intent {
             ),
         };
         let mut file = open_work_log(&workspace.path, Some(workspace))?;
-        file.try_lock().map_err(io::Error::other)?;
+        let _held = Held::acquire(file.try_clone()?)?;
         let log = read_work_log(file.try_clone()?)?;
         let matches_prefix = |log: &super::WorkLog| {
             log.bytes
@@ -214,6 +214,38 @@ pub fn synchronize(root: &Path, task: &str, attempt: u32) -> io::Result<String> 
         Ok(false)
     })?;
     Ok(status)
+}
+
+/// The journal's lock, released explicitly when it's dropped: a process another thread forks
+/// between our open and its exec holds a copy of the descriptor, and an flock belongs to the
+/// open file, so closing ours alone could leave the next finish blocked until that child
+/// execs. A finish that meets the lock held waits a moment for it.
+struct Held(File);
+
+impl Held {
+    fn acquire(file: File) -> io::Result<Self> {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::other(
+                        "The workspace's To-do log is busy. Try again.",
+                    ));
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 #[cfg(test)]

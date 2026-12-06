@@ -326,8 +326,20 @@ have is overwritten.
 
 In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
 For an existing workspace, choose **Adopt harness** in Compass or the command palette.
-You can also run `cellix harness setup` from the project directory. Review the proposed configuration
-and type `yes` to save it. A separate prompt offers to track the project in Compass.
+You can also run `cellix harness setup` from the project directory. Setup shows the harness in
+plain words (what counts as done, the kinds of work, the workflow, the roles it adds) and lets you
+change any part by its number before you type `yes` to save it: 1 the objective, 2 the criteria,
+3 the kinds of work, 4 the lead, 5 the workflow, 6 a role's agent. Run it again on a saved draft
+and it opens where you left off; on an approved harness it goes straight to its last step, where
+you start or restart the lead. A separate prompt
+offers to track the project in Compass.
+
+For an existing project, an agent can read it and propose: start the **Harness Architect** role
+(in the + menu's ROLES). It reads the README, AGENTS.md and CLAUDE.md, docs, plans, tests, CI, the
+history and the to-dos, writes a proposal to `.cellix/harness-draft.json` with its reasons beside
+it, and runs `cellix harness offer .cellix/harness-draft.json`, which opens it in setup in the side
+pane, each choice with the reason for it and guesses marked. Nothing is saved until you type `yes`.
+`cellix harness setup --from FILE` opens any proposal the same way.
 
 For a JSON preview, run `cellix harness survey` to describe an outcome and choose engineering, UI
 or scientific work. Scientific projects can target experiments, publication,

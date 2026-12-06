@@ -6728,3 +6728,23 @@ through `cellix open`. `cellix pane` also exits quietly when `CELLIX_HELD` is se
 for a side question. Tests: the mod's `inside Cellix the mod starts no second Cellix…`
 (`claude plugin test`, 15 of 15) and `a_side_question_leaves_every_hook_quiet`, which now
 runs `cellix pane` with `CELLIX_HELD` too.
+
+## Setup you can steer, and the Harness Architect (2026-12-06)
+
+The approved plan's third item. Setup shows the harness in words and takes numbered changes
+before `yes` saves it; a saved draft reopens, and an approved harness goes straight to its last
+step, where the lead starts (sending it to Manage, as first built and planned, cut off
+`start claude` and `restart` from setup, which three lead-start tests caught).
+`setup --from` opens an agent's proposal with its reasons, `harness offer` opens it in the
+running Cellix, and the built-in Harness Architect role reads a project and offers its proposal.
+The plan said Enter would save; it still cancels and `yes` saves, so nothing is saved by a
+stray Enter and scripts keep working.
+
+Tests: `setup_reviews_and_changes_a_proposal_before_saving` (PTY: no JSON shown; each change;
+a wrong number; save; the draft reopens and Enter leaves it byte for byte; an approved harness
+goes to its last step; `--from` with reasons; an invalid draft refused) and
+`an_offered_proposal_opens_in_setup_in_the_running_cellix` (outside the workspace and invalid
+files refused). `harness_setup_previews_inferred_modules…` now checks the transcript shows the
+proposal in words, not JSON, and `pty_adopt_harness_reopens…` walks through the reopened
+draft, as do the two lead-start tests (`reach_activation`). Unverified: a real agent
+running the Harness Architect role end to end (the role's commands are each tested).

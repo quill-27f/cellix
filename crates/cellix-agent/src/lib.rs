@@ -109,6 +109,12 @@ pub enum Request {
         link: String,
         started: Sender<String>,
     },
+    /// `cellix harness offer <proposal>`: an agent's proposed harness, opened in setup's
+    /// review for the person. `opened` says it opened, or why not.
+    HarnessSetup {
+        path: PathBuf,
+        opened: Sender<String>,
+    },
     /// The socket thread already emptied the shared list.
     CommentsTaken,
     Agent(AgentEvent),
@@ -315,6 +321,14 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
             let path = PathBuf::from(path);
             ask(requests, Request::Open { path, opened });
             // A Cellix too busy to answer in time still opens it when it gets to it.
+            Ok(answer
+                .recv_timeout(ANSWER_TIME)
+                .unwrap_or_else(|_| "ok".to_string()))
+        }
+        (Some("harness-setup"), Some(path)) => {
+            let (opened, answer) = channel();
+            let path = PathBuf::from(path.trim());
+            ask(requests, Request::HarnessSetup { path, opened });
             Ok(answer
                 .recv_timeout(ANSWER_TIME)
                 .unwrap_or_else(|_| "ok".to_string()))

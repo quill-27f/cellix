@@ -118,7 +118,7 @@ impl Participant {
                 ".gitignore",
                 OFlags::RDWR | OFlags::CREATE | OFlags::APPEND,
             )?;
-            ignore.try_lock().map_err(io::Error::other)?;
+            let _held = Held::acquire(ignore.try_clone()?)?;
             let mut contents = String::new();
             if (&mut ignore).take(32769).read_to_string(&mut contents)? > 32768 {
                 return Err(io::Error::other("Ignore file is too large."));

@@ -4126,6 +4126,9 @@ fn pty_adopt_harness_reopens_the_saved_contract_and_preserves_existing_work() {
     screen.send(b"Adopt harness");
     screen.wait_for("Workspace: Adopt harness");
     screen.send(b"\r");
+    // The saved draft opens for review where it was left; yes keeps it unchanged.
+    screen.wait_for("Draft saved, not approved");
+    screen.send(b"yes\r");
     screen.wait_for("Track this workspace");
     screen.send(b"\r");
     assert_eq!(std::fs::read(stored).unwrap(), original);
@@ -7373,7 +7376,7 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
     cellix::harness::save(&root, &proposal).unwrap();
     let choose = |choice: &[u8], result: &str, success: bool| {
         let mut setup = Screen::start_with(&root, &["harness", "setup"], &env);
-        setup.wait_for("Type activate");
+        reach_activation(&mut setup);
         setup.send(choice);
         setup.wait_for(result);
         assert_eq!(setup.wait_end().success(), success);
@@ -7610,7 +7613,7 @@ else:
         .unwrap();
         assert!(invalid.contains("no matching unused operator grant"));
         let mut setup = Screen::start_with(&root, &["harness", "setup"], &env);
-        setup.wait_for("Type activate");
+        reach_activation(&mut setup);
         setup.send(b"start codex\r");
         let args = home.path().join("args");
         if endpoint.is_empty() {
@@ -7631,7 +7634,7 @@ else:
                 ]
             );
             let mut again = Screen::start_with(&root, &["harness", "setup"], &env);
-            again.wait_for("Type activate");
+            reach_activation(&mut again);
             again.send(b"start codex\r");
             again.wait_for("broker recorded opening");
             again.wait_exit();
@@ -7860,4 +7863,211 @@ fn managing_the_project_uses_its_approved_head_for_pause_resume_and_leadership()
         json("leadership")["coordination"]["availability"]["claude"],
         "available"
     );
+}
+
+/// Setup shows the harness in plain words, not its JSON, and each numbered change works
+/// before anything is saved: the objective, a criterion, the lead, the workflow and a role's
+/// agent. Run again, the saved draft reopens where it was left, and Enter leaves it as it
+/// was; an approved harness opens Manage instead; and `--from` opens a proposal written
+/// elsewhere in the same review, refusing one that isn't valid.
+#[test]
+#[cfg(unix)]
+fn setup_reviews_and_changes_a_proposal_before_saving() {
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let file = root.join(cellix::harness::FILE_NAME);
+    let mut setup = Screen::start_with(&root, &["harness", "setup"], &env);
+    setup.wait_for("What outcome");
+    setup.send(b"Import supplier invoices\r");
+    setup.wait_for("Which kinds");
+    setup.send(b"engineering\r");
+    setup.wait_for("What measurable");
+    setup.send(b"Every invoice reconciles\r");
+    setup.wait_for("Save this proposal");
+    let shown = setup.contents();
+    assert!(!shown.contains("schema_version"), "no JSON:\n{shown}");
+    assert!(shown.contains("Roles it adds"), "{shown}");
+    assert!(!file.exists());
+    let step = |screen: &mut Screen, keys: &[(&[u8], &str)]| {
+        for (send, then) in keys {
+            screen.send(send);
+            screen.wait_for(then);
+        }
+    };
+    step(
+        &mut setup,
+        &[
+            (b"4\r", "Lead: claude, codex"),
+            (b"codex\r", "Lead changed."),
+            (b"5\r", "Workflow:"),
+            (b"2\r", "Workflow changed."),
+            (b"6\r", "Which role?"),
+            (b"1\r", "Its agent"),
+            (b"claude\r", "Reviewer changed."),
+            (b"2\r", "Type a criterion"),
+            (b"Mismatches name their line\r", "Criterion added."),
+            (b"1\r", "New objective"),
+            (
+                b"Import and reconcile supplier invoices\r",
+                "Objective changed.",
+            ),
+            (b"7\r", "isn't one of the changes"),
+            (b"yes\r", "Saved cellix-harness.json"),
+        ],
+    );
+    setup.send(b"\r");
+    setup.wait_exit();
+    let saved = cellix::harness::read_file(&file).unwrap();
+    assert_eq!(
+        saved.contract.objective,
+        "Import and reconcile supplier invoices"
+    );
+    assert_eq!(
+        saved.contract.acceptance_criteria,
+        ["Every invoice reconciles", "Mismatches name their line"]
+    );
+    assert_eq!(saved.strategy.preferred_lead.as_deref(), Some("codex"));
+    let flow = saved.strategy.workflow.as_ref().unwrap();
+    assert_eq!(flow.id, "independent-review");
+    let reviewer = flow.roles.iter().find(|r| r.id == "reviewer").unwrap();
+    assert_eq!(reviewer.preferred_providers, ["claude"]);
+    // The draft reopens; Enter leaves it byte for byte.
+    let bytes = std::fs::read(&file).unwrap();
+    let mut again = Screen::start_with(&root, &["harness", "setup"], &env);
+    again.wait_for("Draft saved, not approved");
+    again.send(b"\r");
+    again.wait_for("as it was");
+    again.wait_exit();
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    // Approved as it is, setup goes straight to its last step, where the lead starts.
+    let mut approve = Screen::start_with(&root, &["harness", "approve"], &env);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    let mut approved = Screen::start_with(&root, &["harness", "setup"], &env);
+    approved.wait_for("Type activate");
+    assert!(!approved.contents().contains("Draft saved"));
+    approved.send(b"\r");
+    approved.wait_exit();
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    // A proposal written elsewhere opens in the same review.
+    let other = tempfile::tempdir().unwrap();
+    let other_root = dunce::canonicalize(other.path()).unwrap();
+    let draft = other_root.join("draft.json");
+    let proposal =
+        cellix::harness::preview("Reproduce the baseline", &["science"], &[], None).unwrap();
+    std::fs::write(&draft, serde_json::to_vec(&proposal).unwrap()).unwrap();
+    std::fs::write(
+        other_root.join("draft.reasons.json"),
+        r#"{"objective":"From PLAN.md.","lead":"A guess: recent commits came from Codex."}"#,
+    )
+    .unwrap();
+    let mut from = Screen::start_with(
+        &other_root,
+        &["harness", "setup", "--from", "draft.json"],
+        &env,
+    );
+    from.wait_for("Proposed, not saved yet");
+    // The proposer's reasons stand under what they're for.
+    let shown = from.contents();
+    assert!(shown.contains("why: From PLAN.md."), "{shown}");
+    assert!(
+        shown.contains("why: A guess: recent commits came from Codex."),
+        "{shown}"
+    );
+    from.send(b"yes\r");
+    from.wait_for("Saved cellix-harness.json");
+    from.send(b"\r");
+    from.wait_exit();
+    let saved = cellix::harness::read_file(&other_root.join(cellix::harness::FILE_NAME)).unwrap();
+    assert_eq!(saved.contract.objective, "Reproduce the baseline");
+    std::fs::write(&draft, "{\"not\":\"a proposal\"}").unwrap();
+    let mut bad = Screen::start_with(
+        &other_root,
+        &["harness", "setup", "--from", "draft.json"],
+        &env,
+    );
+    bad.wait_for("isn't a proposal Cellix accepts");
+    assert!(!bad.wait_end().success());
+}
+
+/// `cellix harness offer`, as the Harness Architect runs it: the running Cellix opens the
+/// proposal in setup's review in its side pane, for the person to change and save. One
+/// outside the workspace, or not a valid proposal, is refused and nothing opens.
+#[test]
+#[cfg(unix)]
+fn an_offered_proposal_opens_in_setup_in_the_running_cellix() {
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
+    let proposal =
+        cellix::harness::preview("Reconcile invoices", &["engineering"], &[], None).unwrap();
+    std::fs::write(
+        root.join(".cellix/harness-draft.json"),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let mut screen = Screen::start_with(&root, &[], &[("XDG_CACHE_HOME", cache.path())]);
+    screen.wait_for("hello.txt");
+    let offer = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["harness", "offer", file])
+            .current_dir(&root)
+            .env("XDG_CACHE_HOME", cache.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("draft.json");
+    std::fs::write(&outside, serde_json::to_vec(&proposal).unwrap()).unwrap();
+    let refused = offer(outside.to_str().unwrap());
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("in this workspace"), "{said}");
+    std::fs::write(root.join("bad.json"), "{}").unwrap();
+    let bad = offer("bad.json");
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("isn't a proposal"));
+    let opened = offer(".cellix/harness-draft.json");
+    let said = String::from_utf8_lossy(&opened.stdout).into_owned();
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    assert!(said.contains("Opened the proposal"), "{said}");
+    screen.wait_for("Proposed, not saved yet");
+    drop(screen);
+    let _ = Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}
+
+/// Takes setup to its last step, "Type activate": a saved draft that isn't approved opens
+/// for review first, and is kept as it is.
+#[cfg(unix)]
+fn reach_activation(setup: &mut Screen) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let shown = setup.contents();
+        if shown.contains("Type activate") {
+            return;
+        }
+        if shown.contains("Type yes to save") {
+            setup.send(b"yes\r");
+            setup.wait_for("Type activate");
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "setup never reached activation:\n{shown}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

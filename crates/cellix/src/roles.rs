@@ -14,6 +14,10 @@ use cellix_agent::context::front_matter;
 const BUILT_IN: &[(&str, &str)] = &[
     ("reviewer", include_str!("../roles/reviewer.md")),
     ("tester", include_str!("../roles/tester.md")),
+    (
+        "harness-architect",
+        include_str!("../roles/harness-architect.md"),
+    ),
 ];
 
 /// Where a role was found.
@@ -207,7 +211,8 @@ mod tests {
             [
                 ("Tester", Source::Project),
                 ("Planner", Source::Person),
-                ("Reviewer", Source::BuiltIn)
+                ("Reviewer", Source::BuiltIn),
+                ("Harness Architect", Source::BuiltIn)
             ]
         );
         assert_eq!(roles[0].prompt, "Run make check.");
@@ -217,7 +222,7 @@ mod tests {
             .into_iter()
             .map(|r| r.name)
             .collect();
-        assert_eq!(built, ["Reviewer", "Tester"]);
+        assert_eq!(built, ["Reviewer", "Tester", "Harness Architect"]);
     }
 
     #[test]

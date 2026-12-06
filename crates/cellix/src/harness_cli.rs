@@ -4,10 +4,13 @@ mod external;
 #[cfg(unix)]
 mod native;
 use super::workspace_root;
+use cellix::harness_setup as review;
 use std::io::Read;
 use std::process::ExitCode;
 
 const HARNESS_HELP: &str = "Usage: cellix harness setup [--choose-strategy]
+       cellix harness setup --from PROPOSAL
+       cellix harness offer PROPOSAL
        cellix harness survey [--choose-strategy]
        cellix harness manage
        cellix harness workflow show PARENT_TASK
@@ -76,6 +79,25 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                 if matches!(options, [] | ["--choose-strategy"]) =>
             {
                 harness_survey(*mode == "setup", !options.is_empty())
+            }
+            ["setup", "--from", file] => harness_setup_from(file),
+            ["offer", file] => {
+                // Checked here, so an agent hears what's wrong with its proposal at once.
+                read_file(Path::new(file))
+                    .map_err(|e| format!("{file} isn't a proposal Cellix accepts: {e}"))?;
+                let path = std::path::absolute(file).map_err(|e| e.to_string())?;
+                let root = workspace_root(None).map_err(|e| e.to_string())?;
+                let mut tried = cellix_agent::hook::workspaces(&root);
+                tried.dedup();
+                let line = format!("harness-setup {}", path.display());
+                let answer = tried
+                    .iter()
+                    .find_map(|root| cellix_agent::request(root, &line).ok())
+                    .ok_or("no running Cellix for this workspace to show it in")?;
+                match answer.strip_prefix("error: ") {
+                    Some(why) => Err(why.to_string()),
+                    None => Ok(answer),
+                }
             }
             #[cfg(unix)]
             ["workflow", rest @ ..] => workflow_command(rest),
@@ -1027,9 +1049,7 @@ fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> 
         match report.existing_proposal {
             "valid" => {
                 let current = read_file(Path::new(FILE_NAME)).map_err(|e| e.to_string())?;
-                writeln!(err, "Existing proposal in {FILE_NAME}").map_err(|e| e.to_string())?;
-                let json = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())?;
-                return offer_harness_tracking(&current, &json, &mut input, &mut err);
+                return existing_draft(&root, current, &mut input, &mut err);
             }
             "absent" => (),
             state => return Err(format!("existing {FILE_NAME} is {state}")),
@@ -1147,38 +1167,15 @@ fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> 
     if !setup {
         return Ok(json);
     }
-    let selection = proposal.strategy.workflow.as_ref().map_or_else(
-        || "Single lead".to_owned(),
-        |flow| {
-            use cellix::harness::workflow::{Execution, StageOutcome};
-            let mut summary = format!(
-                "{} v{} · {} stages",
-                flow.id,
-                flow.version,
-                flow.stages.len()
-            );
-            if let Some(stage) = flow.stages.iter().find(|stage| {
-                stage
-                    .when
-                    .as_ref()
-                    .is_some_and(|c| c.outcome == StageOutcome::Reported)
-                    && flow
-                        .roles
-                        .iter()
-                        .any(|r| r.id == stage.role && r.execution == Execution::SeparateSession)
-            }) {
-                summary.push_str(&format!(
-                    "\nA separate {} can inspect reported work.",
-                    stage.role
-                ));
-            }
-            summary
-        },
-    );
-    let confirm = ask(&format!(
-        "{json}\nSelected workflow · {selection}\nSave this proposal to {FILE_NAME}?\nType yes to save. Press Enter to cancel."
-    ))?;
-    if !confirm.eq_ignore_ascii_case("yes") {
+    let _ = json;
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    if !review_proposal(
+        &folder_name(&root),
+        &mut proposal,
+        "Draft, not saved yet",
+        None,
+        &mut ask,
+    )? {
         return Ok("Setup cancelled.".into());
     }
     let saved = if save(Path::new("."), &proposal).map_err(|e| e.to_string())? {
@@ -1187,6 +1184,170 @@ fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> 
         format!("{FILE_NAME} already contains this proposal.")
     };
     offer_harness_tracking(&proposal, &saved, &mut input, &mut err)
+}
+
+/// A workspace folder's name, as setup calls the project.
+fn folder_name(root: &std::path::Path) -> String {
+    root.file_name().map_or_else(
+        || root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// One answer read from the person, after `question` on the diagnostic stream.
+fn ask_line(
+    input: &mut impl std::io::BufRead,
+    err: &mut impl std::io::Write,
+    question: &str,
+) -> Result<String, String> {
+    use std::io::{BufRead, Read};
+    write!(err, "{question}\n> ")
+        .and_then(|()| err.flush())
+        .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    let size = input
+        .by_ref()
+        .take(4099)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    if size == 0 || line.trim() == ":cancel" {
+        return Err("survey cancelled".into());
+    }
+    if size == 4099 || line.trim_end_matches(['\r', '\n']).len() > 4096 {
+        return Err("survey answer exceeds 4096 bytes".into());
+    }
+    Ok(line.trim().to_owned())
+}
+
+/// Setup's review: the proposal in plain words and numbered changes, until the person types
+/// yes, which saves, or cancels. A change's result is said over the next summary.
+fn review_proposal(
+    name: &str,
+    proposal: &mut cellix::harness::Proposal,
+    state: &str,
+    reasons: Option<&serde_json::Value>,
+    ask: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<bool, String> {
+    use cellix::harness::FILE_NAME;
+    let mut note = String::new();
+    loop {
+        // What the last change did stands just over the question, where it's still in view.
+        let answer = ask(&format!(
+            "{}\n\n{}\n{note}Save this proposal to {FILE_NAME}?\nType yes to save, a number to change something, or press Enter to cancel.",
+            review::summary(name, proposal, state, reasons),
+            review::CHANGES,
+        ))?;
+        match answer.as_str() {
+            yes if yes.eq_ignore_ascii_case("yes") => return Ok(true),
+            "" | "no" | "cancel" => return Ok(false),
+            choice => note = format!("{}\n", review::change(proposal, choice, ask)?),
+        }
+    }
+}
+
+/// The revision a workspace approved, when the saved proposal is exactly it.
+#[cfg(unix)]
+fn approved_as_saved(root: &std::path::Path, current: &cellix::harness::Proposal) -> bool {
+    let Ok(history) = cellix::harness_revisions::History::read(root) else {
+        return false;
+    };
+    history
+        .head()
+        .and_then(|id| history.revision(id).ok())
+        .is_some_and(|revision| revision.proposal == *current)
+}
+
+/// Setup on a workspace that already has a proposal. One approved as it is goes to the last
+/// step, where its lead starts; a draft opens for review where it was left, and its changes are
+/// saved over it. Without a terminal it's said as before, for
+/// scripts.
+fn existing_draft(
+    root: &std::path::Path,
+    current: cellix::harness::Proposal,
+    input: &mut impl std::io::BufRead,
+    err: &mut impl std::io::Write,
+) -> Result<String, String> {
+    use cellix::harness::FILE_NAME;
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        writeln!(err, "Existing proposal in {FILE_NAME}").map_err(|e| e.to_string())?;
+        let json = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())?;
+        return offer_harness_tracking(&current, &json, input, err);
+    }
+    // An approved harness, as it was approved, goes straight to its last step, where its
+    // lead is started or restarted; there's nothing to review, and Manage harness is in the
+    // Agents tab.
+    #[cfg(unix)]
+    if approved_as_saved(root, &current) {
+        return offer_harness_tracking(&current, &format!("Kept {FILE_NAME}."), input, err);
+    }
+    let bytes = serde_json::to_vec(&current).map_err(|e| e.to_string())?;
+    let mut edited = cellix::harness::parse(&bytes)?;
+    let keep = review_proposal(
+        &folder_name(root),
+        &mut edited,
+        "Draft saved, not approved",
+        None,
+        &mut |q: &str| ask_line(input, err, q),
+    )?;
+    if !keep {
+        return Ok("Setup cancelled. The saved draft is as it was.".into());
+    }
+    let said = if edited == current {
+        format!("Kept {FILE_NAME}.")
+    } else {
+        cellix::harness::replace(root, &current, &edited).map_err(|e| e.to_string())?;
+        format!("Saved the changes to {FILE_NAME}.")
+    };
+    offer_harness_tracking(&edited, &said, input, err)
+}
+
+/// `harness setup --from FILE`: a proposal written elsewhere, as by the Harness Architect,
+/// opened in setup's review. It's saved as the workspace's draft, over a draft that was
+/// there, and then offered for approval as any setup is.
+fn harness_setup_from(file: &str) -> Result<String, String> {
+    use cellix::harness::{FILE_NAME, read_file, replace, save};
+    let root = workspace_root(None).map_err(|e| e.to_string())?;
+    let mut proposal = read_file(std::path::Path::new(file))
+        .map_err(|e| format!("{file} isn't a proposal Cellix accepts: {e}"))?;
+    let previous = match read_file(&root.join(FILE_NAME)) {
+        Ok(saved) => Some(saved),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("existing {FILE_NAME}: {error}")),
+    };
+    // The proposer's reasons, kept beside it as `<name>.reasons.json`, when it left any.
+    let reasons: Option<serde_json::Value> = {
+        let path = std::path::Path::new(file);
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        stem.map(|stem| path.with_file_name(format!("{stem}.reasons.json")))
+            .and_then(|p| std::fs::read(p).ok())
+            .filter(|bytes| bytes.len() <= 16 * 1024)
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    };
+    let mut input = std::io::stdin().lock();
+    let mut err = std::io::stderr().lock();
+    let keep = review_proposal(
+        &folder_name(&root),
+        &mut proposal,
+        "Proposed, not saved yet",
+        reasons.as_ref(),
+        &mut |q: &str| ask_line(&mut input, &mut err, q),
+    )?;
+    if !keep {
+        return Ok("Setup cancelled. Nothing was saved.".into());
+    }
+    let said = match &previous {
+        None => {
+            save(&root, &proposal).map_err(|e| e.to_string())?;
+            format!("Saved {FILE_NAME}.")
+        }
+        Some(saved) if *saved == proposal => format!("{FILE_NAME} already holds this proposal."),
+        Some(saved) => {
+            replace(&root, saved, &proposal).map_err(|e| e.to_string())?;
+            format!("Saved {FILE_NAME} over the earlier draft.")
+        }
+    };
+    offer_harness_tracking(&proposal, &said, &mut input, &mut err)
 }
 
 /// Add the reviewed project context to the native provider's SessionStart

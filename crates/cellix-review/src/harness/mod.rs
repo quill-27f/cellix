@@ -416,6 +416,33 @@ fn read_bounded(file: std::fs::File, limit: usize) -> io::Result<Vec<u8>> {
 
 /// Return whether this call created the portable file. Existing proposals are
 /// compared as typed values so hand-formatted JSON survives repeated adoption.
+/// Replaces the workspace's saved proposal with `next`, only while it is still `previous`:
+/// a draft changed in setup is saved over the draft it was loaded from, and a file someone
+/// changed meanwhile is left alone and said to have changed.
+pub fn replace(root: &Path, previous: &Proposal, next: &Proposal) -> io::Result<()> {
+    let target = root.join(FILE_NAME);
+    if &read_file(&target)? != previous {
+        return Err(io::Error::other(
+            "the saved proposal changed while it was being reviewed",
+        ));
+    }
+    let mut bytes = serde_json::to_vec_pretty(next)?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_BYTES {
+        bytes = serde_json::to_vec(next)?;
+    }
+    parse(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(".cellix-harness-")
+        .tempfile_in(root)?;
+    staged.write_all(&bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(&target).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    std::fs::File::open(root)?.sync_all()?;
+    Ok(())
+}
+
 pub fn save(root: &Path, proposal: &Proposal) -> io::Result<bool> {
     let target = root.join(FILE_NAME);
     let existing = || -> io::Result<bool> {

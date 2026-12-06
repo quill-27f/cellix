@@ -11991,6 +11991,28 @@ impl App {
         }
     }
 
+    /// A harness an agent proposed, opened in setup's review in the side pane, where the
+    /// person changes and saves it: only a file inside this workspace. Says what came of it.
+    fn offer_harness(&mut self, path: &std::path::Path) -> String {
+        let root = self.workspace.root().to_path_buf();
+        let Ok(file) = dunce::canonicalize(path) else {
+            return format!("error: no proposal at {}", path.display());
+        };
+        let here = dunce::canonicalize(&root).unwrap_or(root);
+        if !file.starts_with(&here) || !file.is_file() {
+            return "error: the proposal must be a file in this workspace".into();
+        }
+        let file = file.to_string_lossy().into_owned();
+        let args = ["setup".to_string(), "--from".to_string(), file];
+        match self.project_harness_terminal("Project setup", &args) {
+            Some(serial) => {
+                self.harness_survey_session = Some(serial);
+                "Opened the proposal in Cellix's setup, for the person to review".into()
+            }
+            None => format!("error: {}", self.message.borrow()),
+        }
+    }
+
     pub(crate) fn schedule_brief(&mut self, revision: String, ids: Vec<String>) {
         let mut args = vec!["schedule-brief".into(), revision];
         args.extend(ids);
@@ -17261,6 +17283,9 @@ impl App {
                     }
                 };
                 let _ = opened.send(answer);
+            }
+            Request::HarnessSetup { path, opened } => {
+                let _ = opened.send(self.offer_harness(&path));
             }
             Request::Review { link, started } => {
                 self.review_remote(&link);

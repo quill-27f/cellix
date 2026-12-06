@@ -10162,5 +10162,19 @@
     "title": "A catch-up finishes on its agent's turn end though its start went unheard, and closes its tab",
     "test": "a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab",
     "passes": true
+  },
+  {
+    "id": "harness-setup-review",
+    "milestone": 24,
+    "title": "Setup shows the harness in words and changes any part before saving; drafts reopen, approved harnesses open Manage",
+    "test": "setup_reviews_and_changes_a_proposal_before_saving",
+    "passes": true
+  },
+  {
+    "id": "harness-offer",
+    "milestone": 24,
+    "title": "An agent's proposed harness opens in the running Cellix's setup, with its reasons",
+    "test": "an_offered_proposal_opens_in_setup_in_the_running_cellix",
+    "passes": true
   }
 ]

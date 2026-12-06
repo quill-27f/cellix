@@ -2214,7 +2214,13 @@ fn harness_setup_previews_inferred_modules_before_saving_and_reopens_existing_wo
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let transcript = String::from_utf8(saved.stderr).unwrap();
     assert!(transcript.contains("paper/main.tex"));
-    assert!(transcript.contains(String::from_utf8_lossy(&bytes).trim_end()));
+    // The proposal is shown in plain words, not as the JSON that's saved.
+    assert!(
+        transcript.contains("Objective  Reproduce a finding"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("publication"), "{transcript}");
+    assert!(!transcript.contains("schema_version"), "{transcript}");
     assert_eq!(json["contract"]["modules"][1]["id"], "publication");
     let existing = setup("");
     assert!(existing.status.success());
