@@ -65,6 +65,8 @@ impl App {
             C::ToggleComment => edits && path.and_then(Registry::line_comment).is_some(),
             // A page lays itself out: wrapping and folding are for code.
             C::ToggleWordWrap => as_code,
+            // Code always numbers its lines; a typeset page does when asked.
+            C::TogglePageLineNumbers => editor.is_some_and(|e| e.rendered),
             C::Fold | C::FoldAll => {
                 editor.is_some_and(|e| !e.rendered && !e.fold_ranges().is_empty())
             }

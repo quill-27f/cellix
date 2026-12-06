@@ -63,6 +63,8 @@ pub(crate) const TALL_DROP: f32 = 0.78;
 /// Columns left of a page's text: a comment's ◆ and a change's bar each have a cell of
 /// their own there at every width, clear of each other and of the text.
 const PAGE_MARGIN: u16 = 4;
+/// A page's line numbers, in percent of the interface size: a little under its text.
+const PAGE_NUMBER_SIZE: u8 = 90;
 /// Columns right of it, which a narrow pane gives back to the text.
 const NARROW_RIGHT_MARGIN: u16 = 2;
 /// How wide a page can be set.
@@ -255,6 +257,8 @@ pub struct Editor {
     /// Whether a page keeps its text to `READING_WIDTH` columns, in the middle of a pane
     /// wider than that. Off, a page runs the width of its pane.
     pub reading_width: bool,
+    /// A typeset page numbers its source lines at the pane's left edge.
+    pub page_line_numbers: bool,
     /// The language server's inlay hints, as places in the text in order and what each
     /// says. They're drawn before the char at their place and are never part of the text.
     hints: Vec<(usize, String)>,
@@ -604,6 +608,7 @@ impl Editor {
             conflict: false,
             minimap_on: true,
             reading_width: true,
+            page_line_numbers: false,
             hints: Vec::new(),
             hints_for: (0, 0),
             hints_asked: None,
@@ -943,10 +948,26 @@ impl Editor {
         }
     }
 
-    /// Columns a pane has for a page's text, between the margins either side.
-    fn text_room(area: Rect) -> u16 {
-        area.w
-            .saturating_sub(PAGE_MARGIN + Self::right_margin(area) + 1)
+    /// Columns a pane has for a page's text, between the margins either side and after
+    /// its line numbers.
+    fn text_room(&self, area: Rect) -> u16 {
+        area.w.saturating_sub(
+            self.page_numbers_width(area) + PAGE_MARGIN + Self::right_margin(area) + 1,
+        )
+    }
+
+    /// Columns a page's line numbers take at the pane's left edge when they're shown: the
+    /// digits the file's last line needs, at least three, and a column after them.
+    fn page_numbers_width(&self, area: Rect) -> u16 {
+        if !self.rendered || !self.page_line_numbers {
+            return 0;
+        }
+        let digits = self.buffer.rope().len_lines().to_string().len().max(3) as u16;
+        // In a pane too narrow to spare them, the page keeps its columns.
+        if area.w < digits + 1 + PAGE_MARGIN + 24 {
+            return 0;
+        }
+        digits + 1
     }
 
     /// Whether this page keeps to the reading width. Rows of data don't: a sheet is read
@@ -959,12 +980,13 @@ impl Editor {
     /// half of what's spare, so the page stands in the middle of the columns it has: the
     /// pane's, less its minimap's when one is showing.
     fn page_margin(&self, area: Rect) -> u16 {
-        PAGE_MARGIN + self.page_spare(area) / 2
+        self.page_numbers_width(area) + PAGE_MARGIN + self.page_spare(area) / 2
     }
 
     /// Columns a pane has for a page's text beyond what the page is set to.
     fn page_spare(&self, area: Rect) -> u16 {
-        Self::text_room(area).saturating_sub(self.page_width(area) as u16)
+        self.text_room(area)
+            .saturating_sub(self.page_width(area) as u16)
     }
 
     /// Columns a page's text is set to: what the pane has for it, and no more than the
@@ -975,7 +997,7 @@ impl Editor {
         } else {
             MAX_PAGE_WIDTH
         };
-        Self::text_room(area).clamp(1, most) as usize
+        self.text_room(area).clamp(1, most) as usize
     }
 
     /// The column after the last one a page draws in. A page as wide as its pane lets its
@@ -5357,6 +5379,8 @@ impl Editor {
         let proportional = !self.measure.in_cells();
         let primary = self.selections.primary();
         let (caret_row, caret_x) = rendered::locate(&rows, primary.head);
+        // The caret's own source line, as the status bar counts it.
+        let caret_line = self.buffer.rope().char_to_line(primary.head);
         if proportional {
             self.draw_page_blocks(grid, area, &rows, theme);
             self.draw_figures(grid, area, &rows, theme);
@@ -5401,6 +5425,51 @@ impl Editor {
                     ..theme.text
                 };
                 grid.put_str(left - PAGE_MARGIN + 1, y, "◆", mark, left);
+            }
+            // The source line a row starts, as code numbers it: at the pane's edge, beside
+            // a tall heading's words in the row they stand in, the caret's line brighter.
+            let numbers = self.page_numbers_width(area);
+            // Only a row that shows something: a line the page keeps as an empty row, as
+            // `\end{abstract}` or the blank between paragraphs, has nothing to number.
+            let shows = row.figure.is_some()
+                || row.rule
+                || row.table.is_some()
+                || row.glyphs.iter().any(|g| !g.ch.is_whitespace());
+            if first_row && numbers > 0 && shows {
+                let at = if proportional && row.tall { y + 1 } else { y };
+                let fg = if focused && row.line == caret_line {
+                    theme.number_active
+                } else {
+                    theme.gutter.fg
+                };
+                let style = cellix_render::Style {
+                    fg,
+                    bg: theme.text.bg,
+                    ..theme.gutter
+                };
+                // Just before the page's margin, where its marks stand, so a number keeps
+                // near its words in a wide pane; set right, in the page's own words a
+                // little smaller than its text, as VS Code numbers in the editor's font.
+                let column = area.x + self.page_margin(area) - PAGE_MARGIN - numbers;
+                let number = (row.line + 1).to_string();
+                let cells = number.chars().count() as u16;
+                let font = cellix_render::Font {
+                    size: PAGE_NUMBER_SIZE,
+                    ..cellix_render::Font::default()
+                };
+                let right = column + numbers - 1;
+                let ink = f32::from(right) - self.measure.width(&number, font);
+                if at < area.bottom() {
+                    grid.label_at(
+                        ink,
+                        right - cells,
+                        at,
+                        &number,
+                        style,
+                        right,
+                        PAGE_NUMBER_SIZE,
+                    );
+                }
             }
             // Xcode shows a heading's level in the margin, beside the caret. Not beside a
             // tall heading waiting to fit, below: there it stood in the status bar.

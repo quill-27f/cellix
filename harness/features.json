@@ -10148,5 +10148,12 @@
     "title": "A space typed at a table cell's end keeps the caret in that cell",
     "test": "a_space_typed_in_a_tables_third_cell_stays_in_that_cell_on_pixels",
     "passes": true
+  },
+  {
+    "id": "page-line-numbers",
+    "milestone": 12,
+    "title": "Number a typeset page's source lines when asked, at the pane's edge",
+    "test": "a_page_numbers_its_source_lines_when_asked_on_pixels",
+    "passes": true
   }
 ]

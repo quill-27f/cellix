@@ -280,6 +280,7 @@ pub enum Command {
     /// Opens the project harness survey in this workspace.
     SetupProjectHarness,
     ManageProjectHarness,
+    TogglePageLineNumbers,
     AdoptProjectHarness,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,

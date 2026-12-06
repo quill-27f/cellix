@@ -1741,6 +1741,19 @@ until the last step has run a full week without a page.
 """
 
 
+def forget_setting(key):
+    """Takes `key` out of the throwaway home's settings, where a scene's command kept it."""
+    settings = f"{HOME}/.config/cellix/settings.json"
+    try:
+        with open(settings) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        return
+    if kept.pop(key, None) is not None:
+        with open(settings, "w") as f:
+            json.dump(kept, f)
+
+
 def forget_remote_pick():
     """Takes the remote docs' server out of the throwaway home's settings, if a scene kept one."""
     settings = f"{HOME}/.config/cellix/settings.json"
@@ -3391,6 +3404,12 @@ with tempfile.TemporaryDirectory() as made:
     shell = [*LIST_AGENTS, ["wait", 0.6]]
     shoot("52-paper", [], PAPER_FILE, size="150x44", background="eff1f5")
     shoot("53-paper-dark", [], PAPER_FILE, size="150x44")
+    # Line numbers on a page, kept machine-wide, so taken out of the throwaway home after.
+    numbered = [*command("View: Toggle Line Numbers on Pages"), ["wait", 0.8]]
+    shoot("52-paper-line-numbers", numbered, PAPER_FILE, size="150x44", background="eff1f5")
+    forget_setting("page_line_numbers")
+    shoot("50-note-line-numbers", numbered, NOTE_FILE, size="150x44")
+    forget_setting("page_line_numbers")
     # Build, the toolbar's last button.
     BUILD = ["click", *ON("▶", 0)]
     build = [BUILD, ["wait", 45]]

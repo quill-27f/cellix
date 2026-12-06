@@ -1151,6 +1151,20 @@ rest in `exec` (its MCP servers are all-or-nothing per config, so a run would ne
 its own naming just that server), and Gemini CLI's `--allowed-mcp-server-names` would do it
 but its MCP tools still ask for approval it can't get in `-p`, unless trusted. Both are left.
 
+
+### Line numbers on a page
+
+A page can number its source lines, as code does, for pointing a reader or an agent at a
+line of a paper (asked for on 2026-12-06). **View: Toggle Line Numbers on Pages** sets
+`page_line_numbers` in the machine-wide settings, as the reading width is, and every open page
+follows. The numbers stand in a column at the pane's left edge, the digits the file's last
+line needs (three at least) and one after, and the page's margin and centring start after
+them, so its text keeps its width where the pane has room and gives up those columns where it
+hasn't; a pane too narrow to spare them keeps its page as it was. A row is numbered with the
+source line it starts on when it's the first row of that line and shows something (words, a
+picture or equation, a rule or a table's row): a line the page keeps as an empty row, a blank
+between paragraphs or `\end{abstract}`, gets none. A tall heading's number stands beside its
+words in the row below its own, as its change bar does. The caret's line is brighter.
 ## The pointer
 
 Cellix tells the terminal which pointer to show with OSC 22: a hand on what can be pressed, a bar on

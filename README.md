@@ -789,6 +789,11 @@ callouts such as `> [!NOTE]` all stand on the page with their markers hidden. Th
 a document's headings. Spelling and grammar are checked offline by Harper, with fixes and Add to
 Dictionary on a right click.
 
+**Line numbers.** **View: Toggle Line Numbers on Pages** numbers a page's source lines in a column
+at the pane's left edge, as code's are, so a reviewer or an agent can point at "line 42" of a paper.
+Each row that shows something carries the source line it starts on, the caret's brighter. The choice
+is kept for every page, and the same command turns it off.
+
 **Math.** Formulas are typeset as you write them, from pure Rust and fonts in the binary, so they
 work on a server with no TeX. Click one and its source opens with the result under it.
 

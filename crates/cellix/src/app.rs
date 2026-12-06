@@ -2618,6 +2618,7 @@ impl App {
         let mut editor = Editor::new(buffer, self.measure.clone(), self.registry.clone());
         editor.minimap_on = self.settings.minimap != Some(false);
         editor.reading_width = self.settings.reading_width != Some(false);
+        editor.page_line_numbers = self.settings.page_line_numbers == Some(true);
         editor.bracket_pairs = self.settings.bracket_pairs != Some(false);
         editor.wrap = self.settings.word_wrap == Some(true) && !editor.rendered;
         editor.sticky_lines = self.sticky_lines();
@@ -11587,6 +11588,18 @@ impl App {
             Command::CompassCatchUp => self.catch_up_workspace(),
             Command::ManageProjectHarness => {
                 self.project_harness_terminal("Manage harness", &["manage".into()]);
+            }
+            // Every page, as the reading width is, and kept for the next time.
+            Command::TogglePageLineNumbers => {
+                let on = self.settings.page_line_numbers != Some(true);
+                self.settings.page_line_numbers = Some(on);
+                for editor in &mut self.editors {
+                    editor.page_line_numbers = on;
+                }
+                let note = store("page_line_numbers", on.into());
+                if !note.is_empty() {
+                    self.say(note);
+                }
             }
             Command::SetupProjectHarness | Command::AdoptProjectHarness => {
                 self.setup_project_harness()
@@ -26499,6 +26512,8 @@ mod motion_tests;
 mod notes_tests;
 #[cfg(test)]
 mod page_look_tests;
+#[cfg(test)]
+mod page_numbers_tests;
 #[cfg(test)]
 mod pane_tab_tests;
 #[cfg(test)]

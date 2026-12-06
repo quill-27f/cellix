@@ -34,6 +34,9 @@ pub struct Settings {
     /// `false` lets a page's text run the width of its pane, however wide. Otherwise it
     /// keeps to 88 columns, in the middle of a pane wider than that.
     pub reading_width: Option<bool>,
+    /// `true` numbers a typeset page's source lines in a column at the pane's left edge, as
+    /// code's are. Off unless set.
+    pub page_line_numbers: Option<bool>,
     /// `false` lets the headers of the scopes scrolled into go by with the rest.
     pub sticky_scroll: Option<bool>,
     /// How many of those headers may stay at the top: 5 unless set, 0 for none.
@@ -156,6 +159,7 @@ impl Settings {
         self.bracket_pairs = other.bracket_pairs.or(self.bracket_pairs.take());
         self.word_wrap = other.word_wrap.or(self.word_wrap.take());
         self.reading_width = other.reading_width.or(self.reading_width.take());
+        self.page_line_numbers = other.page_line_numbers.or(self.page_line_numbers.take());
         self.sticky_scroll = other.sticky_scroll.or(self.sticky_scroll.take());
         self.sticky_scroll_lines = other
             .sticky_scroll_lines

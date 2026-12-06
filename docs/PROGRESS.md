@@ -6672,3 +6672,24 @@ open and its exec holds a copy of the descriptor, and with it the lock, which be
 the open file. The lock is now released explicitly on every way out, and a request that
 meets it still held waits up to 250 ms, as the Brief's journal lock already did for the
 same reason.
+
+## Line numbers on Markdown and LaTeX pages (2026-12-06)
+
+Asked for during the 0.27.0 release. **View: Toggle Line Numbers on Pages** numbers a
+typeset page's source lines in a column at the pane's left edge, kept machine-wide as
+`page_line_numbers`. Rows that show nothing (blank lines, `\end{abstract}`) aren't
+numbered: the first picture numbered them too and read as stray numbers. App tests
+`a_page_numbers_its_source_lines_when_asked` and `…_on_pixels` check the numbers beside
+a heading, a paragraph and a list item, that the page moves over, that a press on a word
+still lands on its letter, that the choice is saved, and that it switches off. Tour
+scenes `52-paper-line-numbers` (LaTeX, light) and `50-note-line-numbers` (Markdown,
+dark) were looked at; each clears the setting from the tour's home after.
+
+The ui-expert review of those scenes found the numbers larger than the text (the cell
+font at the terminal's size), 240 px from the words in a wide pane, and the caret's row
+brightened by its page row though the status bar counted the caret's own line. They're
+now in the page's font at 90%, set right just before the page's margin, and the bright
+one is the caret's source line. Left for later from that review: a number stands on its
+row's baseline, a few pixels under a large heading's and above a display equation's
+axis; labels such as "Abstract", "References" and a folded preamble carry no number;
+and the light theme's quieter numbers share the code gutter's grey (6.2:1).
