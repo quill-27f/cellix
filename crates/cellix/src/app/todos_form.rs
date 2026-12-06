@@ -1,7 +1,8 @@
 //! The dialog a to-do opens in: its title, its number, what it's about as Markdown in a box
 //! with the Markdown page's own toolbar along its top, and how much it matters, picked on a
 //! row of its own above the buttons. The same dialog adds one, at the list's end or under the
-//! parent whose + was pressed.
+//! parent whose + was pressed. One that exists has a quiet red Delete at the foot's left, which
+//! asks once, in the foot itself, before it removes it as the list's Remove does.
 
 use super::*;
 use cellix_review::todos::Priority;
@@ -12,7 +13,21 @@ pub const TITLE: u8 = 0;
 pub const DESCRIPTION: u8 = 1;
 pub const PRIORITY: u8 = 2;
 pub const TOOLBAR: u8 = 3;
+/// The buttons along the foot, each a stop of its own for Tab, after the priority.
+pub const FOOT: u8 = 4;
 const FIELDS: [u8; 4] = [TITLE, DESCRIPTION, TOOLBAR, PRIORITY];
+/// The trash mark before Delete's words and the question's, as tall as part of a row, and the
+/// air between it and the words, in columns.
+const TRASH_MARK: f32 = 0.62;
+const TRASH_AIR: f32 = 0.6;
+/// How far Delete's chip reaches past its mark and its words when pointed at or focused, in
+/// columns, and its focus ring a little past that: 8 px either side, so the ring stands out of
+/// the fields' edge no further than Keep it's does past theirs (the ui-expert, 6 December).
+const GHOST_AIR: f32 = 0.28;
+const GHOST_RING: f32 = 0.47;
+/// How far the question's Delete's edge is toward the red from the dialog's ground: its words
+/// carry the warning, and a full red edge shouted (the ui-expert, 6 December).
+const DANGER_EDGE: f32 = 0.55;
 /// The priority row's label, and the columns it takes with its air before the segments.
 const PRIORITY_LABEL: &str = "Priority";
 
@@ -73,6 +88,64 @@ pub struct TodoForm {
     /// only that exact value is confirmed. A field changed again since is told of again, and
     /// confirming one never confirms the other, so both can settle in turn.
     pub confirmed: [Option<String>; 2],
+    /// Which of the foot's buttons has the keyboard while `field` is `FOOT`, by its place.
+    pub button: u8,
+    /// Set while the foot asks whether to delete it: how many sub-tasks would go with it.
+    pub asking: Option<u16>,
+}
+
+/// What a button at the dialog's foot does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foot {
+    /// The quiet red one at the foot's left, on a to-do that exists: it asks first.
+    Delete,
+    Cancel,
+    /// Save, or Add for a new one: the primary.
+    Save,
+    /// The question's red-outlined Delete, which removes it.
+    Remove,
+    /// The question's Keep it, which puts the foot back as it was.
+    Keep,
+}
+
+/// A button at the dialog's foot: what it does, its words, the cells it takes and where.
+#[derive(Clone, Debug)]
+pub struct FootButton {
+    pub foot: Foot,
+    pub label: &'static str,
+    pub cells: String,
+    pub x: u16,
+    /// Whether the trash mark stands before its words, which a narrow foot drops.
+    pub mark: bool,
+}
+
+/// What removing a to-do came to.
+pub(super) enum Removed {
+    /// It went, by its number, with this many sub-tasks.
+    Done {
+        number: u64,
+        children: usize,
+    },
+    /// It wasn't in the log any more: someone removed it meanwhile.
+    Gone,
+    Failed(String),
+}
+
+/// The font a button's words are set in.
+fn button_font() -> Font {
+    Font {
+        size: measures::BUTTON_TEXT,
+        ..Font::default()
+    }
+}
+
+/// "its sub-task", "its 3 sub-tasks".
+fn its_sub_tasks(children: usize) -> String {
+    if children == 1 {
+        "its sub-task".to_string()
+    } else {
+        format!("its {children} sub-tasks")
+    }
 }
 
 impl App {
@@ -374,19 +447,216 @@ impl App {
 
     /// The dialog's Cancel and its Save (or Add), the primary at the pair's right as the
     /// app's pairs stand, as (cells, x) from its right edge.
+    #[cfg(test)]
     pub(super) fn todo_form_buttons(&self, form: &TodoForm) -> Vec<(String, u16)> {
+        self.todo_form_foot(form)
+            .into_iter()
+            .filter(|button| matches!(button.foot, Foot::Cancel | Foot::Save))
+            .map(|button| (button.cells, button.x))
+            .collect()
+    }
+
+    /// The foot's buttons, left to right. Cancel and Save (or Add) at the right, two cells
+    /// apart, and on a to-do that exists a quiet Delete at the left edge of the fields, its
+    /// words shortened where the foot is too narrow to hold it whole. While the foot asks,
+    /// its Delete and Keep it stand at the right instead.
+    pub(super) fn todo_form_foot(&self, form: &TodoForm) -> Vec<FootButton> {
         let area = self.todo_form_area(form);
-        let mut x = area.right().saturating_sub(2);
+        let (left, mut x) = (area.x + 2, area.right().saturating_sub(2));
+        let pair = if form.asking.is_some() {
+            [(Foot::Remove, "Delete"), (Foot::Keep, "Keep it")]
+        } else {
+            let save = if form.id.is_some() { "Save" } else { "Add" };
+            [(Foot::Cancel, "Cancel"), (Foot::Save, save)]
+        };
         let mut placed = Vec::new();
-        let labels: [&str; 2] = ["Cancel", if form.id.is_some() { "Save" } else { "Add" }];
-        for label in labels.into_iter().rev() {
+        for (foot, label) in pair.into_iter().rev() {
             let cells = measures::button_cells(label, &*self.measure);
             x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x));
+            let mark = false;
+            placed.push(FootButton {
+                foot,
+                label,
+                cells,
+                x,
+                mark,
+            });
             x = x.saturating_sub(BUTTON_GAP);
         }
         placed.reverse();
+        if form.id.is_some() && form.asking.is_none() {
+            // Its mark and its word, its word alone, then shorter: it always shows.
+            let room = x.saturating_sub(left);
+            let choices = [("Delete", true), ("Delete", false), ("Del", false)];
+            let (label, mark) = choices
+                .into_iter()
+                .find(|(label, mark)| self.delete_width(label, *mark) <= room)
+                .unwrap_or(("Del", false));
+            placed.insert(
+                0,
+                FootButton {
+                    foot: Foot::Delete,
+                    label,
+                    cells: self.delete_cells(label, mark),
+                    x: left,
+                    mark,
+                },
+            );
+        }
         placed
+    }
+
+    /// The trash mark's width, in columns: square, as tall as `TRASH_MARK` of a row.
+    fn trash_columns(&self) -> f32 {
+        let (wide, tall) = self.measure.cell_pixels().unwrap_or((1, 2));
+        TRASH_MARK * tall as f32 / wide.max(1) as f32
+    }
+
+    /// The quiet Delete's ink: its mark, the air after it and its words, in columns.
+    fn delete_ink(&self, label: &str, mark: bool) -> f32 {
+        if self.measure.in_cells() {
+            return label.chars().count() as f32;
+        }
+        let words = self.measure.width(label, button_font());
+        if mark {
+            self.trash_columns() + TRASH_AIR + words
+        } else {
+            words
+        }
+    }
+
+    fn delete_width(&self, label: &str, mark: bool) -> u16 {
+        let ink = self.delete_ink(label, mark).ceil() as u16;
+        ink.max(label.chars().count() as u16)
+    }
+
+    /// The quiet Delete's cells: its words, from the fields' edge, as wide as its ink.
+    fn delete_cells(&self, label: &str, mark: bool) -> String {
+        let width = self.delete_width(label, mark) as usize;
+        format!("{label:<width$}")
+    }
+
+    /// The question the foot asks, as long as `room` columns hold: the number, the sub-tasks
+    /// that go with it, and who loses it, shortened from the end where it's narrow.
+    pub(super) fn todo_form_question(&self, form: &TodoForm, room: f32) -> String {
+        let number = form
+            .number
+            .map(crate::todos::number_label)
+            .unwrap_or_else(|| "this to-do".to_string());
+        let children = usize::from(form.asking.unwrap_or(0));
+        let choices = if children == 0 {
+            vec![
+                format!("Delete {number} for you and every agent?"),
+                format!("Delete {number} for everyone?"),
+                format!("Delete {number}?"),
+            ]
+        } else {
+            let its = its_sub_tasks(children);
+            vec![
+                format!("Delete {number} and {its} for you and every agent?"),
+                format!("Delete {number} and {its} for everyone?"),
+                format!("Delete {number} and {its}?"),
+                format!("Delete {number} and {children} more?"),
+                format!("Delete {number}?"),
+            ]
+        };
+        let wide = |text: &str| {
+            if self.measure.in_cells() {
+                text.chars().count() as f32
+            } else {
+                self.measure.width(text, button_font())
+            }
+        };
+        let last = choices.last().cloned().unwrap_or_default();
+        choices
+            .into_iter()
+            .find(|text| wide(text) <= room)
+            .unwrap_or(last)
+    }
+
+    /// A press on one of the foot's buttons, or Enter on the one with the keyboard.
+    fn todo_form_press(&mut self, mut form: TodoForm, foot: Foot) {
+        match foot {
+            Foot::Cancel => self.overlay = Overlay::None,
+            Foot::Save => self.save_todo_form(form),
+            Foot::Delete => {
+                // Read afresh, so the question counts the sub-tasks there are now; one an
+                // agent removed meanwhile is said so, and nothing else is touched.
+                let root = self.workspace.root().to_path_buf();
+                let items = cellix_review::todos::list(&root);
+                let id = form.id.clone().unwrap_or_default();
+                if !items.iter().any(|item| item.id == id) {
+                    self.overlay = Overlay::None;
+                    self.todos.reload(&root);
+                    self.say("That to-do was removed meanwhile; nothing was deleted");
+                    return;
+                }
+                let children = items
+                    .iter()
+                    .filter(|item| item.parent.as_deref() == Some(id.as_str()))
+                    .count();
+                form.asking = Some(u16::try_from(children).unwrap_or(u16::MAX));
+                form.field = FOOT;
+                // Keep it, the safe answer, has the keyboard.
+                form.button = 1;
+                self.overlay = Overlay::TodoForm(form);
+            }
+            Foot::Keep => {
+                form.asking = None;
+                form.field = FOOT;
+                form.button = 0;
+                self.overlay = Overlay::TodoForm(form);
+            }
+            Foot::Remove => self.delete_todo_form(form),
+        }
+    }
+
+    /// Removes the to-do the dialog is on, as the list's Remove does, and closes it.
+    fn delete_todo_form(&mut self, mut form: TodoForm) {
+        let id = form.id.clone().unwrap_or_default();
+        match self.remove_todo(&id) {
+            Removed::Done { number, children } => {
+                self.overlay = Overlay::None;
+                let number = crate::todos::number_label(number);
+                if children == 0 {
+                    self.say(format!("Deleted {number}"));
+                } else {
+                    self.say(format!("Deleted {number} and {}", its_sub_tasks(children)));
+                }
+            }
+            Removed::Gone => {
+                self.overlay = Overlay::None;
+                self.say("That to-do was removed meanwhile; nothing was deleted");
+            }
+            Removed::Failed(e) => {
+                form.asking = None;
+                form.error = Some(format!("Could not delete the to-do: {e}"));
+                self.overlay = Overlay::TodoForm(form);
+            }
+        }
+    }
+
+    /// Removes the to-do `id` names, and its sub-tasks with it, as the log's remove does: by
+    /// its id, read afresh from the log, so a list changed under a menu or a dialog never
+    /// takes another. The list's Remove and the dialog's Delete both come here.
+    pub(super) fn remove_todo(&mut self, id: &str) -> Removed {
+        use cellix_review::todos as store;
+        let root = self.workspace.root().to_path_buf();
+        let items = store::list(&root);
+        let Some(item) = items.iter().find(|item| item.id == id) else {
+            self.todos.reload(&root);
+            return Removed::Gone;
+        };
+        let number = item.number;
+        let children = items
+            .iter()
+            .filter(|item| item.parent.as_deref() == Some(id))
+            .count();
+        if let Err(e) = store::remove(&root, id) {
+            return Removed::Failed(e.to_string());
+        }
+        self.todos.reload(&root);
+        Removed::Done { number, children }
     }
 
     /// How far its parts and its buttons are raised in their rows: the priority's segments
@@ -493,19 +763,79 @@ impl App {
     }
 
     /// What the dialog's keys do: typing in the boxes, Tab through the title, the description,
-    /// its toolbar and the priority, Ctrl+B, I and K for the marks as on a page, the arrows
-    /// along the toolbar and Enter or Space to use a tool, Enter from the title to the
-    /// description, Ctrl+Enter to save, and Esc to leave it as it was.
+    /// its toolbar, the priority and each of the foot's buttons, Ctrl+B, I and K for the marks
+    /// as on a page, the arrows along the toolbar and Enter or Space to use a tool, Enter from
+    /// the title to the description, Enter or Space on a button to press it, Ctrl+Enter to
+    /// save, and Esc to leave it as it was. While the foot asks whether to delete, the keys
+    /// answer it: Tab and the arrows go between its two buttons, and Esc keeps the to-do.
     pub(super) fn todo_form_key(&mut self, mut form: TodoForm, key: KeyEvent) {
+        if form.asking.is_some() {
+            let pressing = matches!(key.key, Key::Enter | Key::Char(' '));
+            match key.key {
+                Key::Esc => {
+                    self.todo_form_press(form, Foot::Keep);
+                    return;
+                }
+                Key::Tab | Key::BackTab | Key::Left | Key::Right => {
+                    form.button = 1 - form.button.min(1)
+                }
+                Key::Home => form.button = 0,
+                Key::End => form.button = 1,
+                _ if pressing && !key.mods.ctrl && !key.mods.alt => {
+                    let foot = if form.button == 0 {
+                        Foot::Remove
+                    } else {
+                        Foot::Keep
+                    };
+                    self.todo_form_press(form, foot);
+                    return;
+                }
+                _ => {}
+            }
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
         if key.key == Key::Esc && !key.mods.ctrl {
             self.overlay = Overlay::None;
             return;
         }
         if matches!(key.key, Key::Tab | Key::BackTab) {
-            let at = FIELDS.iter().position(|f| *f == form.field).unwrap_or(0);
+            // The fields, then each of the foot's buttons, as a dialog's controls go.
+            let foot = self.todo_form_foot(&form).len();
+            let mut stops: Vec<(u8, usize)> = FIELDS.iter().map(|field| (*field, 0)).collect();
+            stops.extend((0..foot).map(|button| (FOOT, button)));
+            let at = stops
+                .iter()
+                .position(|(field, button)| {
+                    *field == form.field && (*field != FOOT || *button == usize::from(form.button))
+                })
+                .unwrap_or(0);
             let back = key.key == Key::BackTab || key.mods.shift;
-            let next = if back { at + FIELDS.len() - 1 } else { at + 1 };
-            form.field = FIELDS[next % FIELDS.len()];
+            let next = if back { at + stops.len() - 1 } else { at + 1 };
+            let (field, button) = stops[next % stops.len()];
+            (form.field, form.button) = (field, button as u8);
+            self.overlay = Overlay::TodoForm(form);
+            return;
+        }
+        if form.field == FOOT && !key.mods.ctrl && !key.mods.alt {
+            // Along the buttons by the arrows, and Enter or Space presses the one it's on.
+            let foot = self.todo_form_foot(&form);
+            let last = foot.len().saturating_sub(1);
+            let at = usize::from(form.button).min(last);
+            match key.key {
+                Key::Left => form.button = at.saturating_sub(1) as u8,
+                Key::Right => form.button = (at + 1).min(last) as u8,
+                Key::Home => form.button = 0,
+                Key::End => form.button = last as u8,
+                Key::Enter | Key::Char(' ') => {
+                    if let Some(button) = foot.get(at) {
+                        let pressed = button.foot;
+                        self.todo_form_press(form, pressed);
+                        return;
+                    }
+                }
+                _ => {}
+            }
             self.overlay = Overlay::TodoForm(form);
             return;
         }
@@ -604,6 +934,26 @@ impl App {
         let (lift, raise) = self.todo_form_lifts();
         let (x, y) = (fine_x as u16, (fine_y + lift) as u16);
         let area = self.todo_form_area(&form);
+        let buttons_y = area.y + self.todo_form_button_row(&form);
+        for button in self.todo_form_foot(&form) {
+            let width = button.cells.chars().count() as u16;
+            if on_large_button((button.x, buttons_y), width, (fine_x, fine_y + raise)) {
+                self.todo_form_press(form, button.foot);
+                return;
+            }
+        }
+        // A press on the foot's question itself leaves it asking; one anywhere else in the
+        // dialog puts the foot back, as Keep it does, and does what it does.
+        if form.asking.is_some() {
+            if (fine_y + raise) as u16 == buttons_y {
+                self.overlay = Overlay::TodoForm(form);
+                return;
+            }
+            form.asking = None;
+            if form.field == FOOT {
+                form.button = 0;
+            }
+        }
         let title = self.todo_form_title(&form);
         if title.contains(x, y) {
             form.field = 0;
@@ -642,19 +992,6 @@ impl App {
                 form.field = PRIORITY;
                 form.priority = priority;
                 self.overlay = Overlay::TodoForm(form);
-                return;
-            }
-        }
-        let buttons = self.todo_form_buttons(&form);
-        let buttons_y = area.y + self.todo_form_button_row(&form);
-        for (index, (cells, bx)) in buttons.iter().enumerate() {
-            let width = cells.chars().count() as u16;
-            if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
-                if index == 1 {
-                    self.save_todo_form(form);
-                } else {
-                    self.overlay = Overlay::None;
-                }
                 return;
             }
         }
@@ -849,31 +1186,167 @@ impl App {
             own.y -= cellix_render::units(lift);
         }
         let buttons = grid.painted_so_far();
-        let labels = if form.id.is_some() {
-            ["Cancel", "Save"]
-        } else {
-            ["Cancel", "Add"]
-        };
         let y = area.y + self.todo_form_button_row(form);
-        for (index, (cells, x)) in self.todo_form_buttons(form).iter().enumerate() {
-            // The primary is the pair's right-hand one, as Review Turn's is.
-            let on = index == 1;
-            let width = cells.chars().count() as u16;
-            let hovered = self.over_raised_button((*x, y), width, raise);
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (on, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            let style = Style {
-                fg: if on { theme.button_text } else { theme.text.fg },
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, labels[index], fill, style);
+        let foot = self.todo_form_foot(form);
+        if form.asking.is_some() {
+            let end = foot.first().map_or(right, |button| button.x);
+            self.draw_todo_question(grid, form, (left, end, y), base);
+        }
+        for (index, button) in foot.iter().enumerate() {
+            let focused = form.field == FOOT && usize::from(form.button) == index;
+            self.draw_foot_button(grid, button, y, (focused, raise), base);
         }
         grid.lift_since(buttons, raise);
+    }
+
+    /// One of the foot's buttons: the primary filled in the blue, Cancel and Keep it quiet,
+    /// Delete's words in red with no chip until pointed at, and the question's Delete ringed
+    /// in red. The one with the keyboard has the focus ring round it, or is underlined where
+    /// there are only cells.
+    fn draw_foot_button(
+        &self,
+        grid: &mut Grid,
+        button: &FootButton,
+        y: u16,
+        (focused, raise): (bool, f32),
+        base: Style,
+    ) {
+        let theme = &self.theme;
+        let cells_only = self.measure.in_cells();
+        let x = button.x;
+        let width = button.cells.chars().count() as u16;
+        let hovered = self.over_raised_button((x, y), width, raise);
+        let quiet = theme.quiet_button(theme.popup);
+        let red = theme.error;
+        match button.foot {
+            Foot::Delete => {
+                let ink = self.delete_ink(button.label, button.mark);
+                // A quiet chip when pointed at or focused, so the focused one reads as a quiet
+                // button with the keyboard, not as the question's outlined Delete.
+                if (hovered || focused) && !cells_only {
+                    let chip = Bounds::cells(
+                        f32::from(x) - GHOST_AIR,
+                        y as f32 + 0.06,
+                        ink + 2.0 * GHOST_AIR,
+                        0.88,
+                    );
+                    grid.panel(chip, 22, Some(quiet), None);
+                }
+                let style = Style {
+                    fg: red,
+                    bg: theme.popup,
+                    underline: focused && cells_only,
+                    painted: true,
+                    ..base
+                };
+                let shown = if cells_only {
+                    button.label
+                } else {
+                    button.cells.as_str()
+                };
+                grid.put_str(x, y, shown, style, x + width);
+                if !cells_only {
+                    let mut words = f32::from(x);
+                    if button.mark {
+                        self.trash_mark(grid, words, y, red);
+                        words += self.trash_columns() + TRASH_AIR;
+                    }
+                    let wide = self.measure.width(button.label, button_font());
+                    grid.button_words(words + wide / 2.0, y, button.label, red);
+                }
+                if focused && !cells_only {
+                    let ring = Bounds::cells(
+                        f32::from(x) - GHOST_RING,
+                        f32::from(y),
+                        ink + 2.0 * GHOST_RING,
+                        1.0,
+                    );
+                    grid.panel(ring, 26, None, Some(theme.focus));
+                }
+                return;
+            }
+            Foot::Remove => {
+                let fill = if hovered {
+                    theme.quiet_button(theme.popup)
+                } else {
+                    theme.popup
+                };
+                let style = Style {
+                    fg: red,
+                    bg: fill,
+                    underline: focused && cells_only,
+                    ..base
+                };
+                grid.large_button(x, y, &button.cells, button.label, fill, style);
+                // Its edge toward the red, over its chip.
+                let edge = Bounds::cells(f32::from(x), y as f32 + 0.06, f32::from(width), 0.88);
+                let line = crate::theme::mix(theme.popup, red, DANGER_EDGE);
+                grid.panel(edge, 22, None, Some(line));
+            }
+            Foot::Save | Foot::Cancel | Foot::Keep => {
+                // The primary is the pair's right-hand one, as Review Turn's is.
+                let on = button.foot == Foot::Save;
+                let fill = match (on, hovered) {
+                    (true, _) => theme.button,
+                    (false, true) => theme.quiet_button(quiet),
+                    (false, false) => quiet,
+                };
+                let style = Style {
+                    fg: if on { theme.button_text } else { theme.text.fg },
+                    bg: fill,
+                    underline: focused && cells_only,
+                    ..base
+                };
+                grid.large_button(x, y, &button.cells, button.label, fill, style);
+            }
+        }
+        if focused && !cells_only {
+            let ring = Bounds::cells(
+                f32::from(x) - 0.3,
+                f32::from(y),
+                f32::from(width) + 0.6,
+                1.0,
+            );
+            grid.panel(ring, 26, None, Some(theme.focus));
+        }
+    }
+
+    /// The foot's question, from the fields' edge to `end`, where its buttons start: the red
+    /// trash mark, then what goes and who loses it, as long as the room holds.
+    fn draw_todo_question(
+        &self,
+        grid: &mut Grid,
+        form: &TodoForm,
+        (left, end, y): (u16, u16, u16),
+        base: Style,
+    ) {
+        let theme = &self.theme;
+        let limit = end.saturating_sub(BUTTON_GAP);
+        let mut x = f32::from(left);
+        if !self.measure.in_cells() {
+            self.trash_mark(grid, x, y, theme.error);
+            x += self.trash_columns() + TRASH_AIR;
+        }
+        let room = f32::from(limit) - x;
+        let question = self.todo_form_question(form, room);
+        let style = Style {
+            fg: theme.text.fg,
+            ..base
+        };
+        let from = grid.painted_so_far();
+        let cell = (x.ceil() as u16).min(limit);
+        grid.label_at(x, cell, y, &question, style, limit, measures::BUTTON_TEXT);
+        grid.centre_span_since(from);
+    }
+
+    /// The trash mark, its left edge at `x`, in the middle of row `y`.
+    fn trash_mark(&self, grid: &mut Grid, x: f32, y: u16, color: Rgb) {
+        let top = y as f32 + (1.0 - TRASH_MARK) / 2.0;
+        grid.paint.push(Paint::Icon {
+            bounds: Bounds::cells(x, top, self.trash_columns(), TRASH_MARK),
+            icon: Icon::Trash,
+            color,
+        });
     }
 
     /// The priority's row: its label, and a segmented pick of none to urgent, each segment

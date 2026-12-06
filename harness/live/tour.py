@@ -162,6 +162,10 @@ EXPECT = {
     "169-todo-dialog-narrow": "Description",
     "170-todo-dialog-narrow-light": "Description",
     "171-todo-dialog-heading-menu": "Heading 2",
+    "172-todo-delete-ask": "Keep it",
+    "172-todo-delete-ask-light": "Keep it",
+    "172-todo-delete-ask-narrow": "Keep it",
+    "172-todo-delete-focus": "Description",
     "166-program-monograms": "C  I  J  W",
     "167-task-decision": "Accepted the rewrite",
     "35-hover-review": "Accept",
@@ -261,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 449
+SCENES_IN_ALL = 453
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -4286,6 +4290,21 @@ with tempfile.TemporaryDirectory() as made:
     # Tab to the description, Tab to its toolbar, whose first tool is the heading menu.
     seed_priorities()
     shoot("171-todo-dialog-heading-menu", [*open_dialog, ["keys", "\t\t\r"], ["wait", 0.5]],
+          CODE_FILE, cellix=True)
+    # Delete at the foot's left, pressed: the foot asks in place, by the to-do's number and
+    # its sub-tasks, with a red-outlined Delete and Keep it. Dark, light and narrow; then the
+    # keyboard on Delete, four Tabs on from the title.
+    # Half a row up: the foot's buttons are drawn lifted off the row their words are in.
+    ask = [["click", *ON("Delete", 2, -0.5)], ["until", "Keep it"], ["wait", 0.4]]
+    seed_priorities()
+    shoot("172-todo-delete-ask", [*open_dialog, *ask], CODE_FILE, cellix=True)
+    seed_priorities()
+    shoot("172-todo-delete-ask-light", [*open_dialog, *ask], CODE_FILE, cellix=True,
+          background="eff1f5")
+    seed_priorities()
+    shoot("172-todo-delete-ask-narrow", [*by_list, *ask], CODE_FILE, size="58x34", cellix=True)
+    seed_priorities()
+    shoot("172-todo-delete-focus", [*open_dialog, ["keys", "\t\t\t\t"], ["wait", 0.5]],
           CODE_FILE, cellix=True)
 
     # Programs with no built-in mark show these four initials in their tabs; the Agents view

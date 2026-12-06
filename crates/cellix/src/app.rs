@@ -20516,15 +20516,13 @@ impl App {
             }
             MenuAction::RemoveTodo(id) => {
                 // By its id: the list may have changed under an open menu, and a place in
-                // it would name another to-do by now.
-                if !self.todos.items.iter().any(|item| item.id == id) {
-                    self.say("That to-do was removed");
-                    return;
-                }
-                let root = self.workspace.root().to_path_buf();
-                match cellix_review::todos::remove(&root, &id) {
-                    Ok(()) => self.todos.reload(&root),
-                    Err(e) => self.say(format!("Could not remove the to-do: {e}")),
+                // it would name another to-do by now. The dialog's Delete comes the same way.
+                match self.remove_todo(&id) {
+                    todos_form::Removed::Done { .. } => {}
+                    todos_form::Removed::Gone => self.say("That to-do was removed"),
+                    todos_form::Removed::Failed(e) => {
+                        self.say(format!("Could not remove the to-do: {e}"))
+                    }
                 }
             }
             MenuAction::Task(act) => self.run_task_act(act),

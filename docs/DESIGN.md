@@ -3002,7 +3002,7 @@ box, labelled over it as the boxes are and starting on their left edge, the prio
 segmented pick over the buttons — None, Low, Medium, High, Urgent, one width each with its mark
 and word centred, lines between unpicked ones — the one picked a raised chip on the dialog's
 ground with an edge, the focus colour while the keyboard is on it (a pick's tint on the track
-was 1.05 to 1 in the light theme), and a pick's ground on cells. Tab goes through the title, the description, its toolbar and the priority;
+was 1.05 to 1 in the light theme), and a pick's ground on cells. Tab goes through the title, the description, its toolbar, the priority and the foot's buttons;
 on the toolbar the arrows, Home and End move along it and Enter or Space uses a tool, and Down
 goes back to the words; Enter goes from the title to the description, the arrows (and Home
 and End) step along the priority, Ctrl+B, I and K are the marks' keys, as on a page, Ctrl+Enter
@@ -3027,6 +3027,27 @@ without locks). A parent's box reads what the list shows, its children's state, 
 whose children were ticked one by one goes back to to do on the next press, and the sidebar,
 the log and `cellix todo list` agree; `list --json` carries both the log's own `state` and the
 `effective` one its checkbox shows.
+
+A to-do that exists has a quiet **Delete** at the left end of the dialog's foot, on the row of
+Cancel and Save, which stay at the right in that order (the design the user approved on 6
+December 2026): no chip until pointed at, a trash mark (`Icon::Trash`, Lucide's trash-2) and its
+word in the theme's error red, starting on the fields' left edge. A new to-do has none. Pressed,
+it deletes nothing yet: the foot turns, in place, into a question — the red trash mark, "Delete
+#12 for you and every agent?", and at the right a red-outlined Delete and a quiet Keep it —
+since the list is shared and an agent loses it too. A parent's says "Delete #12 and its 3
+sub-tasks for you and every agent?", counted from the log as it is when pressed. Keep it, Esc,
+or a press anywhere else in the dialog puts the foot back with nothing changed. Delete removes it
+exactly as the list's Remove does, through the same path (`App::remove_todo`, the log's
+`remove`, which takes a parent's sub-tasks with it, as `cellix todo rm` does), by its id read
+afresh from the log; it closes the dialog and says "Deleted #12" (and its sub-tasks) on the
+status bar. One an agent removed while the dialog was open is said so, "removed meanwhile;
+nothing was deleted", and the dialog closes: it never removes another in its place. Each of the
+foot's buttons is a stop for Tab after the priority, Delete first, and the arrows go along them;
+Enter or Space presses the one with the keyboard, ringed in the focus colour (underlined on
+cells). While the foot asks, Keep it has the keyboard, and Tab and the arrows go between its two
+buttons. Where the foot is narrow, Delete loses its mark, then its word shortens to "Del", but
+it always shows; the question shortens from its end ("for everyone?", then its sub-tasks as a
+count, then "Delete #12?") before any button gives way.
 
 A right click on a row has Open To-do, Copy Id and Remove — and Open Discussion first, for a
 to-do made from a comment, which opens the file at that comment and shows it — each bound to the

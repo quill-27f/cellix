@@ -10442,5 +10442,40 @@
     "title": "The Add Agent dialog lists what a runner works like as choices in two columns (one when narrow), each with its ring, mark, name and program; a press picks, Save keeps it; Cancel stands before Save; the command says when it's on the PATH",
     "test": "the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press",
     "passes": true
+  },
+  {
+    "id": "todo-dialog-delete",
+    "milestone": 15,
+    "title": "A to-do's dialog has a quiet Delete at its foot that asks once, in place, and removes it as the list's Remove does",
+    "test": "the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-delete-parent",
+    "milestone": 15,
+    "title": "Deleting a parent from its dialog counts its sub-tasks in the question and takes them with it",
+    "test": "a_parents_delete_counts_its_sub_tasks_and_takes_them",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-delete-gone",
+    "milestone": 15,
+    "title": "Delete on a to-do an agent removed meanwhile says so and closes, never removing another",
+    "test": "a_to_do_removed_meanwhile_is_never_deleted_for_another",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-delete-keys",
+    "milestone": 15,
+    "title": "Tab reaches the dialog's Delete and its buttons; Enter presses, and the question's default is Keep it",
+    "test": "the_keyboard_reaches_delete_and_answers_its_question",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-delete-narrow",
+    "milestone": 15,
+    "title": "A narrow to-do dialog keeps Delete, Cancel and Save, and the question's buttons, apart and inside it",
+    "test": "a_narrow_to_do_dialog_keeps_every_foot_button",
+    "passes": true
   }
 ]

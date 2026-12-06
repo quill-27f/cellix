@@ -2363,3 +2363,386 @@ fn a_moment_reads_in_full() {
     assert!(said.contains("2025"), "{said}");
     assert_eq!(said.rsplit(' ').next().unwrap().len(), 5, "hh:mm: {said}");
 }
+
+/// The foot's buttons of the open dialog, and the row they stand on.
+fn foot(app: &App) -> (Vec<super::todos_form::FootButton>, u16) {
+    let Overlay::TodoForm(form) = &app.overlay else {
+        panic!("the dialog: {}", screen(app).text());
+    };
+    let row = app.todo_form_area(form).y + app.todo_form_button_row(form);
+    (app.todo_form_foot(form), row)
+}
+
+/// Presses the foot's button that does `which`.
+fn press_foot(app: &mut App, which: super::todos_form::Foot) {
+    let (buttons, row) = foot(app);
+    let button = buttons
+        .iter()
+        .find(|button| button.foot == which)
+        .unwrap_or_else(|| panic!("{which:?} at the foot: {buttons:?}"));
+    click(app, button.x + 1, row);
+}
+
+/// Opens the dialog of the row that says `words`.
+fn open_row(app: &mut App, words: &str) {
+    let area = app.sidebar_area().unwrap();
+    let row = row_of(&screen(app), words);
+    click(app, area.x + 5, row);
+    assert!(
+        matches!(app.overlay, Overlay::TodoForm(_)),
+        "{words}'s dialog: {}",
+        screen(app).text()
+    );
+}
+
+/// Numbers and texts of what the log holds, in its order.
+fn kept(root: &std::path::Path) -> Vec<(u64, String)> {
+    todos::list(root)
+        .into_iter()
+        .map(|item| (item.number, item.text))
+        .collect()
+}
+
+/// A to-do that exists has a quiet Delete at the foot's left, a new one hasn't. Pressing it
+/// asks, in the foot, naming the to-do by its number; Keep it puts the foot back with nothing
+/// removed, and Delete removes it as the list's Remove does, closes the dialog and says so.
+#[test]
+fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
+    use super::todos_form::Foot;
+    let seed = |root: &std::path::Path| {
+        todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+        todos::add(root, "Write the notes", "you", "you", None, "").unwrap();
+        todos::add(root, "Run the tour", "Codex", "codex:s2", None, "").unwrap();
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    seed(root);
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+
+    // A new one has only Cancel and Add.
+    let area = app.sidebar_area().unwrap();
+    let add = row_of(&screen(&app), "+ Add a To-do");
+    click(&mut app, area.x + 5, add);
+    let (buttons, row) = foot(&app);
+    let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
+    assert_eq!(feet, [Foot::Cancel, Foot::Save], "no Delete on a new one");
+    assert!(!screen(&app).row_text(row).contains("Delete"));
+    key(&mut app, Key::Esc);
+
+    // One that exists: Delete at the fields' left edge, Cancel and Save at the right, in
+    // that order, on the same row.
+    open_row(&mut app, "Write the notes");
+    let (buttons, row) = foot(&app);
+    let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
+    assert_eq!(feet, [Foot::Delete, Foot::Cancel, Foot::Save]);
+    let Overlay::TodoForm(form) = &app.overlay else {
+        unreachable!()
+    };
+    assert_eq!(
+        buttons[0].x,
+        app.todo_form_area(form).x + 2,
+        "at the fields' edge"
+    );
+    let text = screen(&app).row_text(row);
+    let (d, c, s) = (
+        text.find("Delete").expect("Delete drawn"),
+        text.find("Cancel").expect("Cancel drawn"),
+        text.find("Save").expect("Save drawn"),
+    );
+    assert!(d < c && c < s, "{text}");
+    // Its words are in the error's red, as a quiet button: no chip, the dialog's ground.
+    let x = buttons[0].x;
+    let cell = screen(&app).cell(x, row).clone();
+    assert_eq!(cell.style.fg, app.theme.error, "red words");
+    assert_eq!(cell.style.bg, app.theme.popup, "no fill");
+
+    // Pressed, the foot asks, by its number, and nothing is removed yet.
+    press_foot(&mut app, Foot::Delete);
+    let (buttons, row) = foot(&app);
+    let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
+    assert_eq!(feet, [Foot::Remove, Foot::Keep], "Delete, then Keep it");
+    let text = screen(&app).row_text(row);
+    assert!(
+        text.contains("Delete #2 for you and every agent?"),
+        "the question: {text}"
+    );
+    assert!(text.contains("Keep it"), "{text}");
+    assert!(!text.contains("Cancel"), "in place of the buttons: {text}");
+    let cell = screen(&app).cell(buttons[0].x + 1, row).clone();
+    assert_eq!(cell.style.fg, app.theme.error, "its Delete is red");
+    assert_eq!(kept(root).len(), 3, "nothing removed by asking");
+
+    // Keep it: the foot as it was, the dialog open, nothing changed.
+    press_foot(&mut app, Foot::Keep);
+    let (buttons, row) = foot(&app);
+    assert_eq!(buttons[0].foot, Foot::Delete, "the foot back");
+    assert!(screen(&app).row_text(row).contains("Cancel"));
+    assert!(matches!(app.overlay, Overlay::TodoForm(_)), "still open");
+    assert_eq!(kept(root).len(), 3, "nothing removed");
+
+    // Delete: removed, closed, and said.
+    press_foot(&mut app, Foot::Delete);
+    press_foot(&mut app, Foot::Remove);
+    assert!(matches!(app.overlay, Overlay::None), "closed");
+    assert_eq!(*app.message.borrow(), "Deleted #2");
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("Write the notes"),
+        "gone from the list:\n{text}"
+    );
+    assert!(text.contains("Deleted #2"), "on the status bar:\n{text}");
+
+    // The same as the list's Remove: the same log in another workspace, its row removed
+    // from the right-click menu, holds the same.
+    let other = tempfile::tempdir().unwrap();
+    seed(other.path());
+    let mut by_menu = App::new(other.path().to_path_buf(), (160, 30));
+    by_menu.run(Command::ShowTodos);
+    let area = by_menu.sidebar_area().unwrap();
+    let y = row_of(&screen(&by_menu), "Write the notes");
+    by_menu.handle(Event::Mouse(MouseEvent {
+        kind: cellix_input::MouseKind::Right,
+        x: area.x + 5,
+        y,
+        fine_x: (area.x + 5) as f32 + 0.5,
+        fine_y: y as f32 + 0.5,
+        mods: Mods::default(),
+    }));
+    press_words(&mut by_menu, "Remove");
+    assert_eq!(kept(root), kept(other.path()), "Delete and Remove agree");
+}
+
+/// A parent's question counts its sub-tasks, and Delete takes them with it, as Remove does.
+#[test]
+fn a_parents_delete_counts_its_sub_tasks_and_takes_them() {
+    use super::todos_form::Foot;
+    let (dir, mut app) = seeded();
+    let root = dir.path();
+    open_row(&mut app, "Fix the order");
+    press_foot(&mut app, Foot::Delete);
+    let (_, row) = foot(&app);
+    // Where there's room it says who loses them; on this narrow foot of cells, "everyone".
+    let Overlay::TodoForm(form) = &app.overlay else {
+        unreachable!()
+    };
+    assert_eq!(
+        app.todo_form_question(form, 100.0),
+        "Delete #1 and its 3 sub-tasks for you and every agent?"
+    );
+    let text = screen(&app).row_text(row);
+    assert!(
+        text.contains("Delete #1 and its 3 sub-tasks for everyone?"),
+        "{text}"
+    );
+    press_foot(&mut app, Foot::Remove);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(*app.message.borrow(), "Deleted #1 and its 3 sub-tasks");
+    let left: Vec<String> = kept(root).into_iter().map(|(_, text)| text).collect();
+    for gone in [
+        "Fix the order",
+        "Read the sort",
+        "Swap the lists",
+        "Run the tests",
+    ] {
+        assert!(!left.iter().any(|text| text == gone), "{gone}: {left:?}");
+    }
+    assert_eq!(left.len(), 4, "the rest stay: {left:?}");
+}
+
+/// A to-do an agent removed while its dialog was open is said so and the dialog closes: before
+/// the question or after it, nothing else is removed in its place.
+#[test]
+fn a_to_do_removed_meanwhile_is_never_deleted_for_another() {
+    use super::todos_form::Foot;
+    for when in ["before asking", "after asking"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        todos::add(root, "A first", "you", "you", None, "").unwrap();
+        let b = todos::add(root, "B second", "you", "you", None, "").unwrap();
+        todos::add(root, "C third", "you", "you", None, "").unwrap();
+        let mut app = App::new(root.to_path_buf(), (160, 30));
+        app.run(Command::ShowTodos);
+        open_row(&mut app, "B second");
+        if when == "after asking" {
+            press_foot(&mut app, Foot::Delete);
+            assert!(screen(&app).text().contains("Delete #2"), "{when}");
+        }
+        // An agent removes B, and adds one, which takes a number of its own.
+        todos::remove(root, &b).unwrap();
+        todos::add(root, "D fourth", "Codex", "codex:s2", None, "").unwrap();
+        let before = kept(root);
+        if when == "after asking" {
+            press_foot(&mut app, Foot::Remove);
+        } else {
+            press_foot(&mut app, Foot::Delete);
+        }
+        assert!(matches!(app.overlay, Overlay::None), "{when}: closed");
+        assert!(
+            app.message.borrow().contains("removed meanwhile"),
+            "{when}: {}",
+            app.message.borrow()
+        );
+        assert_eq!(kept(root), before, "{when}: nothing else removed");
+    }
+}
+
+/// The keyboard reaches Delete by Tab, after the priority, as the other buttons; Enter asks,
+/// with Keep it in front, Enter there keeps it, and Esc does too, leaving the dialog open.
+/// Left to the question's Delete and Enter removes it.
+#[test]
+fn the_keyboard_reaches_delete_and_answers_its_question() {
+    use super::todos_form::{FOOT, Foot};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    todos::add(root, "Write the notes", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    open_row(&mut app, "Fix the sort");
+    let at = |app: &App| match &app.overlay {
+        Overlay::TodoForm(form) => (form.field, form.button, form.asking),
+        _ => panic!("the dialog: {}", screen(app).text()),
+    };
+    // The title, the description, its toolbar, the priority, then Delete.
+    for _ in 0..4 {
+        key(&mut app, Key::Tab);
+    }
+    assert_eq!(at(&app), (FOOT, 0, None), "Delete has the keyboard");
+    let (buttons, row) = foot(&app);
+    assert_eq!(buttons[0].foot, Foot::Delete);
+    // Where there are only cells, the one with the keyboard is underlined.
+    let cell = screen(&app).cell(buttons[0].x, row).clone();
+    assert!(cell.style.underline, "Delete shows it has the keyboard");
+    // Tab goes on to Cancel and Save, and round to the title.
+    key(&mut app, Key::Tab);
+    assert_eq!(at(&app), (FOOT, 1, None));
+    key(&mut app, Key::Tab);
+    assert_eq!(at(&app), (FOOT, 2, None));
+    key(&mut app, Key::Tab);
+    assert_eq!(at(&app).0, super::todos_form::TITLE);
+    key(&mut app, Key::BackTab);
+    key(&mut app, Key::BackTab);
+    key(&mut app, Key::BackTab);
+    assert_eq!(at(&app), (FOOT, 0, None), "and back by Shift+Tab");
+
+    // Enter asks, and Keep it, the safe answer, has the keyboard.
+    key(&mut app, Key::Enter);
+    assert_eq!(at(&app), (FOOT, 1, Some(0)));
+    let (buttons, row) = foot(&app);
+    assert_eq!(buttons[1].foot, Foot::Keep);
+    let cell = screen(&app).cell(buttons[1].x + 1, row).clone();
+    assert!(cell.style.underline, "Keep it has the keyboard");
+    key(&mut app, Key::Enter);
+    assert_eq!(at(&app), (FOOT, 0, None), "kept, back on Delete");
+    assert_eq!(kept(root).len(), 2);
+    // Esc while it asks keeps it too, and leaves the dialog open.
+    key(&mut app, Key::Enter);
+    key(&mut app, Key::Esc);
+    assert_eq!(at(&app), (FOOT, 0, None), "Esc keeps it");
+    assert_eq!(kept(root).len(), 2);
+    // Typing while it asks writes nothing anywhere.
+    key(&mut app, Key::Enter);
+    typed(&mut app, "x");
+    assert_eq!(at(&app), (FOOT, 1, Some(0)));
+    // Left to its Delete, and Enter removes it.
+    key(&mut app, Key::Left);
+    assert_eq!(at(&app), (FOOT, 0, Some(0)));
+    key(&mut app, Key::Enter);
+    assert!(matches!(app.overlay, Overlay::None), "deleted and closed");
+    assert_eq!(kept(root), vec![(2, "Write the notes".to_string())]);
+}
+
+/// A narrow dialog keeps all three of the foot's buttons, and the question's two, apart and
+/// inside it, on cells and on pixels: Delete still shows, its words shorter where it must,
+/// and the question is cut short from its end before the buttons are.
+#[test]
+fn a_narrow_to_do_dialog_keeps_every_foot_button() {
+    use super::todos_form::{Foot, FootButton};
+    let dir = tempfile::tempdir().unwrap();
+    let parent = todos::add(dir.path(), "Write the notes", "you", "you", None, "").unwrap();
+    for n in 0..12 {
+        let text = format!("Step {n}");
+        todos::add(dir.path(), &text, "you", "you", Some(&parent), "").unwrap();
+    }
+    for pixels in [false, true] {
+        for width in [30, 40, 58, 160] {
+            let says = format!("{width} columns, pixels {pixels}");
+            let mut app = App::new(dir.path().to_path_buf(), (width, 34));
+            if pixels {
+                app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+            }
+            app.run(Command::ShowTodos);
+            let at = app
+                .todos
+                .items
+                .iter()
+                .position(|item| item.text == "Write the notes")
+                .unwrap();
+            app.open_todo_form(at);
+            let inside = |app: &App, buttons: &[FootButton]| {
+                let Overlay::TodoForm(form) = &app.overlay else {
+                    panic!("the dialog");
+                };
+                let area = app.todo_form_area(form);
+                let mut edge = area.x + 2;
+                for button in buttons {
+                    assert!(button.x >= edge, "{says}: apart: {buttons:?}");
+                    edge = button.x + button.cells.chars().count() as u16 + 2;
+                }
+                assert!(edge - 2 <= area.right() - 2, "{says}: inside: {buttons:?}");
+            };
+            let (buttons, row) = foot(&app);
+            let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
+            assert_eq!(feet, [Foot::Delete, Foot::Cancel, Foot::Save], "{says}");
+            inside(&app, &buttons);
+            if !pixels {
+                let text = screen(&app).row_text(row);
+                assert!(text.contains("Del"), "{says}: {text}");
+                assert!(
+                    text.contains("[Cancel]") && text.contains("[Save]"),
+                    "{says}: {text}"
+                );
+            }
+            // The question: its two buttons whole, and the question as much as fits.
+            press_foot(&mut app, Foot::Delete);
+            let (buttons, row) = foot(&app);
+            let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
+            assert_eq!(feet, [Foot::Remove, Foot::Keep], "{says}");
+            inside(&app, &buttons);
+            let Overlay::TodoForm(form) = &app.overlay else {
+                unreachable!()
+            };
+            let room = f32::from(buttons[0].x) - f32::from(app.todo_form_area(form).x + 4);
+            let question = app.todo_form_question(form, room);
+            assert!(question.starts_with("Delete #1"), "{says}: {question}");
+            if width >= 58 {
+                assert!(question.contains("12 sub-tasks"), "{says}: {question}");
+            }
+            if !pixels {
+                let text = screen(&app).row_text(row);
+                assert!(
+                    text.contains("[Delete]") && text.contains("[Keep it]"),
+                    "{says}: {text}"
+                );
+                // At 30 columns the question has five; from 40 its number shows.
+                if width >= 40 {
+                    assert!(text.contains("Delete #1"), "{says}: {text}");
+                }
+            }
+            // Each still answers a press: Keep it puts the foot back.
+            press_foot(&mut app, Foot::Keep);
+            assert!(matches!(app.overlay, Overlay::TodoForm(_)), "{says}");
+            assert_eq!(foot(&app).0[0].foot, Foot::Delete, "{says}");
+        }
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (30, 34));
+    app.run(Command::ShowTodos);
+    app.open_todo_form(0);
+    press_foot(&mut app, Foot::Delete);
+    press_foot(&mut app, Foot::Remove);
+    assert!(
+        todos::list(dir.path()).is_empty(),
+        "the narrowest still deletes"
+    );
+}

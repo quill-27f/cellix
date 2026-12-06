@@ -141,6 +141,8 @@ pub enum Icon {
     Radio = 101,
     /// The ring with a dot in it: the choice picked.
     RadioOn = 102,
+    /// Lucide's trash-2: a bin with its lid and two lines down it. What deletes for good.
+    Trash = 103,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -587,6 +589,36 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         )
         .min(path(p, &[(3.8, 7.4), (12.0, 12.0), (20.2, 7.4)]))
         .min(segment(p, (12.0, 12.0), (12.0, 21.5))),
+        // A bin: its lid, the handle over it, the body down to its foot, two lines inside.
+        Icon::Trash => segment(p, (3.0, 6.0), (21.0, 6.0))
+            .min(path(
+                p,
+                &[
+                    (19.0, 6.0),
+                    (19.0, 20.0),
+                    (18.4, 21.4),
+                    (17.0, 22.0),
+                    (7.0, 22.0),
+                    (5.6, 21.4),
+                    (5.0, 20.0),
+                    (5.0, 6.0),
+                ],
+            ))
+            .min(path(
+                p,
+                &[
+                    (8.0, 6.0),
+                    (8.0, 4.0),
+                    (8.6, 2.6),
+                    (10.0, 2.0),
+                    (14.0, 2.0),
+                    (15.4, 2.6),
+                    (16.0, 4.0),
+                    (16.0, 6.0),
+                ],
+            ))
+            .min(segment(p, (10.0, 11.0), (10.0, 17.0)))
+            .min(segment(p, (14.0, 11.0), (14.0, 17.0))),
         // Four squares with round corners, two by two.
         Icon::Workspaces => rounded(p, (3.5, 3.5), (10.5, 10.5), 1.8)
             .min(rounded(p, (13.5, 3.5), (20.5, 10.5), 1.8))
@@ -1200,6 +1232,7 @@ mod tests {
             Icon::ListTodo,
             Icon::Compass,
             Icon::Workspaces,
+            Icon::Trash,
         ] {
             let dots = (0..50)
                 .flat_map(|y| (0..50).map(move |x| (x, y)))

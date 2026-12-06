@@ -7043,3 +7043,24 @@ are a little smaller than Claude's, Gemini's and Codex's.
 
 Unverified: keyboard choice of the works-like agent (Tab still moves between the two fields only;
 a press picks).
+
+## 2026-12-06: Delete in the To-do dialog
+
+The design the user approved: a to-do that exists has a quiet red Delete (a new `Icon::Trash`,
+Lucide's trash-2, and its word, no chip until pointed at) at the left end of the dialog's foot,
+Cancel and Save staying at the right. Pressed, the foot asks in place, "Delete #12 for you and
+every agent?" (a parent's counts its sub-tasks), with a red-edged Delete and Keep it; Keep it, Esc
+or a press elsewhere puts it back. Delete goes through the same path as the list's Remove, now
+shared (`App::remove_todo`: by id, read afresh from the log; the log's remove takes a parent's
+sub-tasks, as before), closes the dialog and says "Deleted #12" on the status bar; one an agent
+removed meanwhile is said so and nothing is removed. The foot's buttons are now Tab stops after
+the priority (Cancel and Save weren't before), with the arrows along them and Enter or Space to
+press; the question's default is Keep it. Narrow, Delete drops its mark then shortens to "Del",
+and the question shortens from its end. Five App tests (`harness/features.json`, milestone 15),
+four tour scenes (`172-todo-delete-ask`, `-ask-light`, `-ask-narrow`, `-focus`); the clicks there
+are half a row up, where the foot's buttons are drawn. The ui-expert's review moved the focused
+Delete's ring in to 8 px past its ink with a quiet fill inside it (it read as the outlined
+Delete), and toned the question's Delete edge to 55% red. Left as the approved brief has it:
+Delete rests in red (the reviewer read the board's pixels as grey and would rest it grey, red on
+hover); the question's Delete stands where Cancel stood, as on the board; the narrow question says
+"for everyone?". Unverified: hover pictures, and the question on a light focus.
