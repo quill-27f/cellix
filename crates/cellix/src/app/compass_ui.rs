@@ -371,6 +371,7 @@ impl App {
             | CompassHit::BriefTodo(_)
             | CompassHit::BriefSelect(_)
             | CompassHit::BriefSelectAll
+            | CompassHit::BriefScheduleSelected
             | CompassHit::BriefRequestSelected
             | CompassHit::BriefIgnoreSelected
             | CompassHit::BriefShowAll

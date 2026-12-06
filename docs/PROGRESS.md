@@ -6518,3 +6518,23 @@ was wrong as Codex left it: `body.replace("one", "two")` also rewrote
 reason rather than through invalidation. It now replaces only the component's id,
 which keeps the file's length, as the test intends. Claude integrated and gated this
 on 2026-12-06.
+
+## Scheduling Brief recommendations from Compass (2026-12-06)
+
+On an approved harness, a recommendation's action reads Schedule work and the bulk
+button Schedule selected. Both open `cellix harness schedule-brief` in the
+workspace's terminal: the recommendations become (or rejoin) their To-dos, the
+lead and any separate worker are chosen from live broker sessions by the role's
+provider preference and reported availability, and the operator confirms the
+assignment with its acceptance checklist before a single transaction binds and
+schedules it for the worker to pull.
+
+The PTY test `a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria`
+drives a real Cellix approval, a Codex lead transfer, the Brief's recommendation and
+a held worker shell that pulls its own assignment; the task is offered with its
+criteria and its acceptance stays unverified. A unit test covers worker choice by
+preference and the stated fallback when the preferred provider is unavailable.
+Tour scenes 252 and 253 render the Brief's Schedule buttons wide and narrow. The
+held worker is a shell standing in for an open provider turn; no model turn ran.
+Codex built most of this before its quota ran out; Claude finished, documented,
+integrated and gated it.

@@ -127,6 +127,8 @@ pub struct Binding {
     pub worker: Session,
     pub constraints: Constraints,
     pub state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_scheduled_at: Option<u64>,
     pub events: Vec<Transition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reported_work_sha256: Option<String>,
@@ -139,6 +141,11 @@ pub struct Binding {
 }
 
 impl Binding {
+    fn schedule_for_pull(&mut self) {
+        self.transition(State::Delegated);
+        self.operator_scheduled_at = self.events.last().map(|event| event.at);
+    }
+
     fn transition(&mut self, state: State) {
         self.events.push(Transition {
             state,
@@ -335,6 +342,16 @@ pub(super) fn validate(record: &History) -> io::Result<()> {
             {
                 return Err(invalid("invalid worker report history"));
             }
+            if binding.operator_scheduled_at.is_some_and(|at| {
+                !binding
+                    .events
+                    .iter()
+                    .any(|e| e.state == State::Delegated && e.at == at)
+            }) {
+                return Err(invalid(
+                    "operator scheduling receipt has no matching handoff",
+                ));
+            }
             check_bounds(task, &binding.constraints)?;
             if binding.state.active()
                 && !owners.insert((
@@ -452,6 +469,16 @@ fn check_work(root: &Path, history: &History, binding: &Binding) -> io::Result<(
     if pin.revision != binding.revision {
         return Err(invalid("the pinned revision changed"));
     }
+    if history
+        .revision(&pin.revision)?
+        .proposal
+        .strategy
+        .has_model_pin()
+    {
+        return Err(invalid(
+            "the running session's model and effort cannot be verified against this task's pinned configuration",
+        ));
+    }
     if let Some(step) = stages::eligible(root, history, task)? {
         let declared = &binding.constraints.operator_declared_capabilities;
         if binding.attempt > u32::from(step.attempt_limit) {
@@ -553,6 +580,7 @@ pub fn prepare(
         worker,
         constraints,
         state: State::Bound,
+        operator_scheduled_at: None,
         events: Vec::new(),
         reported_work_sha256: None,
         reconciliation: None,
@@ -572,91 +600,125 @@ fn same_grant(a: &Binding, b: &Binding) -> bool {
         && a.constraints == b.constraints
 }
 
-pub fn bind(root: &Path, mut grant: Binding, leader: Session, worker: Session) -> io::Result<()> {
+/// The operator's approval reserves the checkout and makes the worker's pull
+/// available in a single transaction. Replays preserve who actually delegated.
+pub fn schedule(root: &Path, grant: Binding, leader: Session, worker: Session) -> io::Result<()> {
     update(root, |history| {
-        if grant.leader != leader
-            || grant.worker != worker
-            || grant.state != State::Bound
-            || grant.reconciliation.is_some()
-            || !grant.events.is_empty()
-        {
-            return Err(invalid("reviewed session binding changed"));
-        }
-        check_bounds(&grant.task, &grant.constraints)?;
-        if let Some(prior) = history
-            .bindings
-            .get(&grant.task)
-            .and_then(|list| list.last())
-        {
-            if same_grant(prior, &grant) {
-                return Ok(false);
-            }
-            if prior.state != State::Released || grant.attempt != prior.attempt + 1 {
-                return Err(invalid(
-                    "task already bound; inspect and reconcile the existing attempt",
-                ));
-            }
-        } else if grant.attempt != 1 {
-            return Err(invalid("stale native binding"));
-        }
-        if grant.attempt > 32 {
-            return Err(invalid("native attempt limit reached"));
-        }
-        check_work(root, history, &grant)?;
-        let mut capacity = usize::from(
-            history
-                .revision(&grant.revision)?
-                .proposal
-                .contract
-                .worker_limit(),
-        );
-        // Every live worker retains its approved limit. A newer revision can
-        // narrow future admission while older assignments finish in place.
-        let current = history
-            .head()
-            .ok_or_else(|| invalid("no active project revision"))?;
-        capacity = capacity.min(usize::from(
-            history.revision(current)?.proposal.contract.worker_limit(),
-        ));
-        let mut active = 0;
-        for binding in history
-            .bindings
-            .values()
-            .filter_map(|entries| entries.last())
-            .filter(|b| b.state.active())
-            .chain(std::iter::once(&grant))
-        {
-            let proposal = &history.revision(&binding.revision)?.proposal;
-            let parallel = proposal
-                .strategy
-                .workflow
-                .as_ref()
-                .map_or(1, |flow| flow.max_parallel);
-            capacity = capacity.min(usize::from(proposal.contract.worker_limit().min(parallel)));
-            active += 1;
-            if binding.task != grant.task
-                && (
-                    binding.worker.worktree_device,
-                    binding.worker.worktree_inode,
-                ) == (grant.worker.worktree_device, grant.worker.worktree_inode)
-            {
-                return Err(invalid(
-                    "project native concurrency conflict: an active worker owns its checkout",
-                ));
-            }
-        }
-        if active > capacity {
-            return Err(invalid("project native concurrency limit reached"));
-        }
-        grant.transition(State::Bound);
-        history
-            .bindings
-            .entry(grant.task.clone())
-            .or_default()
-            .push(grant);
-        history.schema_version = history.schema_version.max(6);
-        Ok(true)
+        store_binding(root, history, grant, leader, worker, true)
     })
+}
+
+pub fn bind(root: &Path, grant: Binding, leader: Session, worker: Session) -> io::Result<()> {
+    update(root, |history| {
+        store_binding(root, history, grant, leader, worker, false)
+    })
+}
+
+fn store_binding(
+    root: &Path,
+    history: &mut History,
+    mut grant: Binding,
+    leader: Session,
+    worker: Session,
+    schedule: bool,
+) -> io::Result<bool> {
+    if grant.leader != leader
+        || grant.worker != worker
+        || grant.state != State::Bound
+        || grant.operator_scheduled_at.is_some()
+        || grant.reconciliation.is_some()
+        || !grant.events.is_empty()
+    {
+        return Err(invalid("reviewed session binding changed"));
+    }
+    check_bounds(&grant.task, &grant.constraints)?;
+    if let Some(prior) = history
+        .bindings
+        .get(&grant.task)
+        .and_then(|list| list.last())
+    {
+        if same_grant(prior, &grant) {
+            if schedule && prior.state == State::Bound {
+                check_work(root, history, prior)?;
+                let prior = history
+                    .bindings
+                    .get_mut(&grant.task)
+                    .unwrap()
+                    .last_mut()
+                    .unwrap();
+                prior.schedule_for_pull();
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if prior.state != State::Released || grant.attempt != prior.attempt + 1 {
+            return Err(invalid(
+                "task already bound; inspect and reconcile the existing attempt",
+            ));
+        }
+    } else if grant.attempt != 1 {
+        return Err(invalid("stale native binding"));
+    }
+    if grant.attempt > 32 {
+        return Err(invalid("native attempt limit reached"));
+    }
+    check_work(root, history, &grant)?;
+    let mut capacity = usize::from(
+        history
+            .revision(&grant.revision)?
+            .proposal
+            .contract
+            .worker_limit(),
+    );
+    // Every live worker retains its approved limit. A newer revision can
+    // narrow future admission while older assignments finish in place.
+    let current = history
+        .head()
+        .ok_or_else(|| invalid("no active project revision"))?;
+    capacity = capacity.min(usize::from(
+        history.revision(current)?.proposal.contract.worker_limit(),
+    ));
+    let mut active = 0;
+    for binding in history
+        .bindings
+        .values()
+        .filter_map(|entries| entries.last())
+        .filter(|b| b.state.active())
+        .chain(std::iter::once(&grant))
+    {
+        let proposal = &history.revision(&binding.revision)?.proposal;
+        let parallel = proposal
+            .strategy
+            .workflow
+            .as_ref()
+            .map_or(1, |flow| flow.max_parallel);
+        capacity = capacity.min(usize::from(proposal.contract.worker_limit().min(parallel)));
+        active += 1;
+        if binding.task != grant.task
+            && (
+                binding.worker.worktree_device,
+                binding.worker.worktree_inode,
+            ) == (grant.worker.worktree_device, grant.worker.worktree_inode)
+        {
+            return Err(invalid(
+                "project native concurrency conflict: an active worker owns its checkout",
+            ));
+        }
+    }
+    if active > capacity {
+        return Err(invalid("project native concurrency limit reached"));
+    }
+    grant.transition(State::Bound);
+    if schedule {
+        grant.schedule_for_pull();
+    }
+    history
+        .bindings
+        .entry(grant.task.clone())
+        .or_default()
+        .push(grant);
+    history.schema_version = history.schema_version.max(6);
+    Ok(true)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -926,6 +988,7 @@ mod tests {
             worker: session(linked.clone()),
             constraints: Constraints::default(),
             state: State::Bound,
+            operator_scheduled_at: None,
             events: vec![],
             reported_work_sha256: None,
             reconciliation: None,

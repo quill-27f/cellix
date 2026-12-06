@@ -234,7 +234,7 @@ pub fn summary(root: &Path, provider: &str) -> io::Result<serde_json::Value> {
     let history = History::read(root)?;
     let current = status(&history.coordination);
     Ok(
-        serde_json::json!({"sequence":current.sequence, "lead":current.lead, "target_availability":current.availability(provider)}),
+        serde_json::json!({"sequence":current.sequence, "lead":current.lead, "target_availability":current.availability(provider), "availability":current.availability}),
     )
 }
 

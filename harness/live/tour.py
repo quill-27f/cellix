@@ -2228,6 +2228,7 @@ def compass_scenes(scratch):
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
              "257-compass-review-pattern",
+             "252-compass-schedule-work", "253-compass-schedule-narrow",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
              *MANY_RUNS_SCENES, *MANY_SCENES]
@@ -2354,7 +2355,7 @@ def compass_scenes(scratch):
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
-    if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern"}:
+    if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2378,15 +2379,32 @@ def approved_brief_scene(scratch, brief):
     proposal = os.path.join(root, "cellix-harness.json")
 
     def confirm(args, answer):
-        # The approval CLI checks both input and its diagnostic stream for a TTY.
+        # The confirmation preview can exceed the PTY buffer. Drain diagnostics
+        # while the process reads the fixture operator's response.
+        import threading
         master, slave = pty.openpty()
+        diagnostics = bytearray()
+
+        def drain():
+            try:
+                while chunk := os.read(master, 8192):
+                    diagnostics.extend(chunk)
+            except OSError:
+                pass  # The final slave descriptor closed.
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
         try:
             os.write(master, (answer + "\n").encode())
-            return json.loads(subprocess.check_output([*cli, *args], cwd=root, env=env,
-                                                     stdin=slave, stderr=slave, timeout=10))
+            result = subprocess.run([*cli, *args], cwd=root, env=env, stdin=slave, stderr=slave,
+                                    stdout=subprocess.PIPE, timeout=15)
         finally:
             os.close(slave)
+            reader.join()
             os.close(master)
+        if result.returncode:
+            raise RuntimeError(diagnostics.decode(errors="replace"))
+        return json.loads(result.stdout)
 
     def draft(objective):
         with open(proposal, "wb") as target:
@@ -2405,10 +2423,22 @@ def approved_brief_scene(scratch, brief):
           [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
           expect="warehouse-takeover")
-
+    # The review pattern belongs to this revision; the scheduling scenes below
+    # approve a newer one, which retires it.
     only = os.environ.get("TOUR_ONLY")
     if not only or "257-compass-review-pattern" in only.split(","):
         review_pattern_scene(root, env, state["head"], brief)
+    if only := os.environ.get("TOUR_ONLY"):
+        if not set(only.split(",")) & {"252-compass-schedule-work", "253-compass-schedule-narrow"}:
+            return
+    with open(proposal, "wb") as target:
+        subprocess.run([*cli, "preview", "--objective", "Validate the invoice import", "--module", "ui"],
+                       cwd=root, env=env, stdout=target, check=True)
+    confirm(["approve"], "approve")
+    for scene, size in [("252-compass-schedule-work", "155x46"), ("253-compass-schedule-narrow", "100x40")]:
+        shoot(scene, [*brief, ["until", "Approved objective"], ["wheel", *ON("Project brief"), 20],
+                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Schedule selected"]],
+              cwd=root, size=size, expect="Schedule work")
 
 
 def review_pattern_scene(root, env, revision, brief):

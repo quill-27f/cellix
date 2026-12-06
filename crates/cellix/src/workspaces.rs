@@ -603,6 +603,20 @@ impl Workspaces {
                     root.display()
                 )),
             },
+            Some(WorkspaceRequest::ScheduleBrief(root, revision, ids)) => {
+                if let Ok(folder) = dunce::canonicalize(&root)
+                    && folder.is_dir()
+                {
+                    let index = self.open(folder);
+                    self.switch(index);
+                    self.app_mut().schedule_brief(revision, ids);
+                } else {
+                    self.app_mut().say(format!(
+                        "Workspace folder is unavailable: {}",
+                        root.display()
+                    ));
+                }
+            }
             Some(WorkspaceRequest::OpenAndStart(root, program)) => {
                 let index = self.open(root);
                 self.switch(index);

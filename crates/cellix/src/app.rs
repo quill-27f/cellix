@@ -11970,6 +11970,18 @@ impl App {
             self.show_started_session(name, index);
             return;
         }
+        if let Some(serial) = self.project_harness_terminal(name, &["setup".into()]) {
+            self.harness_survey_session = Some(serial);
+        }
+    }
+
+    pub(crate) fn schedule_brief(&mut self, revision: String, ids: Vec<String>) {
+        let mut args = vec!["schedule-brief".into(), revision];
+        args.extend(ids);
+        self.project_harness_terminal("Schedule work", &args);
+    }
+
+    fn project_harness_terminal(&mut self, name: &str, args: &[String]) -> Option<u64> {
         let result = crate::hold::own_program().and_then(|program| {
             let program = program.into_os_string().into_string().map_err(|_| {
                 io::Error::new(
@@ -11977,18 +11989,23 @@ impl App {
                     "Cellix's executable path isn't UTF-8",
                 )
             })?;
-            let argv = [program, "harness".into(), "setup".into()];
+            let mut argv = vec![program, "harness".into()];
+            argv.extend_from_slice(args);
             let root = self.workspace.root().to_path_buf();
             self.dock.open = true;
             self.spawn_session(name, &argv, &[], &root, None)
         });
         match result {
             Ok(index) => {
-                self.harness_survey_session = Some(self.dock.sessions[index].serial());
+                let serial = self.dock.sessions[index].serial();
                 self.dock.sessions[index].printed = Some(Vec::new());
                 self.show_started_session(name, index);
+                Some(serial)
             }
-            Err(error) => self.say(format!("Could not start {name}: {error}")),
+            Err(error) => {
+                self.say(format!("Could not start {name}: {error}"));
+                None
+            }
         }
     }
 
@@ -26286,6 +26303,7 @@ pub enum WorkspaceRequest {
     Open(PathBuf),
     /// Bring the folder to the front before starting its survey.
     SetupHarness(PathBuf),
+    ScheduleBrief(PathBuf, String, Vec<String>),
     /// Open the folder and start this agent in its side pane, by its command.
     OpenAndStart(PathBuf, String),
     Next,

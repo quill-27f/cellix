@@ -7633,3 +7633,161 @@ else:
         window.wait_exit();
     }
 }
+
+/// A real local PTY approves the schedule and a held worker pulls its own
+/// structured assignment. The shell represents an already-open provider turn.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria() {
+    use cellix::hold::{self, Job, Member};
+    use serde_json::Value;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .args(args)
+            .envs(env)
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut screen = Screen::start_with(&root, args, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        screen.wait_exit();
+    };
+    let proposal = cellix::harness::preview("Check the baseline", &[], &[], None).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    confirm(&["harness", "approve"], "approve");
+    assert!(cli(&["harness", "track"]).status.success());
+    let history = json(&["harness", "revisions"]);
+    let rev = history["head"].as_str().unwrap();
+    confirm(
+        &[
+            "harness",
+            "transfer",
+            "0",
+            rev,
+            "set-lead",
+            "codex",
+            "Continue current work",
+        ],
+        "confirm",
+    );
+    let report = json(&["compass", "brief", ".", "--json"]);
+    let rec = &report["brief"]["recommendations"][0];
+    let id = rec["id"].as_str().unwrap();
+    let task = format!("brief-{id}");
+    let directory = cache
+        .path()
+        .join("cellix/sessions")
+        .join(hold::folder_of(&root).file_name().unwrap());
+    struct Worker(hold::Held);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            self.0.kill();
+        }
+    }
+    let script = r#"read -r task; "$PROG" harness native pull "$task" 1 > response.tmp && mv response.tmp response.json; cat"#;
+    let worker = Worker(
+        hold::start(
+            Path::new(bin),
+            &directory,
+            &Job {
+                name: "fixture-lead".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: vec![
+                    format!("HOME={}", home.path().display()),
+                    format!("XDG_CACHE_HOME={}", cache.path().display()),
+                    format!("PROG={bin}"),
+                ],
+                folder: root.clone(),
+                size: (80, 24),
+                pixels: (0, 0),
+                member: Some(Member {
+                    name: "fixture-lead".into(),
+                    kind: "codex".into(),
+                    parent: None,
+                    outlive: true,
+                }),
+            },
+        )
+        .unwrap(),
+    );
+    struct Broker(std::process::Child);
+    impl Drop for Broker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _broker = Broker(
+        Command::new(bin)
+            .arg("workspace-broker")
+            .arg(&root)
+            .envs(env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + WAIT;
+    while !cli(&["harness", "leadership", "--broker"]).status.success() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let args = ["harness", "schedule-brief", rev, id];
+    assert!(!cli(&args).status.success());
+    assert!(cellix_review::todos::list(&root).is_empty());
+    confirm(&args, "confirm");
+    assert_eq!(
+        json(&["compass", "brief", ".", "--json"])["recommendation_states"][id],
+        "scheduled"
+    );
+    let binding = json(&["harness", "native", "show", &task]);
+    assert!(binding["operator_scheduled_at"].is_number());
+    assert_eq!(binding["state"], "delegated");
+    writeln!(worker.0.keys().unwrap(), "{task}").unwrap();
+    let deadline = Instant::now() + WAIT;
+    let response = root.join("response.json");
+    while !response.exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let received: Value = serde_json::from_slice(&std::fs::read(response).unwrap()).unwrap();
+    assert_eq!(received["handoff"]["task"], task);
+    let criteria = received["handoff"]["checklist"]["criteria"]
+        .as_array()
+        .unwrap();
+    assert!(
+        criteria
+            .iter()
+            .any(|c| c["requirement"] == rec["acceptance"][0])
+    );
+    confirm(&args, "confirm");
+    assert_eq!(
+        json(&["harness", "native", "show", &task])["state"],
+        "offered"
+    );
+    assert_eq!(
+        json(&["harness", "acceptance", "show", &task])["status"],
+        "unverified"
+    );
+}

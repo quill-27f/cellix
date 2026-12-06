@@ -175,6 +175,30 @@ impl App {
                     kind: String::new(),
                 });
             }
+            Hit::BriefScheduleSelected | Hit::BriefAction(_, BriefAction::Schedule) => {
+                let Some(cellix_review::compass::HarnessReport::Approved { runtime, .. }) =
+                    &project.harness
+                else {
+                    return;
+                };
+                let ids = match hit {
+                    Hit::BriefAction(id, _) if items.iter().any(|rec| rec.id == id) => vec![id],
+                    Hit::BriefScheduleSelected
+                        if !page.brief.selected.is_empty()
+                            && page.brief.selected.values().all(|rec| {
+                                items.contains(rec) && !project.brief_states.contains_key(&rec.id)
+                            }) =>
+                    {
+                        page.brief.selected.keys().cloned().collect()
+                    }
+                    _ => return,
+                };
+                self.workspace_request = Some(WorkspaceRequest::ScheduleBrief(
+                    root,
+                    runtime.revision.clone(),
+                    ids,
+                ));
+            }
             Hit::BriefAction(_, _) | Hit::BriefRequestSelected | Hit::BriefIgnoreSelected => {
                 let (recs, action) = match hit {
                     Hit::BriefAction(id, op) => {
@@ -186,7 +210,7 @@ impl App {
                             BriefAction::Defer => Action::Defer,
                             BriefAction::Ignore => Action::Ignore,
                             BriefAction::Restore => Action::Restore,
-                            BriefAction::Discuss => return,
+                            BriefAction::Discuss | BriefAction::Schedule => return,
                         };
                         (vec![rec.clone()], action)
                     }
@@ -250,6 +274,7 @@ impl App {
                                 | Hit::BriefSelect(_)
                                 | Hit::BriefExpand(_)
                                 | Hit::BriefSelectAll
+                                | Hit::BriefScheduleSelected
                                 | Hit::BriefRequestSelected
                                 | Hit::BriefIgnoreSelected
                                 | Hit::BriefShowAll

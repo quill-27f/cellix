@@ -1,6 +1,6 @@
 use super::*;
-use cellix_review::brief_actions::State;
 use cellix_review::compass::brief::Recommendation;
+use cellix_review::{brief_actions::State, compass::HarnessReport};
 
 fn status(state: Option<&State>) -> &'static str {
     match state {
@@ -64,6 +64,7 @@ fn recommendation(
 ) -> u16 {
     let text = pen.theme.text.fg;
     let quiet = pen.theme.secondary_words();
+    let approved = cfg!(unix) && matches!(project.harness, Some(HarnessReport::Approved { .. }));
     let state = project.brief_states.get(&rec.id);
     let meta = format!("{} · {} priority", status(state), rec.priority);
     pen.words((x, r), &meta, (quiet, false, NOTE), right);
@@ -82,13 +83,20 @@ fn recommendation(
             };
             actions.extend([
                 (select, Hit::BriefSelect(rec.id.clone())),
-                ("Request work", action(BriefAction::Request)),
+                if approved {
+                    ("Schedule work", action(BriefAction::Schedule))
+                } else {
+                    ("Request work", action(BriefAction::Request))
+                },
                 ("Defer", action(BriefAction::Defer)),
                 ("Ignore", action(BriefAction::Ignore)),
             ]);
         } else if matches!(state, Some(State::Ignored | State::Deferred)) {
             actions.push(("Restore", action(BriefAction::Restore)));
         } else if state != Some(&State::Blocked) {
+            if approved && state == Some(&State::AwaitingApproval) {
+                actions.push(("Schedule work", action(BriefAction::Schedule)));
+            }
             actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone())));
         }
         actions.push(("Discuss", action(BriefAction::Discuss)));
@@ -400,7 +408,13 @@ pub(super) fn project_brief(
             .filter(|rec| page.brief.selected.get(&rec.id) == Some(rec))
             .count();
         if total > 0 && !page.brief.preview {
-            let request = format!("Request selected ({selected})");
+            let approved =
+                cfg!(unix) && matches!(project.harness, Some(HarnessReport::Approved { .. }));
+            let request = if approved {
+                format!("Schedule selected ({selected})")
+            } else {
+                format!("Request selected ({selected})")
+            };
             let mut buttons = vec![(
                 if selected == total {
                     "Clear selection"
@@ -410,7 +424,14 @@ pub(super) fn project_brief(
                 Hit::BriefSelectAll,
             )];
             if selected > 0 {
-                buttons.push((&request, Hit::BriefRequestSelected));
+                buttons.push((
+                    &request,
+                    if approved {
+                        Hit::BriefScheduleSelected
+                    } else {
+                        Hit::BriefRequestSelected
+                    },
+                ));
                 buttons.push(("Ignore selected", Hit::BriefIgnoreSelected));
             }
             r = controls(pen, page, (x, r, right), buttons) + 1;

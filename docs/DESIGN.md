@@ -4627,3 +4627,29 @@ Reopening or changing its scope invalidates it. A current operator acceptance al
 satisfies the reported condition. Unconditional and completed dependencies retain
 their acceptance requirement. A report authorizes the reviewer to inspect the
 available evidence. The acceptance decision remains with the existing gates.
+
+### Scheduling Brief recommendations
+
+On an approved harness, the Brief's per-recommendation action and its bulk button
+read **Schedule work** and **Schedule selected** instead of Request work. Either
+opens `cellix harness schedule-brief REVISION ID…` in the workspace's terminal,
+where the operator sees and confirms each step; nothing is scheduled from a click
+alone. Each recommendation first becomes, or rejoins, its shared To-do under the
+displayed revision, exactly as Request work does. The command then picks the
+sessions: the lead's live broker session, and for a stage whose role needs a
+separate session, a connected worker matching the role's provider preference in
+order, skipping providers reported unavailable. A fallback to another provider is
+said with its reason before confirmation. Several candidates are listed for an
+explicit choice. Declared capabilities stay unverified and must be confirmed.
+
+The confirmation shows the task, outcome, revision, acceptance checklist, binding
+and routing reason, and that no additional provider turn is requested. Approval
+binds and schedules in one transaction: the binding records
+`operator_scheduled_at`, matched to its Delegated event, so a replay keeps who
+delegated and a receipt without its handoff is rejected. The worker pulls the
+assignment from its existing turn, as with other native delivery. A strategy with
+a pinned model is refused, since the running session's model and effort can't be
+verified. A recommendation that can't be scheduled stays a To-do and is listed as
+awaiting assignment. The broker answers a `Roster` request with live sessions'
+names and providers only.
+

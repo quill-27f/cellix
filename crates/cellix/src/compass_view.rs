@@ -124,6 +124,7 @@ pub enum Hit {
     BriefSelect(String),
     BriefSelectAll,
     BriefRequestSelected,
+    BriefScheduleSelected,
     BriefIgnoreSelected,
     BriefExpand(String),
     BriefShowAll,
@@ -183,6 +184,7 @@ pub enum Hit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BriefAction {
     Request,
+    Schedule,
     Defer,
     Ignore,
     Restore,

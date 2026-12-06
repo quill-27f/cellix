@@ -10113,5 +10113,19 @@
     "title": "Draw the project's declared model connections and open their configuration",
     "test": "compass_draws_only_declared_model_connections_and_opens_their_configuration",
     "passes": true
+  },
+  {
+    "id": "harness-schedule-brief",
+    "milestone": 24,
+    "title": "Schedule Brief recommendations to live native sessions after the operator confirms the assignment",
+    "test": "a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria",
+    "passes": true
+  },
+  {
+    "id": "harness-worker-choice",
+    "milestone": 24,
+    "title": "Choose a worker by the role's provider preference and say why when falling back",
+    "test": "worker_choices_follow_role_preferences_and_explain_fallbacks",
+    "passes": true
   }
 ]

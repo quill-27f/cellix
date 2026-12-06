@@ -34,6 +34,7 @@ Unix approval records:
        cellix harness rollback REVISION [--preview]
        cellix harness activate-strategy CANDIDATE [--base REVISION] [--preview]
        cellix harness request REVISION_ID RECOMMENDATION_ID…
+       cellix harness schedule-brief REVISION_ID RECOMMENDATION_ID…
        cellix harness pin TODO REVISION_ID
        cellix harness preflight TODO_ID
        cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
@@ -126,6 +127,11 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             }
             #[cfg(unix)]
             ["control" | "pause" | "resume", ..] => control_command(args),
+            #[cfg(unix)]
+            ["schedule-brief", revision, ids @ ..] => {
+                let root = workspace_root(None).map_err(|e| e.to_string())?;
+                native::schedule_brief(&root, revision, ids).map_err(|e| e.to_string())
+            }
             #[cfg(unix)]
             ["request", revision, ids @ ..] => {
                 let root = workspace_root(None).map_err(|e| e.to_string())?;

@@ -103,6 +103,7 @@ fn process_start(_: u32) -> Option<String> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Roster,
     Inbox,
     Sessions {
         leader: String,
@@ -176,6 +177,17 @@ pub(crate) fn serve(
         Session::observed(found)
     };
     match request {
+        Request::Roster => {
+            let names: Vec<_> = sessions
+                .iter()
+                .filter(|s| !s.exited)
+                .filter_map(|s| s.member.as_ref())
+                .filter(|m| m.kind != "command")
+                .take(64)
+                .map(|m| json!({"name":m.name,"provider":m.kind}))
+                .collect();
+            answer(reply, Ok(json!(names)));
+        }
         Request::Sessions { leader, worker } => {
             answer(
                 reply,
@@ -215,7 +227,7 @@ pub(crate) fn serve(
                             report,
                         } => check_task_id(&task)
                             .and_then(|_| act(&root, &task, attempt, &actor, action, report)),
-                        Request::Sessions { .. } => {
+                        Request::Roster | Request::Sessions { .. } => {
                             unreachable!("session lookup was served by the desk")
                         }
                     }
