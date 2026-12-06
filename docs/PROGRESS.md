@@ -6612,3 +6612,16 @@ the caret standing a space further on. App tests
 `a_space_typed_in_a_tables_third_cell_stays_in_that_cell` and `…_on_pixels` type
 " and more" after the last cell's words and " too" after a middle cell's; both
 failed before. HTML tables, laid out by another path, aren't changed.
+
+## `cellix reply` takes `#N` and says where it looked (2026-12-06)
+
+You reported agents (Claude Code) unable to reply, told there is no comment #N. A
+reply from this workspace's Claude Code tab did land (Claude answered #11), so the
+failing case wasn't reproduced. Two ways it fails were fixed: the id as Cellix shows it,
+`#3`, was refused as not a number; and only the first Cellix serving the folder was
+asked, so a reply reaching a subfolder's or another workspace's Cellix said "no comment"
+with nothing to go on. `cellix reply` now takes `#3`, tries this folder's Cellix and then
+its repository's, and where none has the comment says which Cellix it asked and which
+comments are open there. `pty_an_agent_says_it_addressed_a_comment` now replies to `#7`
+(missing; the message names `#1`) and then `#1`. Unverified: your exact case. If it
+recurs, the new message says which workspace the agent's reply went to.

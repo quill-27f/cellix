@@ -3430,14 +3430,26 @@ fn pty_an_agent_says_it_addressed_a_comment() {
     let cache = tempfile::tempdir_in("/tmp").unwrap();
     let mut screen = Screen::start_with(&root, &[], &[("XDG_CACHE_HOME", cache.path())]);
     screen.wait_for("hello.txt");
-    let done = Command::new(env!("CARGO_BIN_EXE_cellix"))
-        .args(["reply", "1", "--done", "added", "a", "goodbye"])
-        .current_dir(&root)
-        .env("XDG_CACHE_HOME", cache.path())
-        .env("CELLIX_AGENT", "Codex")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let reply = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .arg("reply")
+            .args(args)
+            .current_dir(&root)
+            .env("XDG_CACHE_HOME", cache.path())
+            .env("CELLIX_AGENT", "Codex")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    // A comment that isn't there says which Cellix was asked and what is open in it, so
+    // the agent answers the right one rather than guessing.
+    let missing = reply(&["#7", "a", "guess"]);
+    let said = String::from_utf8_lossy(&missing.stderr).into_owned();
+    assert!(!missing.status.success(), "{said}");
+    assert!(said.contains("no comment #7"), "{said}");
+    assert!(said.contains("open ones are #1"), "{said}");
+    // The number as Cellix shows it, with its #, is the comment's number.
+    let done = reply(&["#1", "--done", "added", "a", "goodbye"]);
     let said = String::from_utf8_lossy(&done.stderr).into_owned();
     assert!(done.status.success(), "{said}");
     let deadline = Instant::now() + WAIT;

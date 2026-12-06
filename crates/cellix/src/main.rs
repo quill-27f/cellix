@@ -32,6 +32,68 @@ fn client(request: &str, dir: Option<&str>) -> ExitCode {
     }
 }
 
+/// `cellix reply`: answers comment `id`, as Cellix shows it (`#12`) or bare. A folder can be
+/// served by more than one Cellix, this folder's and its repository's; the one that has the
+/// comment takes the reply. Where none has it, says which was asked and which comments are
+/// open there, so an agent can answer the right one rather than guess.
+fn reply(id: &str, text: &str) -> ExitCode {
+    let id = id.trim_start_matches('#');
+    if id.parse::<u32>().is_err() {
+        eprintln!("cellix: {id:?} isn't a comment's number; `cellix threads` lists them");
+        return ExitCode::FAILURE;
+    }
+    let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
+    let line = format!("reply {id} {author}\t{}", cellix_agent::escape(text));
+    let Ok(root) = workspace_root(None) else {
+        eprintln!("cellix: no running Cellix for this workspace");
+        return ExitCode::FAILURE;
+    };
+    let mut candidates = cellix_agent::hook::workspaces(&root);
+    candidates.dedup();
+    let mut missing = Vec::new();
+    let mut failed = None;
+    for root in &candidates {
+        match cellix_agent::request(root, &line) {
+            Ok(answer) if answer.starts_with("error: there's no comment") => {
+                let open: Vec<String> = cellix_agent::request(root, "threads")
+                    .ok()
+                    .and_then(|json| serde_json::from_str::<Vec<cellix_review::Thread>>(&json).ok())
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|thread| format!("#{}", thread.id))
+                    .collect();
+                missing.push((root.clone(), open));
+            }
+            Ok(answer) if answer.starts_with("error:") => {
+                eprintln!("cellix: {}", answer.trim_start_matches("error: "));
+                return ExitCode::FAILURE;
+            }
+            Ok(answer) => {
+                println!("{answer}");
+                return ExitCode::SUCCESS;
+            }
+            Err(error) => failed = Some(error),
+        }
+    }
+    if missing.is_empty() {
+        let error = failed.map_or_else(String::new, |e| format!(": {e}"));
+        eprintln!("cellix: no running Cellix for this workspace{error}");
+        return ExitCode::FAILURE;
+    }
+    for (root, open) in missing {
+        let open = if open.is_empty() {
+            "none open".to_string()
+        } else {
+            format!("open ones are {}", open.join(", "))
+        };
+        eprintln!(
+            "cellix: there's no comment #{id} in the Cellix serving {}; its {open}",
+            root.display()
+        );
+    }
+    ExitCode::FAILURE
+}
+
 /// Asks the Cellix serving this folder. From a subfolder, that's the repository's root.
 fn ask(request: &str, dir: Option<&str>) -> std::io::Result<String> {
     let root = workspace_root(dir)?;
@@ -1290,21 +1352,13 @@ fn main() -> ExitCode {
         ["plan", file] => return plan(file),
         ["reply", id, "--suggest", text @ ..] if !text.is_empty() => {
             // A rewrite of the words the comment is about, which the reviewer can apply.
-            let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
-            let text = cellix_agent::escape(&format!("Rewrite: {}", text.join(" ")));
-            return client(&format!("reply {id} {author}\t{text}"), None);
+            return reply(id, &format!("Rewrite: {}", text.join(" ")));
         }
         ["reply", id, "--done", text @ ..] => {
             // Done as asked: the card says so, and the reviewer resolves it or says it isn't.
-            let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
-            let text = cellix_agent::escape(&cellix_review::threads::addressed(&text.join(" ")));
-            return client(&format!("reply {id} {author}\t{text}"), None);
+            return reply(id, &cellix_review::threads::addressed(&text.join(" ")));
         }
-        ["reply", id, text @ ..] if !text.is_empty() => {
-            let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
-            let text = cellix_agent::escape(&text.join(" "));
-            return client(&format!("reply {id} {author}\t{text}"), None);
-        }
+        ["reply", id, text @ ..] if !text.is_empty() => return reply(id, &text.join(" ")),
         ["suggest", file, line, kind, quote, text @ ..] if !text.is_empty() => {
             let author = std::env::var("CELLIX_AGENT").unwrap_or_else(|_| "Agent".to_string());
             let json = serde_json::json!({
