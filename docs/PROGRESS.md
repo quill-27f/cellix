@@ -7071,3 +7071,18 @@ The Edit Agent dialog's works-like list (picked by the person from three boards)
 To-do dialog (built by an agent from its board; the reviewer's points it left are in its entry
 above), gated together. The two new icon sets collided on number 101: Radio and RadioOn are 101
 and 102, Trash 103.
+
+
+## 2026-12-06: The "flaky" shell-agent test was a race
+
+`an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation` failed on CI's macOS runner on
+two release commits in a row (0.28.0's and 0.28.1's), always at "a Terminal again": the tab read
+"Terminal" but still held the agent's conversation. Cause: after Ctrl+C the tab forgets the
+agent as soon as the foreground is empty, but `follow_transcripts` reads the foreground group
+live (`front_pid`), and the stopped agent can lead it for a moment longer; Claude Code's record
+of that pid then linked the tab again (`take_registered` → `hold_conversation`), and nothing
+unlinked it, since the foreground had already been seen empty. Fixed in `take_registered`: a
+shell with nothing running in front takes no registration. The dock unit test now feeds a
+registration after the prompt returns and asserts the tab holds nothing; it held "conv-1"
+before. Earlier notes called this test a load flake; it was this race, which a loaded runner
+widens.

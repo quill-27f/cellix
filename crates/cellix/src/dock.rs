@@ -1015,6 +1015,15 @@ impl Session {
     /// one the tab holds, but only once it says so: what it said before, read again, doesn't
     /// take the tab back from one its hooks have just reported.
     pub fn take_registered(&mut self, now: Option<crate::transcript::Registered>) {
+        // A shell with nothing in front holds no agent. Its foreground group is read live for
+        // this, and a stopped agent can still lead it for a moment after the shell is back at
+        // its prompt and the tab has forgotten it: what Claude Code wrote of that process
+        // linked the tab to its conversation again, and nothing let go of it (CI caught it, a
+        // shell tab named "Terminal" still holding a gone agent's conversation).
+        if self.shell && self.running.is_none() {
+            self.registered = None;
+            return;
+        }
         let id = |found: &Option<crate::transcript::Registered>| {
             found.as_ref().map(|found| found.session.clone())
         };
@@ -4964,6 +4973,17 @@ mod tests {
         assert_eq!(shell.label(), "Terminal");
         assert!(shell.agent_session.is_none() && shell.topic.is_none());
         assert!(shell.registered.is_none() && shell.asked.is_none());
+        // What Claude Code wrote of the process that led the shell's front a moment ago, read
+        // as it goes, doesn't link the tab to its conversation again.
+        shell.take_registered(Some(crate::transcript::Registered {
+            session: "conv-1".into(),
+            ..Default::default()
+        }));
+        assert!(
+            shell.agent_session.is_none(),
+            "nothing in front holds nothing"
+        );
+        assert_eq!(shell.label(), "Terminal");
     }
     use cellix_input::Mods;
     #[cfg(unix)]

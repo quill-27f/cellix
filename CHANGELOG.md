@@ -12,6 +12,9 @@ The Edit Agent dialog shows what a runner works like as a list of the agents, an
 ### Added
 - **Delete in a to-do's dialog.** A to-do you open has Delete at the left of its foot. It asks once, in place ("Delete #12 and its 3 sub-tasks for you and every agent?"), and removes it as the list's Remove does; Keep it or Esc leaves it. Tab now reaches the foot's buttons too.
 
+### Fixed
+- **A shell tab lets go of an agent that's gone.** After an agent typed at a terminal's prompt exited, the tab could keep its conversation linked while already reading "Terminal": the agent's process could still lead the terminal for a moment and be taken for it again. A shell with nothing running in front now holds no agent.
+
 ## [0.28.0] - 2026-12-06
 
 Roles live in the Agents tab, a harness is set up on a page of its own (or proposed by an agent that reads the project), open files zoom, and the Compass Brief says where a project stands with an agent's summary.
