@@ -6661,3 +6661,14 @@ processes); Claude Desktop beyond an MCP handshake in a disposable profile; the
 reads them when the gate runs inside a Cellix pane, a test isolation gap to fix.
 
 Next: zoom for open files (To-do #14): Markdown and LaTeX pages first.
+
+## The external work journal's lock is released explicitly (2026-12-06)
+
+0.27.0's CI failed `external_work_can_be_recovered_at_the_journal_and_pending_limits` on
+Linux and macOS with WouldBlock, though it passed here. `Participant::task` took the
+journal's flock with one `try_lock` and released it by closing the file; the other MCP
+tests start `cellix mcp serve` from parallel threads, and a child forked between our
+open and its exec holds a copy of the descriptor, and with it the lock, which belongs to
+the open file. The lock is now released explicitly on every way out, and a request that
+meets it still held waits up to 250 ms, as the Brief's journal lock already did for the
+same reason.

@@ -28,6 +28,37 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+/// The journal's lock, released explicitly on every way out. A process another thread
+/// forks between our open and its exec holds a copy of the descriptor, and an flock belongs
+/// to the open file, so closing ours alone could leave the next request blocked until that
+/// child execs. A request that meets a lock still held waits a moment for it, as the Brief's
+/// journal lock does.
+struct Held(File);
+
+impl Held {
+    fn acquire(file: File) -> io::Result<Self> {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self(file)),
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::other("The workspace log is busy. Try again."));
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn file_at(dir: &File, name: &str, flags: OFlags) -> io::Result<File> {
     let fd = openat(
         dir,
@@ -125,11 +156,11 @@ impl Participant {
         } else {
             None
         };
-        let mut file = self.log(request.is_some())?;
-        file.try_lock().map_err(io::Error::other)?;
+        let mut held = Held::acquire(self.log(request.is_some())?)?;
+        let file = &mut held.0;
         file.rewind()?;
         let mut data = Vec::new();
-        (&mut file).take(LIMIT + 1).read_to_end(&mut data)?;
+        (&mut *file).take(LIMIT + 1).read_to_end(&mut data)?;
         if data.len() as u64 > LIMIT || !data.is_empty() && !data.ends_with(b"\n") {
             return Err(io::Error::other("Work log needs local review."));
         }
