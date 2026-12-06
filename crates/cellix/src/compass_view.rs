@@ -4592,9 +4592,10 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         let run = index
             .checked_sub(reference_len)
             .and_then(|i| research_runs.get(i));
-        let name = match run {
-            Some(run) => &run.name,
-            None => &research.reference[index].name,
+        let name = match (run, research.reference.get(index)) {
+            (Some(run), _) => &run.name,
+            (None, Some(reference)) => &reference.name,
+            (None, None) => continue,
         };
         // The published rows and the runs told apart, as the table does, so a row
         // without steps is never mistaken for one with them.
