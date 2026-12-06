@@ -1484,6 +1484,51 @@ while True:
 '''
 
 
+HERO_TURN = r"""import sys, time
+o = sys.stdout.write
+grey, green, orange, bold, off = "\x1b[90m", "\x1b[32m", "\x1b[38;5;173m", "\x1b[1m", "\x1b[0m"
+o(f"{orange}✻{off} {bold}Claude Code{off} {grey}(scripted for the picture){off}\r\n\r\n")
+o(f"{grey}>{off} Bound the queue so a fast producer\r\n  can't outrun its consumer\r\n\r\n")
+o(f"{green}●{off} {bold}Read{off}(src/queue.rs)\r\n  {grey}⎿  Read 22 lines{off}\r\n\r\n")
+o(f"{green}●{off} {bold}Update{off}(src/queue.rs)\r\n  {grey}⎿  Updated with 6 additions{off}\r\n")
+for line in ("     15 + pub fn push(&mut self, item: T)",
+             "     16 +     -> Result<(), Full> {",
+             "     17 +     if self.items.len() == self.limit {",
+             "     18 +         return Err(Full);"):
+    o(f"{green}{line}{off}\r\n")
+o("\r\n")
+o(f"{green}●{off} {bold}Bash{off}(cargo test)\r\n  {grey}⎿  test result: ok. 4 passed; 0 failed{off}\r\n\r\n")
+o(f"{green}●{off} push() now refuses work once the queue is\r\n"
+  f"  full and returns Err(Full), so a fast producer\r\n"
+  f"  is told to wait instead of growing the queue.\r\n"
+  f"  I added a test that a full queue still pops\r\n"
+  f"  in order.\r\n\r\n")
+o(f"{grey}{'─' * 46}{off}\r\n> \r\n{grey}{'─' * 46}{off}\r\n")
+o("\x1b[2A\x1b[3G")
+sys.stdout.flush()
+time.sleep(600)
+"""
+
+
+def hero_scene(scratch):
+    """The README's first picture: Cellix on its own, code open, and an agent beside it in the
+    side pane having finished a turn on that code. The agent is a script that prints a turn
+    as Claude Code would show it, and says it's scripted."""
+    tools = f"{scratch}/hero-bin"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/hero.py", "w") as f:
+        f.write(HERO_TURN)
+    with open(f"{tools}/claude", "w") as f:
+        f.write(f"#!/bin/sh\nexec python3 -I '{tools}/hero.py'\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
+    steps = [*command("Open Claude Code", F1), ["until", "in order."], ["wait", 1.0]]
+    shoot("00-hero", steps, CODE_FILE, size="170x46", env=env, expect="in order.")
+    subprocess.run(["pkill", "-9", "-f", cache])
+    shutil.rmtree(cache, ignore_errors=True)
+
+
 def prompt_keys(scratch):
     """Where the keyboard is, as Claude Code's prompt shows it: its cursor is there only while
     the keys are. The agent is a stand-in that asks to hear of focus and draws its own block
@@ -2994,6 +3039,7 @@ with tempfile.TemporaryDirectory() as made:
     agent_names(scratch)
     agent_in_terminal(scratch)
     prompt_keys(scratch)
+    hero_scene(scratch)
     agents_by_urgency(scratch)
     waits(scratch)
     task_scenes(scratch)

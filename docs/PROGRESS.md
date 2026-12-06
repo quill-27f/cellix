@@ -7002,3 +7002,20 @@ Cellix fixes, integrated on one branch and gated together (1491 of 1491). Unveri
 agent running the Harness Architect through to its offer, Start the lead against a live broker,
 a real model's summary through the new prompt, and Ctrl+= / Ctrl+0 outside terminals with the
 Kitty keyboard protocol. Next: the shared-component review items the agents logged above.
+
+## 2026-12-06: The README leads with Cellix as the place development happens
+
+At the person's request the README no longer opens as a companion inside an agent. It opens as
+an agentic development terminal: the editor, the agents beside the code, roles and a harness,
+review, Compass; sections reordered to follow (Start, the side pane, agents among themselves,
+the harness, then review, Compass, documents), and "Inside your agent" and "Inside Claude Code"
+moved to the end. New pictures, from the tour of 0.28.0: `hero.png` (new scene `00-hero`: code
+open and an agent's finished turn beside it; the agent is a script that prints a turn and says
+it's scripted), `roles-and-harness.png` (14-agents-harness), `project-setup.png`
+(275-setup-review), `brief.png` (259-compass-brief-summary), `task.png` (152-task-turn) and
+`zoom.png` (52-paper-zoom). `agents.png`, the old start menu, is gone. The comments, source
+control, to-dos and inside-Claude pictures are still from earlier releases.
+
+CI on the 0.28.0 release commit failed on the known timing flake
+`an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation`; gh here can't rerun (no admin),
+so this commit's CI run is the one that releases 0.28.0.

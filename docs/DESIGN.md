@@ -21,7 +21,9 @@ everyday features is now part of the goal: the floor, not the point. VS Code's e
 not part of it. Most serve a way of working from before agents; languages come from the
 registry and language servers, and the rest of the effort goes into the loop of working with
 agents: directing them, watching them, reviewing what they did, checking it works, and keeping
-what was decided.
+what was decided. The README leads with this since 6 December 2026, at the person's request: an
+agentic development terminal where development happens, with the panes inside Claude Code, Codex
+and Gemini CLI as another way in, described last.
 
 ## Decisions
 

@@ -4,63 +4,64 @@
 [![release](https://img.shields.io/github/v/release/quill-27f/cellix)](https://github.com/quill-27f/cellix/releases)
 [![license](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
 
-**A terminal app where your coding agents work.** Claude Code, Codex and Gemini CLI run beside your
-files in one window, in any terminal, on your machine or over SSH. They keep running when you close
-the laptop or the connection drops, and what they write is read, corrected and answered right there.
-Inside Claude Code, Codex or Gemini CLI, Cellix is also a mod, plugin or extension that gives the
-agent a real editor for Markdown, LaTeX, plans and diffs.
+**An agentic development terminal.** Cellix is where you build software with coding agents: a
+code editor, Claude Code, Codex and Gemini CLI running beside your files, and the project's way of
+working (its roles, its harness, where it stands) in one terminal window, on your machine or over
+SSH. Agents keep running when you close the laptop or the connection drops, and the next `cellix`
+has them back with your tabs and unsaved edits.
 
-Agents now write code, documents and papers faster than anyone can read them, so review is the
-bottleneck, and that's where careless work slips through. Slop isn't what agents write; it's what
-nobody read closely. Cellix makes reading and correcting their work fast, inside the agent you
-already use, so you stay the author and the agent stays the assistant: plans are reviewed before any
-code exists, edits arrive as suggestions rather than silent rewrites, and your comments go straight
-back to the agent. No switching to a GUI IDE to check what happened in the terminal.
+Agents now write code faster than anyone can read it, so what's left for you is directing them and
+checking what they did, and that's where careless work slips through. Cellix is built for that
+part. You start agents in the roles your project defines and hand them work with what counts as
+done; you read their plans before any code exists, take their edits hunk by hunk, and answer them
+from the line you're reading. You stay the author and the agents do the typing, without switching to
+a GUI IDE to see what happened in the terminal.
 
-Your agent writes the code and the documents. Cellix is where you read what it did, correct it and
-answer back. Select any sentence, formula or figure and leave a comment, and the agent gets it with
-the file, the line and the quote. Plans wait for your approval, edits arrive as diffs you accept hunk
-by hunk, and a turn you don't like can be undone. It works the same over SSH, and you don't need
-tmux to keep it running there.
+![Cellix with code open and Claude Code working beside it in the side pane](docs/images/hero.png)
 
-![Claude Code rewriting a paragraph, with Cellix inside it showing the page and the change](docs/images/inside-claude.png)
-
+- **Your agents, beside your code.** Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI,
+  Cursor's agent, Kiro CLI or your own wrapper run as the real programs in tabs beside the file
+  you're reading, each tab saying whether its agent is working, done or waiting for you.
 - **Agents that keep working.** Each project is a workspace with its own agents and terminals. Close
   the laptop or lose the connection and they carry on; the next `cellix` has them back, with your
   tabs and unsaved edits, and a bar along the bottom says which agent is working, done or waiting
   for you. After a reboot, Resume picks up each agent's own conversation. New Workspace can make
   the folder for a new project, with a git repository if you like.
-- **Above your workspaces.** What spans them opens over all of them, not inside one: Workspaces,
-  a card for every workspace on the machine, running or stopped, with what each agent is doing;
-  All projects; and Notifications, what needs you first and finished turns after, each under its
-  workspace. The bell is yellow for news and red when something needs you. A press on anything
-  goes to its workspace.
+- **A real editor.** Highlighting and suggestions in every file type, language servers, a minimap,
+  Vim and Neovim modes, Find across the project, Source Control with its graph and stashes, a
+  terminal and a browser in a pane, and zoom per tab for code and pages. One static binary in Rust,
+  drawing real pixels in Ghostty, Kitty and WezTerm, and text cells everywhere else.
+- **Roles and a harness for each project.** The Agents tab lists the roles you can start (Reviewer,
+  Tester, Harness Architect, and your own, for one project or all of them). A harness says how the
+  project's agents work and what counts as done: set it up on the Project setup page, or let the
+  Harness Architect read the project and propose one with its reasons. Approved, it writes a role
+  for its lead and each stage of its workflow, from one agent to a lead with an independent
+  reviewer, and the lead can move from Claude Code to Codex without starting over.
 - **Agents that work together.** An agent can start another as its helper, message it and wait
   for it, with `cellix agent`; you see each one's state on its tab, and the Agents list puts the one
   that needs you first. A reviewer agent's findings arrive as comments you keep or dismiss.
-- **Where every project stands.** Compass tracks the projects you choose: what changed since you
-  last looked, each one's releases, decisions and changes of plan over the weeks, and what needs
-  you. A research project shows its results table, manuscript and figures. Agents add only the
-  reason behind a change, and it waits for your yes. A project tracked mid-life can be caught up
-  on its history by an agent, whose notes you review together.
-- **Training, watched.** A research project's Runs tab is your monitoring, W&B's way: each run's
-  loss and metrics charted step by step, a second run pinned on the same axes, the pointer saying
-  each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
-  best". Training can run anywhere — this machine, a Kubernetes cluster, SageMaker — and the agent
-  brings each run's data points into the project as it goes; the charts follow them live. A run's
-  detail offers View history, straight to its chart.
-- **A harness for each project.** Answer a short survey and the project gets a harness: what
-  counts as done, the roles, the lead and the workflow, from one agent to a lead with an
-  independent reviewer. Compass opens on a Brief that says what was achieved, what's still
-  unvalidated and what to do next; **Schedule work** hands a recommendation to your Claude Code
-  or Codex session with its acceptance checklist, and the lead can move from one provider to the
-  other without starting over. Claude Desktop and other MCP clients join the same project.
 - **Review before it lands.** Plans wait for your Approve, edits stack hunk by hunk, each agent turn
   is checkpointed, and one changed line can be put back without touching the rest.
 - **Talk about anything you can see.** A sentence, a formula, a diagram, a cell of a table or a spot
   in a PDF: select it, comment, and the agent gets the file, the line and the quote. Or select it
   and Ask, and the agent answers you on a card from the whole document, as a side question that
   leaves your review and its own work alone.
+- **Where every project stands.** Compass tracks the projects you choose. Each opens on a Brief
+  that says where it stands, built from its commits, releases, decisions and runs, with an agent's
+  summary that cites its facts, and three to five next steps; **Schedule work** hands one to your
+  Claude Code or Codex session with its acceptance checklist. Agents add only the reason behind a
+  change, and it waits for your yes; a project tracked mid-life can be caught up on its history.
+- **Training, watched.** A research project's Runs tab is your monitoring, W&B's way: each run's
+  loss and metrics charted step by step, a second run pinned on the same axes, the pointer saying
+  each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
+  best". Training can run anywhere — this machine, a Kubernetes cluster, SageMaker — and the agent
+  brings each run's data points into the project as it goes; the charts follow them live. A run's
+  detail offers View history, straight to its chart.
+- **Above your workspaces.** What spans them opens over all of them, not inside one: Workspaces,
+  a card for every workspace on the machine, running or stopped, with what each agent is doing;
+  All projects; and Notifications, what needs you first and finished turns after, each under its
+  workspace. The bell is yellow for news and red when something needs you. A press on anything
+  goes to its workspace.
 - **Documents are pages, not markup.** Markdown and LaTeX open typeset, with math, diagrams,
   citations, Track Changes and offline spelling, while the file stays plain text for git. Table
   cells merge and take colours, written as `\multicolumn`, `\multirow` and `\cellcolor` in a paper.
@@ -70,9 +71,9 @@ tmux to keep it running there.
   made on.
 - **A second reader for your review.** Check My Review has the agent weigh each of your comments and
   suggest the ones you missed, without editing a word.
-- **Or inside your agent.** A pane inside Claude Code, plugins for Codex, Gemini CLI, OpenCode,
-  Copilot CLI, Cursor's agent and Kiro CLI, and the same thing over SSH and in tmux. One static binary in Rust, drawing real pixels in Ghostty, Kitty
-  and WezTerm, and text cells everywhere else.
+- **Also inside your agent.** If you'd rather stay in Claude Code, Codex or Gemini CLI, Cellix is a
+  mod, plugin or extension there too: a pane inside Claude Code, and plugins for Codex, Gemini CLI,
+  OpenCode, Copilot CLI, Cursor's agent and Kiro CLI (see [Inside your agent](#inside-your-agent)).
 
 ## Install
 
@@ -101,226 +102,148 @@ side pane ends when Cellix does. [Tell us how it goes](https://github.com/quill-
 Every build is on the [releases page](https://github.com/quill-27f/cellix/releases),
 with what changed in [CHANGELOG.md](CHANGELOG.md).
 
-## Add it to your agent
+## Start
 
-```sh
-cellix setup claude   # then restart Claude Code, and /cellix opens it
-cellix setup codex    # then run /hooks once in Codex to trust it
-cellix setup gemini   # then restart Gemini CLI
-```
+Run `cellix` in a project, or `cellix src/lib.rs` for a file. The project's files are on the left
+and the file in the middle, with highlighting and suggestions in every file type, language servers,
+a minimap, and Vim and Neovim modes. The icons at the top right put a real agent, a terminal or a
+browser in a pane beside your file; the + after its tabs starts any agent you have, or a role. Agents are Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor CLI and
+Kiro CLI, plus **your own**: a command like `claude-ds` that wraps an agent's CLI for another model.
+Add one in Settings › Integrations' **Your agents** card — its name, its command, and which agent it
+works like — and it's offered and started everywhere the agents are, with that agent's marks, hooks
+and treatment. Runners found on your PATH are offered there with **Add as Claude Code**; Cellix reads
+only their names, never their contents. Every agent has a switch there: turned off, it's offered
+nowhere new, and what's already running keeps its tab.
 
-| Agent | What it adds |
-|---|---|
-| Claude Code | A mod. Cellix opens as a pane beside the conversation, and by itself when Claude proposes an edit or a plan. Your selection reaches the prompt, and every turn is checkpointed |
-| Codex | A plugin. Your comments reach its prompts, plans wait for your review, and turns and test runs show in Review |
-| Gemini CLI | An extension that does the same, holding plans as it leaves plan mode |
-| Anything else | `cellix plan`, `cellix comments --take` and `cellix reply` (`--done` once it's done what a comment asks), which any agent can call |
+The window is your terminal's own colour, and the file and the side pane are sheets on it. The
+views (files, search, outline, source control, agent context, To-dos, and Settings at the end) run across
+the top of the sidebar, and the button after them hides it; the same mark at the start of the tabs
+brings it back. Every file has an icon of its kind, in the tree and on its tab. One bar at
+the foot holds your workspaces, the branch, the file's details, the bell, and the button that
+quits. In Ghostty and kitty a row has more air than a line of your terminal, and your terminal's
+own settings aren't touched: Row height in Settings is Airy unless you choose Comfortable or the
+terminal's own line. A row's height is fitted to your window, a pixel or two either way, so the
+bar at the foot stands level in what's left under the file; where the workspaces have a row of
+their own, the two rows share that space evenly.
 
-The pane needs what only Claude Code offers. With Codex and Gemini CLI, run Cellix in a split beside
-them, or let it run them, as under [On its own](#on-its-own).
+![The Agents tab: the project's harness, the agents to start, and its roles](docs/images/roles-and-harness.png)
 
-It looks its best in a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, where it
-draws real pixels. Anywhere else it falls back to text cells. Words and icons are the sizes VS Code's
-are: in a terminal set to 14 pt, words are 13 pt and icons 16, beside code at the terminal's own 14.
+Cellix is young. Everything here is built and tested, and it's in daily use on macOS, over SSH and
+under tmux, but it hasn't had many users yet. Windows and the Codex and Gemini CLI plan hooks haven't
+been tried for real. [docs/PROGRESS.md](docs/PROGRESS.md) says what has and hasn't been proven, and
+[a bug report](https://github.com/quill-27f/cellix/issues) with a screenshot helps most.
 
-## Write documents with your agent
+## Your agents in the side pane
 
-Markdown and LaTeX open as a page you type on, and the file underneath stays plain text, so the agent
-edits what you edit and git sees every change.
+The Agents icon at the top right opens a side pane, and
+Claude Code, Codex, Gemini CLI or a shell runs there as the real program. When a narrow pane's tabs
+don't all fit, the one in front stays whole and the others are cut short with a …: hover one for its
+name, or click it to bring it forward. A pane too narrow even for that shows the tab in front with a ⌄
+beside it that lists every tab and starts a new agent or terminal. The ⤢ after the tabs gives the pane
+the whole window and gives it back, and so does a double-click on a tab; drag the line between the file
+and the pane to size them, down to 24 columns for either.
 
-![A document, with a comment waiting for the agent](docs/images/comments.png)
+Set `VISUAL="cellix --wait"` so Ctrl+G in Claude Code opens plans in Cellix. Comments are
+written back into the file when you quit. Any other agent can run `cellix comments --take`
+for your comments as JSON, or `cellix open <file>` to show you something. The file comes into
+view even from behind Review or a pane that has the whole window, and the agent is told it opened,
+or why it didn't. If two Cellix have the same folder open, say one left running in tmux, agents
+reach the one you opened last, and the other takes them back when that one closes.
 
-- **Ask about anything on the page.** Select a word you don't know, a sentence or a formula and
-  press **Ask** (Alt+A): the agent reads the whole document and answers on a card under the words,
-  as a side question that never becomes a comment. **Comment** (Alt+C) is for what the agent should
-  act on, and it answers under your words, as a thread beside the page.
-- **See suggestions as suggestions.** Track Changes keeps edits in the text itself, as CriticMarkup or
-  the `changes` package. Accept and Reject stand by the one you're on, and the Comments pane counts
-  them, with Accept All, Reject All and Next.
-- **Real math and diagrams.** Formulas are typeset as you write, with no TeX installed. Mermaid,
-  Graphviz and SVG draw from pure Rust, and TikZ builds in the background.
-- **Whole papers.** Sections, citations, equations, theorems and figures across `\input` files, Cite
-  from your `.bib`, Build PDF with SyncTeX both ways, and export from Markdown to PDF or a web page.
-- **Offline spelling and grammar**, tables, images you can paste or drag, callouts and footnotes.
+The IDE connection follows what Claude Code's VS Code extension does, which isn't a
+published protocol, so a Claude Code update could change it. It was built against 2.1.309.
 
-![Claude Code adding a citation to a LaTeX paper, with Cellix inside it showing the typeset page](docs/images/latex-inside-claude.png)
+### OpenCode, Copilot CLI, Cursor's agent and Kiro CLI
 
-`samples/writing.md` and `samples/paper/main.tex` use all of it. [Writing](#writing) has the details.
+`cellix setup opencode`, `cellix setup copilot`, `cellix setup cursor` or `cellix setup kiro`
+connects each through its own hooks or plugin, and `--remove` takes it back. They say when they're
+working, done or need you, and Resume finds their sessions. Cursor's agent has no hook for asking
+you something. Kiro CLI's hooks are one file of Cellix's own, `~/.kiro/hooks/cellix.json`, beside
+yours, which needs Kiro CLI 3.0 or later (setup says so on 2.x), and its agent files are left as
+they are; it takes your comments through Ask Agent, and Ask isn't offered for it yet. `kiro-cli`
+typed in a Terminal tab makes that tab Kiro's, as `claude` does. None of the four has been tried on
+the real tool yet.
 
-## Review a document or paper, with the agent as your second reader
+### Codex and Gemini CLI
 
-You read and you comment; the agent checks your review and points at what you missed. Select any
-words and Comment as you go, then press **Check My Review** in the Comments pane.
+Settings, Integrations has an Install button for each, and the plugins' source is under
+`crates/cellix/integrations/`. They report what the agent is doing, record a turn for each prompt,
+show test runs in review, and hand the agent your comments.
 
-- **Each of your comments gets a verdict.** Press **Validate** on one and the agent says whether it
-  *holds up*, *doesn't hold*, or is *already answered*, with the kind and why, checked against the
-  whole document — kept with the comment across sync and restarts, and it never changes your words.
-- **The whole review at once.** **Validate All** and **Polish All**, at the top of the Comments pane,
-  run over your comments with no result yet, two at a time, with "Validating 2 of 5" and a **Stop**
-  that lets what's under way finish and starts nothing more. On a remote doc, **Post All Drafts**
-  asks first, then posts one at a time, a refused one saying why on its card while the rest still go.
-  Pick a kind's pill and the row acts on what the pane shows.
-- **The Default agent is your pick.** Settings › Integrations' Default agent row says who answers
-  Ask, Polish and Validate: Auto, Claude, Codex, Gemini, or one of your own agents.
-- **It suggests what you missed.** Comments you didn't make arrive marked *Suggested by Claude*, with
-  their kind, to **Keep** as your own or **Dismiss**.
-- **Coverage you can see.** A strip counts your comments by kind (Clarity, Correctness, Evidence,
-  Structure, Reproducibility), and a kind with none stands out, so the review isn't only about
-  wording. Click a kind to list only its comments, and pick a comment's kind from the chips
-  under it as you write it.
-- **The words stay yours.** The agent never edits the document while it reviews; it only comments,
-  through `cellix reply` and `cellix suggest`, which any agent can call.
-- **A comment at a glance.** With the Comments pane shut, rest the pointer on commented words to
-  see the comment and its last answer on a card under them; press the card to open it in the pane.
-- **The review comes out as Markdown.** *Comments: Copy Review as Markdown*, or *Save Review as
-  Markdown…* to write `review.md` into the project and open it (both also on a right click on the
-  Comments tab). It's every comment you kept, a file and a kind at a time in the document's order:
-  each quote, your words, the agent's answers (*agrees* or *pushes back*), its line and whether
-  it's resolved, under a head that counts them by kind. A referee report, ready to send on.
-- **A rewrite in one step.** When it answers a comment with a rewrite, **Accept Rewrite** puts it in
-  place of the words you commented on, every line of them, as one edit to undo; **Apply as
-  Suggestion** leaves it as a tracked change to settle on the page.
+Plans are held for review too. Gemini CLI stops as it leaves plan mode, and still asks for its own
+approval afterwards. Codex has no plan tool, so its plan is held when its turn ends: sending it back
+starts another turn with your notes, and approving with changes or notes hands them over in one more
+turn. Neither has been tried on a live agent yet. `cellix plan <file>` always works. The pane itself needs what
+only Claude Code offers.
 
-- **You settle what's done.** An agent that did what a comment asks says so with
-  `cellix reply <id> --done "what it did"`, and the card says *Addressed by Claude*, with
-  **Resolve** and **Not Done**; **Resolve N addressed** settles them all.
+Codex asks you to trust a plugin's hooks before running them, so run `/hooks` in Codex once
+after installing. Restart Gemini CLI to load its extension. Google now points people to
+Antigravity CLI in place of Gemini CLI, and that isn't covered here yet.
 
-## Review what it did
+## Agents among themselves
 
-- **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
-- **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
-  Right-click a changed line to comment on it or to undo just that line.
-- **Comments** you write can be edited in place or deleted from their card.
-- **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and
-  its turns, each with its prompt, what it changed, its tests and your comments. Review Turn reads
-  one turn's changes, Undo Turn takes them back (and says so when that also takes another agent's
-  later turns), and a waiting plan has Approve, Send Back and Compare. When two agents send plans,
-  the second waits until the first is answered.
-- **Transcripts.** Open Transcript on an agent's tab shows its Claude Code or Codex transcript as a
-  page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and
-  the agent hears which one. What an agent printed is only shown: control characters appear as
-  symbols such as ␛, and output can't break out of its code block. A chat bigger than its page
-  shows its last 16 MB as text; **Show All Turns** reads every turn so Find can reach an early one,
-  and **Transcript: Find in All Turns…** searches the whole chat without opening it, Esc stopping it.
-- **Source Control** stages, commits, pushes and pulls, settles merge conflicts and shows history,
-  as in VS Code.
-- **Data and notebooks.** CSV as a table with Excel's keys, and notebooks on a real Jupyter kernel.
+An agent's tab in the side pane says what it's doing: its mark, its name, how full its context is,
+and a spinner while it works or a dot when it needs you or finished while you were looking
+elsewhere. The name is the one the agent gives itself, else its conversation's title, else what you
+first asked it, so three Claude Code tabs read as three pieces of work. Cellix reads Claude Code's own
+record of its running sessions for this, and the name follows `/clear` and `/resume`; two alike are told apart by
+"(2)", the tab's tip has the whole name, and Rename on the tab's menu gives it your own. A shell's
+tab is named after the program running in it, and turns while it runs; `claude` typed at its
+prompt makes it an agent's tab, named and marked as one, until it exits. The Agents list stands by
+what needs you: Needs you, Done, Working and Idle, each agent with how long since it changed. It
+lists the agents with a tab here and their helpers, so a press on any row opens something.
 
-![Source Control, with a diff beside it](docs/images/source-control.png)
+The + after the tabs starts things: a terminal, any agent you have (keys 1–9), or a role. A role is
+a prompt for an agent, as a file in `.cellix/roles` or `~/.config/cellix/roles` with the agent named
+at its top; Reviewer, Tester and Harness Architect come with Cellix. The Agents tab lists the roles
+under ROLES, each with where it lives (this project, yours, built in): a press starts it, **New
+Role…** writes one for this project or all yours and opens it, and a right click edits, copies to
+the other place or deletes it (a built-in one is copied before it's edited). Above them, HARNESS
+sets up the project's harness or, once one is approved, names its workflow and manages it; an
+approved harness writes a role for its lead and each part of its workflow. New Worktree… makes a branch of its own for an
+agent beside the project, opens it as a workspace and starts the agent there.
 
-## What is left
-
-The To-dos view is one list per workspace, shared by you and every agent. The checklist in the
-views row, or **View: Show To-dos**, shows what is under way first, then what is to do, and folds
-what is done under **Show 2 done**:
-
-- A row is its state's mark, its number, its priority, its words, its progress while it has
-  children, and its owner: the agent's own mark, or a quiet **you**. Every to-do has a number in
-  its workspace, **#1**, **#2** and on, that never changes and is never reused, and a priority:
-  none, low, medium, high or urgent, each with a mark of its own. Within each state the list goes
-  by priority, highest first. A press on the box ticks it, a press on the words renames
-  it in place, and the × at its end under the pointer removes it. **+ Add a To-do** ends the list.
-- One level of sub-tasks. The + on a top-level row adds a child under it; a parent's box ticks all
-  of them, its chevron folds them away, and it is done only when all of them are. An item under
-  way shows the agent's own active form, quiet under its words.
-- Claude Code's to-dos appear and change by themselves as it works, from its older to-do tool or
-  its newer task tools. An agent started in the side pane is told what's still open as it starts:
-  how many, how many urgent, and the first few by priority. Any other agent keeps the
-  list with `cellix todo`, which writes the same project log with no Cellix running:
+Agents can run agents. In a terminal of the side pane, an agent can use:
 
 ```bash
-cellix todo add "Read the sort code" --active "Reading the sort code" --priority high
-cellix todo add "Swap the lists" --parent 1
-cellix todo set 2 doing
-cellix todo set "#2" done
-cellix todo list
+cellix agent run codex --name reviewer "Review the diff in src/queue.rs"
+cellix agent send reviewer "Look at the error path too"
+cellix agent wait reviewer        # until it stops working, or --children all
+cellix agent read reviewer        # what it last said
+cellix agent ls                   # the agents here, and your terminals, as JSON
+cellix agent read terminal        # what your Terminal tab shows
+cellix agent stop reviewer
 ```
 
-A to-do is named by its number (`12` or `#12`), its id, or its exact words. Opened, a to-do's
-dialog has its title, its priority, and its description as Markdown, with the page's own toolbar
-inside the box along its top: the heading menu, bold, italic, strike, code, link, the three kinds
-of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys. A long
-description opens at its start and scrolls under the wheel. Its header says who owns it, its
-number and when it was made.
+Your own Terminal tabs are listed too, as `terminal`, `terminal-2` and on, so you can point an
+agent at the error in your terminal and it reads it. It can't type in one or stop it: it runs
+commands with its own tools, or starts a command you can watch with `cellix agent run`. An agent
+started in the side pane is told this as it starts, with how to open a file or a web page for you
+(`cellix open <url>` shows a page in Cellix's browser tab), so it doesn't have to find a skill first.
+An agent following a terminal-browser skill gets the same: `terminal-browser open <url>`, with
+`--split` or without, opens the page in Cellix's browser tab instead of a pane outside Cellix.
 
-The list is per workspace, in `.cellix/todos.jsonl`, which git ignores. Beside an agent in a
-crowded window, To-dos opens as a drawer over the file, as every sidebar view does.
+`cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
+plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.
+Their calls go to the folder's broker, not the window, so a dropped SSH connection doesn't stop
+a conversation between agents: they go on messaging each other, and the next Cellix you open
+there finds them with what they said. Only a start that needs your yes waits for a window.
+A message waits while you're typing in the agent it's for, and while it's asking you something,
+until you've answered, so it's never typed into a question. A script that starts a known agent,
+such as one running Claude Code on another model, counts as that agent once its hooks report in,
+so what it's sent says who sent it and it can answer. An agent started by another is its helper: the one that started it hears when
+it needs you, fails or ends, and a helper ends with it. Helpers have no tabs: each stands under its
+agent in the Agents list, and a click opens it live over the pane, with Keep as Tab. Ctrl+click an
+agent's name in a terminal does the same.
 
-![To-dos, with a parent's children, an item under way, and the done folded away](docs/images/todos.png)
+Review with… in Review starts an agent on your changes as a reviewer. What it finds stands under
+the lines it's about, with Keep and Dismiss, and what you keep becomes your comment.
 
-## Where your projects stand
-
-Compass keeps all your projects in one place: where each stands, what changed and why, and what
-needs you. It reads what a project already keeps (its commits, releases, changelog, decision and
-progress files, to-dos and side branches), so nobody keeps it up by hand. Agents add only the
-reason behind a change that can't be read anywhere else, and what they add waits for your yes.
-
-Open a tracked project to read its **Brief**. It shows the evidence behind the
-project's progress, decisions, open questions, and recommended next actions.
-For scientific projects it compares measured candidates, reproduced baselines,
-and published values when their datasets and evaluation protocols match.
-Select a recommendation to see its acceptance criteria, discuss it, defer it,
-or request work. You can request several at once. Each request links one
-shared To-do that you can open directly from the Brief. With an approved
-harness the button reads **Schedule work** and hands the work to a live agent
-session once you confirm (see [A harness for each project](#a-harness-for-each-project)).
-
-The Brief opens with where the project stands, built from its evidence: what
-shipped, how its runs went and which comparison holds, what was decided and
-dropped. Above the findings, an agent's 150–300-word summary says what it all
-means and what to do next. A catch-up writes it as its last step; **Write
-summary** asks your default agent for one, and **Update summary** appears once
-the evidence has moved. Compass keeps a summary only when each paragraph cites
-the facts it rests on and every number in it appears in them; **Evidence**
-shows what it cites. Where each finding was read waits behind its **Sources**.
-
-Run `cellix compass brief [folder] --json` to read the same evidence from a
-terminal, and `cellix compass brief prompt` for what an agent writing the
-summary is given. The built-in reading is available offline. Refresh updates
-the facts without invoking a model.
-
-- Track a workspace from the compass in the views row (**Track this workspace**, or tick
-  **It's research** first), or with **Compass: Track this workspace**. The view then shows the
-  project's status, where it stands in one sentence, what needs you, and its latest decisions.
-- An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
-  the record; **Not a decision** sets it aside.
-- A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
-  offers to **catch up on this project's history**: **Start** runs your default agent in the
-  side pane, told to read the commits with their messages, the tags, the changelog and the
-  design, plan, decision and progress files with their history, and to note the decisions,
-  reversals, dropped approaches and changes of plan it finds, each with its reason, its day and
-  where it found it, about twenty at most. The card says it's running, with a link to its tab,
-  and when it's done how many notes it left. **Catch up with an agent** under This project, on
-  the project's page and in the palette does the same at any time, and after a first catch-up
-  reads **Catch up since** its date.
-- **Review them** opens Decisions with only the catch-up's notes, oldest first, each with
-  **Yes** and **No**, or **Record all** and **Dismiss all**, which ask once. A note answered
-  leaves the list at once; those you say yes to stand on the map at the day they happened.
-- **Compass** in the bar at the foot says what needs you across every tracked project, and opens
-  **All projects** above your workspaces: what changed since you last looked, and a row for each
-  project with its lane over the weeks (its releases, decisions, changes of plan and what waits
-  on you) and what's next for it. A press on a project goes to its workspace and opens its map.
-  Workspaces Compass doesn't track are offered at the foot with **Track it**.
-- A project's page has its **Map** (press a mark to read what happened, why, and where that comes
-  from), its **Decisions**, grouped by what waits on you, and its **Plan then and now**: the plan
-  file's headings kept, added and gone since the start or since you last looked, with the
-  changes in between.
-- A research project's page has **Research** too: a results table like a paper's Table 1, the
-  published numbers from `runs/reference.json` with their sources and your runs from each
-  `runs/<name>/results.json`, the best of each column in bold and a running row's progress; the
-  manuscript's sections from `paper/main.tex`, each written, a draft, not started or out of
-  date, opened at its heading with a press; and the paper's figures with their captions. A
-  running row or an unfinished section can become a to-do with **Add a To-do**.
+Any program can show its state the same way, with the open OSC 7501 status sequence:
 
 ```bash
-cellix compass                 # every tracked project, in the terminal
-cellix compass track --research
-cellix compass confirm <id>    # an agent's note, from the terminal
-cellix compass note --kind dropped "Dropped syncing over SSH" --at 3f2a91c   # found in the history
+printf '\e]7501;state=blocked:app=my-script\e\\'   # also working, done, idle, clear
 ```
-
-What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,
-which git ignores.
 
 ## A harness for each project
 
@@ -346,6 +269,8 @@ harness in plain words, where any part changes in place: the workflow and its st
 role's agent. **Save draft** writes `cellix-harness.json`; **Approve** records the revision, writes
 the roles it adds into `.cellix/roles` (an existing one is kept) and, with **Start the lead** on,
 opens the lead. An approved harness opens read-only, with **Manage harness**.
+
+![Project setup's Review: what counts as done, how the agents work, the roles it adds and the checks](docs/images/project-setup.png)
 
 Over SSH or in a script, run `cellix harness setup` from the project directory. Setup shows the harness in
 plain words (what counts as done, the kinds of work, the workflow, the roles it adds) and lets you
@@ -691,205 +616,6 @@ With an approved harness on macOS or Linux, the button reads **Schedule work**, 
 
 Use `harness preview --max-workers 2` with a strategy permitting parallel work. Bind named workers from different registered Git worktrees. A stage can require its lead, a separate session, or provider-managed delegation. The default worker limit is one.
 
-## On its own
-
-Cellix is also a full editor you can run alone: `cellix` in a project, or `cellix src/lib.rs` for a
-file. It has highlighting and suggestions in every file type, language servers, a minimap, and Vim
-and Neovim modes. The icons at the top right put a real agent, a terminal or a browser in a pane
-beside your file. Agents are Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI, Cursor CLI and
-Kiro CLI, plus **your own**: a command like `claude-ds` that wraps an agent's CLI for another model.
-Add one in Settings › Integrations' **Your agents** card — its name, its command, and which agent it
-works like — and it's offered and started everywhere the agents are, with that agent's marks, hooks
-and treatment. Runners found on your PATH are offered there with **Add as Claude Code**; Cellix reads
-only their names, never their contents. Every agent has a switch there: turned off, it's offered
-nowhere new, and what's already running keeps its tab.
-
-The window is your terminal's own colour, and the file and the side pane are sheets on it. The
-views (files, search, outline, source control, agent context, To-dos, and Settings at the end) run across
-the top of the sidebar, and the button after them hides it; the same mark at the start of the tabs
-brings it back. Every file has an icon of its kind, in the tree and on its tab. One bar at
-the foot holds your workspaces, the branch, the file's details, the bell, and the button that
-quits. In Ghostty and kitty a row has more air than a line of your terminal, and your terminal's
-own settings aren't touched: Row height in Settings is Airy unless you choose Comfortable or the
-terminal's own line. A row's height is fitted to your window, a pixel or two either way, so the
-bar at the foot stands level in what's left under the file; where the workspaces have a row of
-their own, the two rows share that space evenly.
-
-![Cellix on its own, with agents to start in the side pane](docs/images/agents.png)
-
-Cellix is young. Everything here is built and tested, and it's in daily use on macOS, over SSH and
-under tmux, but it hasn't had many users yet. Windows and the Codex and Gemini CLI plan hooks haven't
-been tried for real. [docs/PROGRESS.md](docs/PROGRESS.md) says what has and hasn't been proven, and
-[a bug report](https://github.com/quill-27f/cellix/issues) with a screenshot helps most.
-
-## Keys
-
-| Keys | Action |
-|---|---|
-| Ctrl+P | Go to a file |
-| Ctrl+Shift+P, F1 or Alt+P | Command palette |
-| Ctrl+G | Review changes against HEAD |
-| Ctrl+J | Bring up or put away a terminal in the side pane |
-| Ctrl+B | Close or open the left side, or Bold with words picked on a page |
-| Alt+C, or select text | Comment on what's selected |
-| Alt+A | Ask about what's selected: the agent answers on a card, and nothing becomes a comment |
-| Ctrl+F | Find in the file; in a terminal or an agent's chat; in the side pane's lists, Review and the Task page |
-| Ctrl+Shift+F | Search the project |
-| Ctrl+\\ | Split pane |
-| F12, F2, Ctrl+Space | Definition, rename, completion |
-| Ctrl+Shift+O, Ctrl+T | Go to a symbol in the file, in the project |
-| Ctrl+Shift+[ and ] | Fold and unfold |
-| Alt+Z | Word wrap on or off |
-| Ctrl+Shift+B | Run the build task |
-| Ctrl+S, Ctrl+Q | Save, quit |
-
-Ctrl+P finds a file by letters of its name or path, and takes a path as you'd copy one from
-an agent's chat or a compiler: paste `src/app.rs:120`, a whole path from the top of the disk, a
-`file://` link or a line of an error, and Enter opens the file at that line. A file a path names
-is listed even when `.gitignore` leaves it out of the list or it's outside the folder. `:120`
-goes to a line of the file in view, `@` lists its symbols, `#` the project's and `>` the
-commands. Before you
-type, the files you last looked at are at the top, so Ctrl+P and Enter goes back to the one
-before this. Ctrl+Shift+P lists the commands by category and name (`Git: Stash Changes`,
-`View: Toggle Sidebar`), with the ones you last ran from it first: type a name, or a category
-to see what it holds. It lists what can run now: the notebook's commands on a notebook, the
-merge's while one is under way, and so on. A command it leaves out still runs by its keys.
-Both lists scroll with the arrows, Page Up and Page Down and the wheel, their field takes the
-caret keys and Ctrl+V, and the letters you typed are picked out in each row.
-
-Ctrl+W closes a tab and Ctrl+Q quits; in a text box Ctrl+W deletes the word before the caret, as
-in a shell. Every text box edits as the file does, with the same code: the arrows, Home and End, a
-word at a time with Alt or Ctrl, Shift with any of them to select, Ctrl+A (Cmd+A) for all of it,
-copy, cut, paste over a selection, and undo and redo. The mouse works as in the file too: a click
-puts the caret where you press, a drag selects, a double-click takes a word and a triple-click the
-line. With the `vim` or `neovim` keymap, the boxes you write in (comments, replies, Ask, the commit
-message) follow Vim: they open in Insert, Esc goes to Normal, shown in the box, and Esc again
-closes them. One-line boxes such as the palette, Find and Rename keep the plain keys, so Esc
-closes them at once. Ghostty keeps Cmd+W and Cmd+Q for itself, so they
-only reach Cellix if you unbind them with `keybind = cmd+w=unbind` and
-`keybind = cmd+q=unbind` in your Ghostty config.
-
-Typing suggests as you go in every file type, with no setup: keywords, words from open
-files, and in `.env` files the keys from sibling files such as `.env.example`. A language
-server joins in where one is installed: `rust-analyzer`, `terraform-ls`, `gopls`,
-`pyright-langserver`, `typescript-language-server`, `yaml-language-server`, `taplo`,
-`bash-language-server` and `clangd`. Shift+F12 lists a symbol's references, and Alt+Shift+F formats the file, with its language server or a formatter such as `rustfmt` or `prettier`. Tab accepts, and so does Enter outside Markdown.
-Brackets and quotes close themselves, Ctrl+/ toggles comments, Alt+Up and Down move lines,
-Alt+Shift+Down duplicates one, and Ctrl+L goes to a line.
-
-The margin marks lines changed since the last commit, and the minimap fits the whole file,
-so you can see how long it is. Click or drag it to move.
-
-Code folds by the language server's regions, or by indent: hover the gutter for the chevrons, and
-Fold All and Unfold All are in the palette. As you scroll, the headers of the scopes you're in stay
-pinned at the top. Brackets are coloured by depth, and the pair at the caret is marked. A language
-server adds signature help as you type a call's arguments, and inlay hints with the types it
-inferred; `inlay_hints: false` turns those off.
-
-Mac text shortcuts work: Option+Backspace deletes a word, Option+Left and Right move by
-word, and Cmd+Backspace deletes to the start of the line. tmux doesn't pass Cmd through, so
-for Cmd+Z there, add `keybind = cmd+z=text:\x1a` to your Ghostty config.
-
-Cmd works as Ctrl where the terminal passes it through. Ctrl+Shift+P needs a terminal with
-the Kitty keyboard protocol, such as Ghostty, Kitty or WezTerm. Ghostty keeps Cmd+Shift+P
-for its own palette unless you rebind it.
-
-Markdown opens as one editable page, as in Xcode: the markers are hidden and you type on
-the rendered text. Paragraphs flow to the page's width, 88 columns at most, and in a wider
-window the page stands in the middle. The file keeps its own line breaks. The toolbar has bold, italic, code, heading, list, task and quote, and
-Toggle Markdown Source in the palette shows the raw file.
-
-Under 70 columns, as beside an agent, the sidebar becomes a drawer behind the `☰` button
-and review stacks changes in one column. In a window too narrow for the side pane, it stands
-under the file, and its top edge can be dragged. Over SSH, dragging the pane's edge moves a line
-and the two sides resize when you let go, since resizing at every step sends the whole window again. Drag one of its tabs over the bottom half of the
-file to put it there in any window, and onto the right edge to put it back. A file's tab dragged
-along the tab bar moves there, and dropped on a file it opens a pane beside it, or shows there.
-
-The mouse works everywhere: click files, tabs and hunks, drag to select, and right-click
-the explorer to create, rename or delete. As in any document, click where a selection should start
-and Shift+click where it should end, however far you've scrolled in between: on a page it runs
-across headings, lists, tables, code and formulas, and it works the same in code and in a
-terminal tab. A drag can go further than the screen: hold it past the top or bottom and the text
-scrolls, faster the further past, or turn the wheel while the button is down.
-
-## Writing
-
-Markdown and LaTeX files both open as a page you type on, and the file underneath stays plain text.
-`samples/writing.md` and `samples/paper/main.tex` use everything below, so they're the place to try it.
-
-**Text.** Formats, lists, tasks, quotes, `==highlights==`, `H~2~O`, `x^2^`, footnotes and GitHub
-callouts such as `> [!NOTE]` all stand on the page with their markers hidden. The Outline icon lists
-a document's headings. Spelling and grammar are checked offline by Harper, with fixes and Add to
-Dictionary on a right click.
-
-**Line numbers.** **View: Toggle Line Numbers on Pages** numbers a page's source lines in a column
-at the pane's left edge, as code's are, so a reviewer or an agent can point at "line 42" of a paper.
-Each row that shows something carries the source line it starts on, the caret's brighter. The choice
-is kept for every page, and the same command turns it off.
-
-**Zoom.** Ctrl+= zooms the open file in, Ctrl+0 back to 100%, and **View: Zoom Out** (or Ctrl with
-the wheel) out, per tab, as a browser does. A Markdown or LaTeX page lays its words, formulas,
-tables and code boxes out again at the larger size; code is drawn with larger letters, and clicks,
-selections and Find land on them. Each tab keeps its zoom across restarts and the status bar shows
-it. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
-110% for code on Airy rows; Settings → Row height gives more). On the cell tier the terminal's own
-zoom is the one to use, and Cellix says so.
-
-**Math.** Formulas are typeset as you write them, from pure Rust and fonts in the binary, so they
-work on a server with no TeX. Click one and its source opens with the result under it.
-
-**Tables.** The table button has a size picker. Click any cell to type in it, and right-click for
-rows, columns and alignment. A table keeps to the page: its columns share the width and a long cell
-wraps. One with more columns than fit, like a long line in a block of code, moves sideways with
-Shift+scroll or a sideways scroll, and has a thin scrollbar of its own.
-
-**Pictures.** Pick one from the project, paste one from the clipboard, or drop a file on the page.
-Drag an image's edge to size it, or right-click to resize, replace or delete it. PNG, JPEG, WebP, GIF,
-SVG and PDF all work.
-
-**Diagrams.** ` ```mermaid `, ` ```dot ` and ` ```svg ` blocks stand as pictures, drawn by pure Rust
-with no browser or Node. Click one to edit its source with the picture under it. ` ```tikz ` blocks
-and `tikzpicture`, `tikzcd`, `forest`, `circuitikz` and `algorithm` in a paper are built alone by
-your LaTeX engine in the background, and kept, so typing never waits.
-
-**Track changes.** The pencil keeps edits as suggestions in the text itself, as CriticMarkup or the
-`changes` package, and an agent's edits arrive the same way. Put the caret in one, or point at it,
-and Reject and Accept stand over it. The Comments pane says how many there are, with Accept All,
-Reject All and Next, which goes to each in turn ("Suggestion 2 of 5"). Right-click and the palette
-have them too.
-
-**Papers.** A `.tex` file shows its sections, numbers, citations, equations, theorems, figures and
-tables, across `\input` files, and anything Cellix doesn't recognise stays visible as source. **Cite**
-lists the keys in the `.bib` files your paper names, and any others in the project. **Build PDF**,
-or Ctrl+Alt+B, saves the paper's open files, runs `tectonic`, `latexmk` or `pdflatex`, shows the PDF
-in the side pane's Preview, keeps what the build said in a Log tab, and goes to the line of any error.
-Clicking the PDF goes to that place in the source. Zoomed past the pane's
-width, a page moves when dragged, and Shift+scroll or a sideways scroll goes across. Set `latex_engine` in the settings file to use
-your own command. Ctrl+click what a citation prints to open its entry in the `.bib`, or what a
-reference prints to open its label; Go Back returns to the paragraph. Export to PDF does the same
-for Markdown, through LaTeX, with diagrams, footnotes and links, and **Export to Word** writes it
-as an editable `.docx` with your tracked changes as Word's own revisions.
-
-**PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
-scroll belong to that tab, and two papers keep independent places. A drag over the words selects
-them as a reader does, from the word you started on to the word under the pointer, whole lines
-between; Alt with the drag marks a rectangle instead, for a figure or a scan. Words are read from
-where their letters stand, so a kerned PDF quotes "German", not "Ge r m a n", ligatures read as
-their letters and a word hyphenated across lines is quoted whole. Select a passage, or
-mark a region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
-the document's Notes. It all works from the keyboard as well: Enter puts a word caret on the page,
-Shift with the arrows selects, Alt+R marks a region, and Alt+C or Alt+A comments or asks. **Preview**
-on Ask's card shows exactly what will be sent, a region's picture included, before anything is. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
-the file and saved with the last good copy; comments on a PDF that changed are flagged where they
-can't be placed rather than dropped. A PDF from a TeX build still opens beside its source with
-SyncTeX both ways.
-
-**Data and notebooks.** CSV and TSV files open as a table you can edit in place, with Tab and Enter
-moving as they do in Excel. Show Source at the top right goes between the table and the file. A
-Jupyter notebook opens as a page with each cell's output under it, and its bar runs cells on a real
-kernel, with Jupyter's keys. It needs `jupyter_client` and `ipykernel` in the project's Python.
-
 ## Working with an agent
 
 Whatever you can see, you can talk about, the same way in every file type. Select text and **Comment**
@@ -1020,70 +746,146 @@ Every row opens its file to edit. It reads Claude Code, Codex and Gemini CLI.
 
 Getting Started, in the command palette or on the empty window, is a short guide.
 
-## Agents among themselves
+## Review what it did
 
-An agent's tab in the side pane says what it's doing: its mark, its name, how full its context is,
-and a spinner while it works or a dot when it needs you or finished while you were looking
-elsewhere. The name is the one the agent gives itself, else its conversation's title, else what you
-first asked it, so three Claude Code tabs read as three pieces of work. Cellix reads Claude Code's own
-record of its running sessions for this, and the name follows `/clear` and `/resume`; two alike are told apart by
-"(2)", the tab's tip has the whole name, and Rename on the tab's menu gives it your own. A shell's
-tab is named after the program running in it, and turns while it runs; `claude` typed at its
-prompt makes it an agent's tab, named and marked as one, until it exits. The Agents list stands by
-what needs you: Needs you, Done, Working and Idle, each agent with how long since it changed. It
-lists the agents with a tab here and their helpers, so a press on any row opens something.
+- **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
+- **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
+  Right-click a changed line to comment on it or to undo just that line.
+- **Comments** you write can be edited in place or deleted from their card.
+- **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and
+  its turns, each with its prompt, what it changed, its tests and your comments. Review Turn reads
+  one turn's changes, Undo Turn takes them back (and says so when that also takes another agent's
+  later turns), and a waiting plan has Approve, Send Back and Compare. When two agents send plans,
+  the second waits until the first is answered.
+- **Transcripts.** Open Transcript on an agent's tab shows its Claude Code or Codex transcript as a
+  page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and
+  the agent hears which one. What an agent printed is only shown: control characters appear as
+  symbols such as ␛, and output can't break out of its code block. A chat bigger than its page
+  shows its last 16 MB as text; **Show All Turns** reads every turn so Find can reach an early one,
+  and **Transcript: Find in All Turns…** searches the whole chat without opening it, Esc stopping it.
+- **Source Control** stages, commits, pushes and pulls, settles merge conflicts and shows history,
+  as in VS Code.
+- **Data and notebooks.** CSV as a table with Excel's keys, and notebooks on a real Jupyter kernel.
 
-The + after the tabs starts things: a terminal, any agent you have (keys 1–9), or a role. A role is
-a prompt for an agent, as a file in `.cellix/roles` or `~/.config/cellix/roles` with the agent named
-at its top; Reviewer, Tester and Harness Architect come with Cellix. The Agents tab lists the roles
-under ROLES, each with where it lives (this project, yours, built in): a press starts it, **New
-Role…** writes one for this project or all yours and opens it, and a right click edits, copies to
-the other place or deletes it (a built-in one is copied before it's edited). Above them, HARNESS
-sets up the project's harness or, once one is approved, names its workflow and manages it; an
-approved harness writes a role for its lead and each part of its workflow. New Worktree… makes a branch of its own for an
-agent beside the project, opens it as a workspace and starts the agent there.
+![An agent's task: its plan versions and turns on the left, one turn's changes and test runs on the right](docs/images/task.png)
 
-Agents can run agents. In a terminal of the side pane, an agent can use:
+![Source Control, with a diff beside it](docs/images/source-control.png)
 
-```bash
-cellix agent run codex --name reviewer "Review the diff in src/queue.rs"
-cellix agent send reviewer "Look at the error path too"
-cellix agent wait reviewer        # until it stops working, or --children all
-cellix agent read reviewer        # what it last said
-cellix agent ls                   # the agents here, and your terminals, as JSON
-cellix agent read terminal        # what your Terminal tab shows
-cellix agent stop reviewer
-```
+## What is left
 
-Your own Terminal tabs are listed too, as `terminal`, `terminal-2` and on, so you can point an
-agent at the error in your terminal and it reads it. It can't type in one or stop it: it runs
-commands with its own tools, or starts a command you can watch with `cellix agent run`. An agent
-started in the side pane is told this as it starts, with how to open a file or a web page for you
-(`cellix open <url>` shows a page in Cellix's browser tab), so it doesn't have to find a skill first.
-An agent following a terminal-browser skill gets the same: `terminal-browser open <url>`, with
-`--split` or without, opens the page in Cellix's browser tab instead of a pane outside Cellix.
+The To-dos view is one list per workspace, shared by you and every agent. The checklist in the
+views row, or **View: Show To-dos**, shows what is under way first, then what is to do, and folds
+what is done under **Show 2 done**:
 
-`cellix agent --skill` prints how an agent should use these, and the Claude Code, Codex and Gemini
-plugins carry it as a skill. The first time an agent starts another in a folder, Cellix asks you.
-Their calls go to the folder's broker, not the window, so a dropped SSH connection doesn't stop
-a conversation between agents: they go on messaging each other, and the next Cellix you open
-there finds them with what they said. Only a start that needs your yes waits for a window.
-A message waits while you're typing in the agent it's for, and while it's asking you something,
-until you've answered, so it's never typed into a question. A script that starts a known agent,
-such as one running Claude Code on another model, counts as that agent once its hooks report in,
-so what it's sent says who sent it and it can answer. An agent started by another is its helper: the one that started it hears when
-it needs you, fails or ends, and a helper ends with it. Helpers have no tabs: each stands under its
-agent in the Agents list, and a click opens it live over the pane, with Keep as Tab. Ctrl+click an
-agent's name in a terminal does the same.
-
-Review with… in Review starts an agent on your changes as a reviewer. What it finds stands under
-the lines it's about, with Keep and Dismiss, and what you keep becomes your comment.
-
-Any program can show its state the same way, with the open OSC 7501 status sequence:
+- A row is its state's mark, its number, its priority, its words, its progress while it has
+  children, and its owner: the agent's own mark, or a quiet **you**. Every to-do has a number in
+  its workspace, **#1**, **#2** and on, that never changes and is never reused, and a priority:
+  none, low, medium, high or urgent, each with a mark of its own. Within each state the list goes
+  by priority, highest first. A press on the box ticks it, a press on the words renames
+  it in place, and the × at its end under the pointer removes it. **+ Add a To-do** ends the list.
+- One level of sub-tasks. The + on a top-level row adds a child under it; a parent's box ticks all
+  of them, its chevron folds them away, and it is done only when all of them are. An item under
+  way shows the agent's own active form, quiet under its words.
+- Claude Code's to-dos appear and change by themselves as it works, from its older to-do tool or
+  its newer task tools. An agent started in the side pane is told what's still open as it starts:
+  how many, how many urgent, and the first few by priority. Any other agent keeps the
+  list with `cellix todo`, which writes the same project log with no Cellix running:
 
 ```bash
-printf '\e]7501;state=blocked:app=my-script\e\\'   # also working, done, idle, clear
+cellix todo add "Read the sort code" --active "Reading the sort code" --priority high
+cellix todo add "Swap the lists" --parent 1
+cellix todo set 2 doing
+cellix todo set "#2" done
+cellix todo list
 ```
+
+A to-do is named by its number (`12` or `#12`), its id, or its exact words. Opened, a to-do's
+dialog has its title, its priority, and its description as Markdown, with the page's own toolbar
+inside the box along its top: the heading menu, bold, italic, strike, code, link, the three kinds
+of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys. A long
+description opens at its start and scrolls under the wheel. Its header says who owns it, its
+number and when it was made.
+
+The list is per workspace, in `.cellix/todos.jsonl`, which git ignores. Beside an agent in a
+crowded window, To-dos opens as a drawer over the file, as every sidebar view does.
+
+![To-dos, with a parent's children, an item under way, and the done folded away](docs/images/todos.png)
+
+## Where your projects stand
+
+Compass keeps all your projects in one place: where each stands, what changed and why, and what
+needs you. It reads what a project already keeps (its commits, releases, changelog, decision and
+progress files, to-dos and side branches), so nobody keeps it up by hand. Agents add only the
+reason behind a change that can't be read anywhere else, and what they add waits for your yes.
+
+Open a tracked project to read its **Brief**. It shows the evidence behind the
+project's progress, decisions, open questions, and recommended next actions.
+For scientific projects it compares measured candidates, reproduced baselines,
+and published values when their datasets and evaluation protocols match.
+Select a recommendation to see its acceptance criteria, discuss it, defer it,
+or request work. You can request several at once. Each request links one
+shared To-do that you can open directly from the Brief. With an approved
+harness the button reads **Schedule work** and hands the work to a live agent
+session once you confirm (see [A harness for each project](#a-harness-for-each-project)).
+
+The Brief opens with where the project stands, built from its evidence: what
+shipped, how its runs went and which comparison holds, what was decided and
+dropped. Above the findings, an agent's 150–300-word summary says what it all
+means and what to do next. A catch-up writes it as its last step; **Write
+summary** asks your default agent for one, and **Update summary** appears once
+the evidence has moved. Compass keeps a summary only when each paragraph cites
+the facts it rests on and every number in it appears in them; **Evidence**
+shows what it cites. Where each finding was read waits behind its **Sources**.
+
+![A research project's Brief: an agent's summary citing its runs, the findings, and a recommendation](docs/images/brief.png)
+
+Run `cellix compass brief [folder] --json` to read the same evidence from a
+terminal, and `cellix compass brief prompt` for what an agent writing the
+summary is given. The built-in reading is available offline. Refresh updates
+the facts without invoking a model.
+
+- Track a workspace from the compass in the views row (**Track this workspace**, or tick
+  **It's research** first), or with **Compass: Track this workspace**. The view then shows the
+  project's status, where it stands in one sentence, what needs you, and its latest decisions.
+- An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
+  the record; **Not a decision** sets it aside.
+- A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
+  offers to **catch up on this project's history**: **Start** runs your default agent in the
+  side pane, told to read the commits with their messages, the tags, the changelog and the
+  design, plan, decision and progress files with their history, and to note the decisions,
+  reversals, dropped approaches and changes of plan it finds, each with its reason, its day and
+  where it found it, about twenty at most. The card says it's running, with a link to its tab,
+  and when it's done how many notes it left. **Catch up with an agent** under This project, on
+  the project's page and in the palette does the same at any time, and after a first catch-up
+  reads **Catch up since** its date.
+- **Review them** opens Decisions with only the catch-up's notes, oldest first, each with
+  **Yes** and **No**, or **Record all** and **Dismiss all**, which ask once. A note answered
+  leaves the list at once; those you say yes to stand on the map at the day they happened.
+- **Compass** in the bar at the foot says what needs you across every tracked project, and opens
+  **All projects** above your workspaces: what changed since you last looked, and a row for each
+  project with its lane over the weeks (its releases, decisions, changes of plan and what waits
+  on you) and what's next for it. A press on a project goes to its workspace and opens its map.
+  Workspaces Compass doesn't track are offered at the foot with **Track it**.
+- A project's page has its **Map** (press a mark to read what happened, why, and where that comes
+  from), its **Decisions**, grouped by what waits on you, and its **Plan then and now**: the plan
+  file's headings kept, added and gone since the start or since you last looked, with the
+  changes in between.
+- A research project's page has **Research** too: a results table like a paper's Table 1, the
+  published numbers from `runs/reference.json` with their sources and your runs from each
+  `runs/<name>/results.json`, the best of each column in bold and a running row's progress; the
+  manuscript's sections from `paper/main.tex`, each written, a draft, not started or out of
+  date, opened at its heading with a press; and the paper's figures with their captions. A
+  running row or an unfinished section can become a to-do with **Add a To-do**.
+
+```bash
+cellix compass                 # every tracked project, in the terminal
+cellix compass track --research
+cellix compass confirm <id>    # an agent's note, from the terminal
+cellix compass note --kind dropped "Dropped syncing over SSH" --at 3f2a91c   # found in the history
+```
+
+What's tracked is kept in your settings, and the notes in each project's `.cellix/compass.jsonl`,
+which git ignores.
 
 ## Source Control
 
@@ -1099,6 +901,147 @@ markers are left, and the panel commits the merge, continues the rebase or abort
 Control's menu stashes, and its stashes are listed with Apply, Pop and Drop. The panel ends with the
 commit graph, a commit opening to its files, and the Explorer's Timeline lists the open file's
 commits. Compare With puts the file beside the clipboard, a branch or any recent commit.
+
+## Write documents with your agent
+
+Markdown and LaTeX open as a page you type on, and the file underneath stays plain text, so the agent
+edits what you edit and git sees every change.
+
+![A document, with a comment waiting for the agent](docs/images/comments.png)
+
+- **Ask about anything on the page.** Select a word you don't know, a sentence or a formula and
+  press **Ask** (Alt+A): the agent reads the whole document and answers on a card under the words,
+  as a side question that never becomes a comment. **Comment** (Alt+C) is for what the agent should
+  act on, and it answers under your words, as a thread beside the page.
+- **See suggestions as suggestions.** Track Changes keeps edits in the text itself, as CriticMarkup or
+  the `changes` package. Accept and Reject stand by the one you're on, and the Comments pane counts
+  them, with Accept All, Reject All and Next.
+- **Real math and diagrams.** Formulas are typeset as you write, with no TeX installed. Mermaid,
+  Graphviz and SVG draw from pure Rust, and TikZ builds in the background.
+- **Whole papers.** Sections, citations, equations, theorems and figures across `\input` files, Cite
+  from your `.bib`, Build PDF with SyncTeX both ways, and export from Markdown to PDF or a web page.
+- **Offline spelling and grammar**, tables, images you can paste or drag, callouts and footnotes.
+
+![Claude Code adding a citation to a LaTeX paper, with Cellix inside it showing the typeset page](docs/images/latex-inside-claude.png)
+
+`samples/writing.md` and `samples/paper/main.tex` use all of it. [Writing](#writing) has the details.
+
+## Review a document or paper, with the agent as your second reader
+
+You read and you comment; the agent checks your review and points at what you missed. Select any
+words and Comment as you go, then press **Check My Review** in the Comments pane.
+
+- **Each of your comments gets a verdict.** Press **Validate** on one and the agent says whether it
+  *holds up*, *doesn't hold*, or is *already answered*, with the kind and why, checked against the
+  whole document — kept with the comment across sync and restarts, and it never changes your words.
+- **The whole review at once.** **Validate All** and **Polish All**, at the top of the Comments pane,
+  run over your comments with no result yet, two at a time, with "Validating 2 of 5" and a **Stop**
+  that lets what's under way finish and starts nothing more. On a remote doc, **Post All Drafts**
+  asks first, then posts one at a time, a refused one saying why on its card while the rest still go.
+  Pick a kind's pill and the row acts on what the pane shows.
+- **The Default agent is your pick.** Settings › Integrations' Default agent row says who answers
+  Ask, Polish and Validate: Auto, Claude, Codex, Gemini, or one of your own agents.
+- **It suggests what you missed.** Comments you didn't make arrive marked *Suggested by Claude*, with
+  their kind, to **Keep** as your own or **Dismiss**.
+- **Coverage you can see.** A strip counts your comments by kind (Clarity, Correctness, Evidence,
+  Structure, Reproducibility), and a kind with none stands out, so the review isn't only about
+  wording. Click a kind to list only its comments, and pick a comment's kind from the chips
+  under it as you write it.
+- **The words stay yours.** The agent never edits the document while it reviews; it only comments,
+  through `cellix reply` and `cellix suggest`, which any agent can call.
+- **A comment at a glance.** With the Comments pane shut, rest the pointer on commented words to
+  see the comment and its last answer on a card under them; press the card to open it in the pane.
+- **The review comes out as Markdown.** *Comments: Copy Review as Markdown*, or *Save Review as
+  Markdown…* to write `review.md` into the project and open it (both also on a right click on the
+  Comments tab). It's every comment you kept, a file and a kind at a time in the document's order:
+  each quote, your words, the agent's answers (*agrees* or *pushes back*), its line and whether
+  it's resolved, under a head that counts them by kind. A referee report, ready to send on.
+- **A rewrite in one step.** When it answers a comment with a rewrite, **Accept Rewrite** puts it in
+  place of the words you commented on, every line of them, as one edit to undo; **Apply as
+  Suggestion** leaves it as a tracked change to settle on the page.
+
+- **You settle what's done.** An agent that did what a comment asks says so with
+  `cellix reply <id> --done "what it did"`, and the card says *Addressed by Claude*, with
+  **Resolve** and **Not Done**; **Resolve N addressed** settles them all.
+
+## Writing
+
+Markdown and LaTeX files both open as a page you type on, and the file underneath stays plain text.
+`samples/writing.md` and `samples/paper/main.tex` use everything below, so they're the place to try it.
+
+**Text.** Formats, lists, tasks, quotes, `==highlights==`, `H~2~O`, `x^2^`, footnotes and GitHub
+callouts such as `> [!NOTE]` all stand on the page with their markers hidden. The Outline icon lists
+a document's headings. Spelling and grammar are checked offline by Harper, with fixes and Add to
+Dictionary on a right click.
+
+**Line numbers.** **View: Toggle Line Numbers on Pages** numbers a page's source lines in a column
+at the pane's left edge, as code's are, so a reviewer or an agent can point at "line 42" of a paper.
+Each row that shows something carries the source line it starts on, the caret's brighter. The choice
+is kept for every page, and the same command turns it off.
+
+**Zoom.** Ctrl+= zooms the open file in, Ctrl+0 back to 100%, and **View: Zoom Out** (or Ctrl with
+the wheel) out, per tab, as a browser does. A Markdown or LaTeX page lays its words, formulas,
+tables and code boxes out again at the larger size; code is drawn with larger letters, and clicks,
+selections and Find land on them. Each tab keeps its zoom across restarts and the status bar shows
+it. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
+110% for code on Airy rows; Settings → Row height gives more). On the cell tier the terminal's own
+zoom is the one to use, and Cellix says so.
+
+![A LaTeX paper at 125%, its formulas and table laid out at the larger size](docs/images/zoom.png)
+
+**Math.** Formulas are typeset as you write them, from pure Rust and fonts in the binary, so they
+work on a server with no TeX. Click one and its source opens with the result under it.
+
+**Tables.** The table button has a size picker. Click any cell to type in it, and right-click for
+rows, columns and alignment. A table keeps to the page: its columns share the width and a long cell
+wraps. One with more columns than fit, like a long line in a block of code, moves sideways with
+Shift+scroll or a sideways scroll, and has a thin scrollbar of its own.
+
+**Pictures.** Pick one from the project, paste one from the clipboard, or drop a file on the page.
+Drag an image's edge to size it, or right-click to resize, replace or delete it. PNG, JPEG, WebP, GIF,
+SVG and PDF all work.
+
+**Diagrams.** ` ```mermaid `, ` ```dot ` and ` ```svg ` blocks stand as pictures, drawn by pure Rust
+with no browser or Node. Click one to edit its source with the picture under it. ` ```tikz ` blocks
+and `tikzpicture`, `tikzcd`, `forest`, `circuitikz` and `algorithm` in a paper are built alone by
+your LaTeX engine in the background, and kept, so typing never waits.
+
+**Track changes.** The pencil keeps edits as suggestions in the text itself, as CriticMarkup or the
+`changes` package, and an agent's edits arrive the same way. Put the caret in one, or point at it,
+and Reject and Accept stand over it. The Comments pane says how many there are, with Accept All,
+Reject All and Next, which goes to each in turn ("Suggestion 2 of 5"). Right-click and the palette
+have them too.
+
+**Papers.** A `.tex` file shows its sections, numbers, citations, equations, theorems, figures and
+tables, across `\input` files, and anything Cellix doesn't recognise stays visible as source. **Cite**
+lists the keys in the `.bib` files your paper names, and any others in the project. **Build PDF**,
+or Ctrl+Alt+B, saves the paper's open files, runs `tectonic`, `latexmk` or `pdflatex`, shows the PDF
+in the side pane's Preview, keeps what the build said in a Log tab, and goes to the line of any error.
+Clicking the PDF goes to that place in the source. Zoomed past the pane's
+width, a page moves when dragged, and Shift+scroll or a sideways scroll goes across. Set `latex_engine` in the settings file to use
+your own command. Ctrl+click what a citation prints to open its entry in the `.bib`, or what a
+reference prints to open its label; Go Back returns to the paragraph. Export to PDF does the same
+for Markdown, through LaTeX, with diagrams, footnotes and links, and **Export to Word** writes it
+as an editable `.docx` with your tracked changes as Word's own revisions.
+
+**PDFs on their own.** A `.pdf` opens as a normal tab with a reader of its own: page, zoom, Fit and
+scroll belong to that tab, and two papers keep independent places. A drag over the words selects
+them as a reader does, from the word you started on to the word under the pointer, whole lines
+between; Alt with the drag marks a rectangle instead, for a figure or a scan. Words are read from
+where their letters stand, so a kerned PDF quotes "German", not "Ge r m a n", ligatures read as
+their letters and a word hyphenated across lines is quoted whole. Select a passage, or
+mark a region, to comment on it or to Ask about it; the answer cites the pages it used and can be kept in
+the document's Notes. It all works from the keyboard as well: Enter puts a word caret on the page,
+Shift with the arrows selects, Alt+R marks a region, and Alt+C or Alt+A comments or asks. **Preview**
+on Ask's card shows exactly what will be sent, a region's picture included, before anything is. Document Notes keeps one editable note per PDF, Markdown or TeX file, outside
+the file and saved with the last good copy; comments on a PDF that changed are flagged where they
+can't be placed rather than dropped. A PDF from a TeX build still opens beside its source with
+SyncTeX both ways.
+
+**Data and notebooks.** CSV and TSV files open as a table you can edit in place, with Tab and Enter
+moving as they do in Excel. Show Source at the top right goes between the table and the file. A
+Jupyter notebook opens as a page with each cell's output under it, and its bar runs cells on a real
+kernel, with Jupyter's keys. It needs `jupyter_client` and `ipykernel` in the project's Python.
 
 ## Over SSH
 
@@ -1212,93 +1155,96 @@ terminal's clipboard. A `file:line` a terminal prints has **Open File** and **Co
 [terminal-browser](https://github.com/zenbu-labs/terminal-browser). If that fails, the
 system's browser takes over. An agent shows you a page the same way with `cellix open <url>`.
 
-## Inside Claude Code
+## Keys
 
-Cellix can run as a pane in Claude Code, so you start Claude and Cellix comes to you:
+| Keys | Action |
+|---|---|
+| Ctrl+P | Go to a file |
+| Ctrl+Shift+P, F1 or Alt+P | Command palette |
+| Ctrl+G | Review changes against HEAD |
+| Ctrl+J | Bring up or put away a terminal in the side pane |
+| Ctrl+B | Close or open the left side, or Bold with words picked on a page |
+| Alt+C, or select text | Comment on what's selected |
+| Alt+A | Ask about what's selected: the agent answers on a card, and nothing becomes a comment |
+| Ctrl+F | Find in the file; in a terminal or an agent's chat; in the side pane's lists, Review and the Task page |
+| Ctrl+Shift+F | Search the project |
+| Ctrl+\\ | Split pane |
+| F12, F2, Ctrl+Space | Definition, rename, completion |
+| Ctrl+Shift+O, Ctrl+T | Go to a symbol in the file, in the project |
+| Ctrl+Shift+[ and ] | Fold and unfold |
+| Alt+Z | Word wrap on or off |
+| Ctrl+Shift+B | Run the build task |
+| Ctrl+S, Ctrl+Q | Save, quit |
 
-```sh
-cellix setup claude    # or Install under Settings, Integrations
-```
+Ctrl+P finds a file by letters of its name or path, and takes a path as you'd copy one from
+an agent's chat or a compiler: paste `src/app.rs:120`, a whole path from the top of the disk, a
+`file://` link or a line of an error, and Enter opens the file at that line. A file a path names
+is listed even when `.gitignore` leaves it out of the list or it's outside the folder. `:120`
+goes to a line of the file in view, `@` lists its symbols, `#` the project's and `>` the
+commands. Before you
+type, the files you last looked at are at the top, so Ctrl+P and Enter goes back to the one
+before this. Ctrl+Shift+P lists the commands by category and name (`Git: Stash Changes`,
+`View: Toggle Sidebar`), with the ones you last ran from it first: type a name, or a category
+to see what it holds. It lists what can run now: the notebook's commands on a notebook, the
+merge's while one is under way, and so on. A command it leaves out still runs by its keys.
+Both lists scroll with the arrows, Page Up and Page Down and the wheel, their field takes the
+caret keys and Ctrl+V, and the letters you typed are picked out in each row.
 
-That adds two lines to the `env` block of `~/.claude/settings.json`, which load the plugin
-in every session and connect to a running Cellix, so there are no flags to remember. It
-keeps everything else in the file, and `cellix setup --remove` takes the two lines back.
-Restart Claude Code to pick it up. To try it in one session instead, `cellix setup` prints
-the command.
+Ctrl+W closes a tab and Ctrl+Q quits; in a text box Ctrl+W deletes the word before the caret, as
+in a shell. Every text box edits as the file does, with the same code: the arrows, Home and End, a
+word at a time with Alt or Ctrl, Shift with any of them to select, Ctrl+A (Cmd+A) for all of it,
+copy, cut, paste over a selection, and undo and redo. The mouse works as in the file too: a click
+puts the caret where you press, a drag selects, a double-click takes a word and a triple-click the
+line. With the `vim` or `neovim` keymap, the boxes you write in (comments, replies, Ask, the commit
+message) follow Vim: they open in Insert, Esc goes to Normal, shown in the box, and Esc again
+closes them. One-line boxes such as the palette, Find and Rename keep the plain keys, so Esc
+closes them at once. Ghostty keeps Cmd+W and Cmd+Q for itself, so they
+only reach Cellix if you unbind them with `keybind = cmd+w=unbind` and
+`keybind = cmd+q=unbind` in your Ghostty config.
 
-Then `/cellix` opens the pane, and `/cellix <file>` opens a file in it. It also opens
-by itself when Claude proposes an edit or a plan. Comments go to Claude with your next
-prompt, or straight away with `/cellix-send` or the pane's Send to Agent. Click the pane to type there, and press
-Esc to go back to Claude. Claude Code gives a pane at most 45% of its window. Inside that,
-Cellix's own side pane (a terminal, the browser, comments) takes all of it with the ⤢ after its
-tabs, and the line between it and the file drags. Under 110 columns the pane drops the sidebar, and under 90 the
-minimap, so the code keeps the room. Under 80, beside the chat, the panel icons lead the pane's
-header, tabs that don't fit fold into "N more" chips, and the page menu folds into Format and Insert.
+Typing suggests as you go in every file type, with no setup: keywords, words from open
+files, and in `.env` files the keys from sibling files such as `.env.example`. A language
+server joins in where one is installed: `rust-analyzer`, `terraform-ls`, `gopls`,
+`pyright-langserver`, `typescript-language-server`, `yaml-language-server`, `taplo`,
+`bash-language-server` and `clangd`. Shift+F12 lists a symbol's references, and Alt+Shift+F formats the file, with its language server or a formatter such as `rustfmt` or `prettier`. Tab accepts, and so does Enter outside Markdown.
+Brackets and quotes close themselves, Ctrl+/ toggles comments, Alt+Up and Down move lines,
+Alt+Shift+Down duplicates one, and Ctrl+L goes to a line.
 
-- **Proposed edits** open in the diff view. Accept or reject them by hunk or whole, in
-  Cellix or in Claude's own prompt.
-- **Your selection** shows up in Claude's prompt, and `Send Selection to Agent` mentions it.
-- **Plans** open as a page with Approve and Send back. Your edits and comments go with the
-  answer, and this replaces Claude's own plan dialog.
-- **Comments** go with `Send Comments to Agent`, or with your next prompt.
-- **Turns** are checkpointed. Review shows what each prompt changed, and `Undo Agent Turn`
-  puts the tree back, keeping a checkpoint of what it replaced.
-- **Agents** (the robot icon at the top right) is what's happening here: who's running in this folder, who
-  needs you, and every worktree. Agents started without a plugin still show up, found by
-  their working folder. Agents that are installed can be started from the list above the worktrees.
-- **Tests** an agent runs appear in review with their results.
-- **Staging**: Accept stages the hunk in git, and the Commit button commits what's staged.
+The margin marks lines changed since the last commit, and the minimap fits the whole file,
+so you can see how long it is. Click or drag it to move.
 
-The pane needs a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, so it isn't
-available on Windows yet. Over SSH
-each update travels as a PNG, so it costs more than the standalone app on a slow link.
+Code folds by the language server's regions, or by indent: hover the gutter for the chevrons, and
+Fold All and Unfold All are in the palette. As you scroll, the headers of the scopes you're in stay
+pinned at the top. Brackets are coloured by depth, and the pair at the caret is marked. A language
+server adds signature help as you type a call's arguments, and inlay hints with the types it
+inferred; `inlay_hints: false` turns those off.
 
-## Beside an agent
+Mac text shortcuts work: Option+Backspace deletes a word, Option+Left and Right move by
+word, and Cmd+Backspace deletes to the start of the line. tmux doesn't pass Cmd through, so
+for Cmd+Z there, add `keybind = cmd+z=text:\x1a` to your Ghostty config.
 
-Running Cellix on its own works just as well: the Agents icon at the top right opens a side pane, and
-Claude Code, Codex, Gemini CLI or a shell runs there as the real program. When a narrow pane's tabs
-don't all fit, the one in front stays whole and the others are cut short with a …: hover one for its
-name, or click it to bring it forward. A pane too narrow even for that shows the tab in front with a ⌄
-beside it that lists every tab and starts a new agent or terminal. The ⤢ after the tabs gives the pane
-the whole window and gives it back, and so does a double-click on a tab; drag the line between the file
-and the pane to size them, down to 24 columns for either.
+Cmd works as Ctrl where the terminal passes it through. Ctrl+Shift+P needs a terminal with
+the Kitty keyboard protocol, such as Ghostty, Kitty or WezTerm. Ghostty keeps Cmd+Shift+P
+for its own palette unless you rebind it.
 
-Set `VISUAL="cellix --wait"` so Ctrl+G in Claude Code opens plans in Cellix. Comments are
-written back into the file when you quit. Any other agent can run `cellix comments --take`
-for your comments as JSON, or `cellix open <file>` to show you something. The file comes into
-view even from behind Review or a pane that has the whole window, and the agent is told it opened,
-or why it didn't. If two Cellix have the same folder open, say one left running in tmux, agents
-reach the one you opened last, and the other takes them back when that one closes.
+Markdown opens as one editable page, as in Xcode: the markers are hidden and you type on
+the rendered text. Paragraphs flow to the page's width, 88 columns at most, and in a wider
+window the page stands in the middle. The file keeps its own line breaks. The toolbar has bold, italic, code, heading, list, task and quote, and
+Toggle Markdown Source in the palette shows the raw file.
 
-The IDE connection follows what Claude Code's VS Code extension does, which isn't a
-published protocol, so a Claude Code update could change it. It was built against 2.1.309.
+Under 70 columns, as beside an agent, the sidebar becomes a drawer behind the `☰` button
+and review stacks changes in one column. In a window too narrow for the side pane, it stands
+under the file, and its top edge can be dragged. Over SSH, dragging the pane's edge moves a line
+and the two sides resize when you let go, since resizing at every step sends the whole window again. Drag one of its tabs over the bottom half of the
+file to put it there in any window, and onto the right edge to put it back. A file's tab dragged
+along the tab bar moves there, and dropped on a file it opens a pane beside it, or shows there.
 
-### OpenCode, Copilot CLI, Cursor's agent and Kiro CLI
-
-`cellix setup opencode`, `cellix setup copilot`, `cellix setup cursor` or `cellix setup kiro`
-connects each through its own hooks or plugin, and `--remove` takes it back. They say when they're
-working, done or need you, and Resume finds their sessions. Cursor's agent has no hook for asking
-you something. Kiro CLI's hooks are one file of Cellix's own, `~/.kiro/hooks/cellix.json`, beside
-yours, which needs Kiro CLI 3.0 or later (setup says so on 2.x), and its agent files are left as
-they are; it takes your comments through Ask Agent, and Ask isn't offered for it yet. `kiro-cli`
-typed in a Terminal tab makes that tab Kiro's, as `claude` does. None of the four has been tried on
-the real tool yet.
-
-### Codex and Gemini CLI
-
-Settings, Integrations has an Install button for each, and the plugins' source is under
-`crates/cellix/integrations/`. They report what the agent is doing, record a turn for each prompt,
-show test runs in review, and hand the agent your comments.
-
-Plans are held for review too. Gemini CLI stops as it leaves plan mode, and still asks for its own
-approval afterwards. Codex has no plan tool, so its plan is held when its turn ends: sending it back
-starts another turn with your notes, and approving with changes or notes hands them over in one more
-turn. Neither has been tried on a live agent yet. `cellix plan <file>` always works. The pane itself needs what
-only Claude Code offers.
-
-Codex asks you to trust a plugin's hooks before running them, so run `/hooks` in Codex once
-after installing. Restart Gemini CLI to load its extension. Google now points people to
-Antigravity CLI in place of Gemini CLI, and that isn't covered here yet.
+The mouse works everywhere: click files, tabs and hunks, drag to select, and right-click
+the explorer to create, rename or delete. As in any document, click where a selection should start
+and Shift+click where it should end, however far you've scrolled in between: on a page it runs
+across headings, lists, tables, code and formulas, and it works the same in code and in a
+terminal tab. A drag can go further than the screen: hold it past the top or bottom and the text
+scrolls, faster the further past, or turn the wheel while the button is down.
 
 ## Settings
 
@@ -1364,6 +1310,74 @@ Without it, Cellix uses text cells.
 
 If something stalls, `~/.cache/cellix/slow-frames.log` holds every frame over 50 ms with where the
 time went. It's timings only, and it starts afresh each run.
+
+## Inside your agent
+
+Cellix is built to be where you work, but it also runs inside the agent you use, as a mod, plugin
+or extension, when you'd rather stay there.
+
+```sh
+cellix setup claude   # then restart Claude Code, and /cellix opens it
+cellix setup codex    # then run /hooks once in Codex to trust it
+cellix setup gemini   # then restart Gemini CLI
+```
+
+| Agent | What it adds |
+|---|---|
+| Claude Code | A mod. Cellix opens as a pane beside the conversation, and by itself when Claude proposes an edit or a plan. Your selection reaches the prompt, and every turn is checkpointed |
+| Codex | A plugin. Your comments reach its prompts, plans wait for your review, and turns and test runs show in Review |
+| Gemini CLI | An extension that does the same, holding plans as it leaves plan mode |
+| Anything else | `cellix plan`, `cellix comments --take` and `cellix reply` (`--done` once it's done what a comment asks), which any agent can call |
+
+The pane needs what only Claude Code offers. With Codex and Gemini CLI, run Cellix in a split beside
+them, or let it run them, as under [Start](#start).
+
+It looks its best in a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, where it
+draws real pixels. Anywhere else it falls back to text cells. Words and icons are the sizes VS Code's
+are: in a terminal set to 14 pt, words are 13 pt and icons 16, beside code at the terminal's own 14.
+
+## Inside Claude Code
+
+Cellix can run as a pane in Claude Code, so you start Claude and Cellix comes to you:
+
+![Claude Code rewriting a paragraph, with Cellix inside it showing the page and the change](docs/images/inside-claude.png)
+
+```sh
+cellix setup claude    # or Install under Settings, Integrations
+```
+
+That adds two lines to the `env` block of `~/.claude/settings.json`, which load the plugin
+in every session and connect to a running Cellix, so there are no flags to remember. It
+keeps everything else in the file, and `cellix setup --remove` takes the two lines back.
+Restart Claude Code to pick it up. To try it in one session instead, `cellix setup` prints
+the command.
+
+Then `/cellix` opens the pane, and `/cellix <file>` opens a file in it. It also opens
+by itself when Claude proposes an edit or a plan. Comments go to Claude with your next
+prompt, or straight away with `/cellix-send` or the pane's Send to Agent. Click the pane to type there, and press
+Esc to go back to Claude. Claude Code gives a pane at most 45% of its window. Inside that,
+Cellix's own side pane (a terminal, the browser, comments) takes all of it with the ⤢ after its
+tabs, and the line between it and the file drags. Under 110 columns the pane drops the sidebar, and under 90 the
+minimap, so the code keeps the room. Under 80, beside the chat, the panel icons lead the pane's
+header, tabs that don't fit fold into "N more" chips, and the page menu folds into Format and Insert.
+
+- **Proposed edits** open in the diff view. Accept or reject them by hunk or whole, in
+  Cellix or in Claude's own prompt.
+- **Your selection** shows up in Claude's prompt, and `Send Selection to Agent` mentions it.
+- **Plans** open as a page with Approve and Send back. Your edits and comments go with the
+  answer, and this replaces Claude's own plan dialog.
+- **Comments** go with `Send Comments to Agent`, or with your next prompt.
+- **Turns** are checkpointed. Review shows what each prompt changed, and `Undo Agent Turn`
+  puts the tree back, keeping a checkpoint of what it replaced.
+- **Agents** (the robot icon at the top right) is what's happening here: who's running in this folder, who
+  needs you, and every worktree. Agents started without a plugin still show up, found by
+  their working folder. Agents that are installed can be started from the list above the worktrees.
+- **Tests** an agent runs appear in review with their results.
+- **Staging**: Accept stages the hunk in git, and the Commit button commits what's staged.
+
+The pane needs a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, so it isn't
+available on Windows yet. Over SSH
+each update travels as a PNG, so it costs more than the standalone app on a slow link.
 
 ## Contributing
 
