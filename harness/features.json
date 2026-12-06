@@ -9838,7 +9838,7 @@
     "id": "harness-adopt-compass",
     "milestone": 22,
     "title": "Start adoption from the selected local workspace in Compass",
-    "test": "compass_adopt_harness_targets_the_selected_workspace_before_and_after_tracking",
+    "test": "compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tracking",
     "passes": true
   },
   {
@@ -10371,6 +10371,20 @@
     "milestone": 22,
     "title": "Without an agent the Brief shows the facts and says a summary needs one",
     "test": "without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one",
+    "passes": true
+  },
+  {
+    "id": "compass-harness-in-agents",
+    "milestone": 24,
+    "title": "Compass leaves setting up a harness to the Agents tab: its sidebar has no Adopt link, and the Brief says when there's none, with Set up",
+    "test": "app::compass_tests::compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tracking",
+    "passes": true
+  },
+  {
+    "id": "catch-up-closes-after-summary",
+    "milestone": 24,
+    "title": "A finished catch-up's tab closes once its agent's turn on the Brief's summary is over, written or not",
+    "test": "app::compass_tests::a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab",
     "passes": true
   }
 ]

@@ -2318,7 +2318,8 @@ fn a_catch_up_whose_turn_is_heard_before_its_start_answers_still_finishes() {
 /// Given the work as it starts, the agent is at it before its tab joins this window, so its
 /// start of work can go unheard; its turn's end still finishes the catch-up (it stayed
 /// "catching up" for good, and closing its tab then said it hadn't finished). Finished, its
-/// tab closes on its own: its notes wait in Compass.
+/// tab closes on its own once it's had its turn on the Brief's summary: its notes wait in
+/// Compass.
 #[test]
 #[cfg(unix)]
 fn a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab() {
@@ -2354,6 +2355,12 @@ fn a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab() {
         assert!(Instant::now() < deadline, "never finished: {said}");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Asked for the summary, it ends that turn without one: its tab closes all the same.
+    agent_shows(&mut app, "got: Write the Compass Brief's summary");
+    agent_says(&mut app, AgentState::Working, "Working");
+    app.poll();
+    agent_says(&mut app, AgentState::Idle, "Finished");
+    said(&mut app, "finished without writing the Brief's summary");
     assert_eq!(app.member_index("catch-up"), None, "its tab closed");
     let ended = model::load(dir.path());
     assert!(
@@ -3519,8 +3526,10 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
 #[test]
 fn compass_brief_refreshes_narrow_project_without_launching_an_agent() {
     use cellix_input::{Key, KeyEvent};
+    // Narrow, and tall enough that the recommendation naming the new note shows under the
+    // Brief's harness line.
     let dir = project();
-    let mut app = App::new(dir.path().to_path_buf(), (92, 40));
+    let mut app = App::new(dir.path().to_path_buf(), (92, 44));
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
@@ -3578,28 +3587,46 @@ fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
     assert_eq!(todos::list(&root).len(), 1);
 }
 
+/// Setting up a harness lives in the Agents tab: Compass's sidebar no longer offers it, and
+/// the Brief says only that there is none, with Set up, which sets up this workspace's
+/// harness, before tracking and after.
 #[test]
-fn compass_adopt_harness_targets_the_selected_workspace_before_and_after_tracking() {
+fn compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tracking() {
     let dir = project();
     let nested = dir.path().join("nested");
     fs::create_dir(&nested).unwrap();
     let nested = dunce::canonicalize(nested).unwrap();
-    let mut app = App::new(nested.clone(), (110, 50));
+    let mut app = App::new(nested.clone(), (130, 50));
     app.run(Command::ShowCompass);
-    let adopt = |app: &mut App, grid: &Grid| {
-        click(app, place(grid, "Adopt harness", false));
+    let set_up = |app: &mut App, grid: &Grid| {
+        assert!(!grid.text().contains("Adopt harness"), "{}", grid.text());
+        assert!(grid.text().contains("No harness yet"), "{}", grid.text());
+        click(app, on_row(grid, "No harness yet", "Set up"));
         assert_eq!(
             app.workspace_request.take(),
             Some(super::WorkspaceRequest::SetupHarness(nested.clone()))
         );
     };
     let grid = screen(&app);
-    adopt(&mut app, &grid);
+    click(&mut app, place(&grid, "Preview project brief", false));
+    let grid = until(&mut app, "previewed the Brief", |t| {
+        t.contains("No harness yet")
+    });
+    set_up(&mut app, &grid);
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "tracked the repository", |text| {
         text.contains("THIS PROJECT")
     });
-    adopt(&mut app, &grid);
+    assert!(!grid.text().contains("Adopt harness"), "{}", grid.text());
+    let y = (0..grid.height())
+        .find(|y| grid.row_text(*y).trim_start().starts_with("Brief"))
+        .expect("the sidebar's Brief");
+    let x = grid.row_text(y).find("Brief").unwrap() as u16;
+    click(&mut app, (x, y));
+    let grid = until(&mut app, "opened the Brief", |t| {
+        t.contains("No harness yet")
+    });
+    set_up(&mut app, &grid);
     assert!(!dir.path().join(crate::harness::FILE_NAME).exists());
     assert!(!nested.join(crate::harness::FILE_NAME).exists());
 }
@@ -3797,7 +3824,7 @@ fn write_summary(root: &Path, by: &str) {
 /// A catch-up whose agent didn't write the Brief's summary as its last step is asked for
 /// it once more when it finishes, by message, and once only. What it saves is the Brief's
 /// first words: the summary with its agent and time, its cited facts a press away, and no
-/// ids in its prose; the catch-up's tab stays for the person to read.
+/// ids in its prose; the catch-up's tab then closes, its work done.
 #[test]
 #[cfg(unix)]
 fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
@@ -3837,9 +3864,10 @@ fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
     app.poll();
     agent_says(&mut app, AgentState::Idle, "Finished");
     said(&mut app, "Claude Code wrote the Brief's summary");
-    assert!(
-        app.member_index("catch-up").is_some(),
-        "the catch-up's tab stays"
+    assert_eq!(
+        app.member_index("catch-up"),
+        None,
+        "the catch-up's tab closes once its summary turn is over"
     );
     assert!(app.compass.writing_summary.is_none());
 
@@ -3878,12 +3906,7 @@ fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(asked(), 1);
-    assert_eq!(
-        agent_screen(&app).matches("got: Write the Compass").count(),
-        1,
-        "{}",
-        agent_screen(&app)
-    );
+    assert!(app.briefing.is_none(), "nothing asks it again");
 }
 
 /// Write summary on the Brief starts the person's agent with the request as its work, once:

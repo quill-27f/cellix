@@ -334,7 +334,9 @@ such as Claude Desktop, and an outcome is accepted only with its evidence. Nothi
 have is overwritten.
 
 In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
-For an existing workspace, choose **Adopt harness** in Compass or the command palette.
+For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
+**Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
+none, with **Set up** beside it.
 You can also run `cellix harness setup` from the project directory. Setup shows the harness in
 plain words (what counts as done, the kinds of work, the workflow, the roles it adds) and lets you
 change any part by its number before you type `yes` to save it: 1 the objective, 2 the criteria,

@@ -4878,6 +4878,20 @@ commands, against the approved head and the observed coordination sequence, with
 the same reason and confirmation they ask for on their own. It is Unix-only, like
 the broker it talks to.
 
+### Where a harness is set up (decided 6 December 2026)
+
+A harness is how the agents work in a project, so it's set up and managed where they are: the
+HARNESS group in the Agents tab, and the palette. Compass's sidebar offered **Adopt harness** and
+**Review harness proposal** beside its views; the person asked whether that was the right place,
+and agreed it belongs in the Agents tab. Compass keeps only a fact on the Brief: under its
+freshness line, **No harness yet** or **Harness drafted, not approved**, with **Set up** or
+**Review** beside it. An approved harness says nothing there; the Agents tab shows it. On the
+Brief of the project the workspace is in, the button sets up the workspace's own harness, where
+its agents run, as the sidebar's link did.
+
+A finished catch-up closes its tab once its agent's turn on the Brief's summary is over, written
+or not; the tab stays only while that turn runs.
+
 ### A harness writes its project's roles (decided 6 December 2026)
 
 Approving a harness (`cellix harness approve`, the survey's `activate` or `start`, and

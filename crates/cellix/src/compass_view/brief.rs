@@ -427,6 +427,26 @@ pub(super) fn project_brief(
         None => checked,
     };
     r += pen.para((x, r), &freshness, (quiet, NOTE), right);
+    // How the agents work here is set up in the Agents tab; the Brief only says when there's
+    // nothing approved, with the button that sets it up.
+    let harness = match project.harness {
+        None | Some(HarnessReport::Unavailable) => Some(("No harness yet", "Set up")),
+        Some(HarnessReport::Proposed { .. }) => Some(("Harness drafted, not approved", "Review")),
+        Some(HarnessReport::Approved { .. } | HarnessReport::ApprovalUnavailable) => None,
+    };
+    if let Some((said, press)) = harness {
+        let end = pen.words((x, r), said, (quiet, false, NOTE), right);
+        let at = end.ceil() as u16 + 2;
+        if at + pen.button_width(press) <= right {
+            pen.button(
+                (at, r),
+                press,
+                false,
+                Hit::AdoptHarness(project.root.clone()),
+            );
+        }
+        r += 1;
+    }
     let saved = project.brief_synthesis.as_ref();
     let current = local.map_or_else(
         || compass.current_syntheses.contains(&project.root),

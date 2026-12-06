@@ -6924,3 +6924,21 @@ Unverified: no real model has written a summary through the new prompt yet (test
 fixtures); how often an agent's numbers fail the check on a large project, and whether the
 40-fact event cap leaves out something a summary needs, will show in use. Next: run a
 catch-up on gensr and read what it writes.
+
+## 2026-12-06: Harness setup leaves Compass; catch-up tabs close after the summary turn
+
+The person agreed setting up a harness belongs in the Agents tab, not Compass. Compass's sidebar
+no longer offers **Adopt harness** or **Review harness proposal**; the Brief says **No harness
+yet** or **Harness drafted, not approved** under its freshness line, with **Set up** or **Review**
+beside it, and says nothing once one is approved. On the Brief of the project the workspace is
+in, the button sets up the workspace's own harness, as the link did. Tour scene 239 now goes
+through the Brief, and clears the proposal scene 240 leaves in the same folder first.
+
+Integrating the Brief's summary follow-up with the catch-up fix: a finished catch-up asked its
+agent once more for the summary, which kept its tab open again. It now closes when that turn is
+over, summary or not; a summary started from the Brief's button still stops its own agent.
+`compass_brief_refreshes_narrow_project_without_launching_an_agent` is four rows taller, since
+the harness line pushed the recommendation it waits for out of view.
+
+Unverified: the Brief's line on the cell tier draws the button over the words' tail in the
+screen text dump (the pixel picture is right); the App test's measure keeps them apart.

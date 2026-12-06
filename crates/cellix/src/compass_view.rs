@@ -1150,13 +1150,6 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
             ("Preview project brief", ""),
             Hit::PreviewBrief,
         );
-        r += 1;
-        side_link(
-            pen,
-            (x, r, right),
-            ("Adopt harness", ""),
-            Hit::AdoptHarness(root.to_owned()),
-        );
         r += 2;
         if !compass.tracking.tracked.is_empty() {
             let tracked = count(compass.tracking.tracked.len(), "tracked", "tracked");
@@ -1289,18 +1282,6 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
         }
         r += 1;
     }
-    let harness = if project.root == root && project.harness.is_some() {
-        "Review harness proposal"
-    } else {
-        "Adopt harness"
-    };
-    side_link(
-        pen,
-        (x, r, right),
-        (harness, ""),
-        Hit::AdoptHarness(root.to_owned()),
-    );
-    r += 1;
     // The row that starts one, except while a card just above says the same.
     if catch_up.is_none() {
         let (name, note, hit) = catch_up_link(compass, project);

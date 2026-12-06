@@ -112,6 +112,9 @@ pub(crate) struct BriefingRun {
     /// Whether its tab is closed once it has written the summary: true for an agent started
     /// for it, false for the catch-up's own, which the person may still be reading.
     stop: bool,
+    /// A finished catch-up's own agent, asked once more: its tab closes when that turn is
+    /// over, summary or not, as a finished catch-up's tab does.
+    close: bool,
 }
 
 /// How many times a catch-up's start is asked again under another name, where the folder's
@@ -420,6 +423,13 @@ impl App {
                 self.workspace_request = Some(WorkspaceRequest::ManageHarness(root));
             }
             CompassHit::AdoptHarness(root) => {
+                // The Brief of the project this workspace is in sets up this workspace's
+                // harness, where its agents run; another project's, that project's.
+                let root = if self.workspace.root().starts_with(&root) {
+                    self.workspace.root().to_path_buf()
+                } else {
+                    root
+                };
                 self.workspace_request = Some(WorkspaceRequest::SetupHarness(root));
             }
             CompassHit::Track => {
@@ -1187,13 +1197,6 @@ impl App {
             return false;
         };
         self.compass.running = None;
-        // Finished, its notes wait in Compass and its agent has nothing more to do here: its
-        // tab closes, rather than stay for the person to close, which read as stopping it.
-        if end == model::CatchUpEnd::Finished
-            && let Some(index) = self.member_index(&run.member)
-        {
-            self.dock.close(index);
-        }
         if let Err(e) = model::end_catch_up(&run.root, &run.id, end, &detail) {
             self.say(format!("Compass couldn't keep how the catch-up ended: {e}"));
         }
@@ -1234,6 +1237,16 @@ impl App {
         });
         if end == model::CatchUpEnd::Finished {
             self.follow_up_summary(&run.root, &run.id, &run.member, &run.agent);
+            // Finished, its notes wait in Compass and its agent has nothing more to do here:
+            // its tab closes rather than stay for the person to close, which read as stopping
+            // it. Asked once more for the Brief's summary, it closes when that turn is over.
+            let asked = self
+                .briefing
+                .as_ref()
+                .is_some_and(|briefing| briefing.member == run.member);
+            if !asked && let Some(index) = self.member_index(&run.member) {
+                self.dock.close(index);
+            }
         }
         self.compass.read();
         true
@@ -1277,6 +1290,7 @@ impl App {
             turns: self.team.turns.get(member).copied().unwrap_or(0),
             since: crate::compass::now_ms(),
             stop: false,
+            close: true,
         });
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
@@ -1338,6 +1352,7 @@ impl App {
             turns: self.team.turns.get(&member).copied().unwrap_or(0),
             since: crate::compass::now_ms(),
             stop: true,
+            close: false,
         });
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
@@ -1411,6 +1426,17 @@ impl App {
             .iter()
             .any(|l| l.kind == "brief_synthesis" && l.at >= run.since);
         self.compass.read();
+        if run.close {
+            if let Some(index) = index {
+                self.dock.close(index);
+            }
+            self.say(if wrote {
+                format!("{} wrote the Brief's summary", run.agent)
+            } else {
+                format!("{} finished without writing the Brief's summary", run.agent)
+            });
+            return true;
+        }
         if wrote {
             if run.stop && index.is_some() {
                 let (reply, _) = std::sync::mpsc::channel();

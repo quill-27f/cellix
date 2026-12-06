@@ -4199,9 +4199,13 @@ with tempfile.TemporaryDirectory() as made:
     os.makedirs(adopt, exist_ok=True)
     with open(os.path.join(adopt, "AGENTS.md"), "w") as instructions:
         instructions.write("# Project instructions\nKeep the existing calibration protocol.\n")
+    # No proposal yet: 240 writes one into the same folder.
+    if os.path.exists(os.path.join(adopt, "cellix-harness.json")):
+        os.remove(os.path.join(adopt, "cellix-harness.json"))
     shoot("239-compass-adopt-harness",
-          [*command("Show Compass"), ["until", "Adopt harness"], ["click", ["Adopt harness"]],
-           ["until", "What outcome"]],
+          [*command("Show Compass"), ["until", "Preview project brief"],
+           ["click", ["Preview project brief"]], ["until", "No harness"],
+           ["click", ["Set up"]], ["until", "What outcome"]],
           "AGENTS.md", cwd=adopt, size="150x44", expect="What outcome")
     if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
         with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
