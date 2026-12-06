@@ -39067,6 +39067,23 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Once, in the chip: the readout says nothing while fit is on.
         assert_eq!(bar.matches("Fit").count(), 1, "one Fit: {bar}");
         assert!(!bar.contains('%'), "no percentage while fit: {bar}");
+        // The chip's rounded panel is its fill: the word's cells keep the bar's ground, a
+        // cell's ground being the row's whole height, which ran past the chip.
+        // The row reads from the screen's first column.
+        let fit = bar.find("Fit").map(|at| bar[..at].chars().count()).unwrap() as u16;
+        let ground = screen(&app).cell(fit - 1, area.y).style.bg;
+        for x in fit..fit + 3 {
+            assert_eq!(
+                screen(&app).cell(x, area.y).style.bg,
+                ground,
+                "Fit's cell {x}"
+            );
+        }
+        assert_eq!(
+            screen(&app).cell(fit, area.y).style.fg,
+            app.theme.accent,
+            "{bar}"
+        );
         let plus = (0..area.w)
             .map(|dx| area.x + dx)
             .find(|x| shown_pdf(&app).hit(area, *x, area.y) == Some(PdfHit::ZoomIn))

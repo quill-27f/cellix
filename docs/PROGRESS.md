@@ -6589,3 +6589,13 @@ status bar shows editor details on a Compass page, the welcome page's "Click a f
 the left" with the sidebar closed, "0 of 0 runs done" in Research's sidebar, the
 terminal pane's bottom inset, the setup survey printing the proposal's JSON, "View evidence" as a button rather than
 a link, and one gap and padding for every button row.
+
+## The preview's Fit button stays inside its chip (2026-12-06)
+
+You reported the Fit button's background overflowing it. While fit was on, its word
+was written with the chip's fill as its cells' ground, and a cell's ground is the
+row's whole height, so the colour stood above and below the rounded chip. The panel
+is the fill now; the word keeps the bar's ground, is in the accent (which the cell
+tier shows too), and is centred in the chip. `the_zoom_bar_says_fit_once_and_a_percentage_when_zoomed`
+now checks the word's cells keep the bar's ground and its colour; it fails on the old
+code. Scenes 90 and 91 were shot again.

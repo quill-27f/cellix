@@ -1435,19 +1435,37 @@ impl PdfView {
         };
         grid.label(minus + 2, area.y, &size, quiet_bar, plus);
         grid.label(plus, area.y, "+", quiet_bar, plus + 1);
+        // The chip's panel is the fill. Its word keeps the bar's own ground: a cell's
+        // ground is the whole row's height, so filling it ran past the rounded chip above
+        // and below. While fit is on, the word is in the accent, which the cell tier
+        // shows too, where no panel is drawn.
         let fit_style = if fitting {
             Style {
-                fg: theme.text.fg,
-                bg: fit_fill,
+                fg: theme.accent,
                 ..quiet_bar
             }
         } else {
-            Style {
-                bg: fit_fill,
-                ..quiet_bar
-            }
+            quiet_bar
         };
-        grid.label(fit, area.y, "Fit", fit_style, area.right());
+        // Its word in the middle of the chip, which starts half a cell before it: the cells
+        // hold the letters for the cell tier, and the pixel tiers paint them centred.
+        grid.put_str(
+            fit,
+            area.y,
+            "Fit",
+            Style {
+                painted: true,
+                ..fit_style
+            },
+            area.right(),
+        );
+        grid.button_label(
+            f32::from(fit) + 1.25,
+            f32::from(area.y),
+            "Fit",
+            fit_style.fg,
+            100,
+        );
         let area = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(1));
         // Pages scroll under the bar's own margin, not up against its text, and keep
         // `SIDE_AIR` from the sheet's lines: zoomed past them, a picture ran to the line on
