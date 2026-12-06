@@ -1300,8 +1300,12 @@ fn main() -> ExitCode {
         ["ls"] => return list(),
         ["hook", kind] => return hook("Claude Code", kind),
         ["hook", "--agent", agent, kind] => return hook(agent, kind),
-        // Claude Code run for a side question loads the mod too, which would start a pane.
-        ["pane"] if cellix_agent::hook::side_question() => return ExitCode::SUCCESS,
+        // Claude Code run for a side question loads the mod too, which would start a pane. So
+        // does a Claude Code that Cellix itself runs, in its side pane or a terminal of its:
+        // Cellix is already on screen there, and a second one inside it can't show.
+        ["pane"] if cellix_agent::hook::side_question() || cellix_agent::hook::held() => {
+            return ExitCode::SUCCESS;
+        }
         ["pane"] => {
             return match std::env::current_dir()
                 .and_then(|d| cellix::pane::run(&dunce::canonicalize(d)?))

@@ -36,6 +36,17 @@ let waiting: unknown[] = []
 let sending = false
 /** How Cellix is started: by name, or where setup found it, when Claude Code's PATH lacks it. */
 let program = 'cellix'
+/** Whether this Claude Code runs inside Cellix, in its side pane or a terminal of its: Cellix is
+ * already on screen, so the mod opens no second one, which couldn't show there. */
+let inside: boolean | undefined
+
+async function insideCellix($: Engine): Promise<boolean> {
+  inside ??= Boolean(await $.env.get('CELLIX_HELD').catch(() => undefined))
+  return inside
+}
+
+const INSIDE =
+  "This Claude Code runs inside Cellix already, in its side pane. Use `cellix open <path>` to show a file there."
 
 function send($: Engine, inputs: unknown[]) {
   waiting.push(...inputs)
@@ -184,7 +195,7 @@ async function line($: Engine, text: string) {
     })
   } else if (kind === 'attention' && rest[0] === 'send') {
     await sendComments($)
-  } else if (kind === 'attention') {
+  } else if (kind === 'attention' && !(await insideCellix($))) {
     await openPane($)
   }
 }
@@ -276,11 +287,17 @@ export const register: Register = on => {
     })
     $.clock.every(REFRESH_MS, () => showCount($))
     const started = await next(e)
-    void bridge($).catch(() => undefined)
+    if (!(await insideCellix($))) void bridge($).catch(() => undefined)
     return started
   })
 
   on('command.run', { command: 'cellix' }, async ($, e) => {
+    if (await insideCellix($)) {
+      const typed = e.args.trim()
+      if (typed === '') return { text: INSIDE }
+      await $.process.run([program, 'open', await resolve($, typed)]).catch(() => undefined)
+      return { text: `Opened ${typed} in Cellix.` }
+    }
     if (!running && !shown()) void bridge($).catch(() => undefined)
     await openPane($)
     const typed = e.args.trim()
@@ -308,6 +325,10 @@ export const register: Register = on => {
   on('command.run', { command: 'cellix-open' }, async ($, e) => {
     const typed = e.args.trim()
     if (typed === '') return { text: 'Name a file: /cellix-open docs/plan.md' }
+    if (await insideCellix($)) {
+      await $.process.run([program, 'open', await resolve($, typed)]).catch(() => undefined)
+      return { text: `Opened ${typed} in Cellix.` }
+    }
     await openPane($)
     send($, [{ type: 'open', path: await resolve($, typed) }])
     return { text: `Opened ${typed} in Cellix.` }

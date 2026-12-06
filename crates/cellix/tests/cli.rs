@@ -173,6 +173,22 @@ fn a_side_question_leaves_every_hook_quiet() {
         pane.status.success() && pane.stdout.is_empty(),
         "a pane started"
     );
+    // A Claude Code that Cellix runs, in its side pane, loads the mod too: Cellix is already
+    // on screen there, so no second one starts inside it.
+    let held = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .arg("pane")
+        .current_dir(&root)
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("CELLIX_HELD", root.join("cache/host.sock"))
+        .env_remove("CELLIX_SIDE_QUESTION")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        held.status.success() && held.stdout.is_empty(),
+        "a pane started inside Cellix: {:?}",
+        String::from_utf8_lossy(&held.stdout)
+    );
     assert_eq!(shared.lock().unwrap().len(), 1, "a comment was taken");
     assert!(
         server.requests.try_recv().is_err(),

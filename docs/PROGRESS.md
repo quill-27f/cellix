@@ -6715,3 +6715,16 @@ failed on CI and twice in the gate here, pressed "Send instructions now" where t
 had been on a screen read before a poll; run beside other tests, a notice moved it and the
 press missed. It now presses the button where it is. Five runs of the catch-up tests together
 passed. New test: `a_catch_up_whose_start_of_work_went_unheard_finishes_and_closes_its_tab`.
+
+## Claude Code inside Cellix opens no second Cellix (2026-12-06)
+
+You saw this session (Claude Code in standalone Cellix's side pane) try to open a Cellix pane
+inside Claude Code; it stayed on its "Cellix" title. The Claude Code mod starts `cellix pane`
+at every session start and opens its pane when Cellix asks for attention, without asking
+whether Claude Code itself runs inside Cellix. Now the mod reads `CELLIX_HELD`, which Cellix's
+side-pane agents and terminals carry: inside Cellix it starts no bridge and opens no pane,
+`/cellix` says Cellix is already on screen, and `/cellix <file>` and `/cellix-open` go
+through `cellix open`. `cellix pane` also exits quietly when `CELLIX_HELD` is set, as it does
+for a side question. Tests: the mod's `inside Cellix the mod starts no second Cellix…`
+(`claude plugin test`, 15 of 15) and `a_side_question_leaves_every_hook_quiet`, which now
+runs `cellix pane` with `CELLIX_HELD` too.

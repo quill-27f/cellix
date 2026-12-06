@@ -339,3 +339,27 @@ test("a new height keeps the rows Cellix didn't send again", async ($, on) => {
   })
   expect(await drawn(pane)).toEqual([RED, BLUE])
 })
+
+test('inside Cellix the mod starts no second Cellix and /cellix says where it is', async ($, on) => {
+  const spawned: string[][] = []
+  const opened: string[] = []
+  on('env.get', async (_, e) => ({ value: e.name === 'CELLIX_HELD' ? '/tmp/cellix/host.sock' : undefined }))
+  on('process.spawn', async function* (_, e) {
+    spawned.push(e.argv)
+  })
+  on('process.run', async (_, e) => {
+    opened.push(e.argv.join(' '))
+    return { value: { exitCode: 0, stdout: '[]', stderr: '' } }
+  })
+  on('ui.open', async (_, e) => {
+    opened.push(`pane ${e.id}`)
+    return { value: { isPlaced: true as const } }
+  })
+  const result = await $.command.run({ command: 'cellix', args: '' })
+  expect(spawned).toEqual([])
+  expect(result.text).toContain('runs inside Cellix already')
+  const file = await $.command.run({ command: 'cellix-open', args: '/work/plan.md' })
+  expect(file.text).toBe('Opened /work/plan.md in Cellix.')
+  expect(opened).toContain('cellix open /work/plan.md')
+  expect(opened.some(o => o.startsWith('pane '))).toBe(false)
+})

@@ -33,6 +33,12 @@ pub fn side_question() -> bool {
     std::env::var_os(SIDE_QUESTION_VAR).is_some_and(|v| !v.is_empty())
 }
 
+/// Whether this process runs inside Cellix, in a session it holds: its side pane's agents
+/// and terminals carry the host's socket.
+pub fn held() -> bool {
+    std::env::var_os(HELD_VAR).is_some_and(|v| !v.is_empty())
+}
+
 /// How to resume an agent held by Cellix, left by its hooks beside the host's socket so it
 /// outlives the host, as when the machine restarts.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
