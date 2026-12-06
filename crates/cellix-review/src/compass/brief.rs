@@ -12,7 +12,7 @@ pub(super) const TASK_LOG: &str = ".cellix/tasks.jsonl";
 /// in the Brief. Shell commands, stdout and agent transcripts stay out of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Engineering {
-    scope: Option<(String, String)>,
+    pub(super) scope: Option<(String, String)>,
     check: Option<(u64, bool)>,
 }
 
@@ -337,7 +337,12 @@ pub fn read(project: &Project) -> Brief {
     if let Some((file, scope)) = &project.engineering.scope {
         brief.finding(
             "Documented scope",
-            scope.clone(),
+            if brief.summary == *scope {
+                "The plan states this objective. Its acceptance requires supporting evidence."
+                    .into()
+            } else {
+                scope.clone()
+            },
             "recorded",
             vec![file.clone()],
         );

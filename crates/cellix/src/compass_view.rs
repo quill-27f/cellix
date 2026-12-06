@@ -2136,7 +2136,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     untracked(pen, (x, r, right), around)
 }
 
-/// The workspaces Compass doesn't track, each with a way to track it. Gives the row after.
+/// The workspaces Compass doesn't track, each with its own project page and tracking action. Gives the row after.
 fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> u16 {
     let quiet = pen.theme.secondary_words();
     let mut r = r;
@@ -2150,17 +2150,17 @@ fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> 
         } else {
             right.saturating_sub(buttons + 2)
         };
-        let end = pen.words((x, r), &said, (quiet, false, 100), text_right);
-        pen.spot(
-            (x, r),
-            ((end.ceil() as u16).saturating_sub(x), 1),
-            open.clone(),
-        );
+        let ink = pen.words((x, r), &said, (quiet, false, 100), text_right);
+        let cells = unicode_width::UnicodeWidthStr::width(said.as_str()) as u16;
+        let end = (ink.ceil() as u16)
+            .max(x.saturating_add(cells))
+            .min(text_right);
+        pen.spot((x, r), (end.saturating_sub(x), 1), open.clone());
         let at = if wrap {
             r += 1;
             x
         } else {
-            (end + 1.5).ceil() as u16
+            end + 2
         };
         let after = pen.button((at, r), "Open brief", false, open);
         let track = if right.saturating_sub(after) < pen.button_width("Track it") + 1 {

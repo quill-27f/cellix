@@ -6455,3 +6455,16 @@ A restart initially raced the host's final terminal output. Restart now waits fo
 process termination and retirement of the original socket. Scene 247 rendered the
 survey choices in the real Cellix terminal. These tests used simulated provider CLIs;
 production provider turns and real-client launch compatibility were not exercised here.
+
+## A standard workspace’s default project Brief (2026-12-05)
+
+Choosing an untracked workspace by name or Open brief on All projects opens its
+read-only project Brief. The window selects the existing workspace for that path.
+Track it continues to enroll independently. The native App test opened a second
+workspace's documented objective, returned to the portfolio and verified that
+viewing it created no harness, To-do or Compass journal.
+A workspace with only a documented objective leads with that objective once and
+links the source separately from the evidence needed for acceptance. The headless
+tour exercised the portfolio at two widths and this read-only entry in scenes
+202, 215 and 244. The App assertion for the evidence requirement checks both
+parts of the sentence because the Findings column wraps it over two rows.

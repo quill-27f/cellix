@@ -1911,7 +1911,10 @@ fn recorded_summary(project: &Project) -> String {
             "Harness approval could not be verified.".into()
         }
         Some(HarnessReport::Proposed { .. }) => "Proposal saved. No progress recorded yet.".into(),
-        _ => "Nothing recorded yet.".into(),
+        _ => project.engineering.scope.as_ref().map_or_else(
+            || "Nothing recorded yet.".to_string(),
+            |(_, scope)| scope.clone(),
+        ),
     }
 }
 

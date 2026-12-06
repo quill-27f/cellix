@@ -3565,14 +3565,31 @@ fn opening_an_untracked_project_in_compass_lands_on_its_read_only_brief() {
     });
     assert!(spaces.layer.is_none());
     assert_eq!(spaces.app().workspace.root(), local);
-    assert!(grid.text().contains("Track this workspace"));
+    let text = grid.text();
+    assert!(text.contains("Track this workspace"), "{text}");
+    assert_eq!(text.matches("Reconcile two ledgers.").count(), 1, "{text}");
+    assert!(!text.contains("Nothing recorded yet."), "{text}");
+    assert!(
+        text.contains("Its acceptance requires") && text.contains("supporting evidence."),
+        "{text}"
+    );
+    assert!(text.contains("PLAN.md"), "{text}");
     assert!(spaces.app().compass().tracked(&local).is_none());
     assert!(!local.join(model::LOG).exists());
     assert!(!local.join(crate::harness::FILE_NAME).exists());
     assert!(cellix_review::todos::list(&local).is_empty());
     assert_ne!(tracked.path(), local);
     spaces.app_mut().run(Command::CompassAllProjects);
-    window_until(&mut spaces, "returned to All projects", |t| {
+    let list = window_until(&mut spaces, "returned to All projects", |t| {
         t.contains("Open brief")
     });
+    let name = local.file_name().unwrap().to_str().unwrap();
+    press(
+        &mut spaces,
+        place(&list, &format!("{name} isn't tracked."), false),
+    );
+    window_until(&mut spaces, "opened the workspace by name", |t| {
+        t.contains("Read-only workspace preview") && t.contains("Reconcile two ledgers")
+    });
+    assert!(spaces.app().compass().tracked(&local).is_none());
 }
