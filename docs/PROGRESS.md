@@ -7064,3 +7064,10 @@ Delete), and toned the question's Delete edge to 55% red. Left as the approved b
 Delete rests in red (the reviewer read the board's pixels as grey and would rest it grey, red on
 hover); the question's Delete stands where Cancel stood, as on the board; the narrow question says
 "for everyone?". Unverified: hover pictures, and the question on a light focus.
+
+## 2026-12-06: Release 0.28.1
+
+The Edit Agent dialog's works-like list (picked by the person from three boards) and Delete in the
+To-do dialog (built by an agent from its board; the reviewer's points it left are in its entry
+above), gated together. The two new icon sets collided on number 101: Radio and RadioOn are 101
+and 102, Trash 103.

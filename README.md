@@ -804,7 +804,8 @@ dialog has its title, its priority, and its description as Markdown, with the pa
 inside the box along its top: the heading menu, bold, italic, strike, code, link, the three kinds
 of list, quote, formula, table, picture, diagram and rule, by mouse or by the page's keys. A long
 description opens at its start and scrolls under the wheel. Its header says who owns it, its
-number and when it was made.
+number and when it was made. **Delete**, at the left of its foot, asks once in the foot ("Delete
+#12 and its 3 sub-tasks for you and every agent?") before it removes the to-do for everyone.
 
 The list is per workspace, in `.cellix/todos.jsonl`, which git ignores. Beside an agent in a
 crowded window, To-dos opens as a drawer over the file, as every sidebar view does.

@@ -2,6 +2,16 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.28.1] - 2026-12-06
+
+The Edit Agent dialog shows what a runner works like as a list of the agents, and a to-do can be deleted from its own dialog.
+
+### Changed
+- **What your agent works like, as a list.** In Settings › Integrations, Add Agent and Edit list the agents a runner can work like as choices, in two columns where there's room: each with its mark, its name and its program, the picked one outlined. A line under them says what the choice gives (that agent's marks, hooks and how a session resumes), the command says when it's on the PATH, and the foot reads Cancel then Save, as the To-do dialog's does.
+
+### Added
+- **Delete in a to-do's dialog.** A to-do you open has Delete at the left of its foot. It asks once, in place ("Delete #12 and its 3 sub-tasks for you and every agent?"), and removes it as the list's Remove does; Keep it or Esc leaves it. Tab now reaches the foot's buttons too.
+
 ## [0.28.0] - 2026-12-06
 
 Roles live in the Agents tab, a harness is set up on a page of its own (or proposed by an agent that reads the project), open files zoom, and the Compass Brief says where a project stands with an agent's summary.
