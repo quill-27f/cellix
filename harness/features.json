@@ -10498,5 +10498,12 @@
     "title": "A .cellix folder that's a link elsewhere is neither written into nor shared from",
     "test": "a_linked_cellix_folder_is_refused",
     "passes": true
+  },
+  {
+    "id": "manage-harness-page",
+    "milestone": 15,
+    "title": "Manage harness is a page: work, lead, agents and evaluation, each change asked in its foot with a required reason and recorded",
+    "test": "manage_harness_is_a_page_whose_changes_are_asked_in_its_foot",
+    "passes": true
   }
 ]

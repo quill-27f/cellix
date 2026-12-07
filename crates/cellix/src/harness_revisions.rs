@@ -3,6 +3,7 @@
 pub mod evaluation;
 pub mod leadership;
 mod leaf_completion;
+pub mod manage;
 
 pub mod external;
 pub mod outcomes;

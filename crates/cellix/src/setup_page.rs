@@ -58,6 +58,8 @@ pub enum Step {
     Outcome,
     Team,
     Review,
+    /// Manage harness: the approved harness as it runs, and what changes it.
+    Manage,
 }
 
 /// The kinds of work, as the toggles name them.
@@ -117,6 +119,8 @@ pub enum Field {
     Objective,
     /// A criterion being added.
     Criterion,
+    /// Why, for a change Manage harness is asking about.
+    Reason,
 }
 
 /// What a press lands on.
@@ -143,6 +147,60 @@ pub enum Hit {
     Manage,
     ScanAgain,
     Close,
+    /// Manage harness's: pause or resume work, move the lead, mark an agent available or
+    /// not, open the approved harness's Review, and the foot's answer to what it asks.
+    Pause,
+    Resume,
+    MoveLead(String),
+    Available(String, bool),
+    OpenReview,
+    Confirm,
+    CancelAsk,
+}
+
+/// The approved harness as Manage harness shows it, read from its history
+/// (`harness_revisions::manage`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Manage {
+    pub revision: String,
+    /// The workflow, as the Review names it.
+    pub workflow: String,
+    /// The pause in force: its request, its reason and when, in seconds.
+    pub paused: Option<(String, String, u64)>,
+    /// The last pause or resume: whether it paused, its reason and when.
+    pub last_change: Option<(bool, String, u64)>,
+    pub lead: Option<String>,
+    /// The first agent after the lead that the harness falls back to.
+    pub fallback: Option<String>,
+    /// The coordination record's sequence, which a change is made against.
+    pub sequence: u64,
+    pub agents: Vec<AgentState>,
+    /// This revision's reviews: assigned, passed, changes asked, waiting.
+    pub reviews: [usize; 4],
+    pub pinned: usize,
+    pub accepted: usize,
+    pub cost: Option<f64>,
+    /// What the evaluation suggests changing, in its words.
+    pub suggestions: Vec<String>,
+}
+
+/// An agent the harness can use, with what was last said of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentState {
+    pub id: String,
+    /// Reported available or not; None where nobody has said.
+    pub available: Option<bool>,
+    /// The reason last given for it, and when.
+    pub said: Option<(String, u64)>,
+}
+
+/// A change Manage harness asks about in its foot before it's made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Pause,
+    Resume,
+    Lead(String),
+    Available(String, bool),
 }
 
 impl Hit {
@@ -245,6 +303,11 @@ pub struct Page {
     pub seen: Seen,
     /// What starting the lead came to, once the broker answers.
     pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Manage harness's view of the approved harness.
+    pub manage: Option<Manage>,
+    /// The change Manage harness is asking about, and the reason being typed for it.
+    pub ask: Option<Ask>,
+    pub reason: TextBox,
 }
 
 impl Page {
@@ -274,7 +337,19 @@ impl Page {
             scanner: None,
             seen,
             lead_start: None,
+            manage: None,
+            ask: None,
+            reason: TextBox::new(""),
         }
+    }
+
+    /// The page on Manage harness, for the approved harness as `manage` reads it.
+    pub fn managing(root: &Path, manage: Manage) -> Self {
+        let mut page = Self::new(root, false);
+        page.step = Step::Manage;
+        page.focus = None;
+        page.manage = Some(manage);
+        page
     }
 
     /// The page on the Review of `proposal`, which came from `origin`.
@@ -368,6 +443,7 @@ impl Page {
             Field::Objective if self.step == Step::Review => self.editing.as_mut(),
             Field::Objective => Some(&mut self.objective),
             Field::Criterion => self.criterion.as_mut(),
+            Field::Reason => Some(&mut self.reason),
         }
     }
 
@@ -376,6 +452,7 @@ impl Page {
             Field::Objective if self.step == Step::Review => self.editing.as_ref(),
             Field::Objective => Some(&self.objective),
             Field::Criterion => self.criterion.as_ref(),
+            Field::Reason => Some(&self.reason),
         }
     }
 }
@@ -639,6 +716,17 @@ impl Pen<'_> {
     /// stand on the column as the words round them do and nothing of it reaches past the
     /// column; the board's ghost buttons. Gives the column after it.
     fn ghost(&mut self, (x, r): (u16, u16), label: &str, hit: Hit, end: bool) -> u16 {
+        self.ghost_in((x, r), label, (hit, end), None)
+    }
+
+    /// A ghost button in `colour` at rest, as a link is in the accent.
+    fn ghost_in(
+        &mut self,
+        (x, r): (u16, u16),
+        label: &str,
+        (hit, end): (Hit, bool),
+        colour: Option<Rgb>,
+    ) -> u16 {
         if self.cells() {
             let x = if end {
                 x.saturating_sub(self.button_width(label))
@@ -658,7 +746,11 @@ impl Pen<'_> {
         let focused = self.focused(&hit);
         let on = self.spot((cell, r), width, hit);
         let theme = self.theme;
-        let fg = if on { theme.text.fg } else { self.second() };
+        let fg = if on {
+            theme.text.fg
+        } else {
+            colour.unwrap_or_else(|| self.second())
+        };
         let style = Style {
             painted: true,
             ..self.style(fg, false)
@@ -1047,7 +1139,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         places: Vec::new(),
     };
     let width = match page.step {
-        Step::Review => REVIEW_WIDTH,
+        Step::Review | Step::Manage => REVIEW_WIDTH,
         _ => QUESTIONS_WIDTH,
     };
     let width = width.min(area.w.saturating_sub(4));
@@ -1058,6 +1150,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         Step::Outcome => outcome(&mut pen, page, (x, right)),
         Step::Team => team(&mut pen, page, (x, right)),
         Step::Review => review(&mut pen, page, (x, right)),
+        Step::Manage => manage(&mut pen, page, (x, right)),
     };
     let rows = rows + 1;
     // The foot, on rows of its own that don't scroll.
@@ -1090,6 +1183,17 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
 
 /// The rows the foot takes: its buttons on one row where they fit, on two where they don't.
 fn foot_rows(page: &Page, area: Rect, measure: &dyn Measure) -> u16 {
+    if page.step == Step::Manage {
+        // What it asks takes two rows more: the question, and the box for why.
+        let width = REVIEW_WIDTH.min(area.w.saturating_sub(4));
+        return match &page.ask {
+            Some(ask) => {
+                let (question, does, _, _) = ask_words(page, ask);
+                FOOT_ROWS + 1 + wrapped(&question, width - 2) + wrapped(&does, width)
+            }
+            None => FOOT_ROWS,
+        };
+    }
     let width = match page.step {
         Step::Review => REVIEW_WIDTH,
         _ => QUESTIONS_WIDTH,
@@ -1131,6 +1235,7 @@ fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
             None,
             vec![("Next", Weight::Primary, Hit::Next)],
         ),
+        Step::Manage => (vec![], None, vec![("Close", Weight::Quiet, Hit::Close)]),
         Step::Review if page.read_only() => (
             vec![("Close", Weight::Ghost, Hit::Close)],
             None,
@@ -1156,6 +1261,18 @@ fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
 fn foot_row(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     pen.rule((pen.area.x + 1, 0), pen.area.right().saturating_sub(1), 0.5);
     let controls = pen.grid.as_deref().map(Grid::painted_so_far);
+    if page.step == Step::Manage {
+        manage_foot(pen, page, (x, right));
+        // Close alone stands midway, as the other feet's buttons do; a question's box and
+        // buttons keep their rows, as a box is drawn in its row's cells.
+        if let (Some(from), Some(grid)) = (controls, pen.grid.as_deref_mut())
+            && !pen.measure.in_cells()
+            && page.ask.is_none()
+        {
+            grid.lift_since(from, -FOOT_DROP);
+        }
+        return;
+    }
     let (left, switch, buttons) = foot_parts(page);
     let two = pen.area.h > FOOT_ROWS;
     let mut at = x;
@@ -2104,6 +2221,450 @@ fn agent_words(agent: &str) -> String {
     match agent {
         "" => "as the lead".into(),
         other => setup::agent_name(other).to_string(),
+    }
+}
+
+/// The words for an agent: Claude Code for `claude`, Codex for `codex`, else its id.
+fn agent(id: &str) -> &str {
+    setup::agent_name(id)
+}
+
+/// Now, in seconds, as the harness's records count time.
+fn now_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// When, as the person says it: today, yesterday or the date.
+fn when(at: u64) -> String {
+    crate::compass_view::when_words(at, now_s())
+}
+
+/// A tag whose right end is at `right`, on row `r`.
+fn tag_right(pen: &mut Pen, (right, r): (u16, u16), text: &str, fg: Rgb) {
+    let font = Font {
+        size: CAPS,
+        ..Font::default()
+    };
+    let pad = if pen.cells() { 2.0 } else { TAG_PAD * 2.0 };
+    let wide = if pen.cells() {
+        text.chars().count() as f32
+    } else {
+        pen.measure.width(text, font)
+    };
+    let cell = right.saturating_sub(text.chars().count() as u16 + 2);
+    pen.tag((f32::from(right) - wide - pad, cell), r, text, fg);
+}
+
+/// Buttons whose last ends at `right`, two columns apart, on row `r`.
+fn buttons_right(pen: &mut Pen, (right, r): (u16, u16), buttons: &[(String, Weight, Hit)]) {
+    let widths: u16 = buttons
+        .iter()
+        .map(|(l, _, _)| pen.button_width(l) + 2)
+        .sum::<u16>();
+    let mut at = right.saturating_sub(widths.saturating_sub(2));
+    for (label, weight, hit) in buttons {
+        at = pen.button((at, r), label, *weight, hit.clone()) + 2;
+    }
+}
+
+/// The rows `text` takes wrapped at `width` cells, word by word: at most what it takes on
+/// pixels, where words are narrower than their cells.
+fn wrapped(text: &str, width: u16) -> u16 {
+    if text.is_empty() {
+        return 0;
+    }
+    let width = usize::from(width.max(1));
+    let mut rows = 1;
+    let mut line = 0;
+    for word in text.split(' ') {
+        let wide = word.chars().count();
+        if line > 0 && line + 1 + wide > width {
+            rows += 1;
+            line = wide;
+        } else {
+            line += if line > 0 { 1 + wide } else { wide };
+        }
+    }
+    rows
+}
+
+/// Manage harness's label column: the Review's where there's room, ten cells (its longest
+/// label and two) where there's less, and stacked only where even that would split a value.
+fn manage_columns(x: u16, right: u16) -> (u16, bool) {
+    match right - x {
+        w if w >= NARROW => (x + LABEL, false),
+        w if w >= 34 => (x + MANAGE_LABEL, false),
+        _ => (x, true),
+    }
+}
+
+/// The narrow label column: "Accepted" and "Fallback", the longest labels, and two cells.
+const MANAGE_LABEL: u16 = 10;
+
+/// An agent's mark and its name from `x`; gives where the name's ink and cells end.
+fn agent_named(pen: &mut Pen, (x, r): (u16, u16), id: &str, bold: bool, stop: u16) -> (f32, u16) {
+    let (icon, colour) = crate::agents::mark(id, pen.theme);
+    pen.icon((f32::from(x), r), icon, colour, "•");
+    let fg = pen.theme.text.fg;
+    pen.say(
+        (f32::from(x + 2), x + 2),
+        r,
+        agent(id),
+        (fg, bold, 100),
+        stop,
+    )
+}
+
+/// Manage harness: whether work runs, who leads, which agents it can use and how this
+/// revision is going, each with what changes it. A change is asked about in the foot first.
+fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
+    let Some(m) = &page.manage else {
+        return 0;
+    };
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    let second = pen.second();
+    let green = pen.theme.git_added;
+    let held = guess_colour(pen.theme);
+    let (state, state_fg) = if m.paused.is_some() {
+        ("Paused", held)
+    } else {
+        ("Running", green)
+    };
+    let heading = pen.theme.heading;
+    let tag_room = state.chars().count() as u16 + 4;
+    pen.words(
+        (x, 1),
+        &format!("Manage {}", page.name),
+        (heading, true, HEADING),
+        right.saturating_sub(tag_room),
+    );
+    tag_right(pen, (right, 1), state, state_fg);
+    let mut r = 2;
+    let open = "Open its review";
+    let link = pen.ghost_words(open).ceil() as u16 + 1;
+    let revision = &m.revision[..m.revision.len().min(12)];
+    // Narrow, the revision itself is what's kept.
+    let said = if right - x < NARROW {
+        format!("Revision {revision}")
+    } else {
+        format!("{} · approved at revision {revision}", m.workflow)
+    };
+    pen.words(
+        (x, r),
+        &said,
+        (second, false, NOTE),
+        right.saturating_sub(link + 1),
+    );
+    let accent = pen.theme.accent;
+    pen.ghost_in((right, r), open, (Hit::OpenReview, true), Some(accent));
+    r += 1;
+    r += note(pen, page, (x, r), right);
+    r += 1;
+    let (value, stacked) = manage_columns(x, right);
+
+    // Work.
+    pen.heading((x, r), "Work", right);
+    r += 1;
+    let at = label(pen, (x, r), "State", stacked);
+    let (button, weight, hit) = match &m.paused {
+        Some(_) => ("Resume…", Weight::Primary, Hit::Resume),
+        None => ("Pause…", Weight::Quiet, Hit::Pause),
+    };
+    let wide = pen.button_width(button);
+    let stop = right.saturating_sub(wide + 2);
+    let (ink, cell) = pen.say(
+        (f32::from(value), value),
+        at,
+        if m.paused.is_some() {
+            "Paused by you"
+        } else {
+            "Running"
+        },
+        (state_fg, false, 100),
+        stop,
+    );
+    if let Some((_, _, since)) = &m.paused {
+        let words = format!("· {}", when(*since));
+        pen.say(
+            (ink + 0.8, cell + 1),
+            at,
+            &words,
+            (quiet, false, NOTE),
+            stop,
+        );
+    }
+    pen.button((right.saturating_sub(wide), at), button, weight, hit);
+    r = at + 1;
+    if let Some((paused, reason, at_s)) = &m.last_change {
+        let (name, words) = if *paused {
+            ("Why", reason.clone())
+        } else {
+            ("Changed", format!("Resumed {}: {reason}", when(*at_s)))
+        };
+        let at = label(pen, (x, r), name, stacked);
+        r = at + pen.para((value, at), &words, (second, 100), right);
+    }
+    r += 1;
+
+    // Who leads.
+    pen.heading((x, r), "Who leads", right);
+    r += 1;
+    let at = label(pen, (x, r), "Lead", stacked);
+    let others: Vec<&AgentState> = m
+        .agents
+        .iter()
+        .filter(|a| Some(&a.id) != m.lead.as_ref() && a.available != Some(false))
+        .take(2)
+        .collect();
+    let moves: Vec<(String, Weight, Hit)> = others
+        .iter()
+        .map(|a| {
+            (
+                format!("Move to {}…", agent(&a.id)),
+                Weight::Quiet,
+                Hit::MoveLead(a.id.clone()),
+            )
+        })
+        .collect();
+    let room: u16 = moves.iter().map(|(l, _, _)| pen.button_width(l) + 2).sum();
+    let stop = right.saturating_sub(room);
+    match &m.lead {
+        Some(lead) => {
+            agent_named(pen, (value, at), lead, true, stop);
+        }
+        None => {
+            pen.words((value, at), "Not chosen yet", (quiet, false, 100), stop);
+        }
+    }
+    buttons_right(pen, (right, at), &moves);
+    r = at + 1;
+    if let Some(fallback) = &m.fallback {
+        let at = label(pen, (x, r), "Fallback", stacked);
+        let (ink, cell) = agent_named(pen, (value, at), fallback, false, right);
+        let lead = m.lead.as_deref().map_or("the lead", agent);
+        let words = format!("when {lead} is unavailable");
+        pen.say(
+            (ink + 0.8, cell + 1),
+            at,
+            &words,
+            (quiet, false, NOTE),
+            right,
+        );
+        r = at + 1;
+    }
+    r += 1;
+
+    // The agents it can use.
+    pen.heading((x, r), "Agents it can use", right);
+    r += 1;
+    // The switch ends on the column's edge, as the buttons above do; its spot's last cell
+    // is the air after its track.
+    let track = crate::settings_page::TOGGLE_COLUMNS;
+    // One column for every row's status: the values' column, or past the longest name.
+    let longest = m
+        .agents
+        .iter()
+        .map(|a| agent(&a.id).chars().count() as u16)
+        .max()
+        .unwrap_or(0);
+    let status = value.max(x + 2 + longest + 2);
+    for a in &m.agents {
+        let stop = right.saturating_sub(track + 2);
+        let (_, cell) = agent_named(pen, (x, r), &a.id, false, stop);
+        let (words, colour) = match a.available {
+            Some(true) => ("available", green),
+            Some(false) => ("unavailable", pen.theme.error),
+            None => ("not reported", quiet),
+        };
+        let start = status.max(cell + 1);
+        let from = (f32::from(start), start);
+        let (ink, cell) = pen.say(from, r, words, (colour, false, NOTE), stop);
+        if let Some((reason, _)) = &a.said {
+            let words = format!("· {reason}");
+            pen.say((ink + 0.8, cell + 1), r, &words, (quiet, false, NOTE), stop);
+        }
+        // On unless it's marked unavailable: work goes to an agent nobody has reported on, as
+        // the scheduler has it, so turning one off is what's asked about.
+        let on = a.available != Some(false);
+        pen.switch(
+            (right.saturating_sub(track), r),
+            "",
+            on,
+            Hit::Available(a.id.clone(), !on),
+        );
+        r += 1;
+    }
+    r += pen.para(
+        (x, r),
+        "Switching one asks why. The lead moves only when you say so.",
+        (quiet, NOTE),
+        right,
+    );
+    r += 1;
+
+    // How this revision is going.
+    let caption = "this revision";
+    let font = Font {
+        size: NOTE,
+        ..Font::default()
+    };
+    let wide = pen.measure.width(caption, font).ceil() as u16;
+    pen.heading((x, r), "How it's going", right.saturating_sub(wide + 2));
+    pen.words_right((right, r), caption, (quiet, NOTE));
+    r += 1;
+    let [assigned, passed, changes, waiting] = m.reviews;
+    let at = label(pen, (x, r), "Reviews", stacked);
+    let (ink, cell) = pen.say(
+        (f32::from(value), value),
+        at,
+        &format!("{assigned} assigned"),
+        (fg, false, 100),
+        right,
+    );
+    if assigned > 0 {
+        let words = format!("· {passed} passed · {changes} changes asked · {waiting} waiting");
+        pen.say(
+            (ink + 0.8, cell + 1),
+            at,
+            &words,
+            (quiet, false, NOTE),
+            right,
+        );
+    }
+    r = at + 1;
+    let at = label(pen, (x, r), "Accepted", stacked);
+    let words = format!("{} of {} pinned to-dos", m.accepted, m.pinned);
+    pen.words((value, at), &words, (fg, false, 100), right);
+    r = at + 1;
+    let at = label(pen, (x, r), "Cost", stacked);
+    match m.cost {
+        Some(cost) => {
+            let words = format!("{cost:.2} per accepted outcome");
+            pen.words((value, at), &words, (fg, false, 100), right);
+            r = at + 1;
+        }
+        None => {
+            let words = "Not recorded: no paid run reports a cost yet";
+            r = at + pen.para((value, at), words, (second, 100), right);
+        }
+    }
+    for (i, suggestion) in m.suggestions.iter().take(3).enumerate() {
+        let at = if i == 0 {
+            label(pen, (x, r), "Suggests", stacked)
+        } else {
+            r
+        };
+        r = at + pen.para((value, at), suggestion, (second, NOTE), right);
+    }
+    r
+}
+
+/// What Manage harness asks before a change: the question, what it does, the words for its
+/// button and the hint in the box for why.
+fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static str) {
+    let m = page.manage.as_ref();
+    match ask {
+        Ask::Pause => (
+            format!("Pause {}?", page.name),
+            "No new work goes out; what's out stays with its agent. The reason is kept with the pause.".into(),
+            "Pause",
+            "waiting on the ledger export",
+        ),
+        Ask::Resume => (
+            format!("Resume {}?", page.name),
+            m.and_then(|m| m.paused.as_ref()).map_or_else(
+                || "New work goes out again.".to_string(),
+                |(_, why, _)| format!("New work goes out again. Paused because: {why}"),
+            ),
+            "Resume",
+            "the export is back",
+        ),
+        Ask::Lead(to) => {
+            let from = m.and_then(|m| m.lead.as_deref()).map_or("nobody", agent);
+            (
+                format!("Move the lead from {from} to {}?", agent(to)),
+                format!("This records who leads. Start {} from Agents.", agent(to)),
+                "Move the lead",
+                "over its limit this week",
+            )
+        }
+        Ask::Available(id, true) => (
+            format!("Mark {} available?", agent(id)),
+            "Your report, kept with your reason. Cellix doesn't check it.".into(),
+            "Mark available",
+            "its quota is back",
+        ),
+        Ask::Available(id, false) => (
+            format!("Mark {} unavailable?", agent(id)),
+            "No work goes to it while it's marked so.".into(),
+            "Mark unavailable",
+            "out of quota until Monday",
+        ),
+    }
+}
+
+/// The mark a question in the foot stands behind: the agent it's about, or the pause.
+fn ask_mark(pen: &Pen, ask: &Ask) -> (Icon, Rgb, &'static str) {
+    match ask {
+        Ask::Pause => (Icon::Stop, guess_colour(pen.theme), "■"),
+        Ask::Resume => (Icon::Play, pen.theme.git_added, "▶"),
+        Ask::Lead(id) | Ask::Available(id, _) => {
+            let (icon, colour) = crate::agents::mark(id, pen.theme);
+            (icon, colour, "•")
+        }
+    }
+}
+
+/// Manage harness's foot: Close, or what it asks before a change: its question beside its
+/// mark, what it does, a box for why, and its buttons, each on rows of its own.
+fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
+    let quiet = pen.quiet();
+    let Some(ask) = &page.ask else {
+        let close = pen.button_width("Close");
+        pen.words(
+            (x, 1),
+            "Each change is kept with its reason.",
+            (quiet, false, NOTE),
+            right.saturating_sub(close + 2),
+        );
+        pen.button(
+            (right.saturating_sub(close), 1),
+            "Close",
+            Weight::Quiet,
+            Hit::Close,
+        );
+        return;
+    };
+    let (question, does, confirm, hint) = ask_words(page, ask);
+    let fg = pen.theme.text.fg;
+    let (icon, colour, fallback) = ask_mark(pen, ask);
+    pen.icon((f32::from(x), 1), icon, colour, fallback);
+    let mut r = 1 + pen.para((x + 2, 1), &question, (fg, 100), right);
+    r += pen.para((x, r), &does, (quiet, NOTE), right);
+    let (value, _) = manage_columns(x, right);
+    let value = if value == x { x + 5 } else { value };
+    label(pen, (x, r), "Why", false);
+    pen.field(
+        (value, r),
+        right - value,
+        (&page.reason, hint),
+        Hit::Field(Field::Reason),
+    );
+    let buttons = [
+        ("Cancel".to_string(), Weight::Quiet, Hit::CancelAsk),
+        (confirm.to_string(), Weight::Primary, Hit::Confirm),
+    ];
+    // The buttons stand a quarter row down, midway between the box and the sheet's edge, as
+    // the other feet's do between their rule and that edge.
+    let from = pen.grid.as_deref().map(Grid::painted_so_far);
+    buttons_right(pen, (right, r + 1), &buttons);
+    if let (Some(from), Some(grid)) = (from, pen.grid.as_deref_mut())
+        && !pen.measure.in_cells()
+    {
+        grid.lift_since(from, -FOOT_DROP);
     }
 }
 

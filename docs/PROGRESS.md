@@ -7115,3 +7115,33 @@ file directly now make `.cellix` first; the PTY screens wait for "Saved .cellix/
 Unit tests `the_harness_is_kept_in_cellix_and_one_at_the_root_moves_in_on_save` and
 `a_linked_cellix_folder_is_refused`. Unverified: a real project's old root file moved by the
 setup page's Save (the same `save`).
+
+## 2026-12-07: Manage harness is a page
+
+The person pressed Manage harness on the approved harness's Review and landed in a terminal
+prompt asking them to type `pause`, `resume`, `transfer`… They asked for it as a page; the
+board (canvas `Manage.dc.html`: running, Pause asked in the foot, paused while moving the
+lead) was drawn first and approved with "manage thru dialogue". It's now a step of the
+Project setup page (`Step::Manage`), opened by Harness: Manage project, the Review's Manage
+harness, the Brief's and the Agents tab's (all through `ManageProjectHarness`). It reads the
+approved history in `harness_revisions::manage::read`: running or paused and why, the lead
+and first fallback, each agent with its reported availability and last reason, and the
+revision's evaluation (reviews, accepted pinned to-dos, cost, suggestions). Pause…, Resume…,
+Move to … and an agent's switch each ask in the foot (question beside its mark, what it
+does, a box labelled Why, Cancel and the action), and `manage::record` writes through
+`run_control::record` or `leadership::record` against the revision and sequence read; an
+empty reason is refused. An agent nobody reported on counts as usable, so its switch rests
+on. App test `manage_harness_is_a_page_whose_changes_are_asked_in_its_foot` (open from the
+Review, pause without and with a reason, resume, move the lead, mark Claude Code unavailable
+by its switch, Escape, Open its review, the command). Tour scenes 254 and 255 now show the
+page; 263 (Pause asked), 264 (72 columns) and 265 (moving the lead at 72) are new. The
+ui-expert's review found the reason box painted half a row off its cells by the foot's lift,
+"Open its review" not reading as a link, the Agents block a cell off the page's columns,
+a loud question with no label on the box, and 72 columns splitting every label from its
+value; all fixed and retaken. Left from the board: no Full evaluation button (the
+evaluation's suggestions are listed instead), and no icons on Pause… and Move to …
+(the page's buttons carry none). Unverified: the light theme, and Last change and Fallback
+rows with real data in a picture (the test covers Paused's Why). The Agents tab's test
+`the_harness_group_sets_one_up_or_manages_the_one_approved` asserted Manage started
+`cellix harness manage` in a terminal, the behaviour this replaces; it now asserts no terminal
+starts and, its harness only pretended there, that the page says there's no approved one.

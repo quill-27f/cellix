@@ -551,3 +551,119 @@ fn the_page_draws_on_pixels() {
         assert!(words.contains(said), "{said:?} isn't painted: {words}");
     }
 }
+
+/// Manage harness is a page, as the setup page's Review is, not a terminal: from the approved
+/// Review or its command it says the work runs, who leads, the agents it can use and how the
+/// revision goes. Each change is asked about in the foot first and wants a reason: Pause, then
+/// Resume, moving the lead and marking an agent unavailable, each read back from the harness's
+/// own records. Escape lets a question go; Open its review goes back to the Review.
+#[cfg(unix)]
+#[test]
+fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
+    use crate::harness_revisions::{History, leadership};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = History::read(&root).unwrap();
+    crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    press(&mut app, "[Manage harness]");
+    let text = screen(&app).text();
+    for words in [
+        "Manage harness",
+        "Manage invoice-import",
+        "Running",
+        "[Pause…]",
+        "WHO LEADS",
+        "Claude Code",
+        "[Move to Codex…]",
+        "AGENTS IT CAN USE",
+        "HOW IT'S GOING",
+        "0 assigned",
+        "[Close]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(app.dock.sessions.is_empty(), "no terminal was started");
+
+    // Pause: asked in the foot, and not without a reason.
+    press(&mut app, "[Pause…]");
+    let text = screen(&app).text();
+    assert!(text.contains("Pause invoice-import?"), "{text}");
+    assert!(History::read(&root).unwrap().pause_record().is_none());
+    press(&mut app, "[Pause]");
+    assert!(screen(&app).text().contains("Say why first"));
+    assert!(History::read(&root).unwrap().pause_record().is_none());
+    typed(&mut app, "Waiting on the ledger export");
+    key(&mut app, Key::Enter);
+    let paused = History::read(&root).unwrap();
+    let record = paused.pause_record().expect("paused");
+    assert_eq!(record.reason, "Waiting on the ledger export");
+    let text = screen(&app).text();
+    for words in ["Paused by you", "[Resume…]", "Waiting on the ledger export"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+
+    // Resume, the same way, by its button.
+    press(&mut app, "[Resume…]");
+    assert!(screen(&app).text().contains("Resume invoice-import?"));
+    typed(&mut app, "The export is back");
+    press(&mut app, "[Resume]");
+    assert!(History::read(&root).unwrap().pause_record().is_none());
+    assert!(screen(&app).text().contains("Resumed"));
+
+    // The lead moves to Codex.
+    press(&mut app, "[Move to Codex…]");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Move the lead from Claude Code to Codex?"),
+        "{text}"
+    );
+    typed(&mut app, "Claude Code is over its limit");
+    key(&mut app, Key::Enter);
+    let status = leadership::inspect(&root, None).unwrap();
+    assert_eq!(status["coordination"]["lead"], "codex", "{status}");
+    assert!(screen(&app).text().contains("Codex leads now."));
+
+    // Claude Code marked unavailable by its switch.
+    let laid = app.setup_laid().unwrap();
+    let switch = laid
+        .rect(&Hit::Available("claude".into(), false))
+        .expect("Claude Code's switch");
+    click(&mut app, (switch.x + 1, switch.y));
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Mark Claude Code unavailable?")
+    );
+    typed(&mut app, "Out of quota until Monday");
+    key(&mut app, Key::Enter);
+    let status = leadership::inspect(&root, None).unwrap();
+    assert_eq!(
+        status["coordination"]["availability"]["claude"], "unavailable",
+        "{status}"
+    );
+    let text = screen(&app).text();
+    assert!(text.contains("Out of quota until Monday"), "{text}");
+
+    // Escape lets a question go, writing nothing.
+    press(&mut app, "[Pause…]");
+    key(&mut app, Key::Esc);
+    assert!(app.setup_page.as_ref().unwrap().ask.is_none());
+    assert!(History::read(&root).unwrap().pause_record().is_none());
+
+    // Open its review: the approved harness, to read.
+    press(&mut app, "Open its review");
+    assert!(screen(&app).text().contains("Approved at revision"));
+    // And the palette's command opens Manage harness here too.
+    app.run(Command::ManageProjectHarness);
+    assert!(screen(&app).text().contains("Manage invoice-import"));
+}

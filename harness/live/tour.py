@@ -2366,6 +2366,7 @@ def compass_scenes(scratch):
              "257-compass-review-pattern",
              "252-compass-schedule-work", "253-compass-schedule-narrow",
              "254-project-harness-management", "255-project-harness-management-narrow",
+             "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2463,8 +2464,8 @@ def compass_scenes(scratch):
           cwd=calibration, size="150x44", expect="YOUR RUNS")
     if not only or "231-compass-project-harness" in only.split(","):
         fieldwork = f"{scratch}/fieldwork"
-        os.makedirs(fieldwork)
-        with open(f"{fieldwork}/cellix-harness.json", "wb") as target:
+        os.makedirs(f"{fieldwork}/.cellix")
+        with open(f"{fieldwork}/.cellix/harness.json", "wb") as target:
             subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
                             "--module", "ui", "--criterion", "Open a saved sample in airplane mode."],
                            stdout=target, check=True)
@@ -2505,7 +2506,9 @@ def compass_scenes(scratch):
            ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
            ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
     if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow",
-                                              "254-project-harness-management", "255-project-harness-management-narrow"}:
+                                              "254-project-harness-management", "255-project-harness-management-narrow",
+                                              "263-manage-harness-pause-ask", "264-manage-harness-72",
+                                              "265-manage-harness-ask-72"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2528,7 +2531,8 @@ def approved_brief_scene(scratch, brief):
     os.makedirs(root)
     env = {**os.environ, "HOME": HOME}
     cli = [os.path.abspath(binary), "harness"]
-    proposal = os.path.join(root, "cellix-harness.json")
+    os.makedirs(os.path.join(root, ".cellix"))
+    proposal = os.path.join(root, ".cellix", "harness.json")
 
     def confirm(args, answer):
         # The confirmation preview can exceed the PTY buffer. Drain diagnostics
@@ -2575,9 +2579,20 @@ def approved_brief_scene(scratch, brief):
           [*brief, ["until", "Approved objective"], ["until", "changed since approval"],
            ["until", "Recorded lead: codex"]], cwd=root, size="160x48",
           expect="Recorded lead: codex")
-    for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40")]:
-        shoot(scene, [*command("Harness: Manage project"), ["until", "Approved revision"], ["until", "Press Enter alone to close"]],
-              cwd=root, size=size, expect="warehouse")
+    # Manage harness, a page: as it opens, wide and narrow; Pause pressed, asking why in its
+    # foot; and at 72 columns.
+    manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
+    for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40"),
+                        ("264-manage-harness-72", "72x44")]:
+        shoot(scene, manage, cwd=root, size=size, expect="Manage warehouse")
+    shoot("263-manage-harness-pause-ask",
+          [*manage, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
+           ["keys", "Waiting on the ledger export"], ["until", "ledger export"], ["wait", 0.4]],
+          cwd=root, size="150x44", expect="Pause warehouse?")
+    shoot("265-manage-harness-ask-72",
+          [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
+           ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
+          cwd=root, size="72x44", expect="Move the lead from")
     # The review pattern belongs to this revision; the scheduling scenes below
     # approve a newer one, which retires it.
     only = os.environ.get("TOUR_ONLY")
@@ -2643,7 +2658,8 @@ def agents_roles(binary, scratch, code_file, note_file):
         f.write("# Checkout\n\nTotals for the basket.\n")
     cli = [os.path.abspath(binary), "harness"]
     home = {**os.environ, "HOME": HOME}
-    with open(f"{shipped}/cellix-harness.json", "wb") as target:
+    os.makedirs(f"{shipped}/.cellix", exist_ok=True)
+    with open(f"{shipped}/.cellix/harness.json", "wb") as target:
         subprocess.run([*cli, "preview", "--objective", "Correct the checkout totals",
                         "--strategy", "independent-review", "--lead", "codex"],
                        cwd=shipped, env=home, stdout=target, check=True)
@@ -4367,15 +4383,17 @@ with tempfile.TemporaryDirectory() as made:
     with open(os.path.join(adopt, "AGENTS.md"), "w") as instructions:
         instructions.write("# Project instructions\nKeep the existing calibration protocol.\n")
     # No proposal yet: 240 writes one into the same folder.
-    if os.path.exists(os.path.join(adopt, "cellix-harness.json")):
-        os.remove(os.path.join(adopt, "cellix-harness.json"))
+    for old in ["cellix-harness.json", ".cellix/harness.json"]:
+        if os.path.exists(os.path.join(adopt, old)):
+            os.remove(os.path.join(adopt, old))
     shoot("239-compass-adopt-harness",
           [*command("Show Compass"), ["until", "Preview project brief"],
            ["click", ["Preview project brief"]], ["until", "No harness"],
            ["click", ["Set up"]], ["until", "Answer the questions"]],
           "AGENTS.md", cwd=adopt, size="150x44", expect="Answer the questions")
     if not os.environ.get("TOUR_ONLY") or "240-compass-untracked-brief" in os.environ["TOUR_ONLY"].split(","):
-        with open(os.path.join(adopt, "cellix-harness.json"), "wb") as proposal:
+        os.makedirs(os.path.join(adopt, ".cellix"), exist_ok=True)
+        with open(os.path.join(adopt, ".cellix", "harness.json"), "wb") as proposal:
             subprocess.run([binary, "harness", "preview", "--objective", "Review samples offline",
                             "--module", "engineering"], stdout=proposal, check=True)
         shoot("240-compass-untracked-brief",
@@ -4398,12 +4416,13 @@ with tempfile.TemporaryDirectory() as made:
     os.makedirs(lead_review, exist_ok=True)
     lead_scene = "247-harness-lead-start"
     if not os.environ.get("TOUR_ONLY") or lead_scene in os.environ["TOUR_ONLY"].split(","):
-        with open(os.path.join(lead_review, "cellix-harness.json"), "wb") as proposal:
+        os.makedirs(os.path.join(lead_review, ".cellix"), exist_ok=True)
+        with open(os.path.join(lead_review, ".cellix", "harness.json"), "wb") as proposal:
             subprocess.run([binary, "harness", "preview", "--objective", "Inspect pressure readings",
                             "--criterion", "Flag the failed sensor", "--lead", "claude"],
                            stdout=proposal, check=True, cwd=lead_review)
         shoot(lead_scene, [*command("Harness: Set up project"), ["until", "Approve"]],
-              "cellix-harness.json", cwd=lead_review, size="118x44",
+              ".cellix/harness.json", cwd=lead_review, size="118x44",
               expect="Draft saved, not approved")
     compass_scenes(scratch)
 

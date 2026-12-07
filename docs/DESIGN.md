@@ -4998,8 +4998,23 @@ names and providers only.
 
 ### Managing a project's harness
 
-**Harness: Manage project** in the palette, and **Manage harness** on an approved
-project's Brief, open `cellix harness manage` in the workspace's terminal. It shows
+**Harness: Manage project** in the palette, **Manage harness** on an approved project's
+Brief, in the Agents tab and on the approved harness's read-only Review open **Manage
+harness**, a step of the Project setup page (`setup_page::Step::Manage`, read and recorded by
+`harness_revisions::manage`), in place of a terminal (decided 7 December 2026: the person
+pressed Manage harness on the page and landed in a prompt to type actions into). It shows
+whether work runs (or is paused, by whom and why), who leads and the first fallback lead,
+each agent the harness can use with its reported availability and the last reason given, and
+the approved revision's evaluation: reviews assigned, passed, with changes asked and waiting,
+pinned to-dos accepted, cost per accepted outcome, and the evaluation's suggestions.
+**Pause…**, **Resume…**, **Move to …** and an agent's switch never act at once: the page's
+foot asks the question, says what it does and takes the reason, which is required; its
+button is the confirmation the terminal asks to be typed, and records the change through
+`run_control::record` or `leadership::record` against the approved revision and the
+coordination sequence it read. Moving the lead records who leads and starts nothing. An
+agent nobody has reported on counts as usable, as the scheduler has it, so its switch rests
+on. `cellix harness manage` stays for terminals, SSH and scripts, Unix-only like the broker.
+In a terminal, `cellix harness manage` shows
 the objective, lead, whether work is running or paused, each provider's reported
 availability and the approved revision, then takes one action: pause, resume,
 transfer leadership, mark a provider available or unavailable, or show the

@@ -5,12 +5,13 @@
 use super::*;
 use crate::harness_setup::{self as setup, Change};
 use crate::setup_page::{
-    self as page_view, Deliverable, Field, Hit as SetupHit, Kind as WorkKind, Look, Origin,
+    self as page_view, Ask, Deliverable, Field, Hit as SetupHit, Kind as WorkKind, Look, Origin,
     Page as SetupPage, Step,
 };
 
-/// What the page's tab says.
+/// What the page's tab says, and on Manage harness.
 const TAB_NAME: &str = "Project setup";
+const MANAGE_TAB: &str = "Manage harness";
 /// The built-in role that reads a project and proposes a harness for it.
 const ARCHITECT: &str = "Harness Architect";
 
@@ -62,6 +63,80 @@ impl App {
             });
         }
         self.setup_page = Some(page);
+    }
+
+    /// Opens Manage harness: the approved harness as it runs, with what changes it, on the
+    /// page in place of the terminal's `cellix harness manage`. Says why where there's none.
+    pub(super) fn open_manage_page(&mut self) {
+        #[cfg(unix)]
+        {
+            let root = self.workspace.root().to_path_buf();
+            match crate::harness_revisions::manage::read(&root) {
+                Ok(manage) => {
+                    self.settings_page = None;
+                    self.compass_page = None;
+                    self.review = None;
+                    self.setup_page = Some(SetupPage::managing(&root, manage));
+                }
+                Err(why) => self.say(why),
+            }
+        }
+        #[cfg(not(unix))]
+        self.say("Manage harness needs Unix, as the harness's broker does");
+    }
+
+    /// What the page's tab says: Manage harness, or Project setup.
+    fn setup_tab_name(&self) -> &'static str {
+        match self.setup_page.as_ref().map(|p| p.step) {
+            Some(Step::Manage) => MANAGE_TAB,
+            _ => TAB_NAME,
+        }
+    }
+
+    /// Asks in Manage harness's foot about a change, the box for why with the keyboard.
+    fn ask_manage(&mut self, ask: Ask) {
+        if let Some(page) = &mut self.setup_page {
+            page.ask = Some(ask);
+            page.reason.clear();
+            page.note = None;
+            page.focus = Some(SetupHit::Field(Field::Reason));
+        }
+    }
+
+    /// Makes the change the foot asked about, with the reason typed, and reads the harness
+    /// again; a refusal is said, and the question stays to try again or cancel.
+    fn confirm_manage(&mut self) {
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        let (Some(ask), Some(manage)) = (page.ask.clone(), page.manage.clone()) else {
+            return;
+        };
+        #[cfg(unix)]
+        let done =
+            crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text());
+        #[cfg(not(unix))]
+        let done: Result<String, String> = {
+            let _ = (&ask, &manage);
+            Err("Manage harness needs Unix".into())
+        };
+        match done {
+            Ok(said) => {
+                #[cfg(unix)]
+                if let Ok(read) = crate::harness_revisions::manage::read(&page.root) {
+                    page.manage = Some(read);
+                }
+                page.ask = None;
+                page.reason.clear();
+                page.focus = None;
+                page.note = Some((said, false));
+                page.top = 0;
+            }
+            Err(why) => {
+                page.note = Some((why, true));
+                page.focus = Some(SetupHit::Field(Field::Reason));
+            }
+        }
     }
 
     /// The agent the Harness Architect runs on here: Claude Code, else Codex, where one is
@@ -137,7 +212,7 @@ impl App {
         let Some(page) = &self.setup_page else {
             return false;
         };
-        self.draw_page_tab(grid, TAB_NAME, Icon::Layers);
+        self.draw_page_tab(grid, self.setup_tab_name(), Icon::Layers);
         page_view::lay(Some(grid), self.sheet_area(), page, &self.setup_look());
         true
     }
@@ -145,7 +220,7 @@ impl App {
     /// Where the page's tab's × is.
     fn setup_tab_close(&self) -> Rect {
         let area = self.tabs_area();
-        let wide = self.measure.width(TAB_NAME, Font::default());
+        let wide = self.measure.width(self.setup_tab_name(), Font::default());
         let width = self.tab_columns(wide).min(area.w);
         let end = area.x + width;
         Rect::new(end.saturating_sub(3), area.y, 3, 1)
@@ -347,7 +422,11 @@ impl App {
         let Some(page) = &mut self.setup_page else {
             return;
         };
-        if page.criterion.is_some() {
+        if page.ask.is_some() {
+            page.ask = None;
+            page.reason.clear();
+            page.focus = None;
+        } else if page.criterion.is_some() {
             page.criterion = None;
             page.focus = Some(SetupHit::AddCriterion);
         } else if page.editing.is_some() {
@@ -373,6 +452,7 @@ impl App {
                 }
             }
             (Field::Objective, _) => self.use_setup_hit(SetupHit::Next),
+            (Field::Reason, _) => self.confirm_manage(),
             (Field::Criterion, step) => {
                 let typed = page
                     .criterion
@@ -514,7 +594,21 @@ impl App {
                 }
             }
             SetupHit::Approve => self.approve_setup(),
-            SetupHit::Manage => self.run(Command::ManageProjectHarness),
+            SetupHit::Manage => self.open_manage_page(),
+            SetupHit::Pause => self.ask_manage(Ask::Pause),
+            SetupHit::Resume => self.ask_manage(Ask::Resume),
+            SetupHit::MoveLead(to) => self.ask_manage(Ask::Lead(to)),
+            SetupHit::Available(id, on) => self.ask_manage(Ask::Available(id, on)),
+            SetupHit::CancelAsk => {
+                page.ask = None;
+                page.reason.clear();
+                page.focus = None;
+            }
+            SetupHit::Confirm => self.confirm_manage(),
+            SetupHit::OpenReview => {
+                self.setup_page = None;
+                self.open_setup_page(false);
+            }
         }
         self.settle_setup();
     }

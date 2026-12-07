@@ -552,7 +552,7 @@ mod tests {
     /// "none yet" at its end and what a harness is under it, and a press opens the Project
     /// setup page on an existing project's first screen. With one approved, the row names its workflow in words, says it's
     /// running, has a Manage button, and under it who leads and the revision; a press on it
-    /// manages it.
+    /// opens Manage harness, a page, and starts no terminal.
     #[cfg(unix)]
     #[test]
     fn the_harness_group_sets_one_up_or_manages_the_one_approved() {
@@ -592,13 +592,13 @@ mod tests {
             !under.contains("0123456789abc"),
             "twelve of the revision's digits"
         );
-        let file = crate::app::start::tests::stand_in(&mut app, dir.path(), "manage");
+        // Manage opens Manage harness, a page, and no terminal: here, where the group's
+        // harness is only pretended, the page says there's no approved one to manage.
         let (x, _) = in_pane(&app, &grid, crate::agents::MANAGE);
         click(&mut app, x + 1, row, MouseKind::Left);
-        assert_eq!(
-            crate::app::start::tests::heard(&mut app, &file),
-            "started\nharness\nmanage\n"
-        );
+        assert!(app.dock.sessions.is_empty(), "no terminal");
+        let said = app.message.borrow().clone();
+        assert!(said.contains("no approved harness"), "{said}");
     }
 
     /// The words the HARNESS group gives each workflow.

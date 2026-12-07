@@ -11616,9 +11616,7 @@ impl App {
             }
             Command::CompassUntrack => self.untrack_workspace(),
             Command::CompassCatchUp => self.catch_up_workspace(),
-            Command::ManageProjectHarness => {
-                self.project_harness_terminal("Manage harness", &["manage".into()]);
-            }
+            Command::ManageProjectHarness => self.open_manage_page(),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom(command),
             // Every page, as the reading width is, and kept for the next time.
             Command::TogglePageLineNumbers => {

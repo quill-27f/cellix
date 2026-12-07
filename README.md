@@ -610,7 +610,7 @@ With an approved harness on macOS or Linux, the button reads **Schedule work**, 
 
 ### Manage a project's harness
 
-**Harness: Manage project** in the palette, or **Manage harness** on an approved project's Brief, opens `cellix harness manage`. It shows the objective, the lead, whether work is running or paused, each provider's reported availability and the approved revision, then takes one action: `pause`, `resume`, `transfer`, `available`, `unavailable` or `evaluation`. Each asks for a reason and confirmation, as the separate commands below do.
+**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads; start that agent from Agents. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
 
 ### Parallel work in separate checkouts
 
