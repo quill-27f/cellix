@@ -503,7 +503,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
         .parent()
         .unwrap();
     let path = format!("{}:/usr/bin:/bin", upgraded.display());
-    let _broker = KillOnDrop(
+    let _broker = KillOnDrop(spawn_copied(
         Command::new(&installed)
             .arg("workspace-broker")
             .arg(&root)
@@ -515,10 +515,8 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
+            .stderr(Stdio::null()),
+    ));
     // A window attached, as Cellix on the folder keeps it.
     let socket = cellix_agent::socket_path(&root);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -619,14 +617,34 @@ fn start_broker(
     let mut command = Command::new(program);
     command.arg("workspace-broker").arg(root).current_dir(root);
     test_env(&mut command, home);
-    KillOnDrop(
+    KillOnDrop(spawn_copied(
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    )
+            .stderr(Stdio::null()),
+    ))
+}
+
+/// Starts `command`, whose program a test may have only just copied. On Linux a thread of
+/// another test that forks while the copy is still open for writing holds it open in its child
+/// until that child's exec, and starting the copy then fails with "Text file busy" (ETXTBSY,
+/// rust-lang/rust#114554), as `a_folders_broker_starts_agents_after_an_upgrade_took_its_program`
+/// once did. The child's descriptor closes at its exec, so a moment later the copy starts.
+#[cfg(unix)]
+fn spawn_copied(command: &mut Command) -> std::process::Child {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            started => return started.unwrap(),
+        }
+    }
 }
 
 /// Asks `root`'s broker, as a catch-up does, to run a command called catch-up, and ends what

@@ -7159,3 +7159,22 @@ waited for `/proc/<pid>/exe` to stop reading "(deleted)", but Linux drops that l
 through a process's exit, before it's a zombie, so `attach` could return while the old broker
 was still ending. It now waits for `/proc/<pid>/stat` to say Z or X, or for the process to be
 gone (`route::ended`). Unverified here: only CI's Linux job runs the test.
+
+## 2026-12-08: 0.29.0 released from the Mac, and a copied binary's start retried
+
+GitHub Actions stopped starting runs on the 0.29.0 fix (startup_failure, "a workflow file
+issue" with ci.yml unchanged; its re-run sat queued with no jobs), so on the person's word
+0.29.0 was released by hand from `e89042c2`, the release workflow's steps: the CI check job
+in a Linux container (OrbStack), the four builds (Mac arm64 and Intel here, Linux musl in
+containers), `gh release create` with the archives, checksums and formula, the tap, and
+crates.io. On Linux every test binary ran, which CI never reached on 0.29.0: 2321 passed and
+all 1501 features in the ledger, the broker test the fix was for included. Three failures
+were the container's: as root, the paste tests' read-only folder isn't; without an init,
+`hold.rs` saw a zombie as running. The third was the test's own:
+`a_folders_broker_starts_agents_after_an_upgrade_took_its_program` failed once with "Text
+file busy", a Linux race in copying a binary and starting it while another test forks
+(rust-lang/rust#114554); `cli` then passed three times. Both tests that start a copied
+binary now go through `spawn_copied`, which retries that start for up to five seconds.
+Unverified: the retry itself on Linux, which only hits the race by chance. Next: CI on main
+once Actions runs again.
+
