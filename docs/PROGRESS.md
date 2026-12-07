@@ -7145,3 +7145,10 @@ rows with real data in a picture (the test covers Paused's Why). The Agents tab'
 `the_harness_group_sets_one_up_or_manages_the_one_approved` asserted Manage started
 `cellix harness manage` in a terminal, the behaviour this replaces; it now asserts no terminal
 starts and, its harness only pretended there, that the page says there's no approved one.
+
+## 2026-12-07: Release 0.29.0
+
+The person's three reports of the day, released together on their word ("update the harness
+setup as a new release including manage thru dialogue and position of the file"): the
+sidebar's button on a page's tab row, the harness moved into `.cellix/harness.json`, and
+Manage harness as a page. README's harness section describes the page and the new file.

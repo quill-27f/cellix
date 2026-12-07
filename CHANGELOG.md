@@ -2,6 +2,19 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.29.0] - 2026-12-07
+
+Manage harness is a page, a project's harness is kept in `.cellix`, and the sidebar's button works over Compass and Settings.
+
+### Added
+- **Manage harness, a page.** Manage harness, from the approved harness's Review, the Agents tab, a project's Brief or Harness: Manage project, opens a view of the Project setup page in place of a terminal prompt. It says whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: reviews, accepted to-dos, cost and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for why, which is required; nothing changes until you press the foot's button. Moving the lead records who leads; you start that agent from Agents. `cellix harness manage` stays for terminals, SSH and scripts.
+
+### Changed
+- **A project's harness lives in `.cellix/harness.json`**, beside its draft and the roles it writes, instead of `cellix-harness.json` at the project's root. A project with the old file keeps working: it's read where it is, and the next save moves it into `.cellix`.
+
+### Fixed
+- **The sidebar's button over Compass, Settings and Project setup.** With a project's Compass page (or Settings, or the setup page) in front, the button at the start of the tabs that shows or hides the sidebar wasn't drawn and didn't respond, though its tooltip still showed. It's drawn and works there as on a file's tabs.
+
 ## [0.28.1] - 2026-12-06
 
 The Edit Agent dialog shows what a runner works like as a list of the agents, and a to-do can be deleted from its own dialog.
