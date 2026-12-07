@@ -266,7 +266,7 @@ with an agent** (the Harness Architect reads the project and proposes a harness,
 or **Answer the questions**, filled in from what Cellix could see. A new project's steps are the
 outcome (objective, kinds of work, criteria), the team (lead, workflow) and a Review that shows the
 harness in plain words, where any part changes in place: the workflow and its stages, the lead, a
-role's agent. **Save draft** writes `cellix-harness.json`; **Approve** records the revision, writes
+role's agent. **Save draft** writes `.cellix/harness.json`; **Approve** records the revision, writes
 the roles it adds into `.cellix/roles` (an existing one is kept) and, with **Start the lead** on,
 opens the lead. An approved harness opens read-only, with **Manage harness**.
 
@@ -310,7 +310,7 @@ recorded transfer or pause. Native permission dialogs still appear. The first mo
 open the workspace and repeat setup. For an ended session, `restart claude` or `restart
 codex` checks the previous launch before opening a new tab.
 
-Saving creates a portable `cellix-harness.json`. An equivalent file can be
+Saving creates a portable `.cellix/harness.json`. An equivalent file can be
 saved again. A different existing proposal is preserved and reported as a
 conflict. Review the JSON before saving. For scripting, use
 `cellix harness --help`.
@@ -478,7 +478,7 @@ candidate differs from the saved project.
 
 ```sh
 cellix harness architect propose draft.json > candidate.json
-cellix harness diff cellix-harness.json candidate.json
+cellix harness diff .cellix/harness.json candidate.json
 ```
 
 These commands produce a proposal for human review. The submitting agent uses

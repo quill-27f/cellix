@@ -1704,7 +1704,7 @@ fn harness_save_publishes_once_and_preserves_a_different_proposal() {
         .collect();
     assert_ne!(statuses[0], statuses[1]);
     let winner = if statuses[0] { "first" } else { "second" };
-    let saved = workspace.join("cellix-harness.json");
+    let saved = workspace.join(cellix::harness::FILE_NAME);
     let proposal: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
     assert_eq!(proposal["contract"]["objective"], winner);
@@ -1875,6 +1875,7 @@ fn an_architect_proposes_a_bounded_workflow_against_the_current_project_contract
         json!({"preferred_lead":null,"topology":"single-lead"})
     );
     let saved = path.join(cellix::harness::FILE_NAME);
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     std::fs::write(&saved, base.to_string()).unwrap();
     let draft = read(&["architect", "context"]);
     assert_eq!(draft["base"], base);
@@ -2197,7 +2198,7 @@ fn harness_setup_previews_inferred_modules_before_saving_and_reopens_existing_wo
             .unwrap();
         child.wait_with_output().unwrap()
     };
-    let proposal = root.join("cellix-harness.json");
+    let proposal = root.join(cellix::harness::FILE_NAME);
     let answers = "Reproduce a finding\n\n\nMatch the reported baseline\n";
     for cancelled in [
         answers.to_string(),
@@ -2594,6 +2595,7 @@ fn an_imported_methodology_carries_its_gates_and_capability_requirements_between
     let copied = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let name = cellix::harness::FILE_NAME;
+    std::fs::create_dir_all(copied.path().join(".cellix")).unwrap();
     std::fs::copy(project.path().join(name), copied.path().join(name)).unwrap();
     let compass = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_cellix"))

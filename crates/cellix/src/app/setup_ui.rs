@@ -26,7 +26,7 @@ impl App {
             return;
         }
         let root = self.workspace.root().to_path_buf();
-        let file = root.join(crate::harness::FILE_NAME);
+        let file = crate::harness::path(&root);
         let mut page = match crate::harness::read_file(&file) {
             Ok(saved) => {
                 #[cfg(unix)]
@@ -94,7 +94,7 @@ impl App {
             Ok(proposal) => proposal,
             Err(e) => return format!("error: that isn't a proposal Cellix accepts: {e}"),
         };
-        let saved = match crate::harness::read_file(&root.join(crate::harness::FILE_NAME)) {
+        let saved = match crate::harness::read_file(&crate::harness::path(&root)) {
             Ok(saved) => Some(saved),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {

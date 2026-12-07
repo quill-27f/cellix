@@ -97,7 +97,7 @@ pub fn assess(root: &Path) -> Assessment {
             Err(_) => unavailable.push(name),
         }
     }
-    let existing_proposal = match read_file(&root.join(FILE_NAME)) {
+    let existing_proposal = match read_file(&super::path(root)) {
         Ok(_) => {
             observed.push(FILE_NAME);
             "valid"

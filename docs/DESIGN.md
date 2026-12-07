@@ -4415,8 +4415,13 @@ updating either way.
 
 ## Project harness proposals and external readers
 
-A project may keep a portable, versioned proposal in `cellix-harness.json` at
-its root. Saving the proposal is independent of starting a worker or tracking
+A project may keep a portable, versioned proposal in `.cellix/harness.json`,
+beside the draft and the roles the harness writes, which are committed from `.cellix`
+as well. (Until 0.29 it was `cellix-harness.json` at the project's root: decided 7
+December 2026, as one more file in the root of every project and apart from its own
+draft. One still there is read in its place until a save moves it into `.cellix` and
+takes the root's away. A `.cellix` that's a link elsewhere is never written into nor
+shared from.) Saving the proposal is independent of starting a worker or tracking
 the folder. The contract records the objective, measurable criteria, required
 module versions, gates and authorization policy. The strategy records how the
 work could be assigned. The built-in catalog composes prerequisites, so a
@@ -4847,7 +4852,7 @@ terminal's way, for SSH and scripts, unchanged.
   place of Approve (changing an approved harness is Manage harness's, as before). With nothing
   saved, Set up project opens the questions and Adopt harness first offers two ways: **Scan
   with an agent**, recommended where Claude Code or Codex is installed, and **Answer the
-  questions**. A `cellix-harness.json` Cellix can't read opens nothing, and the bar says to fix
+  questions**. A `.cellix/harness.json` Cellix can't read opens nothing, and the bar says to fix
   or move it.
 - **Scan with an agent** starts the built-in Harness Architect role in the side pane as the
   +'s Roles start one (`start_role`), on Claude Code, else Codex. The card says "reading…" while

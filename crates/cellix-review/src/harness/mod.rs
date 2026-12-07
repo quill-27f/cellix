@@ -8,7 +8,7 @@ pub mod workflow;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -328,7 +328,54 @@ pub fn parse(bytes: &[u8]) -> Result<Proposal, String> {
     Ok(proposal)
 }
 
-pub const FILE_NAME: &str = "cellix-harness.json";
+/// Where a project's harness is kept: in its `.cellix` folder, beside the draft and the roles
+/// the harness writes, which are committed from there too.
+pub const FILE_NAME: &str = ".cellix/harness.json";
+/// Where it was kept before 0.29: the project's root. It's read there while nothing is at
+/// `FILE_NAME`, and the next save moves it.
+pub const LEGACY_FILE_NAME: &str = "cellix-harness.json";
+/// The folder `FILE_NAME` is in.
+const DIR: &str = ".cellix";
+
+/// The file a workspace's harness is read from: `.cellix/harness.json`, or the root's
+/// `cellix-harness.json` while only that one is there.
+pub fn path(root: &Path) -> PathBuf {
+    let new = root.join(FILE_NAME);
+    let old = root.join(LEGACY_FILE_NAME);
+    if std::fs::symlink_metadata(&new).is_err() && std::fs::symlink_metadata(&old).is_ok() {
+        old
+    } else {
+        new
+    }
+}
+
+/// The `.cellix` folder a harness is written into, made if it isn't there. A link standing
+/// in for it is refused, as a link in the file's own place is: what's written stays in the
+/// project.
+fn harness_dir(root: &Path) -> io::Result<PathBuf> {
+    let dir = root.join(DIR);
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Err(io::Error::other(format!("{DIR} isn't a folder"))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::create_dir(&dir)?,
+        Err(error) => return Err(error),
+    }
+    Ok(dir)
+}
+
+/// Whether the `.cellix` folder, where there is one, is a real folder and not a link: what a
+/// client is shared is read only from inside the project.
+pub fn dir_is_own(root: &Path) -> bool {
+    std::fs::symlink_metadata(root.join(DIR)).map_or(true, |meta| meta.file_type().is_dir())
+}
+
+/// Takes away the harness at the project's root once it's been written to `.cellix`.
+fn retire_legacy(root: &Path, read_from: &Path) -> io::Result<()> {
+    if read_from == root.join(LEGACY_FILE_NAME) {
+        std::fs::remove_file(read_from)?;
+    }
+    Ok(())
+}
 
 /// Read one complete regular file without following a link in its final component.
 /// Callers handling untrusted requests must select the parent directory themselves.
@@ -420,8 +467,8 @@ fn read_bounded(file: std::fs::File, limit: usize) -> io::Result<Vec<u8>> {
 /// a draft changed in setup is saved over the draft it was loaded from, and a file someone
 /// changed meanwhile is left alone and said to have changed.
 pub fn replace(root: &Path, previous: &Proposal, next: &Proposal) -> io::Result<()> {
-    let target = root.join(FILE_NAME);
-    if &read_file(&target)? != previous {
+    let source = path(root);
+    if &read_file(&source)? != previous {
         return Err(io::Error::other(
             "the saved proposal changed while it was being reviewed",
         ));
@@ -432,21 +479,29 @@ pub fn replace(root: &Path, previous: &Proposal, next: &Proposal) -> io::Result<
         bytes = serde_json::to_vec(next)?;
     }
     parse(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let dir = harness_dir(root)?;
     let mut staged = tempfile::Builder::new()
-        .prefix(".cellix-harness-")
-        .tempfile_in(root)?;
+        .prefix(".harness-")
+        .tempfile_in(&dir)?;
     staged.write_all(&bytes)?;
     staged.as_file().sync_all()?;
-    staged.persist(&target).map_err(|e| e.error)?;
+    staged.persist(root.join(FILE_NAME)).map_err(|e| e.error)?;
     #[cfg(unix)]
-    std::fs::File::open(root)?.sync_all()?;
-    Ok(())
+    std::fs::File::open(&dir)?.sync_all()?;
+    retire_legacy(root, &source)
 }
 
 pub fn save(root: &Path, proposal: &Proposal) -> io::Result<bool> {
+    // One still at the root holding this proposal is moved into .cellix, as an unchanged
+    // save there is no save at all; one holding another is the one already there, as before.
+    let source = path(root);
+    if source == root.join(LEGACY_FILE_NAME) && read_file(&source).is_ok_and(|p| &p == proposal) {
+        replace(root, proposal, proposal)?;
+        return Ok(false);
+    }
     let target = root.join(FILE_NAME);
     let existing = || -> io::Result<bool> {
-        if &read_file(&target)? == proposal {
+        if &read_file(&path(root))? == proposal {
             return Ok(false);
         }
         Err(io::Error::new(
@@ -464,18 +519,81 @@ pub fn save(root: &Path, proposal: &Proposal) -> io::Result<bool> {
         bytes = serde_json::to_vec(proposal)?;
     }
     parse(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let dir = harness_dir(root)?;
     let mut staged = tempfile::Builder::new()
-        .prefix(".cellix-harness-")
-        .tempfile_in(root)?;
+        .prefix(".harness-")
+        .tempfile_in(&dir)?;
     staged.write_all(&bytes)?;
     staged.as_file().sync_all()?;
     match staged.persist_noclobber(&target) {
         Ok(_) => {
             #[cfg(unix)]
-            std::fs::File::open(root)?.sync_all()?;
+            std::fs::File::open(&dir)?.sync_all()?;
             Ok(true)
         }
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => existing(),
         Err(error) => Err(error.error),
+    }
+}
+
+#[cfg(test)]
+mod file_place_tests {
+    use super::*;
+
+    fn proposal(objective: &str) -> Proposal {
+        preview(objective, &["publication"], &[], None).unwrap()
+    }
+
+    /// A harness is saved in `.cellix`, beside its draft and roles; one a project kept at
+    /// its root before is read there until a save moves it in, and the root's is taken away.
+    #[test]
+    fn the_harness_is_kept_in_cellix_and_one_at_the_root_moves_in_on_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = proposal("Write the paper");
+        assert!(save(root, &first).unwrap(), "saved");
+        assert!(root.join(".cellix/harness.json").is_file(), "in .cellix");
+        assert!(!root.join(LEGACY_FILE_NAME).exists(), "nothing at the root");
+        assert_eq!(read_file(&path(root)).unwrap(), first);
+
+        // A project from before: only the root's file.
+        let old = tempfile::tempdir().unwrap();
+        let root = old.path();
+        let bytes = serde_json::to_vec_pretty(&first).unwrap();
+        std::fs::write(root.join(LEGACY_FILE_NAME), &bytes).unwrap();
+        assert_eq!(path(root), root.join(LEGACY_FILE_NAME), "read where it is");
+        assert_eq!(read_file(&path(root)).unwrap(), first);
+        // A different proposal saved over it is refused, as it always was.
+        let other = proposal("Write another paper");
+        let refused = save(root, &other).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert!(root.join(LEGACY_FILE_NAME).exists(), "left alone");
+        // The same one saved again moves it in.
+        assert!(!save(root, &first).unwrap(), "nothing new");
+        assert!(!root.join(LEGACY_FILE_NAME).exists(), "the root's is gone");
+        assert_eq!(read_file(&root.join(FILE_NAME)).unwrap(), first);
+
+        // Replacing a root's file writes the new one in .cellix and takes the old away.
+        let old = tempfile::tempdir().unwrap();
+        let root = old.path();
+        std::fs::write(root.join(LEGACY_FILE_NAME), &bytes).unwrap();
+        replace(root, &first, &other).unwrap();
+        assert!(!root.join(LEGACY_FILE_NAME).exists());
+        assert_eq!(read_file(&path(root)).unwrap(), other);
+    }
+
+    /// A `.cellix` that's a link elsewhere is neither written into nor shared from.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_cellix_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(".cellix")).unwrap();
+        assert!(save(dir.path(), &proposal("Write the paper")).is_err());
+        assert!(
+            !elsewhere.path().join("harness.json").exists(),
+            "nothing written there"
+        );
+        assert!(!dir_is_own(dir.path()));
     }
 }

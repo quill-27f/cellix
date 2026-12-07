@@ -7100,3 +7100,18 @@ and a press on it is taken before any page's handler. App test
 hidden, 72 columns with it shown, and Settings); tour scenes `261-compass-page-sidebar-hidden`
 and `262-compass-page-narrow`, reviewed by the ui-expert with 271 and 15: the button matches
 the file tab row's to the pixel. Unverified: hover and light-theme pictures of it on a page.
+
+## 2026-12-07: The harness moves into .cellix
+
+The person asked why `cellix-harness.json` sat at the project's root when its draft, reasons
+and roles are all in `.cellix`. The root was chosen as the place for portable, committed
+content, but `.cellix/roles` is committed from `.cellix` already, so the reason no longer
+set it apart. It's now `.cellix/harness.json` (`harness::FILE_NAME`); `harness::path` reads
+the root's `cellix-harness.json` (`LEGACY_FILE_NAME`) while only that one exists, and
+`save` or `replace` writes into `.cellix` and removes the root's. Every reader goes through
+`path`. A `.cellix` that's a link is refused for writing (`harness_dir`) and for the MCP
+preview (`dir_is_own`), as a link in the file's own place already was. Tests that wrote the
+file directly now make `.cellix` first; the PTY screens wait for "Saved .cellix/harness.json".
+Unit tests `the_harness_is_kept_in_cellix_and_one_at_the_root_moves_in_on_save` and
+`a_linked_cellix_folder_is_refused`. Unverified: a real project's old root file moved by the
+setup page's Save (the same `save`).

@@ -1277,7 +1277,7 @@ pub enum HarnessReport {
 pub type RuntimeReader = fn(&Path, &io::Result<crate::harness::Proposal>) -> Option<HarnessReport>;
 
 fn harness_report(root: &Path, runtime: RuntimeReader) -> Option<HarnessReport> {
-    let draft = crate::harness::read_file(&root.join(crate::harness::FILE_NAME));
+    let draft = crate::harness::read_file(&crate::harness::path(root));
     if let Some(report) = runtime(root, &draft) {
         return Some(report);
     }
@@ -1300,7 +1300,7 @@ fn harness_report(root: &Path, runtime: RuntimeReader) -> Option<HarnessReport> 
 
 /// A signature for the saved proposal itself, including replacement by a symlink.
 pub fn harness_stamp(root: &Path) -> Option<(SystemTime, u64)> {
-    let meta = fs::symlink_metadata(root.join(crate::harness::FILE_NAME)).ok()?;
+    let meta = fs::symlink_metadata(crate::harness::path(root)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 

@@ -223,8 +223,9 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
                     brief["work_pin"] = serde_json::json!(pin);
                     return serde_json::to_string_pretty(&brief).map_err(|e| e.to_string());
                 }
-                brief["proposal"] =
-                    serde_json::json!(read_file(&root.join(FILE_NAME)).map_err(|e| e.to_string())?);
+                brief["proposal"] = serde_json::json!(
+                    read_file(&cellix::harness::path(&root)).map_err(|e| e.to_string())?
+                );
                 serde_json::to_string_pretty(&brief).map_err(|e| e.to_string())
             }
             ["assess", workspace @ ..] if workspace.len() <= 1 => {
@@ -417,7 +418,7 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
                 return Err("review and confirm the proposal in an interactive terminal".into());
             }
             let history = History::read(&root).map_err(|e| e.to_string())?;
-            let proposal = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
+            let proposal = cellix::harness::read_file(&cellix::harness::path(&root))
                 .map_err(|e| e.to_string())?;
             let words = serde_json::to_string_pretty(&proposal).map_err(|e| e.to_string())?;
             let previous = history.head().unwrap_or("none");
@@ -1003,7 +1004,7 @@ fn offer_harness_tracking(
     if choice == "activate" || lead.is_some() {
         #[cfg(unix)]
         if let Some((root, history)) = activation {
-            let current = cellix::harness::read_file(&root.join(cellix::harness::FILE_NAME))
+            let current = cellix::harness::read_file(&cellix::harness::path(&root))
                 .map_err(|e| e.to_string())?;
             if &current != proposal {
                 return Err(
@@ -1058,7 +1059,8 @@ fn harness_survey(setup: bool, choose_strategy: bool) -> Result<String, String> 
         let report = assessment::assess(Path::new("."));
         match report.existing_proposal {
             "valid" => {
-                let current = read_file(Path::new(FILE_NAME)).map_err(|e| e.to_string())?;
+                let current =
+                    read_file(&cellix::harness::path(Path::new("."))).map_err(|e| e.to_string())?;
                 return existing_draft(&root, current, &mut input, &mut err);
             }
             "absent" => (),
@@ -1314,7 +1316,7 @@ fn harness_setup_from(file: &str) -> Result<String, String> {
     let root = workspace_root(None).map_err(|e| e.to_string())?;
     let mut proposal = read_file(std::path::Path::new(file))
         .map_err(|e| format!("{file} isn't a proposal Cellix accepts: {e}"))?;
-    let previous = match read_file(&root.join(FILE_NAME)) {
+    let previous = match read_file(&cellix::harness::path(&root)) {
         Ok(saved) => Some(saved),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("existing {FILE_NAME}: {error}")),

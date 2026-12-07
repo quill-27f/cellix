@@ -209,6 +209,7 @@ fn compass_tracks_approved_revisions_coordination_and_historical_outcome_evidenc
         b"accept\r",
     );
     let draft = cellix::harness::preview("Unapproved replacement", &[], &[], None).unwrap();
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&draft).unwrap(),

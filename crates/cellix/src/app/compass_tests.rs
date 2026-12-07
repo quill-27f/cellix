@@ -3472,7 +3472,7 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
     // An expanded contract cites its file; the findings' own sources wait behind their
     // Sources button. A file link must not trap Tab before later actions.
     let hits = app.compass_page_spots().0;
-    let contract = Hit::BriefEvidence("cellix-harness.json".to_string());
+    let contract = Hit::BriefEvidence(crate::harness::FILE_NAME.to_string());
     assert!(
         hits.iter().filter(|(_, h)| h == &contract).count() >= 1,
         "{hits:?}"
@@ -3513,13 +3513,13 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
     app.dock.draft = None;
     app.dock.open = false;
     let grid = screen(&app);
-    click(&mut app, place(&grid, "cellix-harness.json", true));
+    click(&mut app, place(&grid, "harness.json", true));
     assert!(
         app.editors[app.active()]
             .buffer
             .path()
             .unwrap()
-            .ends_with("cellix-harness.json")
+            .ends_with(crate::harness::FILE_NAME)
     );
 }
 
@@ -3694,7 +3694,7 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     // The contract's file waits behind its finding's Sources.
     click(&mut app, place(&grid, "Sources (", false));
     let grid = screen(&app);
-    click(&mut app, place(&grid, "cellix-harness.json", true));
+    click(&mut app, place(&grid, "harness.json", true));
     assert!(
         app.editors[app.active()]
             .buffer

@@ -35,6 +35,7 @@ fn exchange_with(root: &Path, flags: &[&str], messages: &[Value]) -> Output {
 fn stdio_client_can_only_read_explicitly_shared_workspace_resources() {
     let dir = tempfile::tempdir().unwrap();
     let proposal = cellix::harness::preview("Improve retrieval", &["science"], &[], None).unwrap();
+    std::fs::create_dir_all(dir.path().join(".cellix")).unwrap();
     std::fs::write(
         dir.path().join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&proposal).unwrap(),
@@ -116,6 +117,7 @@ fn a_linked_harness_preview_is_refused_before_mcp_initializes() {
     let candidate = cellix::harness::preview("Private objective", &[], &[], None).unwrap();
     std::fs::write(outside.path(), serde_json::to_vec(&candidate).unwrap()).unwrap();
     let proposal = dir.path().join(cellix::harness::FILE_NAME);
+    std::fs::create_dir_all(proposal.parent().unwrap()).unwrap();
     std::fs::hard_link(outside.path(), &proposal).unwrap();
     assert!(!exchange(dir.path(), true, &[]).status.success());
     std::fs::remove_file(&proposal).unwrap();
@@ -163,6 +165,7 @@ fn an_attached_mcp_reader_picks_up_valid_edits_and_rejects_an_invalid_revision()
     use std::io::{BufRead, BufReader};
     let project = tempfile::tempdir().unwrap();
     let path = project.path().join(cellix::harness::FILE_NAME);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let save = |objective| {
         let proposal = cellix::harness::preview(objective, &[], &[], None).unwrap();
         std::fs::write(&path, serde_json::to_vec(&proposal).unwrap()).unwrap();
@@ -207,6 +210,7 @@ fn an_attached_mcp_reader_picks_up_valid_edits_and_rejects_an_invalid_revision()
     assert!(read(4)["error"].is_object());
     let other = tempfile::tempdir().unwrap();
     let private = other.path().join(cellix::harness::FILE_NAME);
+    std::fs::create_dir_all(private.parent().unwrap()).unwrap();
     let unrelated = cellix::harness::preview("Unshared objective", &[], &[], None).unwrap();
     std::fs::write(&private, serde_json::to_vec(&unrelated).unwrap()).unwrap();
     std::fs::remove_file(&path).unwrap();

@@ -676,7 +676,7 @@ pub fn is_guess(reason: &str) -> bool {
 /// Tracks the saved harness in Compass, a research project as research. `reviewed`, when
 /// given, is what the person saw, which the saved file must still be.
 pub fn track_saved(root: &std::path::Path, reviewed: Option<&Proposal>) -> Result<(), String> {
-    let proposal = crate::harness::read_file(&root.join(crate::harness::FILE_NAME))
+    let proposal = crate::harness::read_file(&crate::harness::path(root))
         .map_err(|e| format!("could not read saved proposal: {e}"))?;
     if reviewed.is_some_and(|seen| seen != &proposal) {
         return Err("the saved proposal changed during setup; reopen it before tracking".into());

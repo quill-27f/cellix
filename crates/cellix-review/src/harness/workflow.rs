@@ -1,7 +1,5 @@
 //! A proposed execution strategy. The contract still owns acceptance and authorization.
-use super::{
-    FILE_NAME, MAX_BYTES, Proposal, Topology, parse, providers::unique_ids, read_file, read_limited,
-};
+use super::{MAX_BYTES, Proposal, Topology, parse, providers::unique_ids, read_file, read_limited};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -205,7 +203,7 @@ pub struct Draft {
 }
 
 pub fn context(root: &Path) -> Result<Draft, String> {
-    let base = read_file(&root.join(FILE_NAME)).map_err(|e| e.to_string())?;
+    let base = read_file(&super::path(root)).map_err(|e| e.to_string())?;
     let workflow = if base.strategy.workflow.is_some() {
         base.strategy.workflow.clone()
     } else {
@@ -217,7 +215,7 @@ pub fn context(root: &Path) -> Result<Draft, String> {
 pub fn propose(root: &Path, file: &Path) -> Result<Proposal, String> {
     let bytes = read_limited(file, 2 * MAX_BYTES).map_err(|e| e.to_string())?;
     let draft: Draft = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    let mut current = read_file(&root.join(FILE_NAME)).map_err(|e| e.to_string())?;
+    let mut current = read_file(&super::path(root)).map_err(|e| e.to_string())?;
     if draft.base != current {
         return Err(
             "the Architect draft differs from the saved base proposal; refresh its context".into(),

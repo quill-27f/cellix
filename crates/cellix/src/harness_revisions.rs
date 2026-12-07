@@ -390,7 +390,7 @@ pub fn approve(root: &Path, expected: &History, proposal: Proposal) -> io::Resul
         if record.workspace != expected.workspace {
             return Err(invalid("the workspace changed during review"));
         }
-        let current = harness::read_file(&record.workspace.path.join(harness::FILE_NAME))?;
+        let current = harness::read_file(&harness::path(&record.workspace.path))?;
         if current != proposal {
             return Err(invalid("the proposal changed during review"));
         }

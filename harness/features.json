@@ -10484,5 +10484,19 @@
     "title": "A project's Compass page, and Settings', keep the sidebar's button at the start of the tabs, drawn and pressed",
     "test": "a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs",
     "passes": true
+  },
+  {
+    "id": "harness-file-in-cellix",
+    "milestone": 15,
+    "title": "A project's harness is kept in .cellix/harness.json; one at the root is read until a save moves it in",
+    "test": "the_harness_is_kept_in_cellix_and_one_at_the_root_moves_in_on_save",
+    "passes": true
+  },
+  {
+    "id": "harness-linked-cellix-refused",
+    "milestone": 15,
+    "title": "A .cellix folder that's a link elsewhere is neither written into nor shared from",
+    "test": "a_linked_cellix_folder_is_refused",
+    "passes": true
   }
 ]

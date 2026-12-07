@@ -175,7 +175,13 @@ impl Resources {
     }
 
     fn read_preview() -> io::Result<String> {
-        let config = cellix::harness::read_shared_file(Path::new(cellix::harness::FILE_NAME))?;
+        // The shared proposal is read only from inside the workspace: a `.cellix` that's a
+        // link elsewhere shares nothing, as a link in the file's own place doesn't.
+        let here = Path::new(".");
+        if !cellix::harness::dir_is_own(here) {
+            return Err(io::Error::other(".cellix isn't a folder of this workspace"));
+        }
+        let config = cellix::harness::read_shared_file(&cellix::harness::path(here))?;
         Ok(serde_json::to_string(&config)?)
     }
 

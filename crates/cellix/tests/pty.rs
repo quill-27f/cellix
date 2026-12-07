@@ -710,10 +710,10 @@ fn pty_harness_setup_from_the_palette_saves_in_the_open_workspace() {
     screen.wait_for("Who leads the work?");
     click_on(&mut screen, "[Next]");
     screen.wait_for("Draft, not saved");
-    let file = root.join("cellix-harness.json");
+    let file = root.join(cellix::harness::FILE_NAME);
     assert!(!file.exists());
     click_on(&mut screen, "[Save draft]");
-    screen.wait_for("Saved cellix-harness.json");
+    screen.wait_for("Saved .cellix/harness.json");
     screen.wait_for("Draft saved, not approved");
     let proposal = cellix::harness::read_file(&file).unwrap();
     assert_eq!(proposal.contract.objective, "Track calibration drift");
@@ -721,7 +721,7 @@ fn pty_harness_setup_from_the_palette_saves_in_the_open_workspace() {
         proposal.contract.acceptance_criteria,
         ["Three passing checks"]
     );
-    assert!(!dir.path().join("cellix-harness.json").exists());
+    assert!(!dir.path().join(cellix::harness::FILE_NAME).exists());
     screen.close();
     screen.wait_exit();
 }
@@ -3826,6 +3826,7 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
     let program = env!("CARGO_BIN_EXE_cellix");
     let adopt = |objective, criterion| {
         let p = cellix::harness::preview(objective, &[], &[criterion], None).unwrap();
+        std::fs::create_dir_all(root.join(".cellix")).unwrap();
         std::fs::write(
             root.join(cellix::harness::FILE_NAME),
             serde_json::to_string(&p).unwrap(),
@@ -4411,6 +4412,7 @@ fn manual_leadership_moves_in_both_directions_without_dispatch_or_automatic_fail
     assert_eq!(current["worker_initialization"], "unverified");
     // Editing the original proposal does not change the approved contract or this pin.
     let draft = cellix::harness::preview("Different objective", &[], &[], None).unwrap();
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&draft).unwrap(),
@@ -5124,6 +5126,7 @@ fn restoring_a_strategy_preserves_the_active_contract_and_existing_task_pins() {
     };
     let approve = |objective, lead| {
         let draft = cellix::harness::preview(objective, &[], &[objective], Some(lead)).unwrap();
+        std::fs::create_dir_all(root.join(".cellix")).unwrap();
         std::fs::write(
             root.join(cellix::harness::FILE_NAME),
             serde_json::to_vec(&draft).unwrap(),
@@ -5360,7 +5363,7 @@ fn approving_a_harness_writes_its_roles_and_keeps_edited_ones() {
     let cache = tempfile::tempdir_in("/tmp").unwrap();
     let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
     let mut screen = Screen::start_with(root, &[], &env);
-    screen.wait_for("cellix-harness.json");
+    screen.wait_for(".cellix");
     screen.send(b"\x1b[112;6u");
     screen.wait_for("Type to search");
     screen.send(b"List Agents");
@@ -5551,6 +5554,7 @@ fn native_session_start_receives_the_approved_context_only_in_its_own_workspace(
     approve.send(b"approve\r");
     approve.wait_exit();
     let changed = cellix::harness::preview("Draft for later", &[], &[], None).unwrap();
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&changed).unwrap(),
@@ -5642,6 +5646,7 @@ fn revision_evaluation_links_repeated_review_findings_without_counting_task_acti
     let approve = |lead: &str| {
         let p = cellix::harness::preview("Correct keyboard navigation", &[], &[gate], Some(lead))
             .unwrap();
+        std::fs::create_dir_all(root.join(".cellix")).unwrap();
         std::fs::write(
             root.join(cellix::harness::FILE_NAME),
             serde_json::to_vec(&p).unwrap(),
@@ -5734,6 +5739,7 @@ fn an_mcp_client_reads_the_approved_contract_and_only_its_granted_tools() {
     approve.send(b"approve\r");
     approve.wait_exit();
     let later = cellix::harness::preview("Unapproved secret draft", &[], &[], None).unwrap();
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&later).unwrap(),
@@ -6584,6 +6590,7 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
     science["strategy"]["workflow"]["stages"].as_array_mut().unwrap().push(serde_json::json!({
         "id":"publish","role":"lead","outcome":"Prepare a release after acceptance","after":["implement"],"max_attempts":1
     }));
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&science).unwrap(),
@@ -6802,6 +6809,7 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
         .as_array_mut()
         .unwrap();
     roles[1]["required_capabilities"] = serde_json::json!(["layout"]);
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&proposal).unwrap(),
@@ -7404,6 +7412,7 @@ fn external_participants_share_pinned_assignments_without_replay_or_privilege_es
     }
     let mut changed = proposal;
     changed.strategy.preferred_lead = Some("claude".into());
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
     std::fs::write(
         root.join(cellix::harness::FILE_NAME),
         serde_json::to_vec(&changed).unwrap(),
@@ -8029,7 +8038,7 @@ fn setup_reviews_and_changes_a_proposal_before_saving() {
                 "Objective changed.",
             ),
             (b"7\r", "isn't one of the changes"),
-            (b"yes\r", "Saved cellix-harness.json"),
+            (b"yes\r", "Saved .cellix/harness.json"),
         ],
     );
     setup.send(b"\r");
@@ -8093,7 +8102,7 @@ fn setup_reviews_and_changes_a_proposal_before_saving() {
         "{shown}"
     );
     from.send(b"yes\r");
-    from.wait_for("Saved cellix-harness.json");
+    from.wait_for("Saved .cellix/harness.json");
     from.send(b"\r");
     from.wait_exit();
     let saved = cellix::harness::read_file(&other_root.join(cellix::harness::FILE_NAME)).unwrap();
