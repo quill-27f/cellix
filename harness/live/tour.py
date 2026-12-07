@@ -2356,7 +2356,8 @@ def compass_scenes(scratch):
     the foot, and in a narrow window; a project's map with a mark in detail, its decisions,
     and its plan then and now; and the bar's item in a narrow window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
-             "203-compass-map", "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
+             "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
+             "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "211-compass-catch-up-offer", "212-compass-catch-up-running",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
@@ -2392,6 +2393,17 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", expect="Press a mark")
+    # A project's page with the sidebar hidden: the tabs start with the button that brings it
+    # back; and in a window too narrow for it at the views' end, with the one that hides it.
+    compass_home(tracked)
+    shoot("261-compass-page-sidebar-hidden",
+          [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["keys", CTRL("b")],
+           ["gone", "THIS PROJECT"], ["wait", 0.6]],
+          cwd=atlas, size="160x48", expect="Press a mark")
+    compass_home(tracked)
+    shoot("262-compass-page-narrow", [*side, ["click", *ON("Map")], ["until", "Press a mark"],
+                                      ["wait", 0.6]],
+          cwd=atlas, size="72x40", expect="Press a mark")
     compass_home(tracked)
     shoot("204-compass-decisions", [*side, ["click", *ON("Decisions")], ["until", "WAITING ON YOU"],
                                     ["wait", 0.6]],

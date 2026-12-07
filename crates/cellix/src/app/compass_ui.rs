@@ -1635,6 +1635,7 @@ impl App {
         let theme = &self.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
+        self.draw_tabs_button(grid, main);
         let area = self.tabs_area();
         let wide = self.measure.width(name, Font::default());
         let width = self.tab_columns(wide).min(area.w);

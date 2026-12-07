@@ -7086,3 +7086,17 @@ shell with nothing running in front takes no registration. The dock unit test no
 registration after the prompt returns and asserts the tab holds nothing; it held "conv-1"
 before. Earlier notes called this test a load flake; it was this race, which a loaded runner
 widens.
+
+## 2026-12-07: The sidebar's button on a page's tab row
+
+Reported: with a project's Compass page in front, the button at the start of the tabs that
+shows the sidebar (or hides it, in a window too narrow for the one at the views' end) wasn't
+drawn and didn't work, though the pointer still named it. Cause: the pages that draw their
+own tab row, Compass's (`draw_compass_tab`) and Settings' and the setup page's
+(`draw_page_tab`), reserved its columns but never drew it, and their mouse handlers ran first
+and took the press as one on the page. Now every tab row draws it through `draw_tabs_button`,
+and a press on it is taken before any page's handler. App test
+`a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs` (wide with the sidebar
+hidden, 72 columns with it shown, and Settings); tour scenes `261-compass-page-sidebar-hidden`
+and `262-compass-page-narrow`, reviewed by the ui-expert with 271 and 15: the button matches
+the file tab row's to the pixel. Unverified: hover and light-theme pictures of it on a page.

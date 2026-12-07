@@ -4042,3 +4042,94 @@ fn without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one() {
         "sources wait for a press:\n{text}"
     );
 }
+
+/// Whether the tab row starts with the sidebar's button showing `icon`, in its columns.
+fn tabs_start_with(app: &App, icon: cellix_render::Icon) -> bool {
+    let unit = cellix_render::UNIT;
+    let main = app.main_area();
+    screen(app).paint.iter().any(|p| {
+        matches!(p, cellix_render::Paint::Icon { icon: drawn, bounds, .. }
+            if *drawn == icon && bounds.y >= 0 && bounds.y < unit
+                && bounds.x >= i32::from(main.x) * unit
+                && bounds.x + bounds.w <= i32::from(main.x + super::MENU_BUTTON) * unit)
+    })
+}
+
+/// A project's page in front, the tab row still starts with the sidebar's button, drawn and
+/// working: with the sidebar hidden it brings it back, and in a window too narrow for the
+/// button at the views' end it hides it. Before, the page drew its own tab row without it,
+/// and took the press as one on itself, while the pointer still named it. Settings' page,
+/// alone on its tab row as well, keeps it too.
+#[test]
+fn a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs() {
+    use cellix_render::Icon;
+    let dir = project();
+    let open = |size: (u16, u16)| {
+        let mut app = App::new(dir.path().to_path_buf(), size);
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.run(Command::CompassTrack);
+        until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+        app.open_project_compass(dir.path().to_path_buf());
+        until(&mut app, "opened the project", |t| {
+            t.contains("All projects")
+        });
+        assert!(app.compass_page.is_some(), "the page is in front");
+        app
+    };
+
+    // Wide, with the sidebar hidden: Show Sidebar starts the tabs, and brings it back.
+    let mut app = open((160, 44));
+    app.handle(Event::Key(cellix_input::KeyEvent::ctrl('b')));
+    assert!(app.sidebar_area().is_none(), "hidden");
+    assert!(app.compass_page.is_some(), "the page stays");
+    assert!(
+        tabs_start_with(&app, Icon::ShowSidebar),
+        "the tabs start with Show Sidebar:\n{}",
+        screen(&app).text()
+    );
+    let x = app.main_area().x + 1;
+    point_at(&mut app, x, 0);
+    let said: String = (screen(&app).paint.iter())
+        .filter_map(|p| match p {
+            cellix_render::Paint::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(said.contains("Show Sidebar"), "named: {said}");
+    click(&mut app, (x, 0));
+    assert!(
+        app.sidebar_area().is_some(),
+        "a press brings the sidebar back"
+    );
+    assert!(app.compass_page.is_some(), "with the page still in front");
+
+    // Narrow, the sidebar showing: Hide Sidebar starts the tabs, and hides it.
+    let mut app = open((super::COMPACT_WIDTH + 2, 40));
+    assert!(app.sidebar_area().is_some(), "shown");
+    assert!(
+        tabs_start_with(&app, Icon::HideSidebar),
+        "the tabs start with Hide Sidebar:\n{}",
+        screen(&app).text()
+    );
+    let x = app.main_area().x + 1;
+    click(&mut app, (x, 0));
+    assert!(app.sidebar_area().is_none(), "a press hides the sidebar");
+    assert!(
+        tabs_start_with(&app, Icon::ShowSidebar),
+        "and the way back is there"
+    );
+
+    // Settings' page, the sidebar hidden: the same button, the same press.
+    app.run(Command::OpenSettings);
+    assert!(app.settings_page.is_some(), "Settings in front");
+    assert!(
+        tabs_start_with(&app, Icon::ShowSidebar),
+        "Settings keeps it"
+    );
+    let x = app.main_area().x + 1;
+    click(&mut app, (x, 0));
+    assert!(
+        app.sidebar_area().is_some(),
+        "a press over Settings brings it back"
+    );
+}

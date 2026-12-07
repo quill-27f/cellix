@@ -19363,6 +19363,13 @@ impl App {
             return;
         }
         let in_sidebar = self.sidebar_area().is_some_and(|a| a.contains(x, y));
+        // The sidebar's button at the start of the tabs is its own before any page's: Compass's
+        // page, Settings and the setup page each took the press on it as one on themselves.
+        let on_button = self.sidebar_button() && y == 0 && self.on_tabs_button(x);
+        if mouse.kind == MouseKind::Left && on_button && !in_sidebar {
+            self.press_sidebar_button();
+            return;
+        }
         // The wheel over the strip of tabs moves it sideways when they don't all fit, as
         // VS Code's does, and does nothing when they do.
         let wheel = matches!(
@@ -21209,6 +21216,7 @@ impl App {
         let theme = &self.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
+        self.draw_tabs_button(grid, main);
         let area = self.tabs_area();
         let wide = self.measure.width(name, Font::default());
         let width = self.tab_columns(wide);
@@ -23655,22 +23663,29 @@ impl App {
         (name_at + wide - run_on).min(close)
     }
 
+    /// The sidebar's button at the start of the tabs, where there is one: the window with its
+    /// left part in outline, where the sidebar would be, or filled where it shows in a window
+    /// too narrow for the button at the end of its views. Every tab row draws it, a page's
+    /// alone on it as well: over Compass's, it was named under the pointer and not there.
+    fn draw_tabs_button(&self, grid: &mut Grid, main: Rect) {
+        if !self.sidebar_button() {
+            return;
+        }
+        let cell = Rect::new(main.x, main.y, MENU_BUTTON, 1);
+        let icon = if self.button_at_tabs() {
+            Icon::HideSidebar
+        } else {
+            Icon::ShowSidebar
+        };
+        self.draw_sidebar_button(grid, cell, icon, self.theme.tab);
+    }
+
     fn draw_tabs(&self, grid: &mut Grid) {
         let main = self.main_area();
         let theme = &self.theme;
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
-        if self.sidebar_button() {
-            // The window with its left part in outline, where the sidebar would be, or filled
-            // where it shows in a window too narrow for the button at the end of its views.
-            let cell = Rect::new(main.x, main.y, MENU_BUTTON, 1);
-            let icon = if self.button_at_tabs() {
-                Icon::HideSidebar
-            } else {
-                Icon::ShowSidebar
-            };
-            self.draw_sidebar_button(grid, cell, icon, theme.tab);
-        }
+        self.draw_tabs_button(grid, main);
         if self.plan_in_view() {
             self.draw_plan_banner(grid);
             return;

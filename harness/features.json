@@ -10477,5 +10477,12 @@
     "title": "A narrow to-do dialog keeps Delete, Cancel and Save, and the question's buttons, apart and inside it",
     "test": "a_narrow_to_do_dialog_keeps_every_foot_button",
     "passes": true
+  },
+  {
+    "id": "compass-page-sidebar-button",
+    "milestone": 15,
+    "title": "A project's Compass page, and Settings', keep the sidebar's button at the start of the tabs, drawn and pressed",
+    "test": "a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs",
+    "passes": true
   }
 ]
