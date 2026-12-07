@@ -657,13 +657,26 @@ fn retire(pid: Option<i32>) -> bool {
     unsafe {
         libc::kill(pid, libc::SIGTERM);
     }
-    // Gone once the system no longer names its program, as for a process that has ended and
-    // not yet been reaped.
+    // Gone once it has ended: a zombie waiting to be reaped, or no process at all. Linux stops
+    // naming its program part-way through its exit, before it's a zombie its parent can reap,
+    // so the name alone let a window go on while the old broker was still ending (CI saw it).
     let deadline = Instant::now() + START_TIME;
-    while outdated(pid) && Instant::now() < deadline {
+    while !ended(pid) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
     true
+}
+
+/// Whether process `pid` has ended: `/proc` has it as a zombie (Z) or dead (X), or not at all.
+#[cfg(unix)]
+fn ended(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    // The state follows the command's closing bracket, which can't be in the state itself.
+    stat.rsplit_once(") ")
+        .and_then(|(_, rest)| rest.chars().next())
+        .is_none_or(|state| matches!(state, 'Z' | 'X'))
 }
 
 /// Tells a window's broker what the window says of its own accord.

@@ -7152,3 +7152,10 @@ The person's three reports of the day, released together on their word ("update 
 setup as a new release including manage thru dialogue and position of the file"): the
 sidebar's button on a page's tab row, the harness moved into `.cellix/harness.json`, and
 Manage harness as a page. README's harness section describes the page and the new file.
+
+CI's Linux job then failed `a_window_replaces_a_broker_whose_program_an_upgrade_took` at "the
+old broker ended" (Linux only, never run here; it passed on 0.28.1's CI). `route::retire`
+waited for `/proc/<pid>/exe` to stop reading "(deleted)", but Linux drops that link part-way
+through a process's exit, before it's a zombie, so `attach` could return while the old broker
+was still ending. It now waits for `/proc/<pid>/stat` to say Z or X, or for the process to be
+gone (`route::ended`). Unverified here: only CI's Linux job runs the test.
