@@ -2,6 +2,21 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.30.0] - 2026-12-08
+
+Run a harness from Manage harness: open its roles with one press, give its work out without a terminal, and replace or remove it. The Agents tab opens at once.
+
+### Added
+- **Team, on Manage harness.** The harness's roles, the lead first, and your other roles, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time). **Open N sessions** opens every ticked role that isn't running: the lead as the harness's lead, the others in tabs of the side pane with their role's words. A role open already says it's running and isn't opened twice.
+- **To assign, on Manage harness.** The to-dos pinned to the approved harness that nobody has. **Assign…** asks in the page's foot which open session takes each (the lead, or for a stage like review the tab Team opened for that role), and its button gives it out, as `cellix harness native schedule` does after you type confirm. The agent takes it from its harness inbox the next time it looks: Cellix sends it no message.
+- **Replace or remove a harness.** **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Both ask first, with a reason. `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted; the approval record is kept aside in Cellix's settings with your reason.
+
+### Changed
+- **The Brief's Schedule work opens Manage harness.** It makes the recommendations to-dos pinned to the approved harness and opens Manage harness on them, to give out under To assign, instead of a terminal tab asking you to type confirm once a to-do.
+
+### Fixed
+- **The Agents tab opens at once.** Opening it listed every worktree on the spot, with a `git status` each; a repository with a hundred worktrees held it for seconds. The list now comes in the background, the last one shown until it does.
+
 ## [0.29.0] - 2026-12-07
 
 Manage harness is a page, a project's harness is kept in `.cellix`, and the sidebar's button works over Compass and Settings.

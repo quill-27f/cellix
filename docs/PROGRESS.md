@@ -7254,3 +7254,11 @@ whether to nudge the worker's tab when work is assigned, which the scheduler's r
 (a send icon for the question, not one like a checkbox; one layout for all of Team's
 descriptions; the lead's agent shown as Team shows it); left open from it: a focused button's
 ring stands 30 px from the button before it where two cells are 34 px, as on every page.
+
+## 2026-12-08: Release 0.30.0
+
+The person asked to push and release the day's four changes to test them: Replace and Remove
+on Manage harness, the Agents tab's worktrees listed off the main thread, Team, and To assign
+(with the Brief's Schedule work opening it). README already describes them. GitHub Actions
+still left yesterday's CI runs queued, so the release goes out from the Mac as 0.29.0 did if
+CI doesn't start.
