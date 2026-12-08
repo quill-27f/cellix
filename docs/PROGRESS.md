@@ -7197,3 +7197,20 @@ Replace…, Remove…), the asks' wording, and Remove's confirm button now in a 
 colour. Open from that review: about 90 px of empty space under the foot's buttons on every
 ask, Pause's included, older than this change. Unverified: the light theme and hover states,
 which no tour picture shows. There is no way yet to restore a removed record.
+
+## 2026-12-08: The Agents tab opens without waiting on git
+
+The person found the Agents tab too slow to open after 0.29.0. slow-frames.log had one input
+that took 16.5 s, all of it in events. Opening the tab ran `refresh_agents`, whose
+`worktrees()` ran `git worktree list` and then one `git status` per worktree, one after
+another on the main thread. This repository has 108 worktrees, about 1.2 s warm, far longer
+cold or under memory pressure. No 0.29.0 commit changed it: the list grew, by 38 worktrees
+since 2 December. The listing now runs on a thread of its own through `wake::channel`, one at
+a time. A refresh asked for during one, as after New Worktree or Remove Worktree, lists once
+more after it, so a change the running listing missed still shows. The list already shown
+stays until the new one comes, and `poll_rest` takes it in. The test of Remove Worktree now
+waits for the listing before it right-clicks a row.
+Test: `the_agents_tab_opens_before_its_worktrees_are_listed`; tour scenes 13, 14, 39 and 51
+and the worktree menu still reach their screens. Unverified: the delay on the person's machine
+after the change, since slow-frames.log has no timestamps to tie to a click. Next, if it's
+still slow: count changes in the background a few worktrees at a time, and skip prunable ones.

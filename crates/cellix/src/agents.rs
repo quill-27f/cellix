@@ -463,6 +463,12 @@ pub fn like_of(offered: &Offered) -> &str {
 pub struct Agents {
     pub running: Vec<AgentEvent>,
     pub worktrees: Vec<Worktree>,
+    /// The worktrees being listed, off the main thread: each takes a `git status` of its own,
+    /// and a repository with a hundred of them held the Agents tab for seconds as it opened.
+    listing: Option<std::sync::mpsc::Receiver<Vec<Worktree>>>,
+    /// The folder to list again once the listing under way ends: asked for meanwhile, as after
+    /// a worktree is made or taken away, which the listing under way may have missed.
+    again: Option<PathBuf>,
     /// Agents found running in this folder that haven't reported through a plugin.
     seen: Arc<Mutex<Vec<String>>>,
     /// The agents offered here, built-ins installed and the person's own runners, in order.
@@ -659,6 +665,59 @@ impl Agents {
                 *seen = agents_in(&String::from_utf8_lossy(&output.stdout), &root);
             }
         });
+    }
+
+    /// Lists `root`'s worktrees off the main thread, or once more after the listing under
+    /// way; the list shown stays until the new one comes (`take_worktrees`).
+    pub fn list_worktrees(&mut self, root: &Path) {
+        if self.listing.is_some() {
+            self.again = Some(root.to_path_buf());
+            return;
+        }
+        let (send, heard) = crate::wake::channel();
+        let root = root.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = send.send(cellix_review::worktrees(&root));
+        });
+        self.listing = Some(heard);
+    }
+
+    /// Takes the worktrees a listing found, once it has; true when what's shown changed.
+    pub fn take_worktrees(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(heard) = &self.listing else {
+            return false;
+        };
+        let changed = match heard.try_recv() {
+            Ok(found) => {
+                let changed = found != self.worktrees;
+                self.worktrees = found;
+                changed
+            }
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        self.listing = None;
+        if let Some(root) = self.again.take() {
+            self.list_worktrees(&root);
+        }
+        changed
+    }
+
+    /// Whether worktrees are being listed, as a test waits on.
+    #[cfg(test)]
+    pub fn listing_worktrees(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    /// Waits for a listing under way to end and lets what it found go, so a test that sets
+    /// the worktrees itself isn't overwritten by it.
+    #[cfg(test)]
+    pub fn settle_worktrees(&mut self) {
+        self.again = None;
+        if let Some(heard) = self.listing.take() {
+            let _ = heard.recv();
+        }
     }
 
     /// What the list shows that can change between events, as a number for the tick: those

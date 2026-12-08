@@ -24,7 +24,7 @@ use cellix_render::{
 };
 use cellix_review::{
     About, Comment, Reply, Thread, YOU, append_comments, blame_line, branches, changed_files,
-    create_branch, current_branch, head_text, restore, switch_branch, turns, worktrees,
+    create_branch, current_branch, head_text, restore, switch_branch, turns,
 };
 
 use cellix_agent::hook::comments_message;
@@ -4194,6 +4194,7 @@ impl App {
             | self.poll_catch_up()
             | self.poll_briefing()
             | self.poll_setup()
+            | self.agents.take_worktrees()
             | self.poll_checks();
         let mut events = Vec::new();
         for client in self.servers.values() {
@@ -13848,7 +13849,7 @@ impl App {
 
     /// Finds out what can be started and what's running.
     fn refresh_agents(&mut self) {
-        self.agents.worktrees = worktrees(self.workspace.root());
+        self.agents.list_worktrees(self.workspace.root());
         self.agents.look_for_agents(
             &self.settings.agents,
             &self.settings.disabled_agents,
@@ -33831,6 +33832,7 @@ mod tests {
 
         // The agents, with more worktrees than fit.
         app.run(Command::ListAgents);
+        app.agents.settle_worktrees();
         app.agents.worktrees = (0..40)
             .map(|tree| cellix_review::Worktree {
                 path: dir.path().join(format!("tree-{tree}")),
@@ -44966,10 +44968,67 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
+    /// The Agents tab opens without waiting on git: its worktrees, a `git status` each, are
+    /// listed off the main thread, and come into the list when they're found. A repository
+    /// with a hundred of them held the tab for seconds as it opened.
+    #[test]
+    fn the_agents_tab_opens_before_its_worktrees_are_listed() {
+        let (dir, _) = project();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["config", "user.email", "t@example.com"]);
+        git(dir.path(), &["config", "user.name", "Tester"]);
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "base"]);
+        let trees = tempfile::tempdir().unwrap();
+        for name in ["fix-pop-order", "add-retries"] {
+            let path = trees.path().join(name);
+            let path = path.to_str().unwrap();
+            git(dir.path(), &["worktree", "add", "-q", "-b", name, path]);
+        }
+        let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+        app.run(Command::ListAgents);
+        // Open, and listing: nothing of the worktrees yet, as the open didn't wait for git.
+        assert!(app.agents.listing_worktrees(), "listed off the main thread");
+        assert!(app.agents.worktrees.is_empty());
+        let text = screen(&app).text();
+        assert!(text.contains("START"), "the tab is open: {text}");
+        assert!(!text.contains("WORKTREES"), "{text}");
+        // A worktree made while they're listed, and the list asked for again, as making one
+        // here asks: the listing under way may miss it, so one more follows it.
+        let late = trees.path().join("late");
+        let late = late.to_str().unwrap();
+        git(dir.path(), &["worktree", "add", "-q", "-b", "late", late]);
+        app.run(Command::ListAgents);
+        app.run(Command::ListAgents);
+        // Each listing's answer wakes the loop, whose poll takes it in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.agents.listing_worktrees() {
+            assert!(std::time::Instant::now() < deadline, "never listed");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let branches: Vec<&str> = app
+            .agents
+            .worktrees
+            .iter()
+            .map(|t| t.branch.as_str())
+            .collect();
+        assert_eq!(branches.len(), 4, "{branches:?}");
+        for branch in ["fix-pop-order", "add-retries", "late"] {
+            assert!(branches.contains(&branch), "{branch} missing: {branches:?}");
+        }
+        app.dock.tops.set(Front::Agents, usize::MAX);
+        let text = screen(&app).text();
+        for words in ["WORKTREES", "fix-pop-order", "add-retries"] {
+            assert!(text.contains(words), "{words:?} missing:\n{text}");
+        }
+    }
+
     #[test]
     fn a_worktree_row_under_the_pointer_says_a_click_opens_review() {
         let (dir, mut app) = project();
         app.run(Command::ListAgents);
+        app.agents.settle_worktrees();
         app.agents.worktrees = [("main", 5), ("fix-pop-order", 2)]
             .into_iter()
             .map(|(branch, changes)| cellix_review::Worktree {

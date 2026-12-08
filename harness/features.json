@@ -10519,5 +10519,12 @@
     "title": "Manage harness removes the harness: asked with a reason, it's taken off with its file, draft and roles, and nothing is left to manage",
     "test": "manage_harness_removes_the_harness",
     "passes": true
+  },
+  {
+    "id": "agents-tab-worktrees-off-thread",
+    "milestone": 15,
+    "title": "The Agents tab opens without waiting on git: its worktrees are listed off the main thread and come in when found",
+    "test": "the_agents_tab_opens_before_its_worktrees_are_listed",
+    "passes": true
   }
 ]

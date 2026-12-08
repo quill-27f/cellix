@@ -883,8 +883,15 @@ mod tests {
         fs::write(dirty.join("queue.rs"), "pub struct Changed;\n").unwrap();
         let mut app = App::new(root.clone(), (150, 40));
         app.run(Command::ListAgents);
-        // A right click on the words in the pane, under its tabs.
+        // A right click on the words in the pane, under its tabs, once the worktrees listed
+        // off the main thread are in.
         let right = |app: &mut App, words: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.agents.listing_worktrees() {
+                assert!(std::time::Instant::now() < deadline, "never listed");
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             let grid = screen(app);
             let pane = app.dock_area().expect("the pane is open");
             let (x, y) = (pane.y + 1..grid.height())
