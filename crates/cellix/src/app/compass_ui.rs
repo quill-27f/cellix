@@ -747,12 +747,12 @@ impl App {
                 env: vec![named],
             },
         };
-        self.catch_up_call(asked, reply);
+        self.agent_call(asked, reply);
     }
 
-    /// Asks the agents' team for the catch-up, answered on `reply`: the folder's broker where
-    /// it runs the team, else this window's own.
-    fn catch_up_call(&mut self, asked: cellix_agent::team::Asked, reply: Sender<String>) {
+    /// Asks the team what `cellix agent` would: the folder's broker where it runs the team,
+    /// off this thread, else this window's own.
+    pub(super) fn agent_call(&mut self, asked: cellix_agent::team::Asked, reply: Sender<String>) {
         if self.team.remote {
             // The folder's broker runs its agents' team: asked as `cellix agent run` asks it,
             // off this thread, since the answer comes once the work is typed in. The agent
@@ -1104,7 +1104,7 @@ impl App {
                 timeout: SEND_WAIT,
             },
         };
-        self.catch_up_call(asked, reply);
+        self.agent_call(asked, reply);
     }
 
     /// Takes on a catch-up an earlier window of this workspace started, where its agent's tab
@@ -1302,7 +1302,7 @@ impl App {
                 timeout: SEND_WAIT,
             },
         };
-        self.catch_up_call(asked, reply);
+        self.agent_call(asked, reply);
     }
 
     /// Write summary on the Brief: the person's default agent, started for it in the side
@@ -1366,7 +1366,7 @@ impl App {
                 env: Vec::new(),
             },
         };
-        self.catch_up_call(asked, reply);
+        self.agent_call(asked, reply);
         self.say(format!(
             "{} is writing {}'s summary in the side pane",
             cli.name(),
@@ -1444,7 +1444,7 @@ impl App {
                     from: cellix_agent::team::Caller::default(),
                     call: cellix_agent::team::Call::Stop { name: run.member },
                 };
-                self.catch_up_call(stop, reply);
+                self.agent_call(stop, reply);
             }
             self.say(format!("{} wrote the Brief's summary", run.agent));
         } else if gone {

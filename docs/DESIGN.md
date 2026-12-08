@@ -4375,6 +4375,7 @@ that paragraph cites (digits glued to a word, as in `v1`, are names). It refuses
 reason, so the agent can correct and resubmit. Version 1, a selection of findings, is
 still accepted.
 
+
 The evidence revision is a hash of the facts and comparisons and the approval record's
 digest. It leaves out what moves without changing the story: to-do counts, a test's time,
 a running run's metrics and progress, and whether a note was confirmed. So a summary isn't
@@ -4941,8 +4942,10 @@ conflicting credential or endpoint environment settings, disabled agents, unveri
 model pins and missing clients block opening. Cellix preserves native approval prompts
 and supplies the approved revision identifier to the native session. The SessionStart
 hook resolves that historical revision in the same workspace and counts its pinned
-work. A missing or malformed marker produces a context-unavailable notice. No prompt, work
-package or model turn is submitted. The login observation does not measure credits,
+work. A missing or malformed marker produces a context-unavailable notice. The session's
+first turn is its role (`roles::first_turn`), never a work package: work reaches it through
+its inbox. Until 8 December 2026 no prompt or model turn was submitted, which left the lead
+idle in a blank tab. The login observation does not measure credits,
 remaining quota or provider overage settings. User-initiated turns follow native
 account and permission settings. See [Claude’s sign-in settings](https://code.claude.com/docs/en/settings-reference#forceloginmethod)
 and [Codex configuration](https://developers.openai.com/codex/config-reference/).
@@ -5026,7 +5029,13 @@ the lead through the broker as Approve starts it (`lead_start::request`, again a
 ended), the others with `start_role` and their files' words. A role already open says it's
 running instead (the lead by its `harness-lead-` tab, the others by the tabs Team opened,
 `Agents::team_tabs`), so a press never opens one twice. Opening sessions assigns nothing:
-work is still the person's to give out.
+work is still the person's to give out. But the lead finds it (asked for 8 December 2026: the
+team opened with nothing pinned, the reviewer said its inbox was empty, and the lead sat in a
+blank tab, which read as the harness not starting): the broker opens the lead with its role as
+its first turn (`roles::first_turn`: the role file's words, the person's if they changed it,
+and to look at its inbox now). A lead whose inbox is empty reads the plans, progress notes,
+open to-dos and contract, and pins one to three pieces of work with `cellix harness pin`, which
+To assign then lists for the person to give out. The other roles wait to be told.
 
 **To assign** lists the to-dos pinned to the approved revision that nobody has (no binding,
 or one let go), still as pinned and open, whose workflow stage, where one is linked, is ready
@@ -5038,8 +5047,12 @@ recorded, can't delegate (`leadership::permits_binding`), so the page says to op
 first, which records it. The foot's button is the person's confirmation that
 `cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
 both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
-ready to pull (`scheduler::prepare`, `schedule`). It sends the worker no turn: it takes the
-work the next time it reads its inbox. The Brief's **Schedule work** now pins its
+ready to pull (`scheduler::prepare`, `schedule`), then types a note into the lead's tab, as
+`cellix agent send` would: the work is in its inbox, and where a session of its own takes it,
+to hand it on and tell that session with `cellix agent send`. With nothing to give out and
+nothing out, To assign says where the next work comes from: the lead pinning it, or, with the
+lead not open, to open it. The page reads the harness again every two seconds while it
+asks nothing, so what the lead pins shows as it pins it. The Brief's **Schedule work** now pins its
 recommendations (`compass::request_recommendations`) and opens Manage harness on them, in
 place of a terminal tab of `cellix harness schedule-brief`, which stays for terminals.
 

@@ -7442,7 +7442,7 @@ fn external_participants_share_pinned_assignments_without_replay_or_privilege_es
 
 #[test]
 #[cfg(unix)]
-fn survey_opens_one_subscription_lead_without_sending_a_model_turn() {
+fn survey_opens_one_subscription_lead_with_its_role_as_its_first_turn() {
     use std::{fs, os::unix::fs::PermissionsExt};
     let project = project();
     let home = tempfile::tempdir().unwrap();
@@ -7585,20 +7585,30 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
     assert_eq!(Path::new(args[1]), root);
     assert_eq!(args[3].len(), 64);
     assert_eq!(args[2], format!("harness-lead-{}", &args[3][..12]));
-    let native_args = &args[4..];
+    // The native login's settings, then its first turn: its role, one line of `opened` to
+    // each of the turn's lines.
+    let settings = args
+        .iter()
+        .position(|a| *a == r#"{"forceLoginMethod":"claudeai"}"#)
+        .expect("the native login's settings");
     assert!(
         matches!(
-            native_args,
-            ["--settings", r#"{"forceLoginMethod":"claudeai"}"#]
-                | [
-                    "--plugin-dir",
-                    _,
-                    "--settings",
-                    r#"{"forceLoginMethod":"claudeai"}"#
-                ]
+            &args[4..=settings],
+            ["--settings", _] | ["--plugin-dir", _, "--settings", _]
         ),
         "{args:?}"
     );
+    let turn = args[settings + 1..].join("\n");
+    assert!(
+        turn.starts_with("You are the project lead") && turn.contains(args[3]),
+        "{turn}"
+    );
+    assert!(turn.contains("find the next work"), "{turn}");
+    assert!(
+        turn.ends_with("Start now: run `cellix harness native inbox`."),
+        "{turn}"
+    );
+    // Its role, never the work: that comes through its inbox.
     assert!(!result.contains("Inspect pressure data"));
     let until = Instant::now() + WAIT;
     let context = loop {
@@ -7748,13 +7758,19 @@ else:
             }
             let observed: Vec<String> = serde_json::from_slice(&fs::read(args).unwrap()).unwrap();
             assert_eq!(
-                observed,
+                observed[..4],
                 [
                     "-c",
                     r#"forced_login_method="chatgpt""#,
                     "-c",
                     r#"model_provider="openai""#
                 ]
+            );
+            // Then its first turn, its role, and nothing after it.
+            assert_eq!(observed.len(), 5, "{observed:?}");
+            assert!(
+                observed[4].starts_with("You are the project lead"),
+                "{observed:?}"
             );
             let mut again = Screen::start_with(&root, &["harness", "setup"], &env);
             reach_activation(&mut again);
@@ -8213,9 +8229,13 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     // Short, for the hosts' sockets.
     let cache = tempfile::tempdir_in("/tmp").unwrap();
     let tools = tempfile::tempdir().unwrap();
-    for program in ["claude", "codex"] {
+    // Claude Code keeps what's typed into it, to see the lead told of its work.
+    for (program, does) in [
+        ("claude", "exec cat >> \"$HOME/typed\""),
+        ("codex", "exec sleep 300"),
+    ] {
         let file = tools.path().join(program);
-        std::fs::write(&file, "#!/bin/sh\nexec sleep 300\n").unwrap();
+        std::fs::write(&file, format!("#!/bin/sh\n{does}\n")).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let bin = env!("CARGO_BIN_EXE_cellix");
@@ -8318,6 +8338,19 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         shown["leader"], shown["worker"],
         "the lead does it: {shown}"
     );
+    // The lead's tab is told at once, rather than finding it the next time it looks.
+    let typed = home.path().join("typed");
+    let until = Instant::now() + WAIT;
+    loop {
+        let text = std::fs::read_to_string(&typed).unwrap_or_default();
+        if text.contains("“Calibrate the scale” is assigned to you in the harness")
+            && text.contains("cellix harness native inbox")
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "the lead wasn't told: {text:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The Brief's Schedule work, in the app, makes the recommendation a to-do pinned to the

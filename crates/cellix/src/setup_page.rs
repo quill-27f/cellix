@@ -368,6 +368,8 @@ pub struct Page {
     pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Manage harness's view of the approved harness.
     pub manage: Option<Manage>,
+    /// When Manage harness last read it, to see work the lead pins as it pins it.
+    pub manage_read: Option<std::time::Instant>,
     /// The change Manage harness is asking about, and the reason being typed for it.
     pub ask: Option<Ask>,
     pub reason: TextBox,
@@ -404,6 +406,7 @@ impl Page {
             scanner: None,
             seen,
             lead_start: None,
+            manage_read: None,
             manage: None,
             ask: None,
             reason: TextBox::new(""),
@@ -2592,7 +2595,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .unwrap_or(0);
     let column = value.max(x + longest + 2);
     r = team_rows(pen, page, (x, right), r, column);
-    r = work_rows(pen, m, (x, right), r);
+    r = work_rows(pen, page, m, (x, right), r);
 
     // The agents it can use.
     pen.heading((x, r), "Agents it can use", right);
@@ -2888,7 +2891,7 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
         None => right,
     };
     let words = if button.is_some() {
-        "You assign the work."
+        "Opens the ticked roles in tabs."
     } else {
         "Tick a role to open it."
     };
@@ -2897,11 +2900,24 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
 }
 
 /// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
-/// and who takes it, with a button to give it out. Nothing where there's none. Gives the
-/// row after it.
-fn work_rows(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+/// and who takes it, with a button to give it out. With none, and none out, where the next
+/// work comes from: the lead finds it. Nothing while work is out. Gives the row after it.
+fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     if m.work.is_empty() {
-        return r;
+        // Work pinned and not accepted yet is out with an agent: nothing to say here.
+        if m.pinned > m.accepted || m.paused.is_some() {
+            return r;
+        }
+        pen.heading((x, r), "To assign", right);
+        r += 1;
+        let lead = page.team.iter().find(|t| t.lead);
+        let words = match lead {
+            Some(lead) if lead.running => "The lead pins work here; you assign it.",
+            _ => "Open the lead above; it pins work here.",
+        };
+        let quiet = pen.quiet();
+        let rows = pen.para((x, r), words, (quiet, NOTE), right);
+        return r + rows + 1;
     }
     pen.heading((x, r), "To assign", right);
     r += 1;

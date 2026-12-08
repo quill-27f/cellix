@@ -10089,8 +10089,8 @@
   {
     "id": "harness-native-lead-start",
     "milestone": 23,
-    "title": "Activate a reviewed survey and open one idle native subscription lead through its workspace broker",
-    "test": "survey_opens_one_subscription_lead_without_sending_a_model_turn",
+    "title": "Activate a reviewed survey and open one native subscription lead through its workspace broker, given its role as its first turn",
+    "test": "survey_opens_one_subscription_lead_with_its_role_as_its_first_turn",
     "passes": true
   },
   {
@@ -10553,6 +10553,13 @@
     "milestone": 15,
     "title": "The Brief's Schedule work pins its recommendations and opens Manage harness to give them out, in place of a terminal asking to confirm",
     "test": "scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness",
+    "passes": true
+  },
+  {
+    "id": "harness-lead-finds-work",
+    "milestone": 15,
+    "title": "With nothing pinned, Manage harness's To assign says the lead finds the next work, and what the lead pins shows while the page is open",
+    "test": "manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned",
     "passes": true
   }
 ]

@@ -276,9 +276,40 @@ impl App {
                 page.ask = None;
                 page.focus = None;
                 page.note = Some((said, false));
+                self.tell_assigned(&work.title, leader, worker);
             }
             Err(why) => page.note = Some((why, true)),
         }
+    }
+
+    /// Tells the lead's tab that work was given out, as a message from Cellix: it looks at its
+    /// inbox now, rather than the next time it happens to, and hands work for a session of its
+    /// own on to it with word that it's there.
+    fn tell_assigned(&mut self, title: &str, leader: &str, worker: &str) {
+        let text = if leader == worker {
+            format!(
+                "“{title}” is assigned to you in the harness. Run `cellix harness native inbox` \
+                 and take it."
+            )
+        } else {
+            format!(
+                "“{title}” is assigned in the harness, to {worker} through you. Run `cellix \
+                 harness native inbox` and hand it on as it says, then tell {worker} with \
+                 `cellix agent send {worker} \"Work is in your harness inbox\"`."
+            )
+        };
+        let (reply, _) = std::sync::mpsc::channel();
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call: cellix_agent::team::Call::Send {
+                name: leader.to_string(),
+                text: cellix_agent::team::note(&text),
+                wait: false,
+                force: false,
+                timeout: 120,
+            },
+        };
+        self.agent_call(asked, reply);
     }
 
     /// Reads Manage harness's Team: the approved workflow's roles, the lead first, then the
@@ -1363,6 +1394,35 @@ impl App {
         }
     }
 
+    /// Reads the harness again every couple of seconds while Manage harness is open and asks
+    /// nothing, so work the lead pins shows in To assign as it pins it. True when it changed.
+    #[cfg(unix)]
+    fn reread_manage(&mut self) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+        let Some(page) = &mut self.setup_page else {
+            return false;
+        };
+        if page.step != Step::Manage || page.ask.is_some() || page.manage.is_none() {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if page.manage_read.is_some_and(|at| now - at < EVERY) {
+            return false;
+        }
+        let first = page.manage_read.is_none();
+        page.manage_read = Some(now);
+        if first {
+            return false;
+        }
+        match crate::harness_revisions::manage::read(&page.root) {
+            Ok(read) if page.manage.as_ref() != Some(&read) => {
+                page.manage = Some(read);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Hears how starting the lead went, and whether the Harness Architect stopped without
     /// proposing anything.
     pub(super) fn poll_setup(&mut self) -> bool {
@@ -1384,6 +1444,10 @@ impl App {
             changed = true;
         }
         if page.step == Step::Manage && self.see_team_running() {
+            changed = true;
+        }
+        #[cfg(unix)]
+        if self.reread_manage() {
             changed = true;
         }
         let Some(page) = &mut self.setup_page else {

@@ -413,13 +413,16 @@ mod desk {
                 crate::harness_revisions::lead_start::blocked(&self.root, revision, token, reason)?;
                 return Err(std::io::Error::other(reason));
             }
+            // Its role, and to look at its inbox now: with nothing there, it finds the next
+            // work and pins it for the person to give out.
+            let turn = crate::harness_revisions::roles::first_turn(&self.root, revision).ok();
             let start = Start {
                 name: name.clone(),
                 kind: cli.program().into(),
                 program: vec![cli.program().into()],
                 folder: self.root.clone(),
-                task: None,
-                task_arg: false,
+                task_arg: turn.is_some(),
+                task: turn,
                 parent: None,
                 outlive: true,
                 by: "You".into(),
@@ -446,7 +449,7 @@ mod desk {
                 })?;
             crate::harness_revisions::lead_start::opened(&self.root, revision, token, &socket)?;
             Ok(format!(
-                "Opened {name} in the workspace. Native login mode was confirmed. Check the Agents panel for readiness. Cellix sent no model turn."
+                "Opened {name} in the workspace. Native login mode was confirmed. It was given its role and looks at its inbox first; with nothing there, it pins the next work for you to give out here."
             ))
         }
 

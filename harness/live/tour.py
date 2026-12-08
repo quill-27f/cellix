@@ -2368,7 +2368,7 @@ def compass_scenes(scratch):
              "254-project-harness-management", "255-project-harness-management-narrow",
              "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
-             "269-manage-harness-assign-ask",
+             "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2512,7 +2512,7 @@ def compass_scenes(scratch):
                                               "263-manage-harness-pause-ask", "264-manage-harness-72",
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
-                                              "269-manage-harness-assign-ask"}:
+                                              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2577,6 +2577,12 @@ def approved_brief_scene(scratch, brief):
     state = json.loads(subprocess.check_output([*cli, "revisions"], cwd=root, env=env))
     confirm(["transfer", "0", state["head"], "warehouse-takeover", "codex",
              "Continue invoice validation"], "confirm")
+    # Manage harness with nothing pinned yet: To assign says the lead finds the next work.
+    manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
+    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "Open the lead above"]],
+          cwd=root, size="150x44", expect="Open the lead above")
+    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "Open the lead above"]],
+          cwd=root, size="72x44", expect="Open the lead above")
     # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
     # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
     with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:

@@ -118,7 +118,7 @@ fn describe(state: State, revision: &str) -> String {
             "Launch of {name} is unconfirmed. Inspect the existing session and broker before recovery."
         ),
         State::Opened => format!(
-            "The broker recorded opening {name}. Consult the Agents panel for current readiness. Cellix sent no model turn."
+            "The broker recorded opening {name}. Consult the Agents panel for current readiness. It was given its role as its first turn."
         ),
     }
 }

@@ -918,6 +918,49 @@ fn manage_harness_opens_the_ticked_roles_with_one_press() {
     );
 }
 
+/// With nothing pinned and nothing out, To assign says where the next work comes from: the
+/// lead, once the team is open, finds it. What the lead pins shows while the page is open,
+/// with no need to open it again.
+#[cfg(unix)]
+#[test]
+fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    assert!(text.contains("TO ASSIGN"), "{text}");
+    assert!(
+        text.contains("Open the lead above; it pins work here."),
+        "{text}"
+    );
+    assert!(!text.contains("[Assign…]"), "{text}");
+    // The lead pins a to-do from its tab, as its role tells it to.
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "lead", "lead", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    app.poll();
+    let page = app.setup_page.as_mut().unwrap();
+    page.manage_read = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+    app.poll();
+    let text = screen(&app).text();
+    for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Open the lead above"), "{text}");
+}
+
 /// Manage harness lists the work pinned to the approved harness under To assign, and its
 /// Assign… asks in the foot who takes it, with no reason to type: the lead's session, which
 /// has to be open first. (Giving it out needs sessions the broker holds, which the real

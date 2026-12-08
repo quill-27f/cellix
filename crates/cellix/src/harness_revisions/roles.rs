@@ -194,11 +194,67 @@ fn text(
          `cellix harness native ack TODO_ID ATTEMPT`, and once it's done \
          `cellix harness native finish TODO_ID ATTEMPT --summary \"what you did\" --artifact PATH`.\n\n"
     ));
-    out.push_str(
-        "In a linked worktree, add `--workspace /path/to/main` to each. When the inbox has \
-         nothing for you, say so and wait: take no work that isn't assigned to you.\n",
-    );
+    out.push_str("In a linked worktree, add `--workspace /path/to/main` to each.\n\n");
+    if is_lead {
+        out.push_str(&find_work(revision));
+    } else {
+        out.push_str(
+            "When the inbox has nothing for you, say so in one line and wait: Cellix tells you \
+             here when work is assigned to you. Take no work that isn't assigned to you.\n",
+        );
+    }
     out
+}
+
+/// What a lead does when its inbox is empty: finds the next work and pins it for the person
+/// to give out, rather than wait on work nobody has made.
+fn find_work(revision: &str) -> String {
+    format!(
+        "When the inbox has nothing for you, find the next work rather than wait. Read the \
+         project's plans and progress notes, its open to-dos (`cellix todo list`) and the \
+         approved contract, and choose one to three pieces of work that move it on most. Add \
+         each with `cellix todo add \"what\"`, which prints its number, say what done looks like \
+         with `cellix todo describe N \"…\"`, and pin it to this harness with \
+         `cellix harness pin N {revision}`; pin an open to-do that is already there as it is. \
+         Then say in a few lines what you pinned and why, and wait: the person gives pinned \
+         work out from Manage harness, and it comes to your inbox. Take no work that isn't \
+         assigned to you.\n"
+    )
+}
+
+/// What the lead is told as its session opens: its role file's words, the person's where
+/// they changed it, and to look at its inbox now. One written before leads found their own
+/// work is told that too.
+pub fn first_turn(root: &Path, revision: &str) -> io::Result<String> {
+    let history = History::read(root)?;
+    let approved = history.revision(revision)?;
+    let recorded = leadership::status(history.coordination()).lead;
+    let lead = recorded
+        .map(str::to_owned)
+        .or_else(|| approved.proposal.strategy.preferred_lead.clone());
+    let stem = match &approved.proposal.strategy.workflow {
+        Some(workflow) => workflow
+            .roles
+            .iter()
+            .find(|r| r.execution == Execution::Lead)
+            .map_or(LEAD.to_string(), |r| r.id.clone()),
+        None => LEAD.to_string(),
+    };
+    let written = files(&approved.proposal, revision, lead.as_deref())
+        .into_iter()
+        .find(|(s, _)| *s == stem)
+        .map(|(_, text)| text)
+        .unwrap_or_default();
+    let path = roles::project_folder(root).join(format!("{stem}.md"));
+    let text = std::fs::read_to_string(&path).unwrap_or(written);
+    let role = roles::Role::parse(&stem, &text, roles::Source::Project);
+    let mut out = role.prompt.trim().to_string();
+    if !out.contains("find the next work") {
+        out.push_str("\n\n");
+        out.push_str(&find_work(revision));
+    }
+    out.push_str("\nStart now: run `cellix harness native inbox`.");
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -247,6 +303,15 @@ mod tests {
             "{reviewer}"
         );
         assert!(!reviewer.contains("delegate"), "{reviewer}");
+        // With nothing in its inbox, the lead finds the next work and pins it for the person
+        // to give out; the reviewer waits to be told.
+        assert!(lead.contains("find the next work"), "{lead}");
+        assert!(lead.contains("`cellix harness pin N abc123`"), "{lead}");
+        assert!(!reviewer.contains("harness pin"), "{reviewer}");
+        assert!(
+            reviewer.contains("Cellix tells you here when work is assigned to you"),
+            "{reviewer}"
+        );
         assert!(
             !reviewer.contains("Correct customer totals"),
             "no task text"

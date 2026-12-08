@@ -7262,3 +7262,31 @@ on Manage harness, the Agents tab's worktrees listed off the main thread, Team, 
 (with the Brief's Schedule work opening it). README already describes them. GitHub Actions
 still left yesterday's CI runs queued, so the release goes out from the Mac as 0.29.0 did if
 CI doesn't start.
+
+## 2026-12-08: The harness's lead finds the work, and is told when it's given out
+
+The person ran the harness from Manage harness and nothing happened: the reviewer said its
+inbox was empty, and the lead sat in a blank Claude Code tab, on this machine and another.
+Two causes. The broker opened the lead with no first turn, by design, so it didn't know it
+was the lead until someone typed; and nothing was pinned to the harness (every to-do here is
+done), so there was nothing to give out. On the person's pick: the broker now opens the lead
+with its role as its first turn (`roles::first_turn`: the role file's words, the person's if
+changed, then "Start now: run `cellix harness native inbox`"). A lead whose inbox is empty
+reads the plans, progress notes, open to-dos and contract and pins one to three pieces of
+work with `cellix harness pin`; other roles wait to be told. To assign says where work comes
+from while none is pinned or out ("Open the lead above; it pins work here.", or with the lead
+open, "The lead pins work here; you assign it."); the page reads the harness again every two
+seconds while it asks nothing, so what the lead pins shows as it's pinned; and Assign types a
+note into the lead's tab, as `cellix agent send` would, so it takes the work at once (and,
+for a stage of its own, hands it on and tells that session). The test
+`survey_opens_one_subscription_lead_without_sending_a_model_turn` asserted the old rule and
+is now `…_with_its_role_as_its_first_turn`, asserting the turn is the role and never the work;
+the Codex lead's test asserts the same. Tests: those two, `a_pinned_to_do_is_given_to_the_lead_from_manage_harness`
+(the fake lead now records what's typed into it),
+`manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned`; tour
+scenes 270 and 271 (nothing pinned, wide and 72 columns). The ui-expert's wording findings
+were applied (lines under 60 characters, naming the button above, Team's foot and To assign
+no longer saying the same thing). Left open from it: Team's foot sits a row lower when it
+has a button than when it doesn't. Unverified: a real lead's first turn on a real account,
+and whether what it pins is worth doing; role files written before this still say "say so and
+wait", which the first turn overrides but a role started by hand from + doesn't.
