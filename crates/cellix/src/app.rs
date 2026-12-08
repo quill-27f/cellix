@@ -12004,44 +12004,24 @@ impl App {
         }
     }
 
+    /// The Brief's Schedule work: the recommendations become to-dos pinned to the approved
+    /// revision, and Manage harness opens on them, to give each out under To assign with a
+    /// press, in place of a terminal asking for `confirm` once a to-do.
     pub(crate) fn schedule_brief(&mut self, revision: String, ids: Vec<String>) {
-        let mut args = vec!["schedule-brief".into(), revision];
-        args.extend(ids);
-        self.project_harness_terminal("Schedule work", &args);
-    }
-
-    fn project_harness_terminal(&mut self, name: &str, args: &[String]) -> Option<u64> {
-        #[cfg(not(test))]
-        let own = crate::hold::own_program();
-        // A test's own program is its test binary, which would take `harness setup` for
-        // names of tests to run: it has a stand-in, or nothing starts.
-        #[cfg(test)]
-        let own = (self.agent_program.clone().map(PathBuf::from))
-            .ok_or_else(|| io::Error::other("no stand-in for Cellix in a test"));
-        let result = own.and_then(|program| {
-            let program = program.into_os_string().into_string().map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Cellix's executable path isn't UTF-8",
-                )
-            })?;
-            let mut argv = vec![program, "harness".into()];
-            argv.extend_from_slice(args);
-            let root = self.workspace.root().to_path_buf();
-            self.dock.open = true;
-            self.spawn_session(name, &argv, &[], &root, None)
-        });
-        match result {
-            Ok(index) => {
-                let serial = self.dock.sessions[index].serial();
-                self.dock.sessions[index].printed = Some(Vec::new());
-                self.show_started_session(name, index);
-                Some(serial)
+        let root = self.workspace.root().to_path_buf();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        match crate::compass::request_recommendations(&root, &revision, &ids) {
+            Ok(_) => {
+                self.open_manage_page();
+                if let Some(page) = &mut self.setup_page {
+                    let said = match ids.len() {
+                        1 => "Made a to-do of it: give it out under To assign.".to_string(),
+                        n => format!("Made {n} to-dos of them: give them out under To assign."),
+                    };
+                    page.note = Some((said, false));
+                }
             }
-            Err(error) => {
-                self.say(format!("Could not start {name}: {error}"));
-                None
-            }
+            Err(error) => self.say(error.to_string()),
         }
     }
 

@@ -161,6 +161,8 @@ pub enum Hit {
     TeamTick(String),
     TeamAgent(String, &'static str),
     OpenTeam,
+    /// To assign's: give a pinned to-do, by its id, to the session that takes it.
+    Assign(String),
     Confirm,
     CancelAsk,
 }
@@ -177,6 +179,9 @@ pub struct Manage {
     /// The last pause or resume: whether it paused, its reason and when.
     pub last_change: Option<(bool, String, u64)>,
     pub lead: Option<String>,
+    /// Whether who leads is recorded, as starting the lead or moving it records it: work is
+    /// given out only by a recorded lead.
+    pub lead_recorded: bool,
     /// The first agent after the lead that the harness falls back to.
     pub fallback: Option<String>,
     /// The coordination record's sequence, which a change is made against.
@@ -189,6 +194,26 @@ pub struct Manage {
     pub cost: Option<f64>,
     /// What the evaluation suggests changing, in its words.
     pub suggestions: Vec<String>,
+    /// Work pinned to this revision that can be given out now.
+    pub work: Vec<Work>,
+}
+
+/// A to-do pinned to the approved harness that nobody has, and the stage it's at, as
+/// `harness_revisions::manage::read` finds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub task: String,
+    pub title: String,
+    /// The workflow's stage and the role whose it is; None for work the lead does itself.
+    pub stage: Option<String>,
+    pub role: Option<String>,
+    /// Taken by a session of its own, apart from the lead's.
+    pub separate: bool,
+    /// Done by the lead's own helpers, which it has to be able to start.
+    pub delegate: bool,
+    pub capabilities: Vec<String>,
+    /// The providers the role would rather run on, first first.
+    pub preferred: Vec<String>,
 }
 
 /// An agent the harness can use, with what was last said of it.
@@ -233,6 +258,12 @@ pub enum Ask {
     StartOver,
     /// Take the harness off and work without one.
     Remove,
+    /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names.
+    Assign {
+        work: Work,
+        leader: String,
+        worker: String,
+    },
 }
 
 impl Hit {
@@ -1283,7 +1314,8 @@ fn foot_rows(page: &Page, area: Rect, measure: &dyn Measure) -> u16 {
         return match &page.ask {
             Some(ask) => {
                 let (question, does, _, _) = ask_words(page, ask);
-                FOOT_ROWS + 1 + wrapped(&question, width - 2) + wrapped(&does, width)
+                let why = u16::from(!matches!(ask, Ask::Assign { .. }));
+                FOOT_ROWS + why + wrapped(&question, width - 2) + wrapped(&does, width)
             }
             None => FOOT_ROWS,
         };
@@ -2560,6 +2592,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .unwrap_or(0);
     let column = value.max(x + longest + 2);
     r = team_rows(pen, page, (x, right), r, column);
+    r = work_rows(pen, m, (x, right), r);
 
     // The agents it can use.
     pen.heading((x, r), "Agents it can use", right);
@@ -2704,13 +2737,43 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
         size,
         ..Font::default()
     };
+    // The room words take, in columns: never fewer than their letters, so their cells, which
+    // the screen's text reads, never run into what's beside them.
     let width = |pen: &Pen, text: &str, size| {
+        let letters = text.chars().count() as u16;
         if pen.cells() {
-            text.chars().count() as u16
+            letters
         } else {
-            pen.measure.width(text, font(size)).ceil() as u16
+            (pen.measure.width(text, font(size)).ceil() as u16).max(letters)
         }
     };
+    // What's at a row's right end takes this much room, the two cells before it with it.
+    let reserved = |pen: &Pen, role: &TeamRole| -> u16 {
+        if role.running {
+            let words = role.agent.map_or("running".to_string(), |a| {
+                format!("running in {}", self::agent(a))
+            });
+            width(pen, &words, NOTE) + 2
+        } else if role.lead {
+            role.agent
+                .map_or(width(pen, "no lead installed", NOTE) + 2, |id| {
+                    agent(id).chars().count() as u16 + 4
+                })
+        } else if page.team_agents.is_empty() {
+            0
+        } else {
+            (page.team_agents.iter())
+                .map(|id| pen.choice_width(agent(id)))
+                .sum::<u16>()
+                + 2
+        }
+    };
+    // Each says what it does beside its name, or, where one wouldn't fit there, every one on
+    // a line of its own under its name: one way for the whole section.
+    let beside = page.team.iter().all(|role| {
+        role.does.is_empty()
+            || does_at + width(pen, &role.does, NOTE) <= right.saturating_sub(reserved(pen, role))
+    });
     for role in &page.team {
         // The right first: running, the lead's agent as Who leads shows it, or the agents to
         // pick from.
@@ -2784,12 +2847,11 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
                 stop,
             )
         };
-        // What it does: beside it where it fits whole, else on a quiet line of its own under
-        // the name, so it's never cut to a word.
+        // What it does: beside it, or on a quiet line of its own under the name, so it's
+        // never cut to a word.
         let from = does_at.max(end + 2);
-        let wide = width(pen, &role.does, NOTE);
         if role.does.is_empty() {
-        } else if from + wide <= stop {
+        } else if beside {
             pen.words((from, r), &role.does, (quiet, false, NOTE), stop);
         } else {
             r += 1;
@@ -2807,8 +2869,11 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
         1 => Some("Open 1 session".to_string()),
         n => Some(format!("Open {n} sessions")),
     };
-    // A row clear of the rows above, so the button doesn't stand in their column of boxes.
-    r += 1;
+    // A row clear of the rows above where there's a button, so it doesn't stand in their
+    // column of boxes; the words alone follow the rows.
+    if button.is_some() {
+        r += 1;
+    }
     let stop = match &button {
         Some(label) => {
             let wide = pen.button_width(label);
@@ -2829,6 +2894,71 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
     };
     let rows = pen.para((x, r), words, (quiet, NOTE), stop);
     r + rows + 1
+}
+
+/// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
+/// and who takes it, with a button to give it out. Nothing where there's none. Gives the
+/// row after it.
+fn work_rows(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+    if m.work.is_empty() {
+        return r;
+    }
+    pen.heading((x, r), "To assign", right);
+    r += 1;
+    let fg = pen.theme.text.fg;
+    let quiet = pen.quiet();
+    let label = "Assign…";
+    let wide = pen.button_width(label);
+    for work in &m.work {
+        pen.button(
+            (right.saturating_sub(wide), r),
+            label,
+            Weight::Quiet,
+            Hit::Assign(work.task.clone()),
+        );
+        // Who takes it ends two cells before the button: the lead's agent with its mark, as
+        // Team shows it, or the stage and its role.
+        let stop = right.saturating_sub(wide + 2);
+        let font = |size| Font {
+            size,
+            ..Font::default()
+        };
+        let who_at = match (work.separate, &work.stage, &work.role, m.lead.as_deref()) {
+            (true, Some(stage), Some(role), _) => {
+                let who = format!("{stage} · {}", crate::roles::title(role));
+                pen.words_right((stop, r), &who, (quiet, NOTE));
+                let letters = who.chars().count() as u16;
+                let ink = (pen.measure.width(&who, font(NOTE)).ceil() as u16).max(letters);
+                stop.saturating_sub(if pen.cells() { letters } else { ink })
+            }
+            (_, _, _, Some(id)) => {
+                let name = agent(id);
+                let cell = stop.saturating_sub(name.chars().count() as u16);
+                let ink = if pen.cells() {
+                    f32::from(cell)
+                } else {
+                    f32::from(stop) - pen.measure.width(name, font(100))
+                };
+                let (icon, colour) = crate::agents::mark(id, pen.theme);
+                pen.icon((ink - 2.0, r), icon, colour, "•");
+                pen.say((ink, cell), r, name, (fg, false, 100), stop);
+                cell.saturating_sub(2)
+            }
+            _ => {
+                let who = "the lead";
+                pen.words_right((stop, r), who, (quiet, NOTE));
+                stop.saturating_sub(who.chars().count() as u16)
+            }
+        };
+        pen.words(
+            (x, r),
+            &work.title,
+            (fg, false, 100),
+            who_at.saturating_sub(2),
+        );
+        r += 1;
+    }
+    r + 1
 }
 
 /// What Manage harness asks before a change: the question, what it does, the words for its
@@ -2878,6 +3008,43 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             "Start over",
             "the project changed course",
         ),
+        Ask::Assign {
+            work,
+            leader,
+            worker,
+        } => {
+            let to = match &work.role {
+                Some(role) if worker != leader => {
+                    format!("{} in {worker}", crate::roles::title(role))
+                }
+                _ => format!("the lead, {leader}"),
+            };
+            let stage = work
+                .stage
+                .as_ref()
+                .map_or_else(String::new, |s| format!("Stage {s}. "));
+            let can = if work.delegate {
+                format!(" You confirm {leader} can start its own helpers.")
+            } else if work.capabilities.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " You confirm {worker} can supply {}.",
+                    work.capabilities.join(", ")
+                )
+            };
+            let hands = if worker == leader {
+                format!("{leader} takes it from its harness inbox.")
+            } else {
+                format!("{leader} hands it on and {worker} takes it from its inbox.")
+            };
+            (
+                format!("Give “{}” to {to}?", work.title),
+                format!("{stage}{hands}{can}"),
+                "Assign",
+                "",
+            )
+        }
         Ask::Remove => (
             format!("Remove {}'s harness?", page.name),
             "Its file, draft and unchanged roles are deleted and its record kept; started agents keep running.".into(),
@@ -2898,6 +3065,7 @@ fn ask_mark(pen: &Pen, ask: &Ask) -> (Icon, Rgb, &'static str) {
             let (icon, colour) = crate::agents::mark(id, pen.theme);
             (icon, colour, "•")
         }
+        Ask::Assign { .. } => (Icon::Send, pen.theme.accent, "➤"),
     }
 }
 
@@ -2927,15 +3095,20 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     pen.icon((f32::from(x), 1), icon, colour, fallback);
     let mut r = 1 + pen.para((x + 2, 1), &question, (fg, 100), right);
     r += pen.para((x, r), &does, (quiet, NOTE), right);
-    let (value, _) = manage_columns(x, right);
-    let value = if value == x { x + 5 } else { value };
-    label(pen, (x, r), "Why", false);
-    pen.field(
-        (value, r),
-        right - value,
-        (&page.reason, hint),
-        Hit::Field(Field::Reason),
-    );
+    // Giving work out keeps no reason: the scheduler records who and what.
+    if !matches!(ask, Ask::Assign { .. }) {
+        let (value, _) = manage_columns(x, right);
+        let value = if value == x { x + 5 } else { value };
+        label(pen, (x, r), "Why", false);
+        pen.field(
+            (value, r),
+            right - value,
+            (&page.reason, hint),
+            Hit::Field(Field::Reason),
+        );
+    } else {
+        r = r.saturating_sub(1);
+    }
     // Taking the harness away is said in the error's colour, as nothing else here is.
     let weight = if *ask == Ask::Remove {
         Weight::Danger

@@ -5028,6 +5028,21 @@ running instead (the lead by its `harness-lead-` tab, the others by the tabs Tea
 `Agents::team_tabs`), so a press never opens one twice. Opening sessions assigns nothing:
 work is still the person's to give out.
 
+**To assign** lists the to-dos pinned to the approved revision that nobody has (no binding,
+or one let go), still as pinned and open, whose workflow stage, where one is linked, is ready
+(`manage::read`'s `work`). **Assign…** asks in the foot, with no reason box (the scheduler keeps
+who and what, not why), who takes it: the recorded lead's live tab (a `harness-lead-` one
+first), and for a stage of its own the tab Team opened for that role, else one of the role's
+preferred agents, else any other agent not marked unavailable. A lead only preferred, never
+recorded, can't delegate (`leadership::permits_binding`), so the page says to open the lead
+first, which records it. The foot's button is the person's confirmation that
+`cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
+both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
+ready to pull (`scheduler::prepare`, `schedule`). It sends the worker no turn: it takes the
+work the next time it reads its inbox. The Brief's **Schedule work** now pins its
+recommendations (`compass::request_recommendations`) and opens Manage harness on them, in
+place of a terminal tab of `cellix harness schedule-brief`, which stays for terminals.
+
 Its last section, **Replace or remove** (asked for 8 December 2026: start from scratch, with
 the agent re-reading the project or the questions, or take the harness away entirely), asks
 in the foot the same way. Both take the harness off through `manage::remove`, against the

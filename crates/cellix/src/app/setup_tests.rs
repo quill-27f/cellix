@@ -917,3 +917,92 @@ fn manage_harness_opens_the_ticked_roles_with_one_press() {
         "{note:?}"
     );
 }
+
+/// Manage harness lists the work pinned to the approved harness under To assign, and its
+/// Assign… asks in the foot who takes it, with no reason to type: the lead's session, which
+/// has to be open first. (Giving it out needs sessions the broker holds, which the real
+/// binary's test, `a_pinned_to_do_is_given_to_the_lead_from_manage_harness`, has.)
+#[cfg(unix)]
+#[test]
+fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Who takes it: the lead's agent, as Team shows it.
+    let grid = screen(&app);
+    let row = grid.row_text(place(&grid, "Calibrate the scale").1);
+    assert!(row.contains("Claude Code"), "{row}");
+    // Nobody leads yet: starting the lead records who does.
+    press(&mut app, "[Assign…]");
+    let text = screen(&app).text();
+    assert!(text.contains("Open the lead from Team first"), "{text}");
+    assert!(app.setup_page.as_ref().unwrap().ask.is_none());
+    // Claude Code recorded as the lead, as starting it records: still nobody's open to take it.
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "[Assign…]");
+    let text = screen(&app).text();
+    assert!(text.contains("Open the lead first"), "{text}");
+    assert!(app.setup_page.as_ref().unwrap().ask.is_none());
+    // A Claude Code session open, the lead's agent: asked, with no box for a reason.
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "☐ Tester");
+    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    click(&mut app, (x + 1, y));
+    press(&mut app, "[Open 1 session]");
+    assert_eq!(app.dock.sessions.len(), 1);
+    let name = app.dock.sessions[0].called().unwrap().to_string();
+    press(&mut app, "[Assign…]");
+    let text = screen(&app).text();
+    assert!(
+        text.contains(&format!("Give “Calibrate the scale” to the lead, {name}?")),
+        "{text}"
+    );
+    assert!(text.contains("takes it from its harness inbox"), "{text}");
+    assert!(!text.contains("Why"), "no reason to give: {text}");
+    // Escape lets it go, giving nothing out.
+    key(&mut app, Key::Esc);
+    assert!(app.setup_page.as_ref().unwrap().ask.is_none());
+    assert!(
+        crate::harness_revisions::scheduler::for_task(&root, &task)
+            .unwrap()
+            .is_none()
+    );
+}

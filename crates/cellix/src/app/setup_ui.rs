@@ -113,6 +113,15 @@ impl App {
         let (Some(ask), Some(manage)) = (page.ask.clone(), page.manage.clone()) else {
             return;
         };
+        if let Ask::Assign {
+            work,
+            leader,
+            worker,
+        } = &ask
+        {
+            self.assign_work(work, leader, worker);
+            return;
+        }
         #[cfg(unix)]
         let done =
             crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text());
@@ -152,6 +161,123 @@ impl App {
                 page.note = Some((why, true));
                 page.focus = Some(SetupHit::Field(Field::Reason));
             }
+        }
+    }
+
+    /// Asks in the foot about giving `task` out, to the sessions here that would take it: the
+    /// lead's tab, and for a stage of its own the tab Team opened for its role, else one of
+    /// the role's preferred agents, else any other agent not marked unavailable. Says what to
+    /// open first where there's none.
+    fn ask_assign(&mut self, task: &str) {
+        let Some(page) = &self.setup_page else {
+            return;
+        };
+        let Some(manage) = &page.manage else {
+            return;
+        };
+        let Some(work) = manage.work.iter().find(|w| w.task == task).cloned() else {
+            return;
+        };
+        if !manage.lead_recorded {
+            let said = "Open the lead from Team first: starting it records who leads, who gives the work out.";
+            if let Some(page) = &mut self.setup_page {
+                page.note = Some((said.into(), true));
+            }
+            return;
+        }
+        let live = |s: &&crate::dock::Session| !s.exited && s.member.is_some();
+        let kind = |s: &crate::dock::Session| s.member.as_ref().map(|m| m.kind.clone());
+        let lead = manage.lead.clone();
+        let leader = (self.dock.sessions.iter().filter(live))
+            .filter(|s| lead.is_some() && kind(s) == lead)
+            .max_by_key(|s| s.called().is_some_and(|n| n.starts_with("harness-lead-")))
+            .and_then(|s| s.called().map(str::to_string));
+        let Some(leader) = leader else {
+            let lead = lead.as_deref().map_or("the lead", setup::agent_name);
+            let said = format!("Open the lead first: {lead}, ticked in Team, then Open.");
+            if let Some(page) = &mut self.setup_page {
+                page.note = Some((said, true));
+            }
+            return;
+        };
+        let worker = if work.separate {
+            let unavailable: Vec<&str> = (manage.agents.iter())
+                .filter(|a| a.available == Some(false))
+                .map(|a| a.id.as_str())
+                .collect();
+            let others: Vec<&crate::dock::Session> = (self.dock.sessions.iter().filter(live))
+                .filter(|s| s.called() != Some(leader.as_str()))
+                .filter(|s| kind(s).is_some_and(|k| !unavailable.contains(&k.as_str())))
+                .collect();
+            let opened = |s: &&&crate::dock::Session| {
+                (self.agents.team_tabs.iter()).any(|(stem, serial, _)| {
+                    Some(stem) == work.role.as_ref() && *serial == s.serial()
+                })
+            };
+            let preferred =
+                |s: &&&crate::dock::Session| kind(s).is_some_and(|k| work.preferred.contains(&k));
+            let picked = (others.iter().find(opened))
+                .or_else(|| others.iter().find(preferred))
+                .or_else(|| others.first());
+            match picked.and_then(|s| s.called()) {
+                Some(name) => name.to_string(),
+                None => {
+                    let role = work
+                        .role
+                        .as_deref()
+                        .map_or("its role".into(), crate::roles::title);
+                    let said = format!("Open the {role} first, in Team, then assign it.");
+                    if let Some(page) = &mut self.setup_page {
+                        page.note = Some((said, true));
+                    }
+                    return;
+                }
+            }
+        } else {
+            leader.clone()
+        };
+        if let Some(page) = &mut self.setup_page {
+            page.ask = Some(Ask::Assign {
+                work,
+                leader,
+                worker,
+            });
+            page.note = None;
+            page.focus = Some(SetupHit::Confirm);
+        }
+    }
+
+    /// Gives the work out with the sessions the foot named, if they're still here; says what
+    /// came of it and reads the harness again.
+    fn assign_work(&mut self, work: &crate::setup_page::Work, leader: &str, worker: &str) {
+        let find = |name: &str| {
+            (self.dock.sessions.iter()).find(|s| !s.exited && s.called() == Some(name))
+        };
+        let root = self.workspace.root().to_path_buf();
+        #[cfg(unix)]
+        let done = match (find(leader), find(worker)) {
+            (Some(a), Some(b)) => crate::harness_revisions::manage::assign(&root, work, a, b),
+            _ => Err("Not assigned: a session it named has gone. Assign it again.".into()),
+        };
+        #[cfg(not(unix))]
+        let done: Result<String, String> = {
+            let _ = (work, leader, worker, &find, &root);
+            Err("Assigning work needs Unix, as the harness's broker does".into())
+        };
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        match done {
+            Ok(said) => {
+                #[cfg(unix)]
+                if let Ok(read) = crate::harness_revisions::manage::read(&root) {
+                    page.manage = Some(read);
+                }
+                page.ask = None;
+                page.focus = None;
+                page.note = Some((said, false));
+            }
+            Err(why) => page.note = Some((why, true)),
         }
     }
 
@@ -895,6 +1021,7 @@ impl App {
             }
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
+            SetupHit::Assign(task) => self.ask_assign(&task),
             SetupHit::StartOver => self.ask_manage(Ask::StartOver),
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {

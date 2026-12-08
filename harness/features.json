@@ -10533,5 +10533,26 @@
     "title": "Manage harness's Team opens the ticked roles with one press, each in the agent picked for it, the lead through the broker, never one already running",
     "test": "manage_harness_opens_the_ticked_roles_with_one_press",
     "passes": true
+  },
+  {
+    "id": "manage-harness-assign-ask",
+    "milestone": 15,
+    "title": "Manage harness lists work pinned to the approved harness under To assign, and Assign… asks in the foot who takes it, the recorded lead's session open first",
+    "test": "manage_harness_asks_who_takes_the_work_pinned_to_it",
+    "passes": true
+  },
+  {
+    "id": "manage-harness-assign",
+    "milestone": 15,
+    "title": "Assign on Manage harness gives a pinned to-do to the sessions the broker's host holds, as native schedule does once confirmed, with no terminal prompt",
+    "test": "a_pinned_to_do_is_given_to_the_lead_from_manage_harness",
+    "passes": true
+  },
+  {
+    "id": "brief-schedule-in-app",
+    "milestone": 15,
+    "title": "The Brief's Schedule work pins its recommendations and opens Manage harness to give them out, in place of a terminal asking to confirm",
+    "test": "scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness",
+    "passes": true
   }
 ]

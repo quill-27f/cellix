@@ -8195,3 +8195,213 @@ fn reach_activation(setup: &mut Screen) {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// Manage harness gives a pinned to-do to the lead, as `cellix harness native schedule` does
+/// once it's confirmed, without a terminal's prompt: Team opens a Claude Code session the
+/// broker's host holds, To assign's Assign… asks who takes it, and its button records the
+/// assignment the lead's inbox then shows. The agents are stand-ins that only sleep.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join("README.md"), "# Scale\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // Short, for the hosts' sockets.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    for program in ["claude", "codex"] {
+        let file = tools.path().join(program);
+        std::fs::write(&file, "#!/bin/sh\nexec sleep 300\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cellix = Path::new(bin).parent().unwrap();
+    let path = std::env::join_paths([
+        tools.path(),
+        cellix,
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])
+    .unwrap();
+    let path = std::path::PathBuf::from(path);
+    let env = [
+        ("HOME", home.path()),
+        ("PATH", path.as_path()),
+        ("XDG_CACHE_HOME", cache.path()),
+    ];
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .arg("harness")
+            .args(args)
+            .envs(env)
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        screen.wait_end().success()
+    };
+    let proposal = json(&[
+        "preview",
+        "--objective",
+        "Check the scale",
+        "--module",
+        "engineering",
+        "--lead",
+        "claude",
+    ]);
+    std::fs::create_dir_all(root.join(".cellix")).unwrap();
+    std::fs::write(
+        root.join(cellix::harness::FILE_NAME),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    assert!(confirm(&["approve"], "approve"));
+    let revision = json(&["revisions"])["head"].as_str().unwrap().to_string();
+    assert!(confirm(
+        &[
+            "transfer",
+            "0",
+            &revision,
+            "lead",
+            "claude",
+            "Select the local lead"
+        ],
+        "confirm"
+    ));
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    json(&["pin", &task, &revision]);
+
+    let mut screen = Screen::start_with(&root, &[], &env);
+    screen.wait_for("README.md");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Manage project");
+    screen.wait_for("Harness: Manage project");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for("TO ASSIGN");
+    // A Claude Code session, the lead's agent, opened from Team.
+    click_on(&mut screen, "☑ Project lead");
+    screen.wait_for("☐ Project lead");
+    click_on(&mut screen, "☐ Tester");
+    screen.wait_for("[Open 1 session]");
+    click_on(&mut screen, "[Open 1 session]");
+    screen.wait_for("running in Claude Code");
+    click_on(&mut screen, "[Assign…]");
+    screen.wait_for("Give “Calibrate the scale” to the lead");
+    click_on(&mut screen, "[Assign]");
+    screen.wait_for("Gave “Calibrate the scale”");
+    let shown = json(&["native", "show", &task]);
+    assert_eq!(shown["state"], "delegated", "{shown}");
+    assert_eq!(shown["leader"]["provider"], "claude", "{shown}");
+    assert_eq!(
+        shown["leader"], shown["worker"],
+        "the lead does it: {shown}"
+    );
+}
+
+/// The Brief's Schedule work, in the app, makes the recommendation a to-do pinned to the
+/// approved revision and opens Manage harness on it under To assign, to give out with a
+/// press: no terminal tab asks to type confirm, as `cellix harness schedule-brief` does.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
+    use serde_json::Value;
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join("README.md"), "# Baseline\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("HOME", home.path()), ("XDG_CACHE_HOME", cache.path())];
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cli = |args: &[&str]| {
+        Command::new(bin)
+            .args(args)
+            .envs(env)
+            .current_dir(&root)
+            .output()
+            .unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let proposal = cellix::harness::preview("Check the baseline", &[], &[], None).unwrap();
+    cellix::harness::save(&root, &proposal).unwrap();
+    let mut approve = Screen::start_with(&root, &["harness", "approve"], &env);
+    approve.wait_for("Type approve");
+    approve.send(b"approve\r");
+    approve.wait_exit();
+    assert!(cli(&["harness", "track"]).status.success());
+    let revision = json(&["harness", "revisions"])["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut screen = Screen::start_with(&root, &[], &env);
+    screen.wait_for("README.md");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Track this workspace");
+    screen.wait_for("Compass: Track this workspace");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for("THIS PROJECT");
+    click_on(&mut screen, "Brief");
+    screen.wait_for("Recommendations");
+    // The recommendations are under the fold of a 30-row terminal: the wheel brings them up.
+    let (x, y) = place_of(&screen, "Recommendations");
+    for _ in 0..12 {
+        screen.send(format!("\x1b[<65;{};{}M", x + 2, y + 1).as_bytes());
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    screen.wait_for("[Schedule work]");
+    click_on(&mut screen, "[Schedule work]");
+    screen.wait_for("Made a to-do of it");
+    screen.wait_for("TO ASSIGN");
+    let text = screen.contents();
+    assert!(text.contains("[Assign…]"), "{text}");
+    assert!(!text.contains("Type confirm"), "no terminal asks: {text}");
+    let report = json(&["compass", "brief", ".", "--json"]);
+    let states = report["recommendation_states"].as_object().unwrap();
+    assert_eq!(states.len(), 1, "{report}");
+    let (id, _) = states.iter().next().unwrap();
+    let history = json(&["harness", "revisions"]);
+    assert_eq!(
+        history["head"].as_str(),
+        Some(revision.as_str()),
+        "{history}"
+    );
+    let pinned = cli(&["harness", "native", "show", &format!("brief-{id}")]);
+    assert!(
+        pinned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
+}

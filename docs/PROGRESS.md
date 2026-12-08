@@ -7231,3 +7231,26 @@ description that doesn't fit beside its role on a line of its own). Test:
 `manage_harness_opens_the_ticked_roles_with_one_press`. Unverified: the running state and
 the lead started through a real broker, which no tour picture or App test shows (the test
 proves the lead goes to the broker, which isn't there in a test); the light theme.
+
+## 2026-12-08: Work is given out from Manage harness, not a terminal prompt
+
+The second half of the person's request: with the roles open, each stage still needed
+`cellix harness native schedule` and a typed confirm. Manage harness's To assign lists the
+to-dos pinned to the approved harness that nobody has, and Assign… asks in the foot which open
+session takes each (the recorded lead's, or for a stage of its own the role's tab Team opened),
+naming any capability the role needs; its button records the binding as the CLI does once
+confirmed. It still needs the lead recorded and open (starting it from Team records it), and it
+sends the worker no turn: the worker takes it from its inbox the next time it looks. The
+Brief's Schedule work, which opened a terminal tab asking for confirm once a to-do, now pins
+the recommendations and opens this page on them. Tests:
+`manage_harness_asks_who_takes_the_work_pinned_to_it` (App), and the real binary's
+`a_pinned_to_do_is_given_to_the_lead_from_manage_harness` and
+`scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness`; tour scene 269. Not
+covered by a test: a stage given to a separate session in a git worktree, where the scheduler
+reserves checkouts, which `parallel_stage_assignments_…` covers for the CLI. Open: choosing
+among several sessions that could take a stage (the page picks one by the rule above), and
+whether to nudge the worker's tab when work is assigned, which the scheduler's record of
+"0 additional provider turns" rules out today. The ui-expert's review of To assign was applied
+(a send icon for the question, not one like a checkbox; one layout for all of Team's
+descriptions; the lead's agent shown as Team shows it); left open from it: a focused button's
+ring stands 30 px from the button before it where two cells are 34 px, as on every page.

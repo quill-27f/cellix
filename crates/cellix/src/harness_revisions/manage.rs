@@ -5,7 +5,7 @@
 //! person's confirmation, as typing `confirm` is in the terminal.
 use super::leadership::{self, Action, Availability, Request};
 use super::{History, evaluation, run_control};
-use crate::setup_page::{AgentState, Ask, Manage};
+use crate::setup_page::{AgentState, Ask, Manage, Work};
 use std::path::Path;
 
 /// The agents a harness is offered: Claude Code and Codex, as setup offers them as leads.
@@ -21,6 +21,7 @@ pub fn read(root: &Path) -> Result<Manage, String> {
     let revision = history.revision(&id).map_err(|e| e.to_string())?;
     let status = leadership::status(&history.coordination);
     let strategy = &revision.proposal.strategy;
+    let lead_recorded = status.lead.is_some();
     let lead = status
         .lead
         .map(str::to_owned)
@@ -92,6 +93,7 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         paused,
         last_change,
         lead,
+        lead_recorded,
         fallback,
         sequence,
         agents,
@@ -100,6 +102,98 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         accepted: evaluation.workloads_with_recorded_acceptance,
         cost: evaluation.paid_cost_per_accepted_outcome,
         suggestions,
+        work: work(root, &history, &id),
+    })
+}
+
+/// The to-dos pinned to revision `head` that can be given out now: nobody has them (or the
+/// last assignment was let go), they're as they were pinned and open, and their stage, where
+/// the workflow links one, is ready. Each with the stage and role that takes it.
+fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
+    use super::scheduler::State;
+    use crate::harness::workflow::Execution;
+    let Ok(log) = super::work_log(root) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (task, pin) in &history.pins {
+        if pin.revision != head
+            || history
+                .binding(task)
+                .is_some_and(|b| b.state != State::Released)
+            || pin.work_blocker(&log, task).is_some()
+        {
+            continue;
+        }
+        // A stage that isn't ready yet, or a link gone wrong, isn't work to give out.
+        let Ok(step) = super::stages::eligible(root, history, task) else {
+            continue;
+        };
+        let title = (log.items.iter())
+            .find(|item| item.id == *task)
+            .map_or_else(|| pin.outcome.clone(), |item| item.text.clone());
+        let role = step.as_ref().map(|s| s.role);
+        found.push(Work {
+            task: task.clone(),
+            title,
+            stage: step.as_ref().map(|s| s.stage.to_string()),
+            role: role.map(|r| r.id.clone()),
+            separate: role.is_some_and(|r| r.execution == Execution::SeparateSession),
+            delegate: role.is_some_and(|r| r.execution == Execution::NativeDelegate),
+            capabilities: role
+                .map(|r| r.required_capabilities.clone())
+                .unwrap_or_default(),
+            preferred: role
+                .map(|r| r.preferred_providers.clone())
+                .unwrap_or_default(),
+        });
+    }
+    found
+}
+
+/// Gives `work` out as `cellix harness native schedule` does once it's confirmed: the lead's
+/// session and the worker's, read from this window's tabs, bound to the pinned to-do and
+/// made ready for the worker to pull. The press on the foot's button is the person's
+/// confirmation, the capabilities it names included. Says what was done.
+pub fn assign(
+    root: &Path,
+    work: &Work,
+    leader: &crate::dock::Session,
+    worker: &crate::dock::Session,
+) -> Result<String, String> {
+    use super::scheduler::{self, Constraints, Session};
+    History::read(root)
+        .and_then(|h| h.ensure_running())
+        .map_err(|e| format!("Not assigned: {e}."))?;
+    let observe = |session: &crate::dock::Session| {
+        Session::observed(session).map_err(|e| format!("Not assigned: {e}."))
+    };
+    let (a, b) = (observe(leader)?, observe(worker)?);
+    let mut declared = work.capabilities.clone();
+    if work.delegate && !declared.iter().any(|id| id == "native-subagents") {
+        declared.push("native-subagents".into());
+    }
+    let constraints = Constraints {
+        dependencies: Vec::new(),
+        required_capabilities: work.capabilities.clone(),
+        operator_declared_capabilities: declared,
+    };
+    let grant = scheduler::prepare(root, &work.task, a.clone(), b.clone(), constraints)
+        .map_err(|e| format!("Not assigned: {e}."))?;
+    scheduler::schedule(root, grant, a, b).map_err(|e| format!("Not assigned: {e}."))?;
+    Ok(if leader.called() == worker.called() {
+        format!(
+            "Gave “{}” to {}: it's in its harness inbox.",
+            work.title,
+            leader.called().unwrap_or("the lead")
+        )
+    } else {
+        format!(
+            "Gave “{}” to {}: {} hands it on from its harness inbox.",
+            work.title,
+            worker.called().unwrap_or("the worker"),
+            leader.called().unwrap_or("the lead")
+        )
     })
 }
 
@@ -131,6 +225,7 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
     let name = crate::harness_setup::agent_name;
     match ask {
         Ask::StartOver | Ask::Remove => remove(root, manage, reason),
+        Ask::Assign { .. } => Err("Work is given out with its sessions, not a reason.".into()),
         Ask::Pause => run_control::record(root, &id, reason, None)
             .map(|_| "Paused. No new work goes out until it's resumed.".to_string())
             .map_err(|e| e.to_string()),

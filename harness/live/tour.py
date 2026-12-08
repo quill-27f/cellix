@@ -2368,6 +2368,7 @@ def compass_scenes(scratch):
              "254-project-harness-management", "255-project-harness-management-narrow",
              "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
+             "269-manage-harness-assign-ask",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2510,7 +2511,8 @@ def compass_scenes(scratch):
                                               "254-project-harness-management", "255-project-harness-management-narrow",
                                               "263-manage-harness-pause-ask", "264-manage-harness-72",
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
-                                              "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72"}:
+                                              "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
+                                              "269-manage-harness-assign-ask"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2575,6 +2577,15 @@ def approved_brief_scene(scratch, brief):
     state = json.loads(subprocess.check_output([*cli, "revisions"], cwd=root, env=env))
     confirm(["transfer", "0", state["head"], "warehouse-takeover", "codex",
              "Continue invoice validation"], "confirm")
+    # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
+    # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
+    with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:
+        log.write(json.dumps({"kind": "add", "at": 1796721195829, "id": "7dce4648dc0",
+                              "text": "Reconcile the March invoices", "owner": "you",
+                              "source": "you", "parent": None, "active": "", "description": "",
+                              "comment": None, "number": 1}) + "\n")
+    subprocess.run([*cli, "pin", "7dce4648dc0", state["head"]], cwd=root, env=env, check=True,
+                   stdout=subprocess.DEVNULL)
     draft("An unapproved objective")
     compass_home([root])
     shoot("243-compass-approved-brief",
@@ -2595,6 +2606,22 @@ def approved_brief_scene(scratch, brief):
           [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
            ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
           cwd=root, size="72x44", expect="Move the lead from")
+    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the Tester
+    # (the lead itself would start through the broker), then Assign… asks who takes the to-do.
+    # The stand-in sleeps a while and ends, so no session stays for the scenes after.
+    tools = f"{scratch}/assign-bin"
+    os.makedirs(tools, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{tools}/{program}", "w") as f:
+            f.write("#!/bin/sh\nexec sleep 20\n")
+        os.chmod(f"{tools}/{program}", 0o755)
+    shoot("269-manage-harness-assign-ask",
+          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
+           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
+           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+           ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          expect="Give “Reconcile")
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
     ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]
