@@ -5015,6 +5015,19 @@ coordination sequence it read. Moving the lead records who leads and starts noth
 agent nobody has reported on counts as usable, as the scheduler has it, so its switch rests
 on. `cellix harness manage` stays for terminals, SSH and scripts, Unix-only like the broker.
 
+**Team** (asked for 8 December 2026: opening each role by hand was too much work) lists the
+approved workflow's roles, the lead first, then the project's, the person's and the built-in
+ones but the Harness Architect; a stage the lead's own helpers run isn't a tab and isn't
+listed. Each row is a checkbox (the workflow's roles ticked), what the role does, and the agent
+it opens in: Claude Code or Codex, as installed, picked beside it and kept machine-wide in
+`team_agents`, first from the role file's `agent:`. The lead's row shows the agent that leads:
+moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
+the lead through the broker as Approve starts it (`lead_start::request`, again after one that
+ended), the others with `start_role` and their files' words. A role already open says it's
+running instead (the lead by its `harness-lead-` tab, the others by the tabs Team opened,
+`Agents::team_tabs`), so a press never opens one twice. Opening sessions assigns nothing:
+work is still the person's to give out.
+
 Its last section, **Replace or remove** (asked for 8 December 2026: start from scratch, with
 the agent re-reading the project or the questions, or take the harness away entirely), asks
 in the foot the same way. Both take the harness off through `manage::remove`, against the

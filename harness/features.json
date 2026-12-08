@@ -10526,5 +10526,12 @@
     "title": "The Agents tab opens without waiting on git: its worktrees are listed off the main thread and come in when found",
     "test": "the_agents_tab_opens_before_its_worktrees_are_listed",
     "passes": true
+  },
+  {
+    "id": "manage-harness-team",
+    "milestone": 15,
+    "title": "Manage harness's Team opens the ticked roles with one press, each in the agent picked for it, the lead through the broker, never one already running",
+    "test": "manage_harness_opens_the_ticked_roles_with_one_press",
+    "passes": true
   }
 ]

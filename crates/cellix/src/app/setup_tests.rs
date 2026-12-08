@@ -822,3 +822,98 @@ fn manage_harness_removes_the_harness() {
         "{text}"
     );
 }
+
+/// Manage harness's Team opens the harness's roles with one press: the lead and the reviewer
+/// ticked, a role of the person's own not; each role's agent picked beside it and kept; the
+/// press opens those ticked that aren't open, each told its role, a role open already shows
+/// running and isn't opened twice, and the lead starts as the approved harness's lead,
+/// through the broker, not as a tab of its own.
+#[cfg(unix)]
+#[test]
+fn manage_harness_opens_the_ticked_roles_with_one_press() {
+    use super::start::tests::{heard, stand_in};
+    let _home = Home::new();
+    let (dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    let file = stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    for words in [
+        "TEAM",
+        "☑ Project lead",
+        "implement, remediate",
+        "☑ Reviewer",
+        "☐ Tester",
+        "[Open 2 sessions]",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Harness Architect"), "{text}");
+    // The lead opens in the agent that leads; the others pick theirs.
+    let grid = screen(&app);
+    let lead_row = grid.row_text(place(&grid, "☑ Project lead").1);
+    assert!(lead_row.contains("Claude Code"), "{lead_row}");
+    assert!(!lead_row.contains("Codex"), "{lead_row}");
+
+    // Only the reviewer, in Codex.
+    press(&mut app, "☑ Project lead");
+    assert!(screen(&app).text().contains("[Open 1 session]"));
+    let (x, y) = on_row(&screen(&app), "☑ Reviewer", "Codex");
+    click(&mut app, (x + 1, y));
+    assert_eq!(
+        app.settings.team_agents.get("reviewer").map(String::as_str),
+        Some("codex"),
+        "kept for every session"
+    );
+    press(&mut app, "[Open 1 session]");
+    assert_eq!(app.dock.sessions.len(), 1);
+    assert_eq!(app.dock.sessions[0].name, "Codex");
+    let said = heard(&mut app, &file);
+    assert!(said.contains("the reviewer role"), "told its role: {said}");
+    let text = screen(&app).text();
+    assert!(text.contains("Opened Reviewer in Codex."), "{text}");
+    assert!(text.contains("running in Codex"), "{text}");
+    assert!(text.contains("Tick a role to open it"), "{text}");
+    assert!(!text.contains("☑ Reviewer"), "open already: {text}");
+
+    // A role ticked after: only it opens, not the reviewer again.
+    press(&mut app, "☐ Tester");
+    press(&mut app, "[Open 1 session]");
+    assert_eq!(
+        app.dock.sessions.len(),
+        2,
+        "the reviewer wasn't opened twice"
+    );
+
+    // The lead starts through the broker as the harness's lead, not as a tab of Team's.
+    press(&mut app, "☐ Project lead");
+    press(&mut app, "[Open 1 session]");
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Starting Claude Code as the lead"),
+        "{}",
+        screen(&app).text()
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.setup_page.as_ref().unwrap().lead_start.is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the broker never answered"
+        );
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        app.dock.sessions.len(),
+        2,
+        "no tab of Team's own for the lead"
+    );
+    let note = &app.setup_page.as_ref().unwrap().note;
+    assert!(
+        note.as_ref().is_some_and(|(n, _)| n.contains("lead")),
+        "{note:?}"
+    );
+}

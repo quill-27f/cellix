@@ -7214,3 +7214,20 @@ Test: `the_agents_tab_opens_before_its_worktrees_are_listed`; tour scenes 13, 14
 and the worktree menu still reach their screens. Unverified: the delay on the person's machine
 after the change, since slow-frames.log has no timestamps to tie to a click. Next, if it's
 still slow: count changes in the background a few worktrees at a time, and skip prunable ones.
+
+## 2026-12-08: Manage harness's Team opens the roles with one press
+
+The person found starting each role by hand too much work and asked for one button over
+ticked roles, each with its agent. Team, on Manage harness, lists the approved workflow's
+roles (the lead first, ticked) and the other roles one can start (not ticked), with the
+agent each opens in, kept in `team_agents`. Open N sessions opens the lead through the broker,
+as Approve does, and the others in side-pane tabs with their role files' words; a role open
+already shows running and isn't opened again. It assigns nothing: that's the next change, to
+assign work from the page instead of `cellix harness native schedule`'s terminal prompt.
+Built without a Claude Design board, on the person's word to build it; the ui-expert reviewed
+it twice and its findings are fixed (checkboxes in place of toggle buttons, one description
+column shared with Agents it can use, the lead's agent shown as Who leads shows it, a
+description that doesn't fit beside its role on a line of its own). Test:
+`manage_harness_opens_the_ticked_roles_with_one_press`. Unverified: the running state and
+the lead started through a real broker, which no tour picture or App test shows (the test
+proves the lead goes to the broker, which isn't there in a test); the light theme.

@@ -157,6 +157,10 @@ pub enum Hit {
     OpenReview,
     StartOver,
     RemoveHarness,
+    /// Team's: tick a role by its file's name, pick the agent it opens in, open those ticked.
+    TeamTick(String),
+    TeamAgent(String, &'static str),
+    OpenTeam,
     Confirm,
     CancelAsk,
 }
@@ -195,6 +199,26 @@ pub struct AgentState {
     pub available: Option<bool>,
     /// The reason last given for it, and when.
     pub said: Option<(String, u64)>,
+}
+
+/// A role Manage harness's Team can open: the harness's own, then the project's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeamRole {
+    /// Its file's name without `.md`, which a pick is kept by.
+    pub stem: String,
+    pub name: String,
+    /// Its stages in the approved workflow, or what it says it does.
+    pub does: String,
+    /// The project lead, opened as the approved harness's lead through the broker, in the
+    /// agent that leads: moving the lead is what changes that.
+    pub lead: bool,
+    /// What it opens in: `claude` or `codex`; None where neither is installed.
+    pub agent: Option<&'static str>,
+    pub ticked: bool,
+    /// Open in a tab of the side pane already.
+    pub running: bool,
+    /// What the agent it opens in is told first: the role's file.
+    pub prompt: String,
 }
 
 /// A change Manage harness asks about in its foot before it's made.
@@ -316,6 +340,10 @@ pub struct Page {
     /// The change Manage harness is asking about, and the reason being typed for it.
     pub ask: Option<Ask>,
     pub reason: TextBox,
+    /// The roles Team can open, and the agents it offers them, installed, of Claude Code and
+    /// Codex.
+    pub team: Vec<TeamRole>,
+    pub team_agents: Vec<&'static str>,
 }
 
 impl Page {
@@ -348,6 +376,8 @@ impl Page {
             manage: None,
             ask: None,
             reason: TextBox::new(""),
+            team: Vec::new(),
+            team_agents: Vec::new(),
         }
     }
 
@@ -1041,6 +1071,59 @@ impl Pen<'_> {
     }
 
     /// A small icon, its left at `x`.
+    /// A checkbox and its words, one control: VS Code's 16 px box with round corners,
+    /// outlined when it's off and filled with a check when it's on, then the words in the
+    /// text's colour; `☐` or `☑` on cells. Gives the column after the words.
+    fn checkbox(&mut self, (x, r): (u16, u16), label: &str, on: bool, hit: Hit, stop: u16) -> u16 {
+        let font = Font {
+            size: 100,
+            ..Font::default()
+        };
+        let words = if self.cells() {
+            label.chars().count() as u16
+        } else {
+            (self.measure.width(label, font).ceil() as u16).max(1)
+        };
+        let width = (2 + words).min(stop.saturating_sub(x));
+        let focused = self.focused(&hit);
+        let hovered = self.spot((x, r), width, hit);
+        let theme = self.theme;
+        let border = if on || hovered {
+            theme.button
+        } else {
+            self.quiet()
+        };
+        let shown = Style {
+            painted: true,
+            ..self.style(if on { theme.button } else { border }, false)
+        };
+        let in_cells = self.cells();
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            grid.put_str(x, y, if on { "☑" } else { "☐" }, shown, x + 1);
+            if !in_cells {
+                // As tall as an agent's mark beside its name: a column and a half square,
+                // leaving half a column before the words.
+                let (w, h) = (1.5, 1.5 * 17.0 / 37.0);
+                let bounds = Bounds::cells(f32::from(x), f32::from(y) + (1.0 - h) / 2.0, w, h);
+                let fill = on.then_some(theme.button);
+                grid.panel(bounds, 8, fill, Some(border));
+                if on {
+                    grid.paint.push(cellix_render::Paint::Icon {
+                        bounds,
+                        icon: Icon::Check,
+                        color: theme.button_text,
+                    });
+                }
+            }
+        }
+        let fg = self.theme.text.fg;
+        self.words((x + 2, r), label, (fg, false, 100), stop);
+        if focused && let Some(y) = self.y(r) {
+            self.ring(Rect::new(x, y, width, 1));
+        }
+        x + width
+    }
+
     fn icon(&mut self, (x, r): (f32, u16), icon: Icon, color: Rgb, fallback: &str) {
         let Some(y) = self.y(r) else {
             return;
@@ -2468,6 +2551,16 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     }
     r += 1;
 
+    // Team's roles and the agents below say what each is on one column: the values', or
+    // past the longest name of either, in letters, so no name's cells run into it.
+    let longest = (m.agents.iter())
+        .map(|a| 2 + agent(&a.id).chars().count() as u16)
+        .chain(page.team.iter().map(|t| 2 + t.name.chars().count() as u16))
+        .max()
+        .unwrap_or(0);
+    let column = value.max(x + longest + 2);
+    r = team_rows(pen, page, (x, right), r, column);
+
     // The agents it can use.
     pen.heading((x, r), "Agents it can use", right);
     r += 1;
@@ -2481,7 +2574,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         .map(|a| agent(&a.id).chars().count() as u16)
         .max()
         .unwrap_or(0);
-    let status = value.max(x + 2 + longest + 2);
+    let status = column.max(value.max(x + 2 + longest + 2));
     for a in &m.agents {
         let stop = right.saturating_sub(track + 2);
         let (_, cell) = agent_named(pen, (x, r), &a.id, false, stop);
@@ -2593,6 +2686,149 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         r = at + pen.para((value, at), words, (second, NOTE), stop);
     }
     r
+}
+
+/// Manage harness's Team from row `r`: each role with a tick, what it does and the agent it
+/// opens in, or that it's running, and one button that opens every role ticked. Gives the
+/// row after it.
+fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, does_at: u16) -> u16 {
+    if page.team.is_empty() {
+        return r;
+    }
+    pen.heading((x, r), "Team", right);
+    r += 1;
+    let quiet = pen.quiet();
+    let green = pen.theme.git_added;
+    let fg = pen.theme.text.fg;
+    let font = |size| Font {
+        size,
+        ..Font::default()
+    };
+    let width = |pen: &Pen, text: &str, size| {
+        if pen.cells() {
+            text.chars().count() as u16
+        } else {
+            pen.measure.width(text, font(size)).ceil() as u16
+        }
+    };
+    for role in &page.team {
+        // The right first: running, the lead's agent as Who leads shows it, or the agents to
+        // pick from.
+        let stop = if role.running {
+            let words = match role.agent {
+                Some(agent) => format!("running in {}", self::agent(agent)),
+                None => "running".to_string(),
+            };
+            pen.words_right((right, r), &words, (green, NOTE));
+            right.saturating_sub(width(pen, &words, NOTE) + 2)
+        } else if role.lead {
+            match role.agent {
+                Some(id) => {
+                    // Its name ends on the column's edge, as the boxes' and buttons' do.
+                    let name = agent(id);
+                    let cell = right.saturating_sub(name.chars().count() as u16);
+                    let ink = if pen.cells() {
+                        f32::from(cell)
+                    } else {
+                        f32::from(right) - pen.measure.width(name, font(100))
+                    };
+                    let (icon, colour) = crate::agents::mark(id, pen.theme);
+                    pen.icon((ink - 2.0, r), icon, colour, "•");
+                    pen.say((ink, cell), r, name, (fg, false, 100), right);
+                    cell.saturating_sub(4)
+                }
+                None => {
+                    let words = "no lead installed";
+                    pen.words_right((right, r), words, (quiet, NOTE));
+                    right.saturating_sub(width(pen, words, NOTE) + 2)
+                }
+            }
+        } else if !page.team_agents.is_empty() {
+            let options: Vec<(String, bool, Hit)> = page
+                .team_agents
+                .iter()
+                .map(|id| {
+                    (
+                        agent(id).to_string(),
+                        role.agent == Some(*id),
+                        Hit::TeamAgent(role.stem.clone(), id),
+                    )
+                })
+                .collect();
+            let wide: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
+            let from = right.saturating_sub(wide);
+            pen.choices((from, r), &options, right);
+            from.saturating_sub(2)
+        } else {
+            right
+        };
+        // Then the role: its box to tick, or, open already, its agent's mark and its name.
+        let end = if role.running {
+            let mark = role.agent.unwrap_or("");
+            let (icon, colour) = crate::agents::mark(mark, pen.theme);
+            pen.icon((f32::from(x), r), icon, colour, "•");
+            pen.say(
+                (f32::from(x + 2), x + 2),
+                r,
+                &role.name,
+                (fg, false, 100),
+                stop,
+            )
+            .1
+        } else {
+            pen.checkbox(
+                (x, r),
+                &role.name,
+                role.ticked,
+                Hit::TeamTick(role.stem.clone()),
+                stop,
+            )
+        };
+        // What it does: beside it where it fits whole, else on a quiet line of its own under
+        // the name, so it's never cut to a word.
+        let from = does_at.max(end + 2);
+        let wide = width(pen, &role.does, NOTE);
+        if role.does.is_empty() {
+        } else if from + wide <= stop {
+            pen.words((from, r), &role.does, (quiet, false, NOTE), stop);
+        } else {
+            r += 1;
+            r += pen.para((x + 2, r), &role.does, (quiet, NOTE), right) - 1;
+        }
+        r += 1;
+    }
+    let count = page
+        .team
+        .iter()
+        .filter(|role| role.ticked && !role.running)
+        .count();
+    let button = match count {
+        0 => None,
+        1 => Some("Open 1 session".to_string()),
+        n => Some(format!("Open {n} sessions")),
+    };
+    // A row clear of the rows above, so the button doesn't stand in their column of boxes.
+    r += 1;
+    let stop = match &button {
+        Some(label) => {
+            let wide = pen.button_width(label);
+            pen.button(
+                (right.saturating_sub(wide), r),
+                label,
+                Weight::Primary,
+                Hit::OpenTeam,
+            );
+            right.saturating_sub(wide + 2)
+        }
+        None => right,
+    };
+    let words = if button.is_some() {
+        "You assign the work."
+    } else {
+        "Tick a role to open it."
+    };
+    let rows = pen.para((x, r), words, (quiet, NOTE), stop);
+    r + rows + 1
 }
 
 /// What Manage harness asks before a change: the question, what it does, the words for its

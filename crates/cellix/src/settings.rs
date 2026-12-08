@@ -90,6 +90,9 @@ pub struct Settings {
     /// Agents turned off, so they're offered nowhere: a built-in's by its command, a custom
     /// one's by the name given it.
     pub disabled_agents: Vec<String>,
+    /// The agent each role opens in from Manage harness's Team, by the role's file name:
+    /// `claude` or `codex`. Picked there, it's kept here for every session on the machine.
+    pub team_agents: HashMap<String, String>,
 }
 
 /// One of the person's own agent runners, from the `agents` setting: `command` runs the
@@ -196,6 +199,7 @@ impl Settings {
         self.remote_docs_mcp = other.remote_docs_mcp.or(self.remote_docs_mcp.take());
         self.agents.extend(other.agents);
         self.disabled_agents.extend(other.disabled_agents);
+        self.team_agents.extend(other.team_agents);
     }
 
     /// The words the user has said are right.

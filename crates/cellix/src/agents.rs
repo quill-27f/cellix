@@ -469,6 +469,9 @@ pub struct Agents {
     /// The folder to list again once the listing under way ends: asked for meanwhile, as after
     /// a worktree is made or taken away, which the listing under way may have missed.
     again: Option<PathBuf>,
+    /// The tabs Manage harness's Team opened, as the role's file name, the tab's serial and
+    /// the agent it runs: what tells Team a role is open already.
+    pub team_tabs: Vec<(String, u64, &'static str)>,
     /// Agents found running in this folder that haven't reported through a plugin.
     seen: Arc<Mutex<Vec<String>>>,
     /// The agents offered here, built-ins installed and the person's own runners, in order.
