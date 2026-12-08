@@ -33,6 +33,35 @@ pub fn write(root: &Path, revision: &str) -> io::Result<Vec<PathBuf>> {
     Ok(written)
 }
 
+/// The role files in `root` that are still as an approval in `history` wrote them, for any
+/// lead it may have had: what taking the harness off takes away with it. One the person
+/// changed is theirs, and isn't among them.
+pub fn unchanged(root: &Path, history: &History) -> Vec<PathBuf> {
+    let folder = roles::project_folder(root);
+    let recorded = leadership::status(history.coordination()).lead;
+    let mut found = Vec::new();
+    for revision in &history.revisions {
+        let strategy = &revision.proposal.strategy;
+        let leads = [None, Some("claude"), Some("codex"), recorded]
+            .into_iter()
+            .chain(std::iter::once(strategy.preferred_lead.as_deref()))
+            .chain(strategy.fallback_leads.iter().map(|l| Some(l.as_str())));
+        for lead in leads {
+            for (stem, text) in files(&revision.proposal, &revision.id, lead) {
+                let path = folder.join(format!("{stem}.md"));
+                let regular = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+                if regular
+                    && !found.contains(&path)
+                    && std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == text)
+                {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Each role's file, by its name without `.md`, and its text.
 pub(crate) fn files(
     proposal: &Proposal,

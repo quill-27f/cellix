@@ -121,6 +121,19 @@ impl App {
             Err("Manage harness needs Unix".into())
         };
         match done {
+            Ok(said) if ask == Ask::StartOver => {
+                // The harness is off: setup's first screen, to read the project with an agent
+                // or answer the questions, saying what was taken away.
+                self.setup_page = None;
+                self.open_setup_page(true);
+                if let Some(page) = &mut self.setup_page {
+                    page.note = Some((said, false));
+                }
+            }
+            Ok(said) if ask == Ask::Remove => {
+                self.setup_page = None;
+                self.say(said);
+            }
             Ok(said) => {
                 #[cfg(unix)]
                 if let Ok(read) = crate::harness_revisions::manage::read(&page.root) {
@@ -599,6 +612,8 @@ impl App {
             SetupHit::Resume => self.ask_manage(Ask::Resume),
             SetupHit::MoveLead(to) => self.ask_manage(Ask::Lead(to)),
             SetupHit::Available(id, on) => self.ask_manage(Ask::Available(id, on)),
+            SetupHit::StartOver => self.ask_manage(Ask::StartOver),
+            SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {
                 page.ask = None;
                 page.reason.clear();

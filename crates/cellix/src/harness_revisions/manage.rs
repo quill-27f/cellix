@@ -130,6 +130,7 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
     };
     let name = crate::harness_setup::agent_name;
     match ask {
+        Ask::StartOver | Ask::Remove => remove(root, manage, reason),
         Ask::Pause => run_control::record(root, &id, reason, None)
             .map(|_| "Paused. No new work goes out until it's resumed.".to_string())
             .map_err(|e| e.to_string()),
@@ -160,4 +161,60 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
             format!("{} is marked {state}.", name(provider))
         }),
     }
+}
+
+/// The Harness Architect's proposal and its reasons, beside the harness in `.cellix`.
+const DRAFTS: [&str; 2] = [
+    ".cellix/harness-draft.json",
+    ".cellix/harness-draft.reasons.json",
+];
+
+/// Takes the approved harness off, with `reason`, against the revision `manage` read: its
+/// record is kept aside in Cellix's settings, and the project's harness, the agent's draft
+/// and the roles approval wrote that are still as written are taken away. Compass keeps
+/// tracking the project. Says what was done.
+pub fn remove(root: &Path, manage: &Manage, reason: &str) -> Result<String, String> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err("Say why first: it's kept with the record.".into());
+    }
+    let history = History::read(root).map_err(|e| e.to_string())?;
+    let roles = super::roles::unchanged(root, &history);
+    super::remove(root, &manage.revision, reason).map_err(|e| format!("Not removed: {e}."))?;
+    let mut files: Vec<std::path::PathBuf> =
+        [crate::harness::FILE_NAME, crate::harness::LEGACY_FILE_NAME]
+            .into_iter()
+            .chain(DRAFTS)
+            .map(|name| root.join(name))
+            .collect();
+    files.extend(roles.iter().cloned());
+    let mut gone = Vec::new();
+    let mut failed = Vec::new();
+    for file in &files {
+        // Only a file of its own: a link is left where it is.
+        if !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let name = file
+            .strip_prefix(root)
+            .unwrap_or(file)
+            .display()
+            .to_string();
+        match std::fs::remove_file(file) {
+            Ok(()) => gone.push(name),
+            Err(e) => failed.push(format!("{name} ({e})")),
+        }
+    }
+    if !roles.is_empty() {
+        // Gone with them where nothing else is in it.
+        let _ = std::fs::remove_dir(crate::roles::project_folder(root));
+    }
+    let mut said = "Took the harness off; its record is kept in Cellix's settings.".to_string();
+    if !gone.is_empty() {
+        said.push_str(&format!(" Removed {}.", gone.join(", ")));
+    }
+    if !failed.is_empty() {
+        said.push_str(&format!(" Couldn't remove {}.", failed.join(", ")));
+    }
+    Ok(said)
 }

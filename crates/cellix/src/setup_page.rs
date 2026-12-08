@@ -148,12 +148,15 @@ pub enum Hit {
     ScanAgain,
     Close,
     /// Manage harness's: pause or resume work, move the lead, mark an agent available or
-    /// not, open the approved harness's Review, and the foot's answer to what it asks.
+    /// not, open the approved harness's Review, start over or remove the harness, and the
+    /// foot's answer to what it asks.
     Pause,
     Resume,
     MoveLead(String),
     Available(String, bool),
     OpenReview,
+    StartOver,
+    RemoveHarness,
     Confirm,
     CancelAsk,
 }
@@ -201,6 +204,11 @@ pub enum Ask {
     Resume,
     Lead(String),
     Available(String, bool),
+    /// Take the harness off and set up a new one: an agent reads the project, or the
+    /// questions.
+    StartOver,
+    /// Take the harness off and work without one.
+    Remove,
 }
 
 impl Hit {
@@ -503,12 +511,14 @@ impl Laid {
     }
 }
 
-/// How a button looks: the one filled per row, a quiet one, or words alone.
+/// How a button looks: the one filled per row, a quiet one, words alone, or one that takes
+/// something away, in a wash of the error's colour.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Weight {
     Primary,
     Quiet,
     Ghost,
+    Danger,
 }
 
 /// Lays a surface out a row at a time: draws where it has a grid, and notes where each control
@@ -798,6 +808,7 @@ impl Pen<'_> {
             Weight::Primary => (theme.button, theme.button_text),
             Weight::Quiet => (theme.quiet_button(self.ground), theme.text.fg),
             Weight::Ghost => (self.ground, self.second()),
+            Weight::Danger => (mix(self.ground, theme.error, 0.2), theme.error),
         };
         let fill = if on { theme.quiet_button(fill) } else { fill };
         let fg = if on && weight == Weight::Ghost {
@@ -2559,6 +2570,28 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         };
         r = at + pen.para((value, at), suggestion, (second, NOTE), right);
     }
+    r += 1;
+
+    // Replace it, or work without one: each a row of the page's own, its button on the
+    // right as every change here has, and words short enough for one row at 72 columns.
+    pen.heading((x, r), "Replace or remove", right);
+    r += 1;
+    let rows = [
+        (
+            "Replace",
+            "Drafted by an agent or by you",
+            "Replace…",
+            Hit::StartOver,
+        ),
+        ("Remove", "Work without one", "Remove…", Hit::RemoveHarness),
+    ];
+    for (name, words, button, hit) in rows {
+        let at = label(pen, (x, r), name, stacked);
+        let wide = pen.button_width(button);
+        let stop = right.saturating_sub(wide + 2);
+        pen.button((right.saturating_sub(wide), at), button, Weight::Quiet, hit);
+        r = at + pen.para((value, at), words, (second, NOTE), stop);
+    }
     r
 }
 
@@ -2603,6 +2636,18 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             "Mark unavailable",
             "out of quota until Monday",
         ),
+        Ask::StartOver => (
+            format!("Replace {}'s harness?", page.name),
+            "Its file, draft and unchanged roles are deleted, its record kept, and you set up a new one.".into(),
+            "Start over",
+            "the project changed course",
+        ),
+        Ask::Remove => (
+            format!("Remove {}'s harness?", page.name),
+            "Its file, draft and unchanged roles are deleted and its record kept; started agents keep running.".into(),
+            "Remove harness",
+            "we don't need one here",
+        ),
     }
 }
 
@@ -2611,6 +2656,8 @@ fn ask_mark(pen: &Pen, ask: &Ask) -> (Icon, Rgb, &'static str) {
     match ask {
         Ask::Pause => (Icon::Stop, guess_colour(pen.theme), "■"),
         Ask::Resume => (Icon::Play, pen.theme.git_added, "▶"),
+        Ask::StartOver => (Icon::Restart, pen.theme.accent, "↻"),
+        Ask::Remove => (Icon::Trash, pen.theme.error, "×"),
         Ask::Lead(id) | Ask::Available(id, _) => {
             let (icon, colour) = crate::agents::mark(id, pen.theme);
             (icon, colour, "•")
@@ -2653,9 +2700,15 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
         (&page.reason, hint),
         Hit::Field(Field::Reason),
     );
+    // Taking the harness away is said in the error's colour, as nothing else here is.
+    let weight = if *ask == Ask::Remove {
+        Weight::Danger
+    } else {
+        Weight::Primary
+    };
     let buttons = [
         ("Cancel".to_string(), Weight::Quiet, Hit::CancelAsk),
-        (confirm.to_string(), Weight::Primary, Hit::Confirm),
+        (confirm.to_string(), weight, Hit::Confirm),
     ];
     // The buttons stand a quarter row down, midway between the box and the sheet's edge, as
     // the other feet's do between their rule and that edge.

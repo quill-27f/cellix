@@ -667,3 +667,158 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
     app.run(Command::ManageProjectHarness);
     assert!(screen(&app).text().contains("Manage invoice-import"));
 }
+
+/// An approved harness, its roles written as approval writes them, the Harness Architect's
+/// draft beside it, and the record's file in the test's home: what Manage harness's Start
+/// over and Remove harness take away.
+#[cfg(unix)]
+fn approved_with_roles(root: &Path) {
+    use crate::harness_revisions::History;
+    let mut proposal = harness::preview(
+        "Check the calibration",
+        &["engineering", "ui"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    // A lead and a reviewer, so there are roles of more than one.
+    crate::harness_setup::apply(
+        &mut proposal,
+        crate::harness_setup::Change::Workflow("independent-review".into()),
+    )
+    .unwrap();
+    harness::save(root, &proposal).unwrap();
+    let history = History::read(root).unwrap();
+    let revision = crate::harness_setup::activate(root, &history, proposal).unwrap();
+    let written = crate::harness_revisions::roles::write(root, &revision).unwrap();
+    assert!(!written.is_empty(), "approval wrote its roles");
+    for draft in [
+        ".cellix/harness-draft.json",
+        ".cellix/harness-draft.reasons.json",
+    ] {
+        fs::write(root.join(draft), "{}").unwrap();
+    }
+}
+
+/// Manage harness starts the harness over: asked in the foot with a reason, it takes the
+/// approved harness off (its record kept aside with the reason), with its file, the agent's
+/// draft and the roles nobody changed, and opens setup's first screen, from which the
+/// questions start a new one. A role the person changed stays.
+#[cfg(unix)]
+#[test]
+fn manage_harness_starts_the_harness_over_from_the_first_screen() {
+    use crate::harness_revisions::History;
+    let home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let roles = root.join(".cellix/roles");
+    assert!(
+        roles.join("reviewer.md").is_file(),
+        "approval wrote a reviewer"
+    );
+    let mut kept = fs::read_to_string(roles.join("lead.md")).unwrap();
+    kept.push_str("\nAlso check the dashboards.\n");
+    fs::write(roles.join("lead.md"), &kept).unwrap();
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    for words in ["REPLACE OR REMOVE", "[Replace…]", "[Remove…]"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+
+    // Asked first, and not without a reason; Escape lets it go with nothing taken away.
+    press(&mut app, "[Replace…]");
+    let text = screen(&app).text();
+    assert!(text.contains("Replace invoice-import's harness?"), "{text}");
+    key(&mut app, Key::Esc);
+    assert!(History::read(&root).unwrap().head().is_some());
+    press(&mut app, "[Replace…]");
+    press(&mut app, "[Start over]");
+    assert!(screen(&app).text().contains("Say why first"));
+    assert!(History::read(&root).unwrap().head().is_some());
+    assert!(root.join(FILE_NAME).is_file());
+
+    typed(&mut app, "The project changed course");
+    key(&mut app, Key::Enter);
+    assert!(
+        History::read(&root).unwrap().head().is_none(),
+        "no approved harness"
+    );
+    for gone in [
+        FILE_NAME,
+        ".cellix/harness-draft.json",
+        ".cellix/harness-draft.reasons.json",
+        ".cellix/roles/reviewer.md",
+    ] {
+        assert!(!root.join(gone).exists(), "{gone} is still there");
+    }
+    assert_eq!(
+        fs::read_to_string(roles.join("lead.md")).unwrap(),
+        kept,
+        "the role the person changed stays"
+    );
+    // The record is kept aside, with its reason.
+    let removed = home.path().join(".config/cellix/harness-revisions/removed");
+    let archived: Vec<_> = fs::read_dir(&removed).unwrap().flatten().collect();
+    assert_eq!(archived.len(), 1);
+    let record = fs::read_to_string(archived[0].path()).unwrap();
+    assert!(record.contains("The project changed course"), "{record}");
+    assert!(record.contains("Check the calibration"), "{record}");
+
+    // Setup's first screen, saying what was taken away; the questions start a new one.
+    let text = screen(&app).text();
+    for words in [
+        "Project setup",
+        "Adopt a harness for invoice-import",
+        "Took the harness off",
+        "Scan with an agent",
+        "Answer the questions",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    press(&mut app, "Answer the questions");
+    let text = screen(&app).text();
+    assert!(text.contains("What should this project deliver?"), "{text}");
+}
+
+/// Manage harness removes the harness: asked in the foot with a reason, it's taken off with
+/// its file, the agent's draft and its roles, the page closes, and there's nothing left to
+/// manage.
+#[cfg(unix)]
+#[test]
+fn manage_harness_removes_the_harness() {
+    use crate::harness_revisions::History;
+    let _home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "[Remove…]");
+    let text = screen(&app).text();
+    assert!(text.contains("Remove invoice-import's harness?"), "{text}");
+    typed(&mut app, "We don't need one here");
+    press(&mut app, "[Remove harness]");
+    assert!(app.setup_page.is_none(), "the page closes");
+    assert!(History::read(&root).unwrap().head().is_none());
+    for gone in [
+        FILE_NAME,
+        ".cellix/harness-draft.json",
+        ".cellix/harness-draft.reasons.json",
+        ".cellix/roles",
+    ] {
+        assert!(!root.join(gone).exists(), "{gone} is still there");
+    }
+    assert!(
+        root.join("README.md").is_file(),
+        "the project's own files stay"
+    );
+    // Nothing to manage now; setting up starts from the first screen.
+    app.run(Command::ManageProjectHarness);
+    assert!(app.setup_page.is_none());
+    app.run(Command::AdoptProjectHarness);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Adopt a harness for invoice-import"),
+        "{text}"
+    );
+}

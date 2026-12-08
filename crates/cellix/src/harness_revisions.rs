@@ -354,6 +354,53 @@ fn update(root: &Path, edit: impl FnOnce(&mut History) -> io::Result<bool>) -> i
     })
 }
 
+/// What a removed record is kept as: when and why it was taken off, and the record itself.
+#[derive(Serialize)]
+struct Removed<'a> {
+    removed_at_unix_ms: u64,
+    reason: &'a str,
+    record: &'a History,
+}
+
+/// Takes the workspace's approved harness off, only while `head` is still its approved
+/// revision: the record is kept aside, with `reason`, in `removed/` beside the records, and
+/// the workspace then has no approved harness, as one never set up has none. Gives where it's
+/// kept.
+pub fn remove(root: &Path, head: &str, reason: &str) -> io::Result<PathBuf> {
+    let workspace = Workspace::open(root)?;
+    let path = record_file(&workspace, false)?;
+    crate::integrations::with_settings_lock(&path, || {
+        let record = History::read(root)?;
+        if record.workspace != workspace {
+            return Err(invalid("workspace changed during removal"));
+        }
+        if record.head() != Some(head) {
+            return Err(invalid("the approved revision changed; read it again"));
+        }
+        let folder = path.parent().unwrap().join("removed");
+        owned_directory(&folder, true)?;
+        let at = cellix_review::todos::now();
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let kept = folder.join(format!("{stem}-{at}.json"));
+        let bytes = serde_json::to_vec(&Removed {
+            removed_at_unix_ms: at,
+            reason,
+            record: &record,
+        })?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&kept)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        File::open(&folder)?.sync_all()?;
+        fs::remove_file(&path)?;
+        File::open(path.parent().unwrap())?.sync_all()?;
+        Ok(kept)
+    })
+}
+
 /// What the Agents tab says of a workspace's approved harness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {

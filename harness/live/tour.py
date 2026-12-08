@@ -2367,6 +2367,7 @@ def compass_scenes(scratch):
              "252-compass-schedule-work", "253-compass-schedule-narrow",
              "254-project-harness-management", "255-project-harness-management-narrow",
              "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
+             "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2508,7 +2509,8 @@ def compass_scenes(scratch):
     if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow",
                                               "254-project-harness-management", "255-project-harness-management-narrow",
                                               "263-manage-harness-pause-ask", "264-manage-harness-72",
-                                              "265-manage-harness-ask-72"}:
+                                              "265-manage-harness-ask-72", "266-manage-harness-start-over",
+                                              "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2593,6 +2595,18 @@ def approved_brief_scene(scratch, brief):
           [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
            ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
           cwd=root, size="72x44", expect="Move the lead from")
+    # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
+    # Asked only: confirming takes off the harness the scenes after these use.
+    ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]
+    shoot("266-manage-harness-start-over", ended, cwd=root, size="150x44", expect="REPLACE OR REMOVE")
+    shoot("267-manage-harness-start-over-ask",
+          [*ended, ["click", *ON("Replace…")], ["until", "Replace warehouse's"],
+           ["keys", "The project changed course"], ["until", "changed course"], ["wait", 0.4]],
+          cwd=root, size="150x44", expect="Replace warehouse's harness?")
+    shoot("268-manage-harness-remove-ask-72",
+          [*ended, ["click", *ON("Remove…")], ["until", "Remove warehouse's"],
+           ["keys", "We don't need one here"], ["until", "need one here"], ["wait", 0.4]],
+          cwd=root, size="72x44", expect="Remove warehouse's")
     # The review pattern belongs to this revision; the scheduling scenes below
     # approve a newer one, which retires it.
     only = os.environ.get("TOUR_ONLY")

@@ -7178,3 +7178,22 @@ binary now go through `spawn_copied`, which retries that start for up to five se
 Unverified: the retry itself on Linux, which only hits the race by chance. Next: CI on main
 once Actions runs again.
 
+
+## 2026-12-08: Manage harness replaces or removes the harness
+
+The person asked for Manage harness to reset the harness and start from scratch (the agent
+re-reading the project, or the questions) and to remove it completely. Its last section,
+Replace or remove, asks in the foot with a required reason as its other changes do. Both
+move the approval record aside into `harness-revisions/removed/` with the reason (kept, not
+deleted), and delete `.cellix/harness.json`, the Architect's draft and reasons, and the roles
+still exactly as an approval wrote them; a role the person edited stays. Replace then opens
+setup's first screen; Remove closes the page. Compass tracking and running agents are left
+alone. Tests: `manage_harness_starts_the_harness_over_from_the_first_screen`,
+`manage_harness_removes_the_harness`; tour scenes 266 to 268.
+
+The ui-expert's review of the first pictures was applied: descriptions that wrapped read as
+extra rows (now one row each), labels that didn't match their buttons ("Replace or remove",
+Replace…, Remove…), the asks' wording, and Remove's confirm button now in a wash of the error
+colour. Open from that review: about 90 px of empty space under the foot's buttons on every
+ask, Pause's included, older than this change. Unverified: the light theme and hover states,
+which no tour picture shows. There is no way yet to restore a removed record.

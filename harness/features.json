@@ -10505,5 +10505,19 @@
     "title": "Manage harness is a page: work, lead, agents and evaluation, each change asked in its foot with a required reason and recorded",
     "test": "manage_harness_is_a_page_whose_changes_are_asked_in_its_foot",
     "passes": true
+  },
+  {
+    "id": "manage-harness-start-over",
+    "milestone": 15,
+    "title": "Manage harness starts the harness over: asked with a reason, the approved harness, its file, the agent's draft and unchanged roles are taken off, the record kept aside, and setup's first screen opens",
+    "test": "manage_harness_starts_the_harness_over_from_the_first_screen",
+    "passes": true
+  },
+  {
+    "id": "manage-harness-remove",
+    "milestone": 15,
+    "title": "Manage harness removes the harness: asked with a reason, it's taken off with its file, draft and roles, and nothing is left to manage",
+    "test": "manage_harness_removes_the_harness",
+    "passes": true
   }
 ]

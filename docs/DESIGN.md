@@ -5014,6 +5014,20 @@ button is the confirmation the terminal asks to be typed, and records the change
 coordination sequence it read. Moving the lead records who leads and starts nothing. An
 agent nobody has reported on counts as usable, as the scheduler has it, so its switch rests
 on. `cellix harness manage` stays for terminals, SSH and scripts, Unix-only like the broker.
+
+Its last section, **Replace or remove** (asked for 8 December 2026: start from scratch, with
+the agent re-reading the project or the questions, or take the harness away entirely), asks
+in the foot the same way. Both take the harness off through `manage::remove`, against the
+approved revision the page read: the machine-local approval record is moved, never deleted,
+into `harness-revisions/removed/` beside the records, wrapped with when and the reason, so the
+workspace has no approved revision, as one never set up has none; then `.cellix/harness.json`
+(or the root's legacy file), the Harness Architect's draft and reasons, and the role files
+still exactly as an approval of any revision wrote them are deleted. A role the person changed
+is theirs and stays. Compass keeps tracking the project, and agents already started keep
+running. **Replace…** then opens setup's first screen, to scan with an agent or answer the
+questions; **Remove…** closes the page, and its confirm button is the one in the error's
+colour (`Weight::Danger`).
+
 In a terminal, `cellix harness manage` shows
 the objective, lead, whether work is running or paused, each provider's reported
 availability and the approved revision, then takes one action: pause, resume,
