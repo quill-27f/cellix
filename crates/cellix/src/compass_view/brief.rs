@@ -272,12 +272,24 @@ fn summary(
             let said = format!("{} is updating the summary…", agent.unwrap_or("An agent"));
             r += pen.para((x, r), &said, (quiet, NOTE), right);
         }
-        for (i, paragraph) in saved.narrative.iter().enumerate() {
-            if i > 0 {
-                // A row between paragraphs, so each reads as its own point.
+        // A status: its bottom line, then each section's heading over its points, a list
+        // with no rows between; plain paragraphs before statuses, a row between each.
+        let mut after_point = false;
+        for (i, (block, layout)) in saved.blocks().into_iter().enumerate() {
+            if let Some(heading) = &layout.heading {
+                r += 1;
+                pen.words((x, r), heading, (text, true, 100), right);
+                r += 1;
+            } else if i > 0 && !(layout.point && after_point) {
                 r += 1;
             }
-            r += pen.para((x, r), paragraph, (text, 100), right);
+            if layout.point {
+                pen.words((x, r), "•", (quiet, false, 100), right);
+                r += pen.para((x + 2, r), block, (text, 100), right);
+            } else {
+                r += pen.para((x, r), block, (text, 100), right);
+            }
+            after_point = layout.point;
         }
         if !saved.written() {
             // A selection of findings shows each one's own sources under it.
@@ -302,15 +314,27 @@ fn summary(
         } else {
             Vec::new()
         };
+        // The project's files a status cites, beside the facts.
+        let files: Vec<String> = if saved.written() {
+            let mut files: Vec<String> = (saved.evidence.iter().flatten())
+                .filter(|id| !brief.facts.iter().any(|f| &f.id == *id))
+                .cloned()
+                .collect();
+            files.sort();
+            files.dedup();
+            files
+        } else {
+            Vec::new()
+        };
         let key = "summary".to_string();
         let open = page.brief.expanded.as_ref() == Some(&key);
         let mut buttons: Vec<(String, Hit, bool)> = Vec::new();
-        if !cited.is_empty() {
+        if !cited.is_empty() || !files.is_empty() {
             buttons.push((
                 if open {
                     "Hide evidence".to_string()
                 } else {
-                    format!("Evidence ({})", cited.len())
+                    format!("Evidence ({})", cited.len() + files.len())
                 },
                 Hit::BriefExpand(key),
                 false,
@@ -320,6 +344,10 @@ fn summary(
             buttons.push(("Update summary".to_string(), Hit::BriefWrite, false));
         }
         if !buttons.is_empty() {
+            // Under a status's last section, a row apart, so it reads as the whole status's.
+            if saved.status() {
+                r += 1;
+            }
             r = controls(
                 pen,
                 page,
@@ -335,6 +363,15 @@ fn summary(
             for fact in cited {
                 r += pen.para((x, r), &fact.text, (quiet, NOTE), right);
                 r = evidence(pen, page, &fact.links, (x, r, right));
+            }
+            if !files.is_empty() {
+                r += pen.para(
+                    (x, r),
+                    "Read from the project's files:",
+                    (quiet, NOTE),
+                    right,
+                );
+                r = evidence(pen, page, &files, (x, r, right));
             }
             pen.shown = Some((start.saturating_sub(1), r));
         }

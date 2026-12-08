@@ -10561,5 +10561,19 @@
     "title": "With nothing pinned, Manage harness's To assign says the lead finds the next work, and what the lead pins shows while the page is open",
     "test": "manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned",
     "passes": true
+  },
+  {
+    "id": "compass-brief-status",
+    "milestone": 15,
+    "title": "The Brief's summary is a status: a bottom line, sections of points under headings, citing facts or the project's files, numbers rounded from what's cited",
+    "test": "a_status_cites_facts_and_the_projects_files_and_rounds_their_numbers",
+    "passes": true
+  },
+  {
+    "id": "compass-brief-status-shown",
+    "milestone": 15,
+    "title": "The Brief shows a status as its bottom line, then each section's heading over bulleted points, with the files it read under Evidence",
+    "test": "the_brief_shows_a_status_as_a_bottom_line_and_sections_of_points",
+    "passes": true
   }
 ]

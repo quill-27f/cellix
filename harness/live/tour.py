@@ -2807,6 +2807,10 @@ def summary_brief_scenes(scratch, brief):
     with open(f"{project}/docs/PROGRESS.md", "w") as f:
         f.write("# Progress\n\n## Docs(reviews): Codex C106f — (A) approve stock M-R (8 h); "
                 "(B) two clean passes clear canary (2026-12-03)\n\nNotes.\n")
+    # The plan an agent reads for the deadline, which the status cites.
+    with open(f"{project}/docs/PLAN.md", "w") as f:
+        f.write("# Plan\n\nPaper: RecSys 2027. Abstract due 14 January, paper due 21 January.\n\n"
+                "Manuscript: results section drafted; related work and the ablations still to write.\n")
     env = {**os.environ, "HOME": HOME}
     env.pop("CELLIX_AGENT", None)
     exe = os.path.abspath(binary)
@@ -2829,26 +2833,38 @@ def summary_brief_scenes(scratch, brief):
     if only and not set(only.split(",")) & {"259-compass-brief-summary", "260-compass-brief-summary-narrow"}:
         return
     state = json.loads(subprocess.check_output([exe, "compass", "brief", "--json"], cwd=project, env=env))
-    paragraphs = [
-        {"text": "Across 14 recorded runs, 9 completed, 3 failed and 2 are still running or queued. "
-                 "The tuned encoder is the designated candidate: it reaches a recall@10 of 0.4312, above "
-                 "the reproduced TIGER baseline at 0.4105 under the same leave-one-out protocol. It stays "
-                 "below the 0.442 the TIGER paper reports, and the reproduction itself falls short of that "
-                 "published number, so part of the gap may sit in preprocessing rather than in the method.",
-         "evidence": ["counts", "comparison"]},
-        {"text": "Two choices shaped the work. The paper no longer reads the full corpus, since sampling kept "
-                 "training within the compute budget, and deeper encoders were dropped after they gave no "
-                 "consistent gain at twice the time. Results are reported under the full-ranking protocol "
-                 "only, because sampled metrics overstate gains here.",
-         "evidence": ["decisions-and-trade-offs", "not-pursued"]},
-        {"text": "What remains unvalidated: no comparison is repeated across seeds, so the uncertainty of the "
-                 "difference is unreported, and the failed deeper runs record no cause. Next, finish the "
-                 "seeded repeats of the candidate and the baseline, align the preprocessing with the "
-                 "published protocol and rerun the reproduction, and update the manuscript's results once "
-                 "the comparison holds.",
-         "evidence": ["experiments", "candidate-and-comparisons"]},
-    ]
-    summary = json.dumps({"version": 2, "revision": state["revision"], "paragraphs": paragraphs})
+    # A status, as an agent writes one now: the bottom line, then a section for each
+    # deliverable, what blocks it and what's next, citing the plan it read for the deadline.
+    point = lambda text, *evidence: {"text": text, "evidence": list(evidence)}
+    status = {
+        "version": 3, "revision": state["revision"],
+        "bottom_line": point(
+            "The tuned encoder beats the reproduced TIGER baseline, 0.4312 against 0.4105, but stays "
+            "below the 0.442 TIGER reports, and no comparison is repeated across seeds yet. With the "
+            "paper due on 21 January, the seeded repeats are what matters most now.",
+            "comparison", "docs/PLAN.md"),
+        "sections": [
+            {"heading": "Paper (RecSys 2027)", "points": [
+                point("The results section is drafted; related work and the ablations are still to write.",
+                      "docs/PLAN.md"),
+                point("The abstract is due on 14 January and the paper on 21 January.", "docs/PLAN.md")]},
+            {"heading": "Experiments", "points": [
+                point("Across 14 recorded runs, 9 completed, 3 failed and 2 are still running or queued.",
+                      "counts"),
+                point("Results are reported under the full-ranking protocol only, since sampled metrics "
+                      "overstate gains here; deeper encoders were dropped after no consistent gain at twice "
+                      "the time.", "decisions-and-trade-offs", "not-pursued")]},
+            {"heading": "Blocking", "points": [
+                point("The reproduction falls short of the published number, so part of the gap may sit in "
+                      "preprocessing rather than in the method.", "comparison")]},
+            {"heading": "Next", "points": [
+                point("Finish the seeded repeats of the candidate and the baseline.",
+                      "experiments", "candidate-and-comparisons"),
+                point("Align the preprocessing with the published protocol and rerun the reproduction.",
+                      "candidate-and-comparisons"),
+                point("Update the manuscript's results once the comparison holds.", "docs/PLAN.md")]},
+        ]}
+    summary = json.dumps(status)
     subprocess.run([exe, "compass", "brief", "synthesize"], cwd=project, input=summary, text=True,
                    env={**env, "CELLIX_AGENT": "Claude Code"}, check=True, stdout=subprocess.DEVNULL)
     for name, size in [("259-compass-brief-summary", "160x50"), ("260-compass-brief-summary-narrow", "100x40")]:

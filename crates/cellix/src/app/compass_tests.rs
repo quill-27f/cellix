@@ -4043,6 +4043,76 @@ fn without_an_agent_the_brief_is_the_facts_and_says_a_summary_needs_one() {
     );
 }
 
+/// A status, as an agent now writes it, leads the Brief as an agent answers "where does it
+/// stand?": its bottom line, then each section's heading over its points, each a bullet,
+/// with the project's files it read beside the facts under Evidence.
+#[test]
+#[cfg(unix)]
+fn the_brief_shows_a_status_as_a_bottom_line_and_sections_of_points() {
+    use cellix_review::brief_synthesis;
+    let dir = project();
+    let bin = dir.path().join("empty-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let tracked = model::Tracked::new(dir.path(), model::Kind::Product);
+    let project = crate::compass::read_project(&tracked, crate::compass::now_ms());
+    let brief = model::brief::read(&project);
+    let text = serde_json::json!({"version": 3, "revision": brief_synthesis::revision(&brief),
+    "bottom_line": {"text": SUMMARY_FIRST, "evidence": ["counts", "what-shipped"]},
+    "sections": [
+        {"heading": "Sync", "points": [
+            {"text": SUMMARY_NEXT, "evidence": ["decisions-and-trade-offs"]}]},
+        {"heading": "Next", "points": [
+            {"text": "Check the retry loop under a dropped connection.", "evidence": ["CHANGELOG.md"]},
+            {"text": "Record how sync was accepted.", "evidence": ["decisions-and-trade-offs"]}]}
+    ]});
+    brief_synthesis::save_project(
+        &project,
+        "Claude Code",
+        brief_synthesis::parse(text.to_string().as_bytes()).unwrap(),
+    )
+    .unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 60));
+    app.side_path = Some(bin.into_os_string());
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed the status", |t| {
+        t.contains("By Claude Code")
+    });
+    let rows: Vec<String> = (0..grid.height()).map(|y| grid.row_text(y)).collect();
+    let row = |words: &str| {
+        rows.iter()
+            .position(|r| r.contains(words))
+            .unwrap_or_else(|| panic!("{words:?} missing:\n{}", rows.join("\n")))
+    };
+    let (bottom, sync, point, next, check, record) = (
+        row("The project has shipped its first useful release"),
+        row("Sync "),
+        row("What remains unvalidated"),
+        row("Next "),
+        row("Check the retry loop"),
+        row("Record how sync was accepted"),
+    );
+    assert!(bottom < sync && sync < point && point < next && next < check);
+    assert!(!rows[bottom].contains('•'), "the bottom line is no point");
+    for at in [point, check, record] {
+        assert!(rows[at].contains('•'), "{}", rows[at]);
+    }
+    assert_eq!(record, check + 1, "a section's points are a list");
+    // A row before a heading, in the page's column (the sidebar has its own rows).
+    let column = rows[sync].find("Sync").unwrap();
+    let above: String = rows[sync - 1].chars().skip(column).collect();
+    assert!(above.trim().is_empty(), "a row before a heading: {above:?}");
+    // Its evidence, a row under the last point: the facts it cites and the file it read.
+    let evidence = row("Evidence (");
+    assert_eq!(evidence, record + 2, "a row apart from the last section");
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Evidence (", false));
+    let text = screen(&app).text();
+    assert!(text.contains("Read from the project's files:"), "{text}");
+    assert!(text.contains("CHANGELOG.md"), "{text}");
+}
+
 /// Whether the tab row starts with the sidebar's button showing `icon`, in its columns.
 fn tabs_start_with(app: &App, icon: cellix_render::Icon) -> bool {
     let unit = cellix_render::UNIT;

@@ -4375,6 +4375,27 @@ that paragraph cites (digits glued to a word, as in `v1`, are names). It refuses
 reason, so the agent can correct and resubmit. Version 1, a selection of findings, is
 still accepted.
 
+**A status, not a digest of facts** (version 3, asked for 8 December 2026: the summary read
+as a list of runs with numbers to seventeen places, while asking an agent "what's the
+status, where are we against the plans?" gave the deliverables, the deadline, the review
+rounds and what blocks them). The facts hold runs, releases, commits and notes, but not the
+plan, the deadlines or a manuscript's state, which live in the project's files; and the
+plain-prose rule left no shape to scan. So the agent now reads the project first and
+submits `{"version":3,"revision":…,"bottom_line":{text,evidence},"sections":[{"heading":…,
+"points":[{text,evidence}]}]}`: a bottom line against the plan and any deadline, then a
+section per deliverable or workstream, a *Blocking* section where something blocks, and
+*Next* last; one to eight sections of one to six points, 60–500 words. Evidence is fact ids
+or paths of the project's files, relative and inside it (read up to 512 KiB for their
+numbers). A number may be written as it is in what's cited or rounded from it to fewer
+places (0.0383 from 0.03831275552511215); a whole number is written as it is. A heading's
+numbers come from what its points cite. The saved summary keeps a `layout` beside its
+blocks (the heading a block opens, whether it's a point). Whether it's current is checked
+against the facts and the cited files as they read now, so a plan that no longer says what
+a block cites makes it earlier, and an earlier status keeps the blocks that still hold, a
+section's heading carried to its first point kept. On the page the bottom line is a
+paragraph, each heading bold at body size a row below what's above it, and each point a
+bullet with its wrap hung, a section's points a list with no row between; **Evidence (n)**
+counts the files with the facts and lists them under *Read from the project's files*.
 
 The evidence revision is a hash of the facts and comparisons and the approval record's
 digest. It leaves out what moves without changing the story: to-do counts, a test's time,

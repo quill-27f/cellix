@@ -7290,3 +7290,27 @@ no longer saying the same thing). Left open from it: Team's foot sits a row lowe
 has a button than when it doesn't. Unverified: a real lead's first turn on a real account,
 and whether what it pins is worth doing; role files written before this still say "say so and
 wait", which the first turn overrides but a role started by hand from + doesn't.
+
+## 2026-12-08: The Brief's summary is a status
+
+The person compared the Brief's summary with asking an agent "what is the status, where are
+we against the plans, paper readiness?": the agent's answer was far more useful. The summary
+could cite only Compass's facts (runs, commits, notes), had to copy numbers exactly as stored
+(0.03831275552511215), and was plain paragraphs; the plan, deadlines, review rounds and
+manuscript state never reached it. Version 3, which `cellix compass brief prompt` now asks
+for, is laid out as the agent answered: a bottom line against the plan and deadline, a
+section per deliverable, Blocking, and Next, as headings over bulleted points. Each block
+cites fact ids or the project's files by path; a number may be rounded from what's cited.
+Versions 1 and 2 are still accepted and shown as before. Tests:
+`a_status_cites_facts_and_the_projects_files_and_rounds_their_numbers`,
+`a_number_may_be_rounded_from_one_cited`,
+`the_brief_shows_a_status_as_a_bottom_line_and_sections_of_points`; tour scenes 259 and 260
+now show a status. Unverified: a real agent writing one for gensr, the case the person
+raised; an existing project keeps its version 2 summary until the evidence moves and
+Update summary is pressed. The ui-expert's review: Evidence (n) now stands a row below the
+last section, so it reads as the whole status's. Left open from it, all older than this
+change: "Summary", "Findings" and a section's heading look alike, so Findings can read as a
+fifth section (a rule above Summary and Findings would part them); Findings' text is a size
+smaller than the summary's; narrow, Recommendations falls below Findings, off the first
+screen. Next: those, whether the catch-up's own summary step should read the plan files more
+deliberately, and whether "Summary" should be called "Status".

@@ -616,10 +616,9 @@ impl Compass {
                     let checked = now_ms();
                     let project = model::read(&wanted, checked);
                     let brief = model::brief::read(&project);
-                    let current_synthesis = project
-                        .brief_synthesis
-                        .as_ref()
-                        .is_some_and(|s| cellix_review::brief_synthesis::current(&brief, s));
+                    let current_synthesis = project.brief_synthesis.as_ref().is_some_and(|s| {
+                        cellix_review::brief_synthesis::current(&brief, &project.root, s)
+                    });
                     Ok(LocalBrief {
                         project,
                         brief,
@@ -737,7 +736,7 @@ impl Compass {
                             .map(|p| {
                                 let brief = model::brief::read(p);
                                 if p.brief_synthesis.as_ref().is_some_and(|s| {
-                                    cellix_review::brief_synthesis::current(&brief, s)
+                                    cellix_review::brief_synthesis::current(&brief, &p.root, s)
                                 }) {
                                     self.current_syntheses.insert(p.root.clone());
                                 }
