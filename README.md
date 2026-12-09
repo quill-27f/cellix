@@ -48,9 +48,10 @@ a GUI IDE to see what happened in the terminal.
   leaves your review and its own work alone.
 - **Where every project stands.** Compass tracks the projects you choose. Each opens on a Brief
   that says where it stands, built from its commits, releases, decisions and runs, with an agent's
-  summary that cites its facts, and three to five next steps; **Schedule work** hands one to your
-  Claude Code or Codex session with its acceptance checklist. Agents add only the reason behind a
-  change, and it waits for your yes; a project tracked mid-life can be caught up on its history.
+  status against your plan and deadline that cites its facts and files, and three to five next
+  steps; **Schedule work** hands one to your Claude Code or Codex session with its acceptance
+  checklist. Agents add only the reason behind a change, and it waits for your yes; a project
+  tracked mid-life can be caught up on its history.
 - **Training, watched.** A research project's Runs tab is your monitoring, W&B's way: each run's
   loss and metrics charted step by step, a second run pinned on the same axes, the pointer saying
   each exact sample, and a line in words over the chart — "loss falls 1 → 0.5 · Recall@10 0.0701
@@ -610,7 +611,7 @@ With an approved harness on macOS or Linux, the button reads **Schedule work**, 
 
 ### Manage a project's harness
 
-**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads. **Team** lists the harness's roles and your own, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time); **Open N sessions** opens every ticked role that isn't running, the lead as the harness's lead. **To assign** lists the to-dos pinned to the harness that nobody has; **Assign…** asks in the foot which open session takes each, and its button gives it out, as `cellix harness native schedule` does after you type confirm. The Brief's **Schedule work** makes its recommendations such to-dos and opens this page on them. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
+**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads. **Team** lists the harness's roles and your own, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time); **Open N sessions** opens every ticked role that isn't running, the lead as the harness's lead, given its role as its first turn. **To assign** lists the to-dos pinned to the harness that nobody has; with nothing assigned, the lead reads the plans, progress, the Brief's recommendations and the open to-dos and pins the next one to three here, and the page shows them as they come. **Assign…** asks in the foot which open session takes each, and its button gives it out, as `cellix harness native schedule` does after you type confirm, and tells that session's tab it has work. The Brief's **Schedule work** makes its recommendations such to-dos and opens this page on them. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
 
 ### Parallel work in separate checkouts
 
@@ -831,12 +832,17 @@ session once you confirm (see [A harness for each project](#a-harness-for-each-p
 
 The Brief opens with where the project stands, built from its evidence: what
 shipped, how its runs went and which comparison holds, what was decided and
-dropped. Above the findings, an agent's 150–300-word summary says what it all
-means and what to do next. A catch-up writes it as its last step; **Write
-summary** asks your default agent for one, and **Update summary** appears once
-the evidence has moved. Compass keeps a summary only when each paragraph cites
-the facts it rests on and every number in it appears in them; **Evidence**
-shows what it cites. Where each finding was read waits behind its **Sources**.
+dropped. Above the findings, an agent's summary is the status you'd get by
+asking it "where are we against the plan, how ready is it?": a bottom line
+against the plan and its deadline, then a short section for each deliverable,
+what blocks it and what's next, as points. The agent reads the project's plans,
+progress and review files as well as Compass's facts. A catch-up writes it as
+its last step; **Write summary** asks your default agent for one, and **Update
+summary** appears once the evidence has moved. Compass keeps a summary only when
+each point cites the facts or files it rests on and every number in it appears
+in them, rounded at most; it goes stale when a cited file stops saying so.
+**Evidence** shows what it cites. Where each finding was read waits behind its
+**Sources**.
 
 ![A research project's Brief: an agent's summary citing its runs, the findings, and a recommendation](docs/images/brief.png)
 

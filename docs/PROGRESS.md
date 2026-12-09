@@ -7314,3 +7314,10 @@ fifth section (a rule above Summary and Findings would part them); Findings' tex
 smaller than the summary's; narrow, Recommendations falls below Findings, off the first
 screen. Next: those, whether the catch-up's own summary step should read the plan files more
 deliberately, and whether "Summary" should be called "Status".
+
+## 2026-12-09: Release 0.31.0
+
+The person asked to release the two changes to test them on another machine: the harness's lead
+given its role as its first turn and finding the work, To assign's empty state and live reread,
+Assign's message to the session, and the Brief's summary as a status. README describes both.
+Unverified until that test: a real lead pinning work, and a real agent writing a version 3 status.

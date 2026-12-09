@@ -2,6 +2,16 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.31.0] - 2026-12-09
+
+A harness opened from Manage harness gets going: its lead finds the next work and is told when work is given out. The Brief's summary is a status of where the project stands against its plan.
+
+### Changed
+- **The harness's lead starts with its role.** **Open N sessions** gives the lead its role as its first turn; it used to open with none, so it didn't know it led and a reviewer found an empty inbox. With nothing assigned, the lead reads the plans, progress, the Brief's recommendations and the open to-dos, and pins one to three to-dos to the harness for you to give out.
+- **To assign says where work comes from.** With nothing pinned it says to open the lead, or that the lead pins work here, and it shows each to-do as the lead pins it, without reopening the page.
+- **Assign tells the session.** Giving work out sends the lead's tab a line saying it has work in its harness inbox, so it starts at once instead of when it next looks.
+- **The Brief's summary is a status.** Laid out as an agent answers "where are we against the plan, how ready is it?": a bottom line against the plan and its deadline, a section per deliverable, what blocks it and what's next, as points. The agent reads the project's plans, progress and review files and cites them beside Compass's facts, and may round a number it cites. A summary written before keeps showing until you press **Update summary**.
+
 ## [0.30.0] - 2026-12-08
 
 Run a harness from Manage harness: open its roles with one press, give its work out without a terminal, and replace or remove it. The Agents tab opens at once.
