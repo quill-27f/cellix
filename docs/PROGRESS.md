@@ -7503,3 +7503,49 @@ Not done, since the tree has neither for one row: dragging rows onto a folder (C
 move them), and Shift+Up/Down (the tree takes no keys). Unverified: Cmd+click, which most macOS
 terminals keep for links and don't send; the cell tier's look in a real terminal (the tour's
 terminal can't picture cells; the test reads the cells' colour).
+
+## 2026-12-10: Settings on the bar at the foot
+
+The person: "Settings should be bottom right icon since it's an overarching settings among all
+the workspaces." Settings left the views across the top of the sidebar (and the rail on cells)
+and is a button on the bar at the foot, after the bell and before the rule and the power mark:
+the sliders, the bell's size and kind of chip, named "Settings" on the row over the bar, on the
+tint and in the accent while the page is open, the gear ⚙ on cells. A press opens or closes
+the page in the workspace in front; the palette's Preferences: Open Settings still does. It
+stands wherever the status bar does: sharing the workspaces' row, over their own row, narrow,
+inside Claude Code's pane. Under 40 columns it goes with Quit (`pty_follows_a_resize` waits for
+the hint "Ctrl+P open" at 30 columns, and the button's four columns cut it to "Ctrl+P ope"). The first screen has no bar and no workspace in front, so only Quit.
+
+The views' row is seven icons now. The narrowest sidebar stays 26 columns (its lists are laid
+out for 26) and those now hold the views and the Hide Sidebar button, so at 72 to 115 columns
+the button ends the views' row instead of standing at the start of the tabs; it still stands
+there for a drawer narrower than 26. Two tests named in the ledger described the old layout
+and were changed to say what holds now, with their ledger entries:
+`settings_is_lit_among_the_views_and_not_underlined` is
+`settings_is_lit_at_the_foot_and_no_view_is_underlined_for_it`, and
+`the_narrowest_sidebar_holds_every_view_and_its_button_starts_the_tabs` is
+`the_narrowest_sidebar_holds_every_view_and_its_button`. `the_gear_opens_settings_and_they_apply_at_once`
+presses the gear on the foot; `a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs`
+hides the narrow sidebar from the views' row. New tests: `settings_stand_on_the_foot_between_the_bell_and_quit`,
+`settings_are_the_gear_on_the_foot_where_there_are_no_pictures`, `settings_stay_on_the_foot_of_a_narrow_window`,
+`settings_stand_on_the_foot_in_one_row_and_in_two`, `the_palette_still_opens_settings`.
+
+Tour: every scene that opens Settings presses the gear on the foot by its text
+(`FOOT(SETTINGS_MARK, 0)`) rather than (23, 0). New scenes 13-settings-hover,
+13-settings-hover-narrow, 147-settings-foot-workspaces and 147-settings-foot-two-rows. The
+ui-expert's review found the button's chip, centring, pitch and tip sound; fixed from it: the
+lit state in the light theme (the words' colour is the bar's grey there, so it's the accent
+now) and the rule before the power mark, now half way between the chips either side. Left
+open, none of them new with this change: Quit's tip ends 2 to 3 px from the pane's border;
+Hide Sidebar's tip covers the top of the "main" chip; at 72 to 100 columns Hide Sidebar stands
+at the views' pitch with no gap, so it can read as an eighth view (as Settings beside it did at
+29 columns); the foot's two rows end at different right edges; New Workspace and Resume touch.
+The button takes four columns of the status bar, which two tests sat at the edge of: a dragged
+tab's landing words, whose cells (a column a letter, under painted words) were cut short at
+150 columns while the painted words were whole: `dropping_a_tab_beside_a_pane_splits_and_moves_it`
+reads the painted words there now; and
+`a_running_task_turns_in_its_tab` runs at 124 columns, since at 120 the task's wait gives way
+to the 81-letter message its tab brings, as waits are meant to (it fit by a column before).
+13-stacked-pane fails to show WORKTREES; it hasn't been written by a tour since 16 November, so
+it isn't this change's. Unverified: the gear on a real cell-tier terminal (the tests read it),
+and a real Ghostty window.

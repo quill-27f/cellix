@@ -38,6 +38,8 @@ PALETTE_UP = "Type to search"
 ON = lambda words, right=1, down=0, which=0: [[words, right, down, which]]
 # In the bar at the foot, where words can be on a row over it too: the last row that says them.
 FOOT = lambda words, right=1: ON(words, right, 0, -1)
+# Settings' button on the bar at the foot, which the screen's text has as a gear.
+SETTINGS_MARK = "⚙"
 # The face under a comment being written in a 150-column window, after the eight emoji. By
 # its column: an emoji is one letter of the screen's text and two cells of the screen, so
 # words after one aren't where the text has them.
@@ -265,7 +267,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 479
+SCENES_IN_ALL = 483
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -875,6 +877,7 @@ def workspaces(scratch):
              "107-folder-create", "107-folder-create-light", "107-folder-cant",
              "101-workspace-hover", "140-notifications", "141-notifications-hover",
              "142-notifications-filter", "143-workspaces", "144-workspaces-narrow",
+             "147-settings-foot-workspaces", "147-settings-foot-two-rows",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
     shoot("w0-notes", [*terminal, ["keys", "echo building the index\r"], ["wait", 0.5]],
@@ -947,6 +950,12 @@ def workspaces(scratch):
     # Narrow, two cards to a row.
     shoot("144-workspaces-narrow", [*told, *command("Show Workspaces"), ["until", "New Workspace"],
                                     ["wait", 0.8]], CODE_FILE, size="100x40", **space)
+    # Settings on the foot beside the workspaces, pointed at, on the status bar's row over the
+    # workspaces' own (four tiles and Resume take a row of their own even at 170 columns;
+    # 13-settings-hover has them sharing the status bar's row), wide and narrower.
+    gear = [*told, ["move", *FOOT(SETTINGS_MARK, 0)], ["wait", 0.6]]
+    shoot("147-settings-foot-workspaces", gear, CODE_FILE, size="170x44", **space)
+    shoot("147-settings-foot-two-rows", gear, CODE_FILE, size="100x40", **space)
     # Its tile brings back what stopped, with what it last showed.
     shoot("102-stopped-card", [["wait", 1.0], ["keys", "\x1b[6;7~"], ["keys", "\x1b[6;7~"],
                                 ["keys", "\x1b[6;7~"], ["wait", 1.0]], CODE_FILE, size="150x44", **space)
@@ -3296,9 +3305,10 @@ with tempfile.TemporaryDirectory() as made:
     # Where the terminal's output and the Problems tab are, at 150x44 and 170x44.
     OUTPUT_FROM, OUTPUT_TO, OUTPUT_ASK = (98, 7), (126, 10), (144, 6)
     PROBLEM_COUNT, PROBLEM_ROW = FOOT("⊗", 0), (150, 3)
-    # Settings, at the end of the views' row over a sidebar 29 columns wide, before the button
-    # that hides the sidebar.
-    GEAR, HIDE_SIDEBAR = (23, 0), (26, 0)
+    # Settings, on the bar at the foot after the bell, found by the gear the screen's text has
+    # there; and the button that hides the sidebar, at the end of the views' row over a sidebar
+    # 29 columns wide.
+    GEAR, HIDE_SIDEBAR = FOOT(SETTINGS_MARK, 0), (26, 0)
     settings = [["click", *GEAR], ["until", "Changes apply"]]
 
     workspaces(scratch)
@@ -3414,6 +3424,11 @@ with tempfile.TemporaryDirectory() as made:
     shoot("13-agents-click", [["wait", 1.5], ["click", *AGENTS_ICON], ["wait", 1.5]], CODE_FILE)
     # Quit is at the far end of the bar at the foot, named on the row over it.
     shoot("13-quit-hover", [["wait", 6], ["move", *QUIT], ["wait", 1.2]], CODE_FILE)
+    # Settings, between the bell and Quit, named on the row over the bar; and in a narrow
+    # window, where the bar gives way round it.
+    shoot("13-settings-hover", [["wait", 1.5], ["move", *GEAR], ["wait", 0.8]], CODE_FILE)
+    shoot("13-settings-hover-narrow", [["wait", 1.5], ["move", *GEAR], ["wait", 0.8]], CODE_FILE,
+          size="64x30")
     shoot("13-quit-beside-pane", [["wait", 6], ["click", *AGENTS_ICON], ["wait", 3.5], ["move", *QUIT], ["wait", 1.2]], CODE_FILE)
     git_tab = [["click", *REVIEW], ["wait", 0.8]]
     shoot("13-source-hover", [*git_tab, ["move", *ON("PLAN.md")], ["wait", 0.3]], CODE_FILE)
@@ -3612,8 +3627,8 @@ with tempfile.TemporaryDirectory() as made:
           expect="QUEUE")
     shoot("27-sidebar-hidden", [["until", "QUEUE"], ["click", *HIDE_SIDEBAR], ["gone", "QUEUE"], ["move", 1, 0],
                                 ["wait", 0.4]], CODE_FILE)
-    # A window too narrow for the button at the views' end, 84 columns: the sidebar keeps its
-    # 21 and the button starts the tabs, filled, where the one that brings it back stands.
+    # A narrow window, 84 columns: the sidebar keeps its least, 26 columns, and they hold the
+    # views and the button at their end, now Settings is on the bar at the foot.
     shoot("27-sidebar-narrow-hover", [["until", "QUEUE"], ["move", 22, 0], ["wait", 0.4]], CODE_FILE,
           size="84x40", expect="QUEUE")
     shoot("28-hover-tree", [["move", 12, 3]], CODE_FILE)

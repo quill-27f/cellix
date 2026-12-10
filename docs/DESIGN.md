@@ -1512,9 +1512,24 @@ Dark is herdr's graphite and light is Catppuccin Latte's surfaces (under Look).
 ## Quit, at the foot
 
 The button that quits Cellix is the power mark at the far end of the status bar, after the
-bell, with a line and two columns between them so a press meant for one can't land on the
-other. In cells it's the word Quit. Its tip, on the row over the bar, says "Quit Cellix
-(Ctrl+Q)". The first screen has it in the same place.
+bell and Settings, with a line and two columns between them so a press meant for one can't
+land on the other. The line stands half way between the chips either side of it. In cells it's the word Quit. Its tip, on the row over the bar, says "Quit
+Cellix (Ctrl+Q)". The first screen has it in the same place.
+
+Settings stand just before it, after the bell: the sliders Settings' page has as its tab's
+mark, the bell's size and in its kind of chip, three columns, on the tint and in the accent
+while the page is open (the words' colour, as the bell has while its list is up, didn't read
+as lit in the light theme, where it's the bar's own grey), named "Settings" on the row over the bar (with its keys, should it get any), and the
+gear ⚙ in cells. A press opens the page in the workspace in front, and a second closes it;
+the palette's Preferences: Open Settings still does. They were the last of the views across
+the top of the sidebar until 10 December 2026, when the person said they belong at the bottom
+right, since they're over every workspace and not one sidebar's: the frame, which belongs to
+no tab, pane or workspace, is where the window's own things are. They stand wherever the
+status bar does: on the row the workspaces share with it, on its own row over theirs, in a
+narrow window where the rest gives way, and inside Claude Code's pane, which has no bell. A
+window under 40 columns goes without them as it goes without Quit, the frame's pair, since
+their four columns cut the hint short there ("Ctrl+P ope"); the palette still opens them. The first screen has
+no bar and no workspace in front to open them in, so it has only Quit.
 
 It was an × at the top right until 16 November 2026, in the pane's tab row beside the
 control that hides the pane. The user said it read as closing the workspace, not Cellix:
@@ -1664,7 +1679,7 @@ either (see Look). Three more follow from the same room:
   the half row and the gap, where a button all but fills its row.
 - What's under the pointer in the status bar has one chip, a workspace's height, in the row's
   middle, with 0.6 of a column either side of what it holds: the branch, the count of
-  problems, the bell, the button that quits. The bell and the power mark are 0.7 of the
+  problems, the bell, Settings, the button that quits. The bell, Settings' sliders and the power mark are 0.7 of the
   line, the design's size for an icon in the bar. On the terminal's line they're as they
   were, with the chip 8 px clear of the sheet over it.
 - A button at the end of a pointed row paints its chip on the row's wash and leaves its cells
@@ -1811,7 +1826,7 @@ zooming code only by whole cells, two cells a letter, isn't a zoom.
 
 The interface follows VS Code's layout, because that is what the target users already read
 fluently: views, explorer, tabs, breadcrumbs, current-line highlight, indent guides.
-The views (Explorer, Search, Outline, Source Control, Agent Context, and Settings at the end)
+The views (Explorer, Search, Outline, Source Control, Agent Context, To-dos and Compass)
 run across the top of the sidebar, level with the tabs, an icon every three columns, the one
 in front with a line under it in the accent (the user's choice of 16 November 2026, after a
 picture of Lapce; a rail down the left edge took five columns for them until then). A hairline runs under the row, the sidebar's width and level with the one under the tabs, between the views and what the one in front shows (asked for the same day). The side pane's tabs, and the icons at the top right after them, have the same line under them, so one line runs across the top of the window, broken by the frame's columns.
@@ -1844,25 +1859,26 @@ review. On a terminal without pictures an icon is block art two rows tall, so th
 stay on a rail four columns wide down the left edge.
 
 The sidebar has a button of its own, the side pane's mirrored (17 November 2026: it hid only by
-Ctrl+B or a second press on the view in front, and nothing said so). It ends the views' row, after
-Settings, in three columns as a view has: a window with its left part filled, the size of the
+Ctrl+B or a second press on the view in front, and nothing said so). It ends the views' row,
+in three columns as a view has: a window with its left part filled, the size of the
 icons at the top right and on their chip when pointed at, named "Hide Sidebar" with Ctrl+B
 quieter after it. Hidden, the button at the start of the tabs is the same window with its left
-part in outline, "Show Sidebar". The narrowest sidebar is what holds every view with a column
-clear at each end, 26 columns (`SIDEBAR_MIN_WIDTH`: eight views since Compass, 23 with the
-seven before it), and the button ends the views' row where the sidebar has the 29 that hold it
-too (`SIDEBAR_WITH_BUTTON`), a window of 116 columns or more, which is also the widest a
-quarter of the window gives it. In a narrower one the sidebar keeps its 26 and the button stands
-at the start of the tabs, filled, "Hide Sidebar", in the place where the button that brings it
-back stands once it's hidden (decided after 0.11.0's review: a minimum of 26 for the button at
-the views' row took a 72-column window's file 50 px, and the Task page's details were cut short
-for it; the 72-column window kept 49 columns for the file, and keeps 46 since Compass's view made the narrowest sidebar 26). The edge between the sidebar and
+part in outline, "Show Sidebar". The narrowest sidebar is 26 columns (`SIDEBAR_MIN_WIDTH`),
+and since Settings left the views for the bar at the foot (10 December 2026) those hold the
+seven views and the button after them, with a column clear at each end
+(`SIDEBAR_WITH_BUTTON`), so the button ends the views' row in every window, a 72-column one
+too, whose file keeps its 46 columns. Before, eight views took the 26 and the button needed
+29, so in a window under 116 columns it stood at the start of the tabs, filled, "Hide
+Sidebar", where the one that brings it back stands (decided after 0.11.0's review: a minimum
+of 29 took a 72-column window's file 50 px). It still stands there for a drawer narrower than
+26 columns, between the rail and the side pane. The narrowest stayed 26 rather than shrink to
+the 23 seven views and no button would need: the sidebar's lists are laid out for 26. The edge between the sidebar and
 the file is dragged as the side pane's edge is, and what it's dragged to is the width both
 kinds of sidebar take from then on (the user, 27 November 2026: long to-do names couldn't be
 read in 23 columns). Only the width: its button and the views stay where they are. The edge
 stops leaving the file `MIN_MAIN` columns, and the side pane `MIN_WIDTH` of its own where it's
 open, and it never goes under the 26. Over SSH the sides are laid out once it's let go, as the
-pane's are, with a line in the accent where it would land. Without pictures the rail ends with it, ◧ under Settings at the rail's foot, and keeps it
+pane's are, with a line in the accent where it would land. Without pictures the rail ends with it, ◧ at the rail's foot, and keeps it
 as ◫ while the sidebar is hidden, since there the tabs have no button. Ctrl+B does the same.
 Both themes are two surfaces: the frame (the views, the sidebar, the status bar) and the
 sheets on it (the file and the side pane, whatever it shows, a terminal too, each with its
@@ -2420,7 +2436,7 @@ what its whole columns hold past what it paints is shared in thirds, before the 
 to 24 by tab); while it shows what its agent is doing it has two whole columns more for that,
 so its share, and its name, don't move as its agent starts and stops. A file's tabs abut, as
 the pane's do, where a column stood between them and an unselected tab's name stood 110 px
-from the next one's icon. The Settings page's tab has the mark Settings has on the rail. A tab
+from the next one's icon. The Settings page's tab has the mark its button has on the bar at the foot. A tab
 behind keeps its ×'s room, as VS Code's do, so a tab doesn't move as it's pointed at, and two
 tabs behind the one in front, a file's or the pane's, whole or cut short, have a hairline
 between them, so that room reads as the tab's own (the tab in front is its own shape). Between
@@ -3048,8 +3064,8 @@ cells a parent's progress takes the owner's place. A Doing row with an active fo
 tall, the form quiet under it. A list ends with a quiet "Add a To-do" and an empty one offers it
 as a chip; the row under the pointer shows + (add a child) and × (remove), and the views'
 checklist carries the count under way where there are pictures — at a 29-column views row or a
-drawer. At 26 to 28 columns the badge would sit on the checklist's right lines or the Settings
-icon, so the title and section counts carry it there.
+drawer. At 26 to 28 columns the badge would sit on the checklist's right lines or the icon
+after it, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
 under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
@@ -4236,6 +4252,7 @@ answer can't bring the note back.
 its icon a ring with a needle through it (`Icon::Compass`; `◈` and a two-row piece on cells).
 Eight views need 26 columns, so the sidebar's widest by the window's quarter went from 28 to 29
 columns, the views and Settings with the button that hides the sidebar after them, as before.
+Since Settings went to the bar at the foot, the seven views and the button take the 26.
 
 **The sidebar's view**, this workspace. Not tracked: one paragraph of what Compass is, an
 "It's research" box and the "Track this workspace" button it sets, and All projects (in the

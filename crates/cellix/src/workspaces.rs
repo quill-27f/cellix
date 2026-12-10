@@ -2344,6 +2344,48 @@ mod tests {
         }
     }
 
+    /// Settings are the window's, over every workspace, so their button is on the foot with
+    /// the bell and Quit wherever the foot is laid out: on the one row the workspaces share
+    /// with the status bar, and on the status bar's row over the workspaces' own where the
+    /// window is too narrow for one. A press on it opens Settings in the workspace in front.
+    #[test]
+    fn settings_stand_on_the_foot_in_one_row_and_in_two() {
+        let (_dir, first, second) = projects();
+        let gear = crate::app::SETTINGS_MARK;
+        for (width, one) in [(170, true), (90, false)] {
+            let mut spaces = spaces();
+            spaces.open(first.clone());
+            spaces.open(second.clone());
+            spaces.handle(Event::Resize(width, 30));
+            assert_eq!(spaces.one_bar(), one, "at {width}");
+            // The status bar's row: the last, or the one over the workspaces'.
+            let y = if one { 29 } else { 28 };
+            let grid = screen(&spaces);
+            let row = grid.row_text(y);
+            let found = row
+                .find(gear)
+                .unwrap_or_else(|| panic!("no gear at {width}: {row}"));
+            let x = row[..found].chars().count() as u16;
+            let after = &row[found..];
+            assert!(after.trim_end().ends_with("Quit"), "before Quit: {row}");
+            let (bell, _) = spaces.app().status_bell().expect("a bell");
+            assert!(bell < x, "after the bell: {row}");
+            if !one {
+                assert!(
+                    !grid.row_text(29).contains(gear),
+                    "not in the workspaces' row"
+                );
+            }
+            click(&mut spaces, MouseKind::Left, (x, y));
+            click(&mut spaces, MouseKind::Up, (x, y));
+            let text = screen(&spaces).text();
+            assert!(
+                text.contains("Appearance"),
+                "Settings opened at {width}: {text}"
+            );
+        }
+    }
+
     /// One bar at the foot, where both fit. The workspaces lead the status bar's own row, what
     /// the status bar says follows them, and the machine's name stands before the bell. A
     /// press on a workspace is the bar's and one on the rest of the row is the status bar's.

@@ -1887,23 +1887,20 @@ impl App {
         if let Some(needs) = &needs {
             width += 2 + self.status_span(needs) + 1;
         }
-        let end = match self.status_bell() {
+        let end = match self.status_bell().or_else(|| self.status_settings()) {
             Some((at, _)) => at.saturating_sub(1),
-            None => {
-                let edge = self.size.0.saturating_sub(1);
-                self.quit_button()
-                    .map_or(edge, |cell| cell.x.saturating_sub(QUIT_LEAD))
-            }
+            None => self.status_last(),
         };
         Some((end.saturating_sub(width), end))
     }
 
     /// Where the bar's own items at its right end start: the workspaces' button, else
-    /// Compass's, else the bell's.
+    /// Compass's, else the bell's, else Settings'.
     pub(crate) fn status_tail(&self) -> Option<u16> {
         self.status_workspaces()
             .or_else(|| self.status_compass())
             .or_else(|| self.status_bell())
+            .or_else(|| self.status_settings())
             .map(|(at, _)| at)
     }
 

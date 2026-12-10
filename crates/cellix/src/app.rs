@@ -104,7 +104,8 @@ use worktree::{NewWorktree, WorktreeChoice};
 /// Columns the rail takes. Five where icons are painted, which is the room a 24 pt icon and
 /// its tile need, and four where they're cells.
 /// With pictures the views run across the top of the sidebar: an icon every three columns
-/// from one column in, with Settings a column from the row's end.
+/// from one column in, and the button that hides the sidebar a column from the row's end.
+/// Settings isn't a view: it's over every workspace, and stands on the bar at the foot.
 const VIEW_STEP: u16 = 3;
 const VIEW_INSET: u16 = 1;
 /// What's behind an icon there under the pointer, in columns and rows, and the line under
@@ -166,7 +167,7 @@ const WELCOME_WIDTH: u16 = 44;
 const WELCOME_LEAD_ROWS: u16 = 4;
 const WELCOME_MIN_HEIGHT: u16 = 20;
 /// Activity bar buttons, with what each one runs.
-const ACTIVITY: [(Icon, Command); 8] = [
+const ACTIVITY: [(Icon, Command); 7] = [
     (Icon::Files, Command::ToggleSidebar),
     (Icon::Search, Command::FindInProject),
     (Icon::Outline, Command::ShowOutline),
@@ -174,7 +175,6 @@ const ACTIVITY: [(Icon, Command); 8] = [
     (Icon::Layers, Command::ShowAgentContext),
     (Icon::ListTodo, Command::ShowTodos),
     (Icon::Compass, Command::ShowCompass),
-    (Icon::Settings, Command::OpenSettings),
 ];
 /// Cells each activity icon spans.
 const ACTIVITY_ICON: (u8, u8) = (2, 1);
@@ -219,6 +219,13 @@ const QUIT_WORD: &str = "Quit";
 const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
 /// Columns its chip reaches either side of its middle. The mark is the bell's size.
 const QUIT_SIDE: f32 = 1.3;
+/// Settings on the bar at the foot: the sliders it has as a page, between the bell and the
+/// button that quits, since it's Cellix's over every workspace and not one view's. Its
+/// columns, as many as the bell's without a count, what it says where there are no
+/// pictures, and its name under the pointer.
+const SETTINGS_WIDTH: u16 = BELL_WIDTH;
+pub(crate) const SETTINGS_MARK: &str = "⚙";
+const SETTINGS_TIP: &str = "Settings";
 /// What the corner's button says while the side pane is hidden.
 const SHOW_PANE_TIP: &str = "Show Side Pane";
 const HIDE_PANE_TIP: &str = "Hide pane. What runs here keeps running.";
@@ -390,7 +397,7 @@ const FIND_NAMES: [&str; 6] = [
     "Replace (Enter)",
     "Replace All (Alt+Enter)",
 ];
-const RAIL_NAMES: [&str; 8] = [
+const RAIL_NAMES: [&str; 7] = [
     "Files",
     "Search",
     "Outline",
@@ -398,19 +405,21 @@ const RAIL_NAMES: [&str; 8] = [
     "Agent Context",
     "To-dos",
     "Compass",
-    "Settings",
 ];
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
 const CROWDED_WIDTH: u16 = 120;
 const SIDEBAR_WIDTH: u16 = 29;
-/// The narrowest sidebar: what holds every view's icon, with a column clear at each end.
-const SIDEBAR_MIN_WIDTH: u16 = VIEW_INSET * 2 + VIEW_STEP * ACTIVITY.len() as u16;
-/// The narrowest sidebar whose views' row ends with the button that hides it. In a window
-/// whose quarter is narrower, as at 72 columns, the sidebar keeps the views' 26 columns and
-/// the button stands at the start of the tabs, where the one that brings it back stands: a
-/// sidebar 29 columns wide for it took another 50 px from the file there.
-const SIDEBAR_WITH_BUTTON: u16 = SIDEBAR_MIN_WIDTH + SIDEBAR_HIDE;
+/// The narrowest sidebar whose views' row ends with the button that hides it: every view's
+/// icon and the button, with a column clear at each end. A drawer narrower than this, between
+/// the rail and the side pane, has the button at the start of the tabs, where the one that
+/// brings it back stands.
+const SIDEBAR_WITH_BUTTON: u16 = VIEW_INSET * 2 + VIEW_STEP * ACTIVITY.len() as u16 + SIDEBAR_HIDE;
+/// The narrowest sidebar: 26 columns, as it was while Settings was a view, since its lists
+/// are laid out for that, and now its views' row ends with its button there too. At 72
+/// columns the button stood at the start of the tabs, since a sidebar of 29 for it took
+/// another 50 px from the file.
+const SIDEBAR_MIN_WIDTH: u16 = SIDEBAR_WITH_BUTTON;
 /// The sidebar's own button, the side pane's mirrored: the window with its left part filled
 /// ends the views' row and hides it, and in outline it starts the tabs and brings it back.
 /// Its columns, as many as a view's.
@@ -1556,7 +1565,11 @@ pub(crate) fn draw_quit(
         let chip = Bounds::cells(middle - QUIT_SIDE, top + from, QUIT_SIDE * 2.0, to - from);
         grid.panel(chip, 22, Some(theme.row_hover), None);
     }
-    let lead = f32::from(QUIT_LEAD) / 2.0;
+    // Half way between the chip of what's before it, which ends `QUIT_LEAD` short of its
+    // cell, and its own: in the middle of its lead it stood 18 px from Settings' chip and
+    // 28 from its own (the review of Settings on the foot).
+    let own = f32::from(cell.w) / 2.0 - QUIT_SIDE;
+    let lead = (f32::from(QUIT_LEAD) - own) / 2.0;
     let line = Bounds::cells(left - lead, top + from + 0.08, 0.0, to - from - 0.16);
     grid.hairline(line, theme.border);
     let color = if hovered { theme.text.fg } else { bar.fg };
@@ -5364,7 +5377,7 @@ impl App {
         frame.is_some_and(|frame| frame.w < SIDEBAR_WITH_BUTTON)
     }
 
-    /// The button that hides the sidebar: after Settings at the end of the views' row, or
+    /// The button that hides the sidebar: at the end of the views' row, or
     /// where icons are cells, at the foot of the rail, where it stays to bring the sidebar
     /// back.
     fn sidebar_hide(&self) -> Option<Rect> {
@@ -19566,6 +19579,12 @@ impl App {
             if mouse.kind == MouseKind::Left && on_workspaces {
                 self.run(Command::ShowWorkspaces);
             }
+            let on_settings = self
+                .status_settings()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_settings {
+                self.run(Command::OpenSettings);
+            }
             let on_quit = self.quit_button().is_some_and(|cell| cell.contains(x, y));
             if mouse.kind == MouseKind::Left && on_quit {
                 self.run(Command::Quit);
@@ -21994,11 +22013,8 @@ impl App {
     fn click_activity(&mut self, x: u16, y: u16) {
         let index = self.view_at(x, y);
         if let Some((_, command)) = index.and_then(|i| ACTIVITY.get(i)) {
-            let settings = *command == Command::OpenSettings;
-            let lit = !settings && self.settings_page.is_none() && self.rail_on(*command);
-            if !settings {
-                self.settings_page = None;
-            }
+            let lit = self.settings_page.is_none() && self.rail_on(*command);
+            self.settings_page = None;
             // A click on what's already showing closes it, as it does in VS Code. Source
             // Control's lights for a Review standing in its place too, and goes back to it.
             let review_in_its_place =
@@ -22704,6 +22720,11 @@ impl App {
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });
+        // Settings' name, and its keys where it has any.
+        let settings_tip = crate::palette::keys_of(Command::OpenSettings).map_or_else(
+            || SETTINGS_TIP.to_string(),
+            |keys| format!("{SETTINGS_TIP}  {keys}"),
+        );
         // Where each one goes: its name, left edge and top, in cells and rows.
         let spot = match &self.overlay {
             Overlay::Find(find) => {
@@ -22761,6 +22782,19 @@ impl App {
                 self.size.0 as f32 - wide(QUIT_TIP) - 0.5,
                 f32::from(y) - TOOLTIP_HEIGHT,
             )),
+            // Settings' too, over its icon's middle, clear of the window's edge.
+            Overlay::None
+                if self
+                    .status_settings()
+                    .is_some_and(|(at, end)| y + 1 == self.size.1 && x >= at && x < end) =>
+            {
+                let (at, _) = self.status_settings().unwrap_or_default();
+                let icon = status_icon(self.measure.as_ref());
+                let middle = f32::from(at + SETTINGS_WIDTH) - icon - STATUS_PAD;
+                let name = settings_tip.as_str();
+                let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
+                Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
+            }
             Overlay::None if self.show_pane().is_some_and(|cell| cell.contains(x, y)) => {
                 let name = if self.dock.open {
                     HIDE_PANE_TIP
@@ -23715,16 +23749,15 @@ impl App {
         }
     }
 
-    /// The top of an icon's row, which can fall half way down a cell. The last view is
-    /// Settings, which sits at the bottom given room, over the button that hides the sidebar
-    /// (`ACTIVITY.len()`), which ends the rail.
+    /// The top of an icon's row, which can fall half way down a cell. The views stack from
+    /// the top, and the button that hides the sidebar (`ACTIVITY.len()`) ends the rail at
+    /// its bottom, given room.
     fn rail_top(&self, index: usize, area: Rect) -> f32 {
         let step = ACTIVITY_STEP;
         // The first level with the sidebar's header.
         let stacked = area.y as f32 + index as f32 * step;
-        let from_foot = (ACTIVITY.len() + 1).saturating_sub(index) as f32 * step;
-        if index + 1 >= ACTIVITY.len() {
-            stacked.max(area.bottom() as f32 - from_foot)
+        if index >= ACTIVITY.len() {
+            stacked.max(area.bottom() as f32 - step)
         } else {
             stacked
         }
@@ -23763,19 +23796,9 @@ impl App {
     }
 
     /// The column a view's icon starts at across the top of the sidebar: one after another
-    /// from a column in, and Settings, the last, at the row's end before the button that
-    /// hides the sidebar.
+    /// from a column in.
     fn view_x(&self, index: usize, area: Rect) -> u16 {
-        if index + 1 == ACTIVITY.len() {
-            let button = if self.button_at_tabs() {
-                0
-            } else {
-                SIDEBAR_HIDE
-            };
-            area.right().saturating_sub(VIEW_STEP + button + VIEW_INSET)
-        } else {
-            area.x + VIEW_INSET + index as u16 * VIEW_STEP
-        }
+        area.x + VIEW_INSET + index as u16 * VIEW_STEP
     }
 
     /// The views across the top of the sidebar: an icon each, the one in front underlined,
@@ -23818,10 +23841,8 @@ impl App {
                 fg,
                 theme.activity,
             );
-            // The line says which view the sidebar shows. Settings is a page of the file's
-            // sheet with a tab of its own, so open it's lit and has no line: two were
-            // underlined at once.
-            if on && *command != Command::OpenSettings {
+            // The line says which view the sidebar shows.
+            if on {
                 let (inset, thick) = VIEW_LINE;
                 let wide = VIEW_STEP as f32 - 2.0 * inset;
                 let line = Bounds::cells(left + inset, top + 1.0 - thick, wide, thick);
@@ -23832,7 +23853,7 @@ impl App {
             // something is waiting or moving wherever it stands.
             // The To-dos count stands only where the views' row is at its widest: at 26 to
             // 28 columns there is no room for it clear of the checklist's right lines and
-            // the Settings icon, and the title and section counts carry it there.
+            // the icons after it, and the title and section counts carry it there.
             let todos_badge = *command == Command::ShowTodos
                 && self.todos.in_progress() > 0
                 && area.w >= SIDEBAR_WIDTH;
@@ -26376,6 +26397,9 @@ impl App {
         if let Some(spot) = bell {
             self.draw_status_bell(grid, spot, y);
         }
+        if let Some(spot) = self.status_settings() {
+            self.draw_status_settings(grid, spot, y);
+        }
         if let Some(cell) = quit {
             let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
             draw_quit(grid, cell, hovered, (&self.theme, self.measure.as_ref()));
@@ -26473,11 +26497,75 @@ impl App {
             0
         };
         let width = BELL_WIDTH + digits;
-        let edge = self.size.0.saturating_sub(1);
-        let end = self
-            .quit_button()
-            .map_or(edge, |cell| cell.x.saturating_sub(QUIT_LEAD));
+        let end = match self.status_settings() {
+            Some((at, _)) => at.saturating_sub(1),
+            None => self.status_last(),
+        };
         Some((end.saturating_sub(width), end))
+    }
+
+    /// Where the bar's items at its right end may go to: before the button that quits, with
+    /// its line between, or a column short of the window's edge where it has none.
+    pub(crate) fn status_last(&self) -> u16 {
+        let edge = self.size.0.saturating_sub(1);
+        self.quit_button()
+            .map_or(edge, |cell| cell.x.saturating_sub(QUIT_LEAD))
+    }
+
+    /// Where Settings sits in the status bar, as (start, end) columns: after the bell, before
+    /// the button that quits. Settings are Cellix's, over every workspace, so they're on the
+    /// frame with what else is, and not in one sidebar's row of views. Inside Claude Code's
+    /// pane too, where the bar has no bell, since nothing else there opens them to a press.
+    /// A window too narrow for the button that quits goes without this one too, as the pair
+    /// of the frame's own: at 30 columns its four cut the hint short, "Ctrl+P ope". The
+    /// palette still opens them.
+    pub(crate) fn status_settings(&self) -> Option<(u16, u16)> {
+        self.quit_button()?;
+        let end = self.status_last();
+        Some((end.saturating_sub(SETTINGS_WIDTH), end))
+    }
+
+    /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
+    /// and in the accent while the page is open, and the gear where there are no pictures.
+    fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
+        let theme = &self.theme;
+        let bar = theme.status;
+        let hovered = self
+            .hover
+            .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+        let showing = self.settings_page.is_some();
+        let icon = status_icon(self.measure.as_ref());
+        let side = icon + STATUS_PAD;
+        let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
+        let (top, bottom) = status_chip(self.measure.as_ref());
+        let level = y as f32 + (top + bottom) / 2.0;
+        if hovered || showing {
+            let fill = if showing { theme.tint } else { theme.row_hover };
+            let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+            grid.panel(chip, 22, Some(fill), None);
+        }
+        // Open, the sliders are in the accent: in the light theme the words' colour is
+        // the bar's own grey, and the tint under it is faint, so lit read as unlit (the
+        // review of Settings on the foot).
+        let color = if showing {
+            theme.accent
+        } else if hovered {
+            theme.text.fg
+        } else {
+            bar.fg
+        };
+        let style = Style { fg: color, ..bar };
+        grid.glyph(
+            at as f32 + 1.0,
+            y,
+            Icon::Settings,
+            color,
+            SETTINGS_MARK,
+            style,
+        );
+        if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
+            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
+        }
     }
 
     /// Where the count of problems sits in the status bar, as (start, end) columns.
@@ -26572,6 +26660,9 @@ impl App {
                 || self
                     .status_workspaces()
                     .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .status_settings()
+                    .is_some_and(|(at, end)| x >= at && x < end)
                 || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
         let dock = self.dock_area().filter(|a| a.contains(x, y));
         let dock_title = dock.is_some_and(|a| y == a.y);
@@ -26621,12 +26712,14 @@ impl App {
         let branch = 1 + 2 + 4 + 1 + 1;
         let wait = self.status_span(FULL_WAIT) + WAIT_ROOM;
         let bell = 1 + BELL_WIDTH + 2;
+        // Settings, after the bell.
+        let settings = self.status_settings().map_or(0, |(at, end)| end - at + 1);
         // Compass's item, when anything is tracked, as it is now: its count changes only as
         // what needs the person does.
         let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
         // And the button that opens the layer on every workspace.
         let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
-        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + compass + workspaces
+        branch + wait + 3 + self.status_span(FULL_DETAILS) + bell + settings + compass + workspaces
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where
@@ -27054,6 +27147,8 @@ mod file_clipboard_tests;
 mod find_wheel_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod foot_settings_tests;
 #[cfg(test)]
 mod glance_tests;
 #[cfg(test)]
@@ -42488,7 +42583,16 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, gamma + 2, y));
         let right = (area.x + area.w * 3 / 4, area.y + 10);
         app.handle(mouse(MouseKind::Drag, right.0, right.1));
-        let said = status_line(&app);
+        // As it's painted: the cells under painted words count a column a letter, and were
+        // cut short once Settings took four columns of the bar, while the words were whole.
+        let foot = i32::from(app.size().1 - 1) * cellix_render::UNIT;
+        let grid = screen(&app);
+        let said: String = (grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Text { text, y, .. } if *y >= foot => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
         assert!(
             said.contains("Drop to split right · on the tab bar to move it there"),
             "{said}"
@@ -43461,9 +43565,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     }
 
     /// With Settings open two views were underlined, Explorer and Settings. The line says
-    /// which view the sidebar shows, and Settings is a page with a tab of its own.
+    /// which view the sidebar shows, and Settings is a page with a tab of its own, whose
+    /// button on the bar at the foot is lit while it's open.
     #[test]
-    fn settings_is_lit_among_the_views_and_not_underlined() {
+    fn settings_is_lit_at_the_foot_and_no_view_is_underlined_for_it() {
         let (_dir, mut app) = project();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         app.run(Command::OpenSettings);
@@ -43490,16 +43595,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             .collect();
         assert_eq!(lines.len(), 1, "one view underlined: {lines:?}");
         assert!(lines[0].x < 4 * unit, "Explorer, which the sidebar shows");
-        // Settings' icon is in the words' colour while its page is open.
-        let last = app.view_x(ACTIVITY.len() - 1, row);
+        // Settings' icon is in the accent while its page is open, on a chip.
+        let foot = i32::from(app.size.1 - 1) * unit;
         let lit = grid.paint.iter().any(|p| {
-            matches!(p, Paint::Icon { bounds, color, .. }
-                if *color == app.theme.text.fg
-                    && bounds.y < unit
-                    && bounds.x >= i32::from(last) * unit
-                    && bounds.x < i32::from(last + VIEW_STEP) * unit)
+            matches!(p, Paint::Icon { icon: Icon::Settings, bounds, color }
+                if *color == app.theme.accent && bounds.y >= foot)
         });
         assert!(lit, "lit");
+        let chip = grid.paint.iter().any(|p| {
+            matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
+                if *fill == app.theme.tint && bounds.y >= foot)
+        });
+        assert!(chip, "on the tint");
     }
 
     /// A count of two digits grew to the right, into the next view's icon. Its right edge
@@ -44079,18 +44186,18 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             (0, 2, row.w),
             "over the view, and a row of air"
         );
-        for index in 0..ACTIVITY.len() - 1 {
+        for index in 0..ACTIVITY.len() {
             let first = 1 + 3 * index as u16;
             for x in first..first + 3 {
                 assert_eq!(app.view_at(x, 0), Some(index), "column {x}");
             }
         }
         assert_eq!(app.view_at(0, 0), None, "the column before the first");
-        let settings = app.view_at(row.right() - 2 - SIDEBAR_HIDE, 0);
+        let after = 1 + 3 * ACTIVITY.len() as u16;
         assert_eq!(
-            settings,
-            Some(ACTIVITY.len() - 1),
-            "Settings, at the end before the sidebar's button"
+            app.view_at(after, 0),
+            None,
+            "nothing after the last view: Settings is on the bar at the foot"
         );
         assert_eq!(app.view_at(2, 1), None, "the row under them is the view's");
         // A press on an icon shows its view.
@@ -44215,11 +44322,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 _ => None,
             })
         };
-        // After Settings, at the end of the views' row, a column from the sidebar's edge.
+        // At the end of the views' row, a column from the sidebar's edge, after the last.
         let hide = app.sidebar_hide().expect("the button ends the views");
         assert_eq!((hide.right(), hide.y), (row.right() - VIEW_INSET, 0));
-        let settings = app.view_x(ACTIVITY.len() - 1, row);
-        assert_eq!(settings + VIEW_STEP, hide.x, "straight after Settings");
+        let last = app.view_x(ACTIVITY.len() - 1, row);
+        assert!(last + VIEW_STEP <= hide.x, "after the last view");
         let mark = icon_at(&app, Icon::HideSidebar).expect("drawn with its left part filled");
         assert!(mark.y >= 0 && mark.y + mark.h <= unit, "on the views' row");
         assert!(
@@ -44271,8 +44378,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let rail = cells.activity_area();
         let button = cells.sidebar_hide().expect("on the rail");
         assert_eq!(button.y, rail.bottom() - 2, "at its foot");
-        let settings = cells.rail_top(ACTIVITY.len() - 1, rail) as u16;
-        assert!(settings + 2 <= button.y, "under Settings");
+        let last = cells.rail_top(ACTIVITY.len() - 1, rail) as u16;
+        assert!(last + 2 <= button.y, "under the last view");
         let mark = |app: &App| screen(app).row_text(button.y).chars().nth(1);
         assert_eq!(mark(&cells), Some('◧'));
         click(&mut cells, 1, button.y);
@@ -44283,48 +44390,32 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     }
 
     /// The narrowest sidebar holds every view, three columns each, none over another and a
-    /// column clear at each end. Its button, which ends the views' row where the sidebar is
-    /// wide enough, stands at the start of the tabs here: 23 columns for it cost a window of
-    /// 72 three columns of its file.
+    /// column clear at each end, and the button that hides it after them. While Settings
+    /// was a view the button had no room there and stood at the start of the tabs; it's on
+    /// the bar at the foot now, and the 26 columns hold the button.
     #[test]
-    fn the_narrowest_sidebar_holds_every_view_and_its_button_starts_the_tabs() {
+    fn the_narrowest_sidebar_holds_every_view_and_its_button() {
         let (dir, _) = project();
         let mut app = App::new(dir.path().to_path_buf(), (COMPACT_WIDTH + 2, 30));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         app.open(&dir.path().join("alpha.txt")).unwrap();
         let row = app.activity_area();
         assert_eq!(row.w, SIDEBAR_MIN_WIDTH, "the narrowest");
+        assert_eq!(SIDEBAR_MIN_WIDTH, 26, "as wide as it was");
         assert_eq!(app.main_area().x, row.right(), "the file has the rest");
-        assert_eq!(app.sidebar_hide(), None, "no button at the views' end");
+        let hide = app.sidebar_hide().expect("the button ends the views");
+        assert_eq!(hide.right(), row.right() - VIEW_INSET);
         let starts: Vec<u16> = (0..ACTIVITY.len()).map(|i| app.view_x(i, row)).collect();
         assert_eq!(starts[0], row.x + VIEW_INSET);
         for pair in starts.windows(2) {
             assert!(pair[0] + VIEW_STEP <= pair[1], "apart: {starts:?}");
         }
         let last = *starts.last().unwrap();
-        assert!(last + VIEW_STEP + VIEW_INSET <= row.right(), "{starts:?}");
-        // The button is the first thing in the tabs' row, the window with its left part
-        // filled, named Hide Sidebar; pressed, the sidebar goes and it's the one that brings
-        // it back, in the same place.
-        let unit = cellix_render::UNIT;
-        let main = app.main_area();
-        let at_tabs = |app: &App, icon: Icon| {
-            screen(app).paint.iter().any(|p| {
-                matches!(p, Paint::Icon { icon: drawn, bounds, .. }
-                    if *drawn == icon && bounds.y < unit
-                        && bounds.x >= i32::from(main.x) * unit
-                        && bounds.x < i32::from(main.x + MENU_BUTTON) * unit)
-            })
-        };
-        assert!(
-            at_tabs(&app, Icon::HideSidebar),
-            "its button starts the tabs"
-        );
-        assert!(
-            app.tabs_area().x >= main.x + MENU_BUTTON,
-            "the tabs after it"
-        );
-        app.handle(mouse(MouseKind::Move, main.x + 1, 0));
+        assert!(last + VIEW_STEP <= hide.x, "{starts:?} before {hide:?}");
+        // The tabs start with the file's, and the button hides the sidebar from where it is;
+        // then the tabs start with the one that brings it back.
+        assert!(!app.sidebar_button(), "nothing at the start of the tabs");
+        app.handle(mouse(MouseKind::Move, hide.x + 1, 0));
         let said: String = (screen(&app).paint.iter())
             .filter_map(|p| match p {
                 Paint::Text { text, .. } => Some(text.as_str()),
@@ -44332,15 +44423,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             })
             .collect();
         assert!(said.contains("Hide Sidebar"), "{said}");
-        app.handle(mouse(MouseKind::Left, main.x + 1, 0));
-        app.handle(mouse(MouseKind::Up, main.x + 1, 0));
+        app.handle(mouse(MouseKind::Left, hide.x + 1, 0));
+        app.handle(mouse(MouseKind::Up, hide.x + 1, 0));
         assert!(app.sidebar_area().is_none(), "hidden");
-        // The file has the window's edge now, and the button its first columns.
+        let unit = cellix_render::UNIT;
         let shown = screen(&app).paint.iter().any(|p| {
             matches!(p, Paint::Icon { icon: Icon::ShowSidebar, bounds, .. }
                 if bounds.y < unit && bounds.x < i32::from(MENU_BUTTON) * unit)
         });
-        assert!(shown, "and the same place brings it back");
+        assert!(shown, "the tabs start with the way back");
         app.handle(mouse(MouseKind::Left, 1, 0));
         app.handle(mouse(MouseKind::Up, 1, 0));
         assert!(app.sidebar_area().is_some(), "back");
@@ -44359,7 +44450,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 _ => None,
             })
             .collect();
-        assert_eq!(icons.len(), ACTIVITY.len(), "{icons:?}");
+        assert_eq!(icons.len(), ACTIVITY.len() + 1, "and the button: {icons:?}");
         let mut icons = icons;
         icons.sort_by_key(|b| b.x);
         // 8 px of a 17 px column, at least, between one icon and the next.
@@ -45268,10 +45359,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let foot = app.size.1 - 1;
         let cell = app.quit_button().expect("a window this wide has it");
         assert_eq!((cell.y, cell.right()), (foot, app.size.0 - QUIT_EDGE));
-        // After the bell, with room between them, so a press meant for one can't land on
-        // the other.
-        let (_, bell_end) = app.status_bell().unwrap();
-        assert_eq!(bell_end + QUIT_LEAD, cell.x);
+        // After the bell and Settings, with room between them, so a press meant for one
+        // can't land on the other.
+        let (_, settings_end) = app.status_settings().unwrap();
+        assert_eq!(settings_end + QUIT_LEAD, cell.x);
         // The word where there are no pictures, and the power mark where there are.
         let row = grid.row_text(foot);
         assert!(row.trim_end().ends_with(QUIT_WORD), "{row}");
@@ -45333,6 +45424,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = project();
         app.handle(Event::Resize(QUIT_FROM - 1, 30));
         assert_eq!(app.quit_button(), None);
+        assert_eq!(app.status_settings(), None, "nor Settings");
         let (_, bell_end) = app.status_bell().unwrap();
         assert_eq!(bell_end, app.size.0 - 1);
     }
@@ -49091,12 +49183,12 @@ while True:
     #[test]
     fn the_gear_opens_settings_and_they_apply_at_once() {
         let (_dir, mut app) = project();
-        let area = app.activity_area();
-        app.handle(mouse(
-            MouseKind::Left,
-            2,
-            app.rail_row(ACTIVITY.len() - 1, area),
-        ));
+        // On the bar at the foot, the gear where there are no pictures.
+        let foot = app.size.1 - 1;
+        let row = screen(&app).row_text(foot);
+        let at = row.find(SETTINGS_MARK).expect("the gear on the foot");
+        let x = row[..at].chars().count() as u16;
+        app.handle(mouse(MouseKind::Left, x, foot));
         assert!(screen(&app).text().contains("Appearance"));
         let (x, y) = find(&screen(&app), "Light");
         app.handle(mouse(MouseKind::Left, x, y));

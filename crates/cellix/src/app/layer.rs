@@ -1,5 +1,5 @@
 //! A workspace's side of the layer above every workspace (`crate::above`): what asks for it,
-//! and the button at the right end of the bar at the foot, before Compass and the bell, that
+//! and the button at the right end of the bar at the foot, before Compass, the bell and Settings, that
 //! opens it on Workspaces. The layer itself belongs to the workspaces around this one.
 
 use super::*;
@@ -27,13 +27,9 @@ impl App {
             return None;
         }
         let next = self.status_compass().or_else(|| self.status_bell());
-        let end = match next {
+        let end = match next.or_else(|| self.status_settings()) {
             Some((at, _)) => at.saturating_sub(1),
-            None => {
-                let edge = self.size.0.saturating_sub(1);
-                self.quit_button()
-                    .map_or(edge, |cell| cell.x.saturating_sub(QUIT_LEAD))
-            }
+            None => self.status_last(),
         };
         Some((end.saturating_sub(BELL_WIDTH), end))
     }

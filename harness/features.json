@@ -5385,8 +5385,8 @@
   {
     "id": "views-settings-lit",
     "milestone": 14,
-    "title": "With Settings open its icon among the views is lit and not underlined: the line is under the view the sidebar shows, and only that",
-    "test": "settings_is_lit_among_the_views_and_not_underlined",
+    "title": "With Settings open its button on the bar at the foot is lit and no view is underlined for it: the line is under the view the sidebar shows, and only that",
+    "test": "settings_is_lit_at_the_foot_and_no_view_is_underlined_for_it",
     "passes": true
   },
   {
@@ -6085,8 +6085,8 @@
   {
     "id": "narrow-sidebar-button",
     "milestone": 15,
-    "title": "A narrow window's sidebar keeps the views' 20 columns, its button at the start of the tabs",
-    "test": "the_narrowest_sidebar_holds_every_view_and_its_button_starts_the_tabs",
+    "title": "A narrow window's sidebar keeps its 26 columns, which hold every view and the button that hides it at their end",
+    "test": "the_narrowest_sidebar_holds_every_view_and_its_button",
     "passes": true
   },
   {
@@ -10763,6 +10763,41 @@
     "milestone": 15,
     "title": "Cut File on the Explorer's selection and Paste Files on a folder moves every file chosen into it",
     "test": "cut_and_paste_moves_every_selected_file_into_a_folder",
+    "passes": true
+  },
+  {
+    "id": "settings-on-the-foot",
+    "milestone": 15,
+    "title": "Settings are a button on the bar at the foot, after the bell and before Quit, named on hover, lit while open, and a press opens them; they're no longer a view",
+    "test": "settings_stand_on_the_foot_between_the_bell_and_quit",
+    "passes": true
+  },
+  {
+    "id": "settings-on-the-foot-cells",
+    "milestone": 15,
+    "title": "Without pictures Settings are the gear on the foot before Quit, and a press opens them",
+    "test": "settings_are_the_gear_on_the_foot_where_there_are_no_pictures",
+    "passes": true
+  },
+  {
+    "id": "settings-on-the-foot-narrow",
+    "milestone": 15,
+    "title": "Settings stay on the foot of a narrow window, and go with Quit under 40 columns, where the hint keeps its words",
+    "test": "settings_stay_on_the_foot_of_a_narrow_window",
+    "passes": true
+  },
+  {
+    "id": "settings-on-the-foot-rows",
+    "milestone": 15,
+    "title": "Settings stand on the foot where the workspaces share the status bar's row and where they have their own row under it",
+    "test": "settings_stand_on_the_foot_in_one_row_and_in_two",
+    "passes": true
+  },
+  {
+    "id": "settings-in-the-palette",
+    "milestone": 15,
+    "title": "The palette's Preferences: Open Settings still opens Settings",
+    "test": "the_palette_still_opens_settings",
     "passes": true
   }
 ]

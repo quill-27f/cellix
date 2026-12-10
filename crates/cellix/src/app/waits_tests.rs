@@ -118,6 +118,10 @@ fn a_build_is_named_once_while_it_runs() {
 #[cfg(unix)]
 fn a_running_task_turns_in_its_tab() {
     let (dir, mut app) = project();
+    // Four columns more than the others here: the message the task's tab brings, "Typing goes
+    // to make build…", leaves the wait room beside it only so wide a bar, which has Settings
+    // on it since 10 December. At 120 the wait gives way to the message, as it's meant to.
+    app.handle(cellix_input::Event::Resize(124, 30));
     fs::write(dir.path().join("Makefile"), "build:\n\t@sleep 20\n").unwrap();
     app.run(cellix_input::Command::RunTask);
     app.handle(cellix_input::Event::Key(cellix_input::KeyEvent::plain(
@@ -129,11 +133,8 @@ fn a_running_task_turns_in_its_tab() {
     let grid = screen(&app);
     let tabs = grid.row_text(app.dock_area().unwrap().y);
     assert!(tabs.contains(STEP), "{tabs}");
-    assert!(
-        status(&app)
-            .0
-            .contains(&format!("{STEP} Running make build"))
-    );
+    let (row, _) = status(&app);
+    assert!(row.contains(&format!("{STEP} Running make build")), "{row}");
     app.dock.sessions[index].stop();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !app.dock.sessions.get(index).is_none_or(|s| s.exited) {

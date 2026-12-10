@@ -4126,8 +4126,8 @@ fn tabs_start_with(app: &App, icon: cellix_render::Icon) -> bool {
 }
 
 /// A project's page in front, the tab row still starts with the sidebar's button, drawn and
-/// working: with the sidebar hidden it brings it back, and in a window too narrow for the
-/// button at the views' end it hides it. Before, the page drew its own tab row without it,
+/// working: with the sidebar hidden it brings it back, in a wide window and in a narrow one,
+/// where the button at the views' end hid it. Before, the page drew its own tab row without it,
 /// and took the press as one on itself, while the pointer still named it. Settings' page,
 /// alone on its tab row as well, keeps it too.
 #[test]
@@ -4173,16 +4173,17 @@ fn a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs() {
     );
     assert!(app.compass_page.is_some(), "with the page still in front");
 
-    // Narrow, the sidebar showing: Hide Sidebar starts the tabs, and hides it.
+    // Narrow, the sidebar showing: Hide Sidebar ends its views' row, which has room for
+    // it now Settings is on the bar at the foot, and hides it.
     let mut app = open((super::COMPACT_WIDTH + 2, 40));
     assert!(app.sidebar_area().is_some(), "shown");
     assert!(
-        tabs_start_with(&app, Icon::HideSidebar),
-        "the tabs start with Hide Sidebar:\n{}",
+        !tabs_start_with(&app, Icon::HideSidebar),
+        "the tabs don't start with Hide Sidebar:\n{}",
         screen(&app).text()
     );
-    let x = app.main_area().x + 1;
-    click(&mut app, (x, 0));
+    let hide = app.sidebar_hide().expect("Hide Sidebar ends the views");
+    click(&mut app, (hide.x + 1, 0));
     assert!(app.sidebar_area().is_none(), "a press hides the sidebar");
     assert!(
         tabs_start_with(&app, Icon::ShowSidebar),
