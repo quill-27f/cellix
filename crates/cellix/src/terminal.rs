@@ -964,6 +964,9 @@ struct Display {
     /// How many times the terminal's line a row of Cellix's own is tall, where it's asked
     /// for. See `row`.
     own_rows: Option<f32>,
+    /// Settings' Interface size, as how many times the terminal's cell Cellix's is: words,
+    /// icons, code and rows all take their size from that cell. 1 is the terminal's own.
+    size: f32,
     /// The terminal's lines, which a row's height is fitted to. See `fitted`.
     lines: u16,
     /// Whether it's fitted: not where `CELLIX_ROW_FIT` is 0, which is how the harness keeps
@@ -974,29 +977,43 @@ struct Display {
     files: Option<TileFiles>,
 }
 
-/// The height of a row, near `nominal` pixels, that leaves the least of a window of `lines`
-/// lines of `line` pixels over under its last row. Rows of one fixed height left up to a
+/// The height of a row, near `nominal` pixels and taller than a line, that leaves the least of
+/// a window of `lines` lines of `line` pixels over under its last row. Rows of one fixed height left up to a
 /// whole row over, all of it under the bar at the foot, where it read as a window with too
 /// much space at its bottom. A row a twentieth taller or shorter isn't seen, and leaves a
 /// few pixels in a window of up to some 45 rows. (One that holds about as many rows as a row
 /// has pixels gains nothing from a pixel more or less on each, and keeps what it leaves.)
 /// The nearest to `nominal` wins among heights that leave as little.
 fn fitted(nominal: usize, line: usize, lines: u16) -> usize {
+    fitted_from(nominal, line + 1, line, lines)
+}
+
+/// The same, with rows no shorter than `least`: under another Interface size a row is fitted
+/// round the size of Cellix's own line, which may be shorter than the terminal's.
+fn fitted_from(nominal: usize, least: usize, line: usize, lines: u16) -> usize {
     let tall = lines as usize * line;
     let reach = ((nominal as f32 * 0.05).round() as usize).max(1);
-    let from = nominal.saturating_sub(reach).max(line + 1);
+    let from = nominal.saturating_sub(reach).max(least.max(1));
     (from..=nominal + reach)
         .min_by_key(|row| (tall % row, row.abs_diff(nominal)))
         .unwrap_or(nominal)
 }
 
 /// A press under the last row is on it. The bar at the foot is drawn down into what the
-/// window has left under its rows, and into the terminal's padding where that's reached.
-fn on_the_grid(event: Event, rows: u16) -> Event {
+/// window has left under its rows, and into the terminal's padding where that's reached. So
+/// is one past the last column, where columns are Cellix's own and leave some of the window
+/// at the right.
+fn on_the_grid(event: Event, (cols, rows): (u16, u16)) -> Event {
     match event {
-        Event::Mouse(mut mouse) if rows > 0 && mouse.y >= rows => {
-            mouse.y = rows - 1;
-            mouse.fine_y = f32::from(rows) - 0.01;
+        Event::Mouse(mut mouse) => {
+            if rows > 0 && mouse.y >= rows {
+                mouse.y = rows - 1;
+                mouse.fine_y = f32::from(rows) - 0.01;
+            }
+            if cols > 0 && mouse.x >= cols {
+                mouse.x = cols - 1;
+                mouse.fine_x = f32::from(cols) - 0.01;
+            }
             Event::Mouse(mouse)
         }
         event => event,
@@ -1062,13 +1079,20 @@ fn asked_rows() -> Option<String> {
     std::env::var("CELLIX_ROW_HEIGHT").ok()
 }
 
-/// How many rows `row` pixels tall fit in `lines` lines of `line` pixels.
+/// How many rows `row` pixels tall fit in `lines` lines of `line` pixels. The same counts
+/// columns `row` pixels wide in `lines` of the terminal's `line` pixels wide.
 fn rows_in(lines: u16, line: usize, row: usize) -> u16 {
     (lines as usize * line / row.max(1)).clamp(1, u16::MAX as usize) as u16
 }
 
+/// The sizes Settings' Interface size offers run from 80 to 150 per cent: past those a
+/// terminal's own zoom is the better way, and a cell of a pixel or two less is no cell.
+fn interface_size(percent: u16) -> f32 {
+    f32::from(percent.clamp(50, 200)) / 100.0
+}
+
 impl Display {
-    fn detect(setting: Option<&str>, smooth: bool, rows: f32) -> io::Result<Self> {
+    fn detect(setting: Option<&str>, smooth: bool, rows: f32, size: u16) -> io::Result<Self> {
         let forced = std::env::var("CELLIX_TIER")
             .ok()
             .as_deref()
@@ -1092,6 +1116,7 @@ impl Display {
         Ok(Self {
             bleed,
             own_rows: own_rows(asked_rows().as_deref(), rows),
+            size: interface_size(size),
             lines: 0,
             fit: std::env::var("CELLIX_ROW_FIT").map_or(true, |fit| fit.trim() != "0"),
             files: files.filter(|files| files.on() && placement == Some(Placement::Direct)),
@@ -1120,25 +1145,65 @@ impl Display {
         self.smooth = scrolling(on, self.remote);
     }
 
+    /// Whether Cellix can lay out rows and columns of its own: where a tile can stand
+    /// between two lines and two columns and the terminal says where the mouse is in pixels,
+    /// which is direct placement with a known cell.
+    fn own_layout(&self) -> bool {
+        self.placement == Some(Placement::Direct) && self.pixel_mouse && self.cell.is_some()
+    }
+
+    /// Cellix's own cell, in pixels: the terminal's, times Settings' Interface size, where
+    /// it can lay out a cell of its own size. Everywhere else it's the terminal's.
+    fn own_cell(&self) -> Option<(usize, usize)> {
+        let (width, line) = self.cell?;
+        if !self.own_layout() || self.size == 1.0 {
+            return Some((width, line));
+        }
+        let scaled = |pixels: usize| ((pixels as f32 * self.size).round() as usize).max(2);
+        Some((scaled(width), scaled(line)))
+    }
+
+    /// A column's width in pixels, where it isn't the terminal's: under another Interface
+    /// size.
+    fn col(&self) -> Option<usize> {
+        let (width, _) = self.cell?;
+        let (own, _) = self.own_cell()?;
+        (own != width).then_some(own)
+    }
+
     /// A row's height in pixels where Cellix lays out rows of its own, taller than the
     /// terminal's line, so 13 pt words have air round them whatever the terminal's line
-    /// height. Only where a tile can stand between two lines and the terminal says where the
-    /// mouse is in pixels: direct placement, with a known cell. Everywhere else a row is a
-    /// line.
+    /// height, or of another height under another Interface size. Only where Cellix can lay
+    /// out its own (`own_layout`). Everywhere else a row is a line.
     fn row(&self) -> Option<usize> {
         let (_, line) = self.cell?;
-        let times = self.own_rows?;
-        let can = self.placement == Some(Placement::Direct) && self.pixel_mouse;
-        let nominal = (line as f32 * times).round() as usize;
-        if !can || nominal <= line {
+        let (_, own_line) = self.own_cell()?;
+        let times = self.own_rows.unwrap_or(1.0);
+        let nominal = (own_line as f32 * times).round() as usize;
+        let sized = own_line != line;
+        if !self.own_layout() || (!sized && nominal <= line) {
             return None;
         }
         let fits = self.fit && self.lines > 0;
-        Some(if fits {
-            fitted(nominal, line, self.lines)
-        } else {
-            nominal
+        Some(match (fits, sized) {
+            (true, false) => fitted(nominal, line, self.lines),
+            (true, true) => fitted_from(nominal, own_line, line, self.lines),
+            (false, _) => nominal,
         })
+    }
+
+    /// The height words, icons and controls take their size from: the terminal's line, or
+    /// Cellix's own under another Interface size.
+    fn type_row(&self) -> Option<usize> {
+        Some(self.own_cell()?.1)
+    }
+
+    /// Takes another Interface size, and says whether anything is laid out differently for
+    /// it: on the cell tier and under tmux nothing is.
+    fn set_size(&mut self, percent: u16) -> bool {
+        let before = (self.own_cell(), self.row());
+        self.size = interface_size(percent);
+        (self.own_cell(), self.row()) != before
     }
 
     /// Takes the terminal's lines as they are now, and says whether a row's height changed
@@ -1151,20 +1216,30 @@ impl Display {
 
     /// The grid's size in a terminal of so many columns and lines.
     fn grid_size(&self, (cols, lines): (u16, u16)) -> (u16, u16) {
+        let cols = match (self.col(), self.cell) {
+            (Some(col), Some((width, _))) => rows_in(cols, width, col),
+            _ => cols,
+        };
         match (self.row(), self.cell) {
             (Some(row), Some((_, line))) => (cols, rows_in(lines, line, row)),
             _ => (cols, lines),
         }
     }
 
+    /// The width and height of one of the grid's cells in pixels, for a press in pixels to
+    /// be counted in them.
+    fn grid_cell(&self) -> Option<(usize, usize)> {
+        let (width, line) = self.cell?;
+        Some((self.col().unwrap_or(width), self.row().unwrap_or(line)))
+    }
+
     /// How to measure text for this display.
     fn measure(&self) -> Rc<dyn Measure> {
-        match self.placement.zip(self.cell) {
-            Some((_, cell)) => {
-                let row = self.row().unwrap_or(cell.1);
-                Rc::new(FontMeasure::new(cell.0, row).with_type_row(cell.1))
+        match (self.placement, self.grid_cell(), self.type_row()) {
+            (Some(_), Some((width, row)), Some(type_row)) => {
+                Rc::new(FontMeasure::new(width, row).with_type_row(type_row))
             }
-            None => Rc::new(CellMeasure),
+            _ => Rc::new(CellMeasure),
         }
     }
 
@@ -1172,8 +1247,10 @@ impl Display {
     fn backend(&self) -> Box<dyn Backend> {
         let pixels = self.placement.zip(self.cell).and_then(|(placement, cell)| {
             let row = self.row();
-            let rasterizer =
-                SoftwareRasterizer::new(cell.0, row.unwrap_or(cell.1))?.with_type_row(cell.1);
+            let col = self.col();
+            let type_row = self.type_row().unwrap_or(cell.1);
+            let rasterizer = SoftwareRasterizer::new(col.unwrap_or(cell.0), row.unwrap_or(cell.1))?
+                .with_type_row(type_row);
             let backend =
                 PixelBackend::new(rasterizer, placement, DEFAULT_QUOTA).with_bleed(self.bleed);
             let backend = match &self.files {
@@ -1181,7 +1258,10 @@ impl Display {
                 None => backend,
             };
             let backend = match row {
-                Some(row) => backend.with_own_rows(cellix_term::OwnRows { row, line: cell.1 }),
+                Some(row) => backend.with_own_rows(
+                    cellix_term::OwnRows::new(row, cell.1)
+                        .with_columns(col.unwrap_or(cell.0), cell.0),
+                ),
                 None => backend,
             };
             Some(match self.smooth {
@@ -1239,7 +1319,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let _session = Session::start()?;
     let smooth = settings.smooth_scroll != Some(false);
     let rows = crate::settings::row_height_times(settings.row_height.as_deref());
-    let mut display = Display::detect(settings.tier.as_deref(), smooth, rows)?;
+    let interface = crate::settings::interface_size_percent(settings.interface_size);
+    let mut display = Display::detect(settings.tier.as_deref(), smooth, rows, interface)?;
     // A stop the loop can't see to clears the tiles the terminal hasn't taken as well.
     if let (Some(folder), Ok(mut left)) = (
         display.files.as_ref().and_then(TileFiles::folder),
@@ -1311,10 +1392,8 @@ pub fn run(options: Options) -> io::Result<()> {
         write!(out, "\x1b[?1016h")?;
     }
     // Under rows of Cellix's own a press is so many of those down, not so many lines.
-    let mouse_cell = |display: &Display| {
-        let cell = display.cell.filter(|_| pixel_mouse)?;
-        Some((cell.0, display.row().unwrap_or(cell.1)))
-    };
+    // And so many of Cellix's own columns across, under another Interface size.
+    let mouse_cell = |display: &Display| display.grid_cell().filter(|_| pixel_mouse);
     // A paste then says what the clipboard holds, so a picture can come over SSH as well as
     // text: OSC 52 carries only text.
     if display.paste_events {
@@ -1367,6 +1446,8 @@ pub fn run(options: Options) -> io::Result<()> {
     // When the terminal is next asked how big a cell is, and the window's pixels as last seen.
     let mut cell_asked: Option<Instant> = None;
     let mut pixels = window_pixels();
+    // The rows' height as last laid out, to tell when Settings asks for another.
+    let mut own_rows_before = display.own_rows;
     // The loop's errors still come back, but only after what Quit does: a console closing
     // under Cellix can fail its last frame.
     #[allow(clippy::redundant_closure_call)]
@@ -1456,10 +1537,21 @@ pub fn run(options: Options) -> io::Result<()> {
                 redraw = true;
                 causes.add(Cause::Resize);
             }
+            let resized = spaces.app_mut().take_interface_size_change();
+            let sized = resized.is_some_and(|percent| display.set_size(percent));
+            if resized.is_some() && !display.own_layout() {
+                // Under tmux and on cells the terminal draws the cells, at its size.
+                spaces
+                    .app_mut()
+                    .say("Here the terminal's own zoom sizes everything: Cmd or Ctrl with +");
+            }
             if let Some(times) = spaces.app_mut().take_row_height_change() {
-                // Rows of another height: everything is measured and drawn again, in a
-                // grid of as many of them as the window holds.
                 display.own_rows = own_rows(asked_rows().as_deref(), times);
+            }
+            if sized || display.own_rows != own_rows_before {
+                // Rows or cells of another size: everything is measured and drawn again, in
+                // a grid of as many of them as the window holds.
+                own_rows_before = display.own_rows;
                 backend = display.backend();
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
@@ -1554,6 +1646,16 @@ pub fn run(options: Options) -> io::Result<()> {
                     if let Some(row) = display.row() {
                         let middles = row_middles(grid.height(), row, &foot);
                         let _ = std::fs::write(path.with_extension("rows"), middles);
+                    }
+                    // And how wide a column is, where it isn't the terminal's.
+                    let cols = path.with_extension("cols");
+                    match display.col() {
+                        Some(col) => {
+                            let _ = std::fs::write(cols, col.to_string());
+                        }
+                        None => {
+                            let _ = std::fs::remove_file(cols);
+                        }
                     }
                     // Whole or not at all: it's read while Cellix writes.
                     let fresh = path.with_extension("new");
@@ -1764,12 +1866,12 @@ pub fn run(options: Options) -> io::Result<()> {
                         // The size check above handles it, and compares against the old size.
                         Some(Event::Resize(..)) | None => {}
                         Some(event) => {
-                            let rows = spaces.size().1;
+                            let (cols, rows) = spaces.size();
                             let event = match display.row() {
                                 Some(row) => on_the_foot(event, rows, row, &foot),
                                 None => event,
                             };
-                            spaces.handle(on_the_grid(event, rows));
+                            spaces.handle(on_the_grid(event, (cols, rows)));
                         }
                     }
                 }
@@ -1947,12 +2049,12 @@ mod tests {
                 mods: Mods::default(),
             })
         };
-        let Event::Mouse(under) = on_the_grid(press(40), 40) else {
+        let Event::Mouse(under) = on_the_grid(press(40), (80, 40)) else {
             panic!("a press stays a press");
         };
         assert_eq!((under.x, under.y), (3, 39));
         assert!(under.fine_y > 39.0 && under.fine_y < 40.0);
-        let Event::Mouse(inside) = on_the_grid(press(12), 40) else {
+        let Event::Mouse(inside) = on_the_grid(press(12), (80, 40)) else {
             panic!("a press stays a press");
         };
         assert_eq!((inside.y, inside.fine_y), (12, 12.2));
@@ -1973,7 +2075,7 @@ mod tests {
                 fine_y: pixel as f32 / 50.0,
                 mods: Mods::default(),
             });
-            match on_the_grid(on_the_foot(event, 40, 50, drops), 40) {
+            match on_the_grid(on_the_foot(event, 40, 50, drops), (80, 40)) {
                 Event::Mouse(mouse) => (mouse.y, (mouse.fine_y * 100.0).round() as u32),
                 _ => panic!("a press stays a press"),
             }
@@ -2026,6 +2128,113 @@ mod tests {
             None,
             "a window has to keep some rows"
         );
+    }
+
+    /// A display as Ghostty's is on this machine: tiles placed directly, presses in pixels,
+    /// a cell of 17 by 36, Airy rows, and rows kept the height asked.
+    fn ghostty(size: u16) -> Display {
+        Display {
+            placement: Some(Placement::Direct),
+            cell: Some((17, 36)),
+            told_cell: false,
+            answers_cell: true,
+            pixel_mouse: true,
+            paste_events: false,
+            light: None,
+            background: None,
+            multiplexer: cellix_term::Multiplexer::None,
+            passthrough: false,
+            smooth: None,
+            remote: false,
+            bleed: Bleed::default(),
+            own_rows: Some(1.4),
+            size: interface_size(size),
+            lines: 0,
+            fit: false,
+            files: None,
+        }
+    }
+
+    /// Settings' Interface size makes Cellix's cell larger or smaller than the terminal's,
+    /// and every row, column, word and icon with it: at 125% a cell of 17 by 36 is 21 by 45,
+    /// so a window of 170 by 46 holds 137 columns and 32 Airy rows of 63, where at 100% it
+    /// held 170 and 33 of 50. At 80% it's 14 by 29, 206 columns and 40 rows. A press in
+    /// pixels is counted in those columns and rows. Where Cellix can't lay out its own, under
+    /// tmux and on cells, nothing changes.
+    #[test]
+    fn interface_size_sizes_cellixs_own_cell() {
+        let normal = ghostty(100);
+        assert_eq!(normal.col(), None, "the terminal's own columns");
+        assert_eq!(normal.row(), Some(50));
+        assert_eq!(normal.grid_size((170, 46)), (170, 33));
+        assert_eq!(normal.grid_cell(), Some((17, 50)));
+        assert_eq!(normal.type_row(), Some(36));
+        let larger = ghostty(125);
+        assert_eq!(larger.own_cell(), Some((21, 45)));
+        assert_eq!(larger.col(), Some(21));
+        assert_eq!(larger.row(), Some(63), "1.4 of the larger line");
+        assert_eq!(
+            larger.type_row(),
+            Some(45),
+            "words take their size from that line"
+        );
+        assert_eq!(larger.grid_size((170, 46)), (137, 26));
+        assert_eq!(larger.grid_cell(), Some((21, 63)));
+        let smaller = ghostty(80);
+        assert_eq!(smaller.own_cell(), Some((14, 29)));
+        assert_eq!(smaller.row(), Some(41));
+        assert_eq!(smaller.grid_size((170, 46)), (206, 40));
+        // On the terminal's own line a larger size still has rows of its own: the larger line.
+        let mut lines = ghostty(125);
+        lines.own_rows = None;
+        assert_eq!(lines.row(), Some(45));
+        assert_eq!(lines.grid_size((170, 46)), (137, 36));
+        // Fitted to the window, a row stays near 1.4 of Cellix's line.
+        let mut fitted = ghostty(80);
+        fitted.fit = true;
+        fitted.lines = 46;
+        let row = fitted.row().unwrap();
+        assert!((39..=43).contains(&row), "{row}");
+        // A press 300 pixels across and 130 down is in column 14 and row 2 at 125%.
+        let event = ct::Event::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 300,
+            row: 130,
+            modifiers: KeyModifiers::NONE,
+        });
+        let Some(Event::Mouse(press)) = translate(event, larger.grid_cell()) else {
+            panic!("a press stays a press");
+        };
+        assert_eq!((press.x, press.y), (14, 2));
+        // Past the last column, which leaves 13 px of the window at the right, it's on it.
+        let Event::Mouse(edge) = on_the_grid(
+            Event::Mouse(MouseEvent {
+                x: 137,
+                fine_x: 137.4,
+                ..press
+            }),
+            (137, 26),
+        ) else {
+            panic!("a press stays a press");
+        };
+        assert_eq!(edge.x, 136);
+        // Changing it says whether anything is laid out again.
+        let mut changing = ghostty(100);
+        assert!(changing.set_size(110));
+        assert!(!changing.set_size(110), "the same size again");
+        // Under tmux tiles are cells, and on the cell tier there are no tiles: neither has a
+        // cell of its own, and the terminal's zoom is the one that sizes them.
+        let mut tmux = ghostty(125);
+        tmux.placement = Some(Placement::Placeholder);
+        assert_eq!(tmux.own_cell(), Some((17, 36)));
+        assert_eq!(tmux.grid_size((170, 46)), (170, 46));
+        assert!(!tmux.set_size(150));
+        let mut cells = ghostty(125);
+        cells.placement = None;
+        assert_eq!(cells.grid_size((170, 46)), (170, 46));
+        let mut no_pixels = ghostty(125);
+        no_pixels.pixel_mouse = false;
+        assert_eq!(no_pixels.grid_size((170, 46)), (170, 46));
     }
 
     /// Forty-five lines of 37 pixels hold thirty-two rows of 52, and a press 130 pixels down

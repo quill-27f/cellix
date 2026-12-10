@@ -1840,6 +1840,8 @@ pub struct App {
     /// A row height just chosen in Settings, as how many of the terminal's lines a row is
     /// tall, for the terminal's loop to act on.
     row_height_change: Option<f32>,
+    /// An Interface size chosen, in per cent, for the terminal loop to lay everything out at.
+    interface_size_change: Option<u16>,
     /// What the sidebar shows, as in VS Code's activity bar.
     sidebar_view: SidebarView,
     outline: Outline,
@@ -2349,6 +2351,7 @@ impl App {
             status_paint: std::cell::Cell::new((0, 0)),
             smooth_change: None,
             row_height_change: None,
+            interface_size_change: None,
             sidebar_view: SidebarView::Explorer,
             outline: Outline::default(),
             source: SourceControl::default(),
@@ -11619,6 +11622,9 @@ impl App {
             Command::CompassCatchUp => self.catch_up_workspace(),
             Command::ManageProjectHarness => self.open_manage_page(),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom(command),
+            Command::LargerInterface | Command::SmallerInterface | Command::ResetInterfaceSize => {
+                self.step_interface_size(command)
+            }
             // Every page, as the reading width is, and kept for the next time.
             Command::TogglePageLineNumbers => {
                 let on = self.settings.page_line_numbers != Some(true);
@@ -20837,6 +20843,9 @@ impl App {
                 self.row_height_change = Some(crate::settings::row_height_times(Some(name)));
                 note = store("row_height", name.into());
             }
+            Control::InterfaceSize(size) => {
+                note = self.set_interface_size(size);
+            }
             Control::SmoothScroll => {
                 let on = self.settings.smooth_scroll == Some(false);
                 self.settings.smooth_scroll = Some(on);
@@ -21156,6 +21165,12 @@ impl App {
     /// the terminal's lines a row is to be tall.
     pub fn take_row_height_change(&mut self) -> Option<f32> {
         self.row_height_change.take()
+    }
+
+    /// An Interface size chosen in Settings or the palette, once, for the terminal loop to
+    /// act on: in per cent of the terminal's own size.
+    pub fn take_interface_size_change(&mut self) -> Option<u16> {
+        self.interface_size_change.take()
     }
 
     /// The new smooth scrolling setting, once, for the terminal loop to act on.
@@ -22039,6 +22054,9 @@ impl App {
             let values = Values {
                 theme: &chosen,
                 row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
+                interface_size: crate::settings::interface_size_percent(
+                    self.settings.interface_size,
+                ),
                 keymap: &keymap,
                 smooth_scroll,
                 motion: self.settings.motion != Some(false),
@@ -26588,6 +26606,8 @@ mod find_wheel_tests;
 mod focus_tests;
 #[cfg(test)]
 mod glance_tests;
+#[cfg(test)]
+mod interface_size_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

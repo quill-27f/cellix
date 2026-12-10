@@ -285,6 +285,11 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ResetZoom,
+    /// Everything Cellix draws a step larger, smaller, or at the terminal's own size: Settings'
+    /// Interface size, for the whole machine.
+    LargerInterface,
+    SmallerInterface,
+    ResetInterfaceSize,
     AdoptProjectHarness,
     /// Brings a terminal up in the pane, starting one if there is none, or puts it away.
     ToggleTerminal,

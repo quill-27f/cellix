@@ -27,6 +27,11 @@ pub struct Settings {
     /// How tall a row is where Cellix can set it: `airy` (the default), `comfortable`, or
     /// `terminal` for the terminal's own line, which is what a row is everywhere else.
     pub row_height: Option<String>,
+    /// How large Cellix draws everything, words, icons, code and rows, in per cent of the
+    /// terminal's own size: one of `INTERFACE_SIZES`, 100 unless set. Where Cellix can't lay
+    /// out a cell of its own (tmux, the cell tier) it changes nothing, and the terminal's zoom
+    /// is the one.
+    pub interface_size: Option<u16>,
     /// `false` hides the minimap, however wide the window.
     pub minimap: Option<bool>,
     /// `true` wraps long lines of code at the pane's width. Alt+Z changes one file.
@@ -142,6 +147,30 @@ pub fn row_height_times(setting: Option<&str>) -> f32 {
     named.map_or(1.0, |(_, times)| *times)
 }
 
+/// The sizes Settings' Interface size offers, in per cent of the terminal's: steps a browser
+/// and VS Code also take, from a little smaller to half as large again.
+pub const INTERFACE_SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
+
+/// The size an `interface_size` setting asks for, as the nearest of `INTERFACE_SIZES`:
+/// 100 unless set.
+pub fn interface_size_percent(setting: Option<u16>) -> u16 {
+    let asked = setting.unwrap_or(100);
+    *INTERFACE_SIZES
+        .iter()
+        .min_by_key(|size| size.abs_diff(asked))
+        .unwrap_or(&100)
+}
+
+/// The size a step larger or smaller than `percent`, if there is one.
+pub fn interface_size_step(percent: u16, larger: bool) -> Option<u16> {
+    let at = INTERFACE_SIZES.iter().position(|size| *size == percent)?;
+    if larger {
+        INTERFACE_SIZES.get(at + 1).copied()
+    } else {
+        at.checked_sub(1).map(|at| INTERFACE_SIZES[at])
+    }
+}
+
 fn read(path: &Path) -> Option<Settings> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
@@ -171,6 +200,7 @@ impl Settings {
         self.motion = other.motion.or(self.motion.take());
         self.cursor_blink = other.cursor_blink.or(self.cursor_blink.take());
         self.row_height = other.row_height.or(self.row_height.take());
+        self.interface_size = other.interface_size.or(self.interface_size.take());
         self.minimap = other.minimap.or(self.minimap.take());
         self.inlay_hints = other.inlay_hints.or(self.inlay_hints.take());
         self.keymap = other.keymap.or(self.keymap.take());

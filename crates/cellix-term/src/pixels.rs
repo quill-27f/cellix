@@ -70,12 +70,54 @@ fn stood_apart(band: usize, rows: u16) -> Vec<usize> {
 /// Rows of Cellix's own, taller than the terminal's lines. Direct placement only: a tile
 /// stands wherever its row begins, which is between two of the terminal's lines as often as
 /// on one, and the terminal has to say where the mouse is in pixels for a press to find it.
+///
+/// Under Settings' Interface size the columns are Cellix's own as well, wider or narrower
+/// than the terminal's: a band then starts at so many pixels across, on one of the
+/// terminal's columns and some way into it, as a row starts some way into a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnRows {
     /// A row's height in pixels.
     pub row: usize,
     /// The height of a line of the terminal's, in pixels.
     pub line: usize,
+    /// A column's width in pixels, where columns are Cellix's own; 0 where they're the
+    /// terminal's.
+    pub col: usize,
+    /// The width of a column of the terminal's, in pixels.
+    pub cell: usize,
+}
+
+impl OwnRows {
+    /// Rows of `row` pixels on the terminal's lines of `line`, in the terminal's columns.
+    pub fn new(row: usize, line: usize) -> Self {
+        Self {
+            row,
+            line,
+            col: 0,
+            cell: 0,
+        }
+    }
+
+    /// And columns `col` pixels wide on the terminal's of `cell`.
+    pub fn with_columns(self, col: usize, cell: usize) -> Self {
+        Self { col, cell, ..self }
+    }
+
+    /// Whether the columns are Cellix's own, of another width than the terminal's.
+    fn own_columns(&self) -> bool {
+        self.col > 0 && self.cell > 0 && self.col != self.cell
+    }
+
+    /// The terminal's column a band starting at grid column `x` begins in, and how many
+    /// pixels into it.
+    fn across(&self, x: u16) -> (usize, usize) {
+        if self.own_columns() {
+            let left = x as usize * self.col;
+            (left / self.cell, left % self.cell)
+        } else {
+            (x as usize, 0)
+        }
+    }
 }
 
 struct Tile {
@@ -241,9 +283,11 @@ impl<R: Rasterizer> PixelBackend<R> {
         self
     }
 
-    /// Lays rows out at a height of Cellix's own. Nothing glides: a glide counts in lines.
+    /// Lays rows out at a height of Cellix's own, and columns at a width of its own where
+    /// they're given one. Nothing glides: a glide counts in lines.
     pub fn with_own_rows(mut self, own: OwnRows) -> Self {
-        if self.placement == Placement::Direct && own.row > own.line && own.line > 0 {
+        let own_size = own.row > own.line || (own.own_columns() && own.row > 0);
+        if self.placement == Placement::Direct && own_size && own.line > 0 {
             self.own = Some(own);
             self.smooth = None;
         }
@@ -377,13 +421,18 @@ impl<R: Rasterizer> PixelBackend<R> {
             }
             None => (y as usize, 0),
         };
-        let _ = write!(out, "\x1b[{};{}H", line + 1, from + 1);
+        // And under columns of its own, it starts so many pixels across.
+        let (column, across) = self.own.map_or((from as usize, 0), |own| own.across(from));
+        let _ = write!(out, "\x1b[{};{}H", line + 1, column + 1);
         match self.placement {
             Placement::Direct => {
                 let cols = cols + if last { self.bleed.cols } else { 0 };
                 let number = place_number(y, band);
                 let control = match self.own {
                     // At its own size: the tile is a row tall, which no count of lines is.
+                    Some(_) if across > 0 => {
+                        format!("a=p,i={id},p={number},X={across},Y={into},C=1,q=2")
+                    }
                     Some(_) => format!("a=p,i={id},p={number},Y={into},C=1,q=2"),
                     None => format!("a=p,i={id},p={number},c={cols},r={rows},C=1,q=2"),
                 };
@@ -415,12 +464,15 @@ impl<R: Rasterizer> PixelBackend<R> {
         let bottom = y + 1 == grid.height();
         let spare = if bottom { self.spare(grid.height()) } else { 0 };
         let (above, drop) = self.stand(grid.height(), grid.foot, y);
-        let grows = cols > 0 || rows > 0 || spare > 0 || drop > 0;
+        // Columns of Cellix's own leave less than one of them over at the window's right,
+        // which a column more of the edge's colour covers: the terminal cuts it at its edge.
+        let over = usize::from(self.own.is_some_and(|own| own.own_columns()));
+        let grows = cols > 0 || rows > 0 || spare > 0 || drop > 0 || over > 0;
         let (Some(last), true) = (cells.last(), grows) else {
             return image;
         };
         let cell = image.width / cells.len();
-        let width = image.width + cols as usize * cell;
+        let width = image.width + (cols as usize + over) * cell;
         let paint = |line: &mut Vec<u8>, from: usize, to: usize, color: Rgb| {
             for _ in from..to {
                 line.extend_from_slice(&[color.0, color.1, color.2]);
@@ -904,7 +956,7 @@ mod tests {
                 }
             }
         }
-        let own = OwnRows { row: 22, line: 16 };
+        let own = OwnRows::new(22, 16);
         let mut b = PixelBackend::new(Tall, Placement::Direct, DEFAULT_QUOTA).with_own_rows(own);
         // Six lines are 96 pixels: four rows of 22, and 8 pixels over.
         b.set_lines(6);
@@ -958,6 +1010,99 @@ mod tests {
         assert!(!String::from_utf8(out).unwrap().contains(",Y="));
     }
 
+    /// Under Settings' Interface size, columns are Cellix's own too: 10 pixels on the
+    /// terminal's 8, rows of 20 on lines of 16. A band that starts at column 5 starts 50
+    /// pixels across, which is 2 pixels into the terminal's seventh column; the second row
+    /// starts 20 pixels down, 4 into the terminal's second line; and the last
+    /// band's tile runs a column on past the grid, over what the terminal's columns leave at
+    /// the right. Nothing is stretched to a count of columns.
+    #[test]
+    fn a_wider_column_stands_between_the_terminals_columns() {
+        struct Wide;
+        impl Rasterizer for Wide {
+            fn row(&mut self, grid: &Grid, _y: u16) -> Image {
+                let (width, height) = (grid.width() as usize * 10, 20);
+                Image {
+                    width,
+                    height,
+                    rgb: vec![7; width * height * 3],
+                }
+            }
+        }
+        let own = OwnRows::new(20, 16).with_columns(10, 8);
+        let mut b = PixelBackend::new(Wide, Placement::Direct, DEFAULT_QUOTA).with_own_rows(own);
+        b.set_lines(6);
+        let mut grid = Grid::new(12, 4, Style::default());
+        grid.bands = vec![5];
+        let mut out = Vec::new();
+        b.present(&grid, &mut out).unwrap();
+        let output = String::from_utf8(out).unwrap();
+        let placed: Vec<(String, String)> = output
+            .split("\x1b[")
+            .filter_map(|part| {
+                let (at, rest) = part.split_once("H\x1b_Ga=p,")?;
+                let across = rest
+                    .split(",X=")
+                    .nth(1)
+                    .and_then(|x| x.split(',').next())
+                    .unwrap_or("0");
+                Some((at.to_string(), across.to_string()))
+            })
+            .collect();
+        assert!(
+            placed.contains(&("1;1".to_string(), "0".to_string())),
+            "the first band at the window's left: {placed:?}"
+        );
+        assert!(
+            placed.contains(&("1;7".to_string(), "2".to_string())),
+            "the second 50 px across, 2 into the seventh column: {placed:?}"
+        );
+        assert!(
+            placed.contains(&("2;7".to_string(), "2".to_string())),
+            "the next row's second band in the same column: {placed:?}"
+        );
+        assert!(
+            output.contains("\x1b[2;7H\x1b_Ga=p,") && output.contains(",X=2,Y=4,"),
+            "20 px down, 4 into the second line: {output:?}"
+        );
+        assert!(
+            !output.contains(",c="),
+            "a tile isn't stretched over columns"
+        );
+        let widths: Vec<&str> = output
+            .split("a=t,")
+            .skip(1)
+            .filter_map(|part| part.split(",s=").nth(1)?.split(',').next())
+            .collect();
+        assert!(
+            widths.contains(&"50"),
+            "the first band is five columns of 10: {widths:?}"
+        );
+        assert!(
+            widths.contains(&"80"),
+            "the last is seven, and one more over the edge: {widths:?}"
+        );
+        // Narrower than the terminal's, as a smaller size has them: 6 pixels on 8, rows of
+        // 12 on lines of 16.
+        let small = OwnRows::new(12, 16).with_columns(6, 8);
+        let mut b = PixelBackend::new(Wide, Placement::Direct, DEFAULT_QUOTA).with_own_rows(small);
+        b.set_lines(6);
+        let mut out = Vec::new();
+        b.present(&grid, &mut out).unwrap();
+        let output = String::from_utf8(out).unwrap();
+        assert!(
+            output.contains("\x1b[1;4H\x1b_Ga=p,") && output.contains("X=6,"),
+            "30 px across is 6 into the fourth column: {output:?}"
+        );
+        // The terminal's own columns are placed as they always were, with no offset across.
+        let lines = OwnRows::new(20, 16).with_columns(8, 8);
+        let mut b = PixelBackend::new(Wide, Placement::Direct, DEFAULT_QUOTA).with_own_rows(lines);
+        b.set_lines(6);
+        let mut out = Vec::new();
+        b.present(&grid, &mut out).unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains(",X="));
+    }
+
     /// The bar at the foot stands in the middle of the band the frame fills under the
     /// sheets: its own row, what the terminal's lines leave over under the last of Cellix's
     /// rows, and the padding the terminal has under its lines. It stood at the top of that
@@ -975,7 +1120,7 @@ mod tests {
                 }
             }
         }
-        let own = OwnRows { row: 22, line: 16 };
+        let own = OwnRows::new(22, 16);
         let grid = Grid::new(12, 4, Style::default());
         let lit = |width: usize| Image {
             width,
@@ -1027,7 +1172,7 @@ mod tests {
                 }
             }
         }
-        let own = OwnRows { row: 22, line: 16 };
+        let own = OwnRows::new(22, 16);
         let mut grid = Grid::new(12, 4, Style::default());
         grid.foot = 2;
         let lit = || Image {

@@ -48,7 +48,8 @@ has as many lines as hold them. Clipboard writes and timings are printed. Stop w
 The terminal is sent pictures, so it can't read the screen. With CELLIX_SCREEN_TEXT set to a
 path, Cellix writes the screen's text there on every frame: "until" reads it, and each shot
 leaves that text beside its PNG. Beside it, with ".rows" for its ending, Cellix says how far
-down the middle of each row is, and a press on a row goes there. A script whose "until" never comes takes no more shots and
+down the middle of each row is, and a press on a row goes there; with ".cols", how wide a
+column is where its columns aren't the terminal's, under another Interface size. A script whose "until" never comes takes no more shots and
 exits with 3, so a picture of the wrong surface is never written."""
 import subprocess, base64, fcntl, json, os, pty, re, select, signal, struct, sys, termios, time, zlib
 
@@ -113,7 +114,7 @@ class Screen:
 
     def mouse(self, button, col, row, press=True):
         if self.pixel_mouse:
-            x, y = int((col + 0.5) * CW) + 1, middle(row) + 1
+            x, y = across(col) + 1, middle(row) + 1
         else:
             x, y = int(col) + 1, int(row) + 1
         return f"\x1b[<{button};{x};{y}{'M' if press else 'm'}".encode()
@@ -210,7 +211,7 @@ class Screen:
             image, number = int(keys["i"]), int(keys.get("p", 0))
             get = lambda k: int(keys.get(k, 0))
             self.placements[(image, number)] = dict(
-                order=self.order, row=self.row, col=self.col, z=get("z"), y_off=get("Y"),
+                order=self.order, row=self.row, col=self.col, z=get("z"), y_off=get("Y"), x_off=get("X"),
                 sx=get("x"), sy=get("y"), sw=get("w"), sh=get("h"),
             )
         elif action == "d":
@@ -260,7 +261,7 @@ class Screen:
                 continue
             iw, ih, rgb = self.images[image]
             sw, sh = p["sw"] or iw, p["sh"] or ih
-            left, top = PAD_X + p["col"] * CW, PAD_Y + p["row"] * CH + p["y_off"]
+            left, top = PAD_X + p["col"] * CW + p["x_off"], PAD_Y + p["row"] * CH + p["y_off"]
             for line in range(sh):
                 y = top + line
                 if not 0 <= y < height:
@@ -299,6 +300,18 @@ def middle(row):
     except (OSError, TypeError, ValueError):
         pass
     return int((whole + 0.5) * ROW) + past
+
+
+def across(col):
+    """How far across the window the middle of a column is, in pixels. Under Cellix's Interface
+    size its columns are its own, and it says how wide one is beside the screen's text."""
+    width = CW
+    try:
+        with open(os.path.splitext(TEXT)[0] + ".cols", encoding="utf8") as f:
+            width = int(f.read().strip())
+    except (OSError, TypeError, ValueError):
+        pass
+    return int((col + 0.5) * width)
 
 
 def close_inherited():

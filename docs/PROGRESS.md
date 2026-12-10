@@ -7321,3 +7321,32 @@ The person asked to release the two changes to test them on another machine: the
 given its role as its first turn and finding the work, To assign's empty state and live reread,
 Assign's message to the session, and the Brief's summary as a status. README describes both.
 Unverified until that test: a real lead pinning work, and a real agent writing a version 3 status.
+
+## 2026-12-10: Interface size
+
+The person asked for "a size option in settings where I can increase and decrease the whole,
+text, icons, etc. of Cellix, something like zoom in from the terminal but Cellix specific".
+Settings' Appearance has Interface size under Row height, 80% to 150%, and the palette has
+View: Larger Interface, Smaller Interface and Reset Interface Size. It's a cell of Cellix's
+own, the terminal's times the size, so columns as well as rows are Cellix's now: a tile stands
+so many pixels across a terminal's column (`X=`) as it already stood so many down a line, and
+presses in pixels are counted in those columns. Kept machine-wide as `interface_size`.
+Tests: `interface_size_is_chosen_on_appearance`, `the_palette_steps_the_interface_size`,
+`searching_settings_for_zoom_finds_interface_size`, `a_saved_interface_size_is_one_offered`,
+`interface_size_sizes_cellixs_own_cell`, `a_wider_column_stands_between_the_terminals_columns`;
+tour scenes 280 to 285 (chosen on the page, code at 125% with a press landing on its letter,
+code at 80%, a page at 125%, Settings at 90%, 150% in the light theme). term.py now places a
+tile's `X=` and presses by the `.cols` width Cellix writes beside the screen's text.
+
+The ui-expert's review found the new row itself sound (labels centred, track on the title's
+middle, rows spaced as the switches are). What it raised at other sizes is how a narrower or
+wider window in columns is laid out, which a larger size makes: at 125% of 120 columns the
+sidebar keeps its 26 columns and its button stands at the start of the tabs, as at 72 columns
+(by design: SIDEBAR_WITH_BUTTON); Settings' sections across the top are spaced by letters, not
+by their words' width; Appearance leaves a part that doesn't fit whole undrawn, a band of up to
+2 rows at its foot; the foot's labels give way by columns, not by free pixels ("+ New
+Workspace" a bare "+" at 80% and 90%); the theme cards stop short of the page's right edge at
+90%; at 80% what's under a column is left at the window's right (20 px where other sizes have
+10 to 13). All left open: each also shows in a window that many columns wide at 100%.
+Unverified: a real Ghostty window (the tour's terminal stands for it; whether Ghostty takes
+`X=` as it takes `Y=` is untried), and kitty or WezTerm.

@@ -1701,6 +1701,46 @@ that doesn't fit whole isn't drawn, and nothing is drawn over the bars under the
 control keeps its turn under Tab, in view or not, and the page goes to the one the keyboard
 is on.
 
+## Interface size
+
+**Interface size**, on Settings' Appearance page under Row height, sets everything Cellix
+draws larger or smaller than the terminal's own size, as the terminal's zoom does, but for
+Cellix alone (asked for on 10 December 2026: "a size option in settings where I can increase
+and decrease the whole, text, icons, etc. of Cellix, something like zoom in from the terminal
+but Cellix specific"). Its choices are 80, 90, 100, 110, 125 and 150 per cent, a row of them
+at the page's right as Row height's are, with what it does on the row under them running the
+page's width: beside six choices it had a third of the page and was cut short. The palette has
+**View: Larger Interface**, **Smaller Interface** and **Reset Interface Size**, which step
+through the same sizes and say where they stop. It's the machine's, `interface_size` in
+`~/.config/cellix/settings.json` (a workspace's own settings can set it too), and 100 unless
+set; a number between the steps is read as the nearest of them.
+
+It's a cell of Cellix's own, the terminal's times the size (`Display::own_cell`): columns
+that many pixels wide and lines that many tall, which Row height's rows are then 1.4 or 1.2
+of. Everything takes its size from that cell already, as it does from the terminal's: code's
+letters fit a column, words, icons and controls take theirs from the line (`with_type_row`),
+and the grid holds as many columns and rows as the window has room for (`grid_size`), so a
+larger size shows less and a smaller one more, as a terminal's zoom does. Nothing in the
+interface knows the size. A choice lays the window out again at once, as a new row height
+does. What's at 100% is as it was.
+
+Rows already stood between the terminal's lines (see Row height). Columns now stand between
+its columns the same way: a band of a row starts so many pixels across, in the terminal's
+column it falls in and so many pixels into it (`X=` beside `Y=` in the placement,
+`OwnRows::across`), and the last band's tile runs a column on past the grid over what the
+terminal's columns leave at the right, which the terminal cuts at its edge. A press in pixels
+is counted in Cellix's columns as in its rows, and one past the last column is on it
+(`on_the_grid`). Beside the screen's text the harness is told a column's width (`.cols`, as
+`.rows` tells it where rows stand), so the tour presses where a scene's words are at any size.
+
+Only where Cellix lays out its own rows: direct placement with the mouse in pixels. Under
+tmux a tile is cells, and on the cell tier the terminal draws every letter, so there a choice
+changes nothing and says the terminal's own zoom (Cmd or Ctrl with +) is the one that sizes
+everything. Past 150% or under 80% the terminal's zoom is the better way: a column of 13 or
+14 pixels at 80% is as small as Cellix's letters are still read at.
+
+Zoom (below) is something else: the words of the file in front, in its own tab.
+
 ## Zoom
 
 **View: Zoom In** and **Zoom Out**, Ctrl+= (Ctrl++ and Ctrl+Shift+= too), Ctrl+0 (**View:

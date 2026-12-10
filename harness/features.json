@@ -10575,5 +10575,40 @@
     "title": "The Brief shows a status as its bottom line, then each section's heading over bulleted points, with the files it read under Evidence",
     "test": "the_brief_shows_a_status_as_a_bottom_line_and_sections_of_points",
     "passes": true
+  },
+  {
+    "id": "interface-size-setting",
+    "milestone": 15,
+    "title": "Settings' Appearance has Interface size, 80% to 150%: a click chooses it for the machine and the window is laid out again at that size",
+    "test": "interface_size_is_chosen_on_appearance",
+    "passes": true
+  },
+  {
+    "id": "interface-size-palette",
+    "milestone": 15,
+    "title": "View: Larger Interface, Smaller Interface and Reset Interface Size step through the sizes and say where they stop",
+    "test": "the_palette_steps_the_interface_size",
+    "passes": true
+  },
+  {
+    "id": "interface-size-search",
+    "milestone": 15,
+    "title": "Searching Settings for zoom or font finds Interface size",
+    "test": "searching_settings_for_zoom_finds_interface_size",
+    "passes": true
+  },
+  {
+    "id": "interface-size-own-cell",
+    "milestone": 15,
+    "title": "Interface size makes Cellix's cell larger or smaller than the terminal's, with columns, rows, words and presses counted in it; nothing changes under tmux or on cells",
+    "test": "interface_size_sizes_cellixs_own_cell",
+    "passes": true
+  },
+  {
+    "id": "interface-size-own-columns",
+    "milestone": 15,
+    "title": "Under another Interface size a band stands between the terminal's columns, placed so many pixels across, and the last runs over what's left at the right",
+    "test": "a_wider_column_stands_between_the_terminals_columns",
+    "passes": true
   }
 ]

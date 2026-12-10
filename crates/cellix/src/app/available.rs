@@ -71,6 +71,14 @@ impl App {
             // says the terminal's own zoom is the one there.
             C::ZoomIn | C::ZoomOut => editor.is_some_and(|e| e.pdf.is_none()),
             C::ResetZoom => editor.is_some_and(|e| e.pdf.is_none() && e.zoom_asked() != 100),
+            // The whole of Cellix, so long as there's a step that way.
+            C::LargerInterface | C::SmallerInterface => {
+                let size = crate::settings::interface_size_percent(self.settings.interface_size);
+                crate::settings::interface_size_step(size, command == C::LargerInterface).is_some()
+            }
+            C::ResetInterfaceSize => {
+                crate::settings::interface_size_percent(self.settings.interface_size) != 100
+            }
             C::Fold | C::FoldAll => {
                 editor.is_some_and(|e| !e.rendered && !e.fold_ranges().is_empty())
             }

@@ -92,10 +92,7 @@ fn main() {
                         Placement::Direct,
                         DEFAULT_QUOTA,
                     )
-                    .with_own_rows(OwnRows {
-                        row: ROW,
-                        line: CELL.1,
-                    }),
+                    .with_own_rows(OwnRows::new(ROW, CELL.1)),
                 ),
             ),
             (

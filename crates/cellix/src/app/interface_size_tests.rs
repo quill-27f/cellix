@@ -1,0 +1,172 @@
+//! Settings' Interface size: everything Cellix draws larger or smaller than the terminal's
+//! own size, chosen on Appearance or a step at a time from the palette, kept for the machine
+//! and handed to the terminal loop, which lays the whole window out again at that size.
+
+use std::fs;
+
+use cellix_input::{Command, Event, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::{Grid, Rect};
+use tempfile::TempDir;
+
+use super::App;
+use crate::settings_page::Control;
+
+fn project() -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let app = App::new(dir.path().to_path_buf(), (120, 40));
+    (dir, app)
+}
+
+fn screen(app: &App) -> Grid {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    grid
+}
+
+fn click(app: &mut App, at: Rect) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            x: at.x + 2,
+            y: at.y,
+            fine_x: f32::from(at.x) + 2.5,
+            fine_y: f32::from(at.y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+fn place(app: &App, control: Control) -> Rect {
+    let area = app.sheet_area();
+    let page = app.settings_page.as_ref().expect("Settings is open");
+    let spots = page.controls(area);
+    spots
+        .iter()
+        .find(|(_, c)| *c == control)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("{control:?} is on the page"))
+}
+
+/// Appearance has Interface size under Row height, its six sizes in a row at the page's
+/// right with 100% chosen until another is. A click on 125% chooses it, keeps it for the
+/// machine and hands it to the terminal loop once; the page then shows 125% chosen.
+#[test]
+fn interface_size_is_chosen_on_appearance() {
+    let (_dir, mut app) = project();
+    app.run(Command::OpenSettings);
+    let text = screen(&app).text();
+    assert!(text.contains("Interface size"), "{text}");
+    assert!(
+        text.contains("Words, icons and code, larger or smaller than the terminal's."),
+        "{text}"
+    );
+    for size in ["80%", "90%", "100%", "110%", "125%", "150%"] {
+        assert!(text.contains(size), "{size} is offered:\n{text}");
+    }
+    let height = place(&app, Control::RowHeight("airy"));
+    let larger = place(&app, Control::InterfaceSize(125));
+    let smooth = place(&app, Control::SmoothScroll);
+    assert!(larger.y > height.y, "under Row height");
+    assert!(smooth.y > larger.y, "and over the switches");
+    let smaller = place(&app, Control::InterfaceSize(80));
+    assert_eq!(smaller.y, larger.y, "the sizes stand in one row");
+    assert!(smaller.x < larger.x, "smallest first");
+    assert_eq!(app.take_interface_size_change(), None, "nothing chosen yet");
+
+    click(&mut app, larger);
+    assert_eq!(app.settings.interface_size, Some(125));
+    assert_eq!(app.take_interface_size_change(), Some(125));
+    assert_eq!(app.take_interface_size_change(), None, "handed over once");
+    // The chosen size is the one drawn as chosen: its track's fill stands behind it.
+    let grid = screen(&app);
+    let chosen = grid.cell(larger.x + 3, larger.y).style.bg;
+    let other = grid.cell(smaller.x + 3, smaller.y).style.bg;
+    assert_ne!(chosen, other, "125% is drawn chosen, 80% isn't");
+
+    click(&mut app, smaller);
+    assert_eq!(app.settings.interface_size, Some(80));
+    assert_eq!(app.take_interface_size_change(), Some(80));
+}
+
+/// The palette's View: Larger Interface and Smaller Interface step through the sizes, and
+/// Reset Interface Size goes back to the terminal's own. Past the ends nothing changes and
+/// the bar says why.
+#[test]
+fn the_palette_steps_the_interface_size() {
+    let (_dir, mut app) = project();
+    let listed = |name: &str| {
+        crate::palette::COMMANDS
+            .iter()
+            .any(|(label, _)| *label == name)
+    };
+    assert!(listed("View: Larger Interface"));
+    assert!(listed("View: Smaller Interface"));
+    assert!(listed("View: Reset Interface Size"));
+
+    app.run(Command::LargerInterface);
+    assert_eq!(app.take_interface_size_change(), Some(110));
+    assert!(screen(&app).text().contains("Interface size 110%"));
+    app.run(Command::LargerInterface);
+    app.run(Command::LargerInterface);
+    assert_eq!(app.take_interface_size_change(), Some(150));
+    app.run(Command::LargerInterface);
+    assert_eq!(
+        app.take_interface_size_change(),
+        None,
+        "150% is the largest"
+    );
+    assert!(screen(&app).text().contains("150% is the largest"));
+
+    app.run(Command::ResetInterfaceSize);
+    assert_eq!(app.take_interface_size_change(), Some(100));
+    assert!(screen(&app).text().contains("terminal's own size again"));
+    app.run(Command::SmallerInterface);
+    app.run(Command::SmallerInterface);
+    assert_eq!(app.take_interface_size_change(), Some(80));
+    app.run(Command::SmallerInterface);
+    assert_eq!(
+        app.take_interface_size_change(),
+        None,
+        "80% is the smallest"
+    );
+    assert_eq!(app.settings.interface_size, Some(80));
+}
+
+/// Searching Settings for "zoom" or "font" finds Interface size, as someone looking for it by
+/// another name would type, and its sizes take a click there as on the page.
+#[test]
+fn searching_settings_for_zoom_finds_interface_size() {
+    let (_dir, mut app) = project();
+    app.run(Command::OpenSettings);
+    for c in "zoom".chars() {
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Char(c))));
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("Interface size"), "{text}");
+    let at = place(&app, Control::InterfaceSize(110));
+    click(&mut app, at);
+    assert_eq!(app.take_interface_size_change(), Some(110));
+}
+
+/// A size saved in settings is read back as the nearest one offered, and an unset one is
+/// the terminal's own.
+#[test]
+fn a_saved_interface_size_is_one_offered() {
+    use crate::settings::{interface_size_percent, interface_size_step};
+    assert_eq!(interface_size_percent(None), 100);
+    assert_eq!(interface_size_percent(Some(125)), 125);
+    assert_eq!(interface_size_percent(Some(120)), 125, "the nearest");
+    assert_eq!(interface_size_percent(Some(400)), 150);
+    assert_eq!(interface_size_percent(Some(10)), 80);
+    assert_eq!(interface_size_step(100, true), Some(110));
+    assert_eq!(interface_size_step(100, false), Some(90));
+    assert_eq!(interface_size_step(150, true), None);
+    assert_eq!(interface_size_step(80, false), None);
+    let dir = tempfile::tempdir().unwrap();
+    let cellix = dir.path().join(".cellix");
+    fs::create_dir(&cellix).unwrap();
+    fs::write(cellix.join("settings.json"), r#"{"interface_size": 125}"#).unwrap();
+    let settings = crate::settings::Settings::load(dir.path());
+    assert_eq!(settings.interface_size, Some(125));
+}

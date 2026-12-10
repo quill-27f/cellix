@@ -6,7 +6,7 @@ use crate::field::TextBox;
 use crate::install::{Machine, Plan};
 use crate::integrations;
 use crate::keys::{self, Shortcut};
-use crate::settings::{DEFAULT_AGENTS, SERVERS, Server};
+use crate::settings::{DEFAULT_AGENTS, INTERFACE_SIZES, SERVERS, Server};
 use crate::theme::Theme;
 
 /// Rows from one integration's card to the next.
@@ -126,11 +126,19 @@ const ROW_HEIGHTS: [(&str, &str); 3] = [
     ("comfortable", "Comfortable"),
     ("terminal", "Terminal's"),
 ];
+const INTERFACE_SIZE: (&str, &str) = (
+    "Interface size",
+    "Words, icons and code, larger or smaller than the terminal's.",
+);
+/// A size's choice is wide enough for "125%" with a column and a half either side.
+const SIZE_WIDTH: u16 = 7;
 /// Appearance's parts, in rows from the top of the page: the theme's cards under its
-/// heading, Row height two rows under those, and a switch every three rows after it.
+/// heading, Row height two rows under those, Interface size three under that, and a switch
+/// every three rows after it.
 const CARDS_ROW: u16 = 3;
 const ROW_HEIGHT_ROW: u16 = CARDS_ROW + CARD_HEIGHT + 2;
-const SWITCHES_ROW: u16 = ROW_HEIGHT_ROW + 3;
+const SIZE_ROW: u16 = ROW_HEIGHT_ROW + 3;
+const SWITCHES_ROW: u16 = SIZE_ROW + 3;
 /// Smooth scrolling, motion, the minimap, the view's four and notifications.
 const APPEARANCE_SWITCHES: u16 = 8;
 /// The rows all of that takes, which a short window scrolls through.
@@ -212,6 +220,8 @@ pub enum Control {
     Section(Section),
     Theme(&'static str),
     RowHeight(&'static str),
+    /// How large everything is drawn, in per cent of the terminal's size.
+    InterfaceSize(u16),
     SmoothScroll,
     Motion,
     Minimap,
@@ -267,6 +277,8 @@ pub enum Control {
 pub struct Values<'a> {
     pub theme: &'a str,
     pub row_height: &'a str,
+    /// Interface size, in per cent.
+    pub interface_size: u16,
     pub keymap: &'a str,
     pub smooth_scroll: bool,
     pub motion: bool,
@@ -307,6 +319,8 @@ enum Row {
     Theme,
     /// How tall a row is.
     Height,
+    /// How large everything is drawn.
+    Size,
     /// A switch, by what it does.
     Switch(Control),
     AutoSave,
@@ -380,7 +394,7 @@ fn draw_category(
 impl Row {
     fn section(&self) -> Section {
         match self {
-            Row::Theme | Row::Height => Section::Appearance,
+            Row::Theme | Row::Height | Row::Size => Section::Appearance,
             Row::Switch(Control::FormatOnSave | Control::ReadingWidth | Control::CursorBlink) => {
                 Section::Editor
             }
@@ -678,6 +692,9 @@ impl SettingsPage {
         }
         if pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])) {
             rows.push(Row::Height);
+        }
+        if pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]) {
+            rows.push(Row::Size);
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
@@ -1202,6 +1219,10 @@ impl SettingsPage {
                     let x = start + i as u16 * SEGMENT_WIDTH;
                     spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::RowHeight(name)));
                 }
+                let y = self.appearance_row(page, SIZE_ROW, 2);
+                for (x, size) in Self::size_places(page) {
+                    spots.push((place(y, x, (SIZE_WIDTH, 1)), Control::InterfaceSize(size)));
+                }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
                     let y = self.appearance_row(page, SWITCHES_ROW + 3 * i as u16, 2);
                     spots.push((place(y, page.x, (page.w, 2)), control));
@@ -1324,6 +1345,12 @@ impl SettingsPage {
                 Row::Height => {
                     let of = ROW_HEIGHTS.map(|r| Control::RowHeight(r.0));
                     segments(y, SEGMENT_WIDTH, spots, of);
+                }
+                Row::Size => {
+                    for (x, size) in Self::size_places(page) {
+                        let rect = Rect::new(x, y, SIZE_WIDTH, 1);
+                        spots.push((rect, Control::InterfaceSize(size)));
+                    }
                 }
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
                 Row::AutoSave => {
@@ -1494,11 +1521,31 @@ impl SettingsPage {
         Some((Self::block_row(index), 3))
     }
 
+    /// Where each of Interface size's choices starts on its row, at the page's right as Row
+    /// height's are, with the size it is.
+    fn size_places(page: Rect) -> Vec<(u16, u16)> {
+        let start = page
+            .right()
+            .saturating_sub(SIZE_WIDTH * INTERFACE_SIZES.len() as u16);
+        INTERFACE_SIZES
+            .iter()
+            .enumerate()
+            .map(|(i, size)| (start + i as u16 * SIZE_WIDTH, *size))
+            .collect()
+    }
+
+    /// Where Interface size's words end, a column short of its choices.
+    fn size_room(page: Rect) -> u16 {
+        page.right()
+            .saturating_sub(SIZE_WIDTH * INTERFACE_SIZES.len() as u16 + 1)
+    }
+
     /// How far down Appearance a control is, and how many rows it takes.
     fn appearance_place(control: Control) -> Option<(u16, u16)> {
         match control {
             Control::Theme(_) => Some((CARDS_ROW, CARD_HEIGHT)),
             Control::RowHeight(_) => Some((ROW_HEIGHT_ROW, 2)),
+            Control::InterfaceSize(_) => Some((SIZE_ROW, 2)),
             other => {
                 let switches = Self::appearance_switches();
                 let at = switches.iter().position(|switch| *switch == other)?;
@@ -1551,6 +1598,10 @@ impl SettingsPage {
                     let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
                     draw_text(grid, page, (y, room), ROW_HEIGHT, (measure, theme));
                 }
+                if let Some(y) = self.appearance_row(page, SIZE_ROW, 2) {
+                    let rooms = (y, Self::size_room(page), page.right());
+                    draw_text_over(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                }
                 // What's drawn is what has a place in view: a part the window has no room
                 // for has none, and comes into view as the page scrolls.
                 for (rect, control) in spots.iter().filter(|(rect, _)| rect.h > 0) {
@@ -1559,8 +1610,8 @@ impl SettingsPage {
                             let on = values.theme == *name;
                             draw_card(grid, *rect, name, (on, hovered(control.clone())), theme);
                         }
-                        // Drawn together, as one track, after this.
-                        Control::RowHeight(_) => {}
+                        // Drawn together, as one track each, after this.
+                        Control::RowHeight(_) | Control::InterfaceSize(_) => {}
                         _ => {
                             let words = SWITCHES.iter().find(|(switch, _)| switch == control);
                             if let Some((_, words)) = words {
@@ -1584,6 +1635,24 @@ impl SettingsPage {
                 draw_segments(
                     grid,
                     &heights,
+                    (hover, theme.text.bg, measure.in_cells()),
+                    theme,
+                );
+                let words: Vec<String> = INTERFACE_SIZES.iter().map(|s| format!("{s}%")).collect();
+                let sizes: Vec<(Rect, &str, bool)> = spots
+                    .iter()
+                    .filter(|(rect, _)| rect.h > 0)
+                    .filter_map(|(rect, control)| match control {
+                        Control::InterfaceSize(size) => {
+                            let at = INTERFACE_SIZES.iter().position(|s| s == size)?;
+                            Some((*rect, words[at].as_str(), values.interface_size == *size))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                draw_segments(
+                    grid,
+                    &sizes,
                     (hover, theme.text.bg, measure.in_cells()),
                     theme,
                 );
@@ -1917,6 +1986,19 @@ impl SettingsPage {
                         Control::RowHeight(name) => {
                             let word = ROW_HEIGHTS.iter().find(|r| r.0 == name)?.1;
                             Some((word.to_string(), values.row_height == name))
+                        }
+                        _ => None,
+                    });
+                }
+                Row::Size => {
+                    rule(grid, y);
+                    let room = Self::size_room(page);
+                    let rooms = (y, room, page.right());
+                    draw_text_over(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                    tag(grid, (INTERFACE_SIZE.0, bold), (y, room), section);
+                    segments(grid, y, &|control| match control {
+                        Control::InterfaceSize(size) => {
+                            Some((format!("{size}%"), values.interface_size == size))
                         }
                         _ => None,
                     });
@@ -2738,6 +2820,19 @@ fn draw_text(
     grid: &mut Grid,
     page: Rect,
     (y, room): (u16, u16),
+    words: (&str, &str),
+    look: (&dyn Measure, &Theme),
+) {
+    draw_text_over(grid, page, (y, room, room), words, look);
+}
+
+/// The same, with the words under the name running to `under` where what's beside the name
+/// is a row tall and leaves the row under it free: Interface size's six choices left its
+/// words a third of the page.
+fn draw_text_over(
+    grid: &mut Grid,
+    page: Rect,
+    (y, room, under): (u16, u16, u16),
     (title, detail): (&str, &str),
     (measure, theme): (&dyn Measure, &Theme),
 ) {
@@ -2753,14 +2848,14 @@ fn draw_text(
     // Small words, as the design has what explains a setting: the longest of them fits a
     // window of 120 columns that way. Where they don't, the end says so.
     let x = page.x;
-    let cells = f32::from(room.saturating_sub(x));
+    let cells = f32::from(under.saturating_sub(x));
     let wide = if measure.in_cells() {
         cells
     } else {
         cells * 100.0 / f32::from(NOTE_SIZE)
     };
     let detail = crate::context::elide(detail, wide, measure);
-    grid.label_at(f32::from(x), x, y + 1, &detail, quiet, room, NOTE_SIZE);
+    grid.label_at(f32::from(x), x, y + 1, &detail, quiet, under, NOTE_SIZE);
 }
 
 /// What a command's row is drawn with: the pointer, the text's measure, and how many
@@ -3180,6 +3275,7 @@ mod tests {
         Values {
             theme: "dark",
             row_height: "airy",
+            interface_size: 100,
             keymap: "default",
             smooth_scroll: false,
             motion: false,
@@ -3199,8 +3295,8 @@ mod tests {
     #[test]
     fn every_control_can_be_reached_by_both_mouse_and_keys() {
         // Tall enough for all of Appearance, whose last switch a short window scrolls to
-        // (`row_height_is_chosen_in_settings` has that): 41 rows since Motion joined it.
-        let area = Rect { h: 44, ..AREA };
+        // (`row_height_is_chosen_in_settings` has that): 44 rows since Interface size joined it.
+        let area = Rect { h: 47, ..AREA };
         let mut settings = page(Section::Appearance);
         let spots = settings.controls(area);
         assert!(spots.contains(&(spots[4].0, Control::Theme("auto"))));
@@ -3251,6 +3347,7 @@ mod tests {
         let values = Values {
             theme: "dark",
             row_height: "airy",
+            interface_size: 100,
             keymap: "default",
             smooth_scroll: false,
             motion: false,

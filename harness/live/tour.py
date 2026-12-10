@@ -265,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 453
+SCENES_IN_ALL = 459
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -826,7 +826,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             own_cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
             env["XDG_CACHE_HOME"] = own_cache
     os.unlink(f.name)
-    for left in (said.name, said.name[:-4] + ".new", said.name[:-4] + ".rows"):
+    for left in (said.name, said.name[:-4] + ".new", said.name[:-4] + ".rows", said.name[:-4] + ".cols"):
         if os.path.exists(left):
             os.unlink(left)
     if own_cache:
@@ -3281,6 +3281,28 @@ with tempfile.TemporaryDirectory() as made:
           "README.md", cwd=shop)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
+    # Interface size: everything Cellix draws a step larger or smaller than the terminal's.
+    # Chosen on Appearance, the window is laid out again at once at that size, Settings with
+    # it; it's kept for the machine, so it's taken out of the stand-in home after.
+    shoot("280-interface-size-chosen", [*settings, ["click", ["125%"]], ["wait", 1.5]], CODE_FILE,
+          expect="Interface size")
+    forget_setting("interface_size")
+    # Set for the workspace: code, the Explorer and the bars at 125%, and a press in Cellix's
+    # own columns and rows lands on the letter under it, as the caret's place in the bar says.
+    sized = f"{ROOT}/.cellix/settings.json"
+    for name, size, file, steps, expect in [
+        ("281-interface-size-larger-code", 125, CODE_FILE,
+         [["click", ["push_back", 3]]], "Ln 19, Col 2"),
+        ("282-interface-size-smaller-code", 80, CODE_FILE, [["wait", 1.0]], "QUEUE"),
+        ("283-interface-size-larger-page", 125, PAGE_FILE, [["wait", 1.5]], None),
+        ("284-interface-size-settings-90", 90, CODE_FILE, [*settings, ["wait", 0.5]], "Interface size"),
+        ("285-interface-size-largest-light", 150, CODE_FILE, [["wait", 1.0]], "QUEUE"),
+    ]:
+        os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+        with open(sized, "w") as f:
+            json.dump({"interface_size": size}, f)
+        light = {"background": "eff1f5"} if "light" in name else {}
+        shoot(name, steps, file, cellix=True, expect=expect, **light)
     # Settings' pages, by their names in the list at its left.
     EDITOR_PAGE = ["click", *ON("Editor")]
     shoot("16-settings-editor", [*settings, EDITOR_PAGE], CODE_FILE)

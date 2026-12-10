@@ -333,7 +333,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 160] = [
+pub const COMMANDS: [(&str, Command); 163] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -382,6 +382,9 @@ pub const COMMANDS: [(&str, Command); 160] = [
     ("View: Zoom In", Command::ZoomIn),
     ("View: Zoom Out", Command::ZoomOut),
     ("View: Reset Zoom", Command::ResetZoom),
+    ("View: Larger Interface", Command::LargerInterface),
+    ("View: Smaller Interface", Command::SmallerInterface),
+    ("View: Reset Interface Size", Command::ResetInterfaceSize),
     ("View: Fold", Command::Fold),
     ("View: Unfold", Command::Unfold),
     ("View: Fold All", Command::FoldAll),
