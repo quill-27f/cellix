@@ -7594,3 +7594,9 @@ which asserted Ctrl+- was Go Back). Scenes `50-note-zoom-minus`, `50-note-zoom-m
 light twin. Unverified: what a terminal without the Kitty protocol sends for Ctrl+- and
 Ctrl+Alt+- (most send 0x1F, read as Ctrl+7, Toggle Comment; Ctrl+Alt+- may be taken by the
 system on a Mac); a real Ghostty window.
+
+## 2026-12-10: Release 0.33.1
+
+The person found Ctrl+- didn't zoom out and asked for the bar's zoom to be pressable with preset
+sizes and a reset, then to release it without waiting. Unverified: what a terminal without the
+Kitty keyboard protocol sends for Ctrl+- (likely Ctrl+_, which stays Toggle Comment there).

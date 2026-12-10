@@ -2,6 +2,14 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.33.1] - 2026-12-10
+
+Zooming a file out from the keyboard, and choosing its size from the bar.
+
+### Changed
+- **Ctrl+- zooms the file out**, as Ctrl+= zooms in and as VS Code and browsers have it. Go Back moves to Ctrl+Alt+-; Go Forward stays Ctrl+Shift+-.
+- **The bar's "Zoom 125%" is a button.** A click opens a menu: Reset to 100% first, then 50% to 200% with the size shown checked. Sizes past what the rows hold are greyed, with a note that taller rows in Settings give them room.
+
 ## [0.33.0] - 2026-12-10
 
 Fixes and options from a week of a new user's real use: agents started in a Terminal tab are tracked, agents stopped at quit come back to resume, a harness's lead's work can be assigned, Settings moves to the bar at the foot, the Explorer selects several rows, and the side pane can stand on the left.
