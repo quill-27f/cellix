@@ -8365,7 +8365,8 @@ fn reach_activation(setup: &mut Screen) {
 }
 
 /// Manage harness gives a pinned to-do to the lead, as `cellix harness native schedule` does
-/// once it's confirmed, without a terminal's prompt: Team opens a Claude Code session the
+/// once it's confirmed, without a terminal's prompt. The to-do is one the lead made and pinned,
+/// as its role tells it to, so its owner is the lead's agent. Team opens a Claude Code session the
 /// broker's host holds, To assign's Assign… asks who takes it, and its button records the
 /// assignment the lead's inbox then shows. The agents are stand-ins that only sleep.
 #[test]
@@ -8459,12 +8460,32 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         ],
         "confirm"
     ));
-    let task =
-        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
-    json(&["pin", &task, &revision]);
-
     let mut screen = Screen::start_with(&root, &[], &env);
     screen.wait_for("README.md");
+    // The to-do as the lead makes it from its tab, as its role says, with Cellix open on the
+    // project: `cellix todo add`, which names its agent the owner, then pinned. Assign
+    // refused it as having another owner.
+    let added = Command::new(bin)
+        .args(["todo", "add", "Calibrate the scale"])
+        .envs(env)
+        .env("CELLIX_AGENT", "Claude Code")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let number = String::from_utf8_lossy(&added.stdout).trim().to_string();
+    let pinned = json(&["pin", &number, &revision]);
+    let task = pinned["todo_id"].as_str().unwrap().to_string();
+    let owner = cellix_review::todos::list(&root)
+        .into_iter()
+        .find(|item| item.id == task)
+        .map(|item| item.owner);
+    assert_eq!(owner.as_deref(), Some("Claude Code"));
+
     screen.send(b"\x1b[112;6u");
     screen.wait_for("Type to search");
     screen.send(b"Manage project");

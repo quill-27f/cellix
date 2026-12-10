@@ -519,11 +519,10 @@ fn check_work(root: &Path, history: &History, binding: &Binding) -> io::Result<(
         .iter()
         .find(|item| item.id == *task)
         .ok_or_else(|| invalid("To-do missing"))?;
-    if !item.owner.is_empty()
-        && item.owner != cellix_review::todos::YOU
-        && item.owner != binding.worker.name
-    {
-        return Err(invalid("To-do already has another owner"));
+    if let Some(owner) = pin.taken_by(&log, item, &binding.worker.name) {
+        return Err(invalid(format!(
+            "{owner} has taken the To-do since it was pinned"
+        )));
     }
     for id in binding
         .constraints
@@ -925,6 +924,119 @@ pub(super) fn inbox_from(history: &History, actor: &Session) -> io::Result<Value
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// The lead finds work as its role says: `cellix todo add` in its tab, which names its
+    /// agent ("Claude Code") the owner, then `cellix harness pin`. That owner is who made it,
+    /// and pinning gives it to the harness, so it goes to the session the person gives it to,
+    /// the lead's own included, where it was refused as having another owner. A to-do whose
+    /// owner changed after it was pinned has been taken since, and is refused, naming who.
+    #[test]
+    fn work_the_lead_made_and_pinned_goes_to_the_session_it_is_given_to() {
+        use cellix_review::todos;
+        let home = tempfile::tempdir().unwrap();
+        let home_path = dunce::canonicalize(home.path()).unwrap();
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = Some(home_path));
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("scale");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("README.md"), "# Scale\n").unwrap();
+        let proposal = crate::harness::preview(
+            "Check the scale",
+            &["engineering"],
+            &["A passing check"],
+            Some("claude"),
+        )
+        .unwrap();
+        crate::harness::save(&root, &proposal).unwrap();
+        let history = History::read(&root).unwrap();
+        let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+        let sequence = super::super::manage::read(&root).unwrap().sequence;
+        leadership::record(
+            &root,
+            leadership::Request {
+                expected_sequence: sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: leadership::Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+        let folder = std::fs::metadata(&root).unwrap();
+        let session = |name: &str| Session {
+            name: name.into(),
+            provider: "claude".into(),
+            worktree: root.clone(),
+            worktree_device: folder.dev(),
+            worktree_inode: folder.ino(),
+            socket_device: Some(1),
+            socket_inode: Some(3),
+            pid: Some(1),
+            start: Some("fixture".into()),
+            external_grant: None,
+        };
+        let lead = session("harness-lead-1");
+        // As `cellix todo add` writes it from the lead's tab, where CELLIX_AGENT is its agent.
+        let made = todos::add(
+            &root,
+            "Calibrate the scale",
+            "Claude Code",
+            "agent:Claude Code",
+            None,
+            "",
+        )
+        .unwrap();
+        super::super::pin(&root, &made, &revision).unwrap();
+        let grant = prepare(
+            &root,
+            &made,
+            lead.clone(),
+            lead.clone(),
+            Constraints::default(),
+        )
+        .unwrap();
+        schedule(&root, grant, lead.clone(), lead.clone()).unwrap();
+        let bound = for_task(&root, &made).unwrap().unwrap();
+        assert_eq!(bound.worker.name, "harness-lead-1");
+        // An agent's own list, mirrored, pinned, then written again under another tab's name.
+        let line = |text: &str| todos::Mirrored {
+            id: None,
+            number: None,
+            text: text.into(),
+            state: todos::State::Todo,
+            active: String::new(),
+        };
+        todos::mirror(
+            &root,
+            "claude:s",
+            "Tester",
+            &[line("Weigh the samples")],
+            todos::now(),
+        )
+        .unwrap();
+        let items = todos::list(&root);
+        let mirrored = (items.iter())
+            .find(|i| i.text == "Weigh the samples")
+            .unwrap()
+            .id
+            .clone();
+        super::super::pin(&root, &mirrored, &revision).unwrap();
+        todos::mirror(
+            &root,
+            "claude:s",
+            "Reviewer",
+            &[line("Weigh the samples")],
+            todos::now() + 1,
+        )
+        .unwrap();
+        let refused = prepare(&root, &mirrored, lead.clone(), lead, Constraints::default())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("Reviewer"), "{refused}");
+        crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = None);
+    }
 
     #[test]
     fn linked_checkouts_share_one_local_binding_authority() {

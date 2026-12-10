@@ -7383,3 +7383,28 @@ started again offers Resume All, which starts each on its own id),
 `names_are_listed_once_each_with_and_before_the_last`. Tour scenes 286 (the dialog) and 287
 (the card, dark and light). Unverified: real Claude Code and Codex, and a workspace closed
 from its tile forgetting its agents (no test reaches a held session there).
+
+## 2026-12-10: Assign gives out the work the lead pinned
+
+A person on 0.30/0.31 opened his harness's seven roles with Team, and the lead pinned a to-do,
+but Assign said the to-do already had an owner, so nothing was given out and no session had
+anything to do ("I like the harness. I just can't assign."). The cause: the lead's role tells
+it to make work with `cellix todo add`, which names the agent running it, `CELLIX_AGENT`
+("Claude Code"), the to-do's owner; the scheduler took any owner but "you" or the worker
+session's own name (`harness-lead-…`) as someone else holding it, and nothing can change a
+to-do's owner, so every to-do a lead made was refused, from the page and from
+`cellix harness native schedule` alike. Pinning gives a to-do to the harness, so the owner it
+had when pinned is who made it, not who has it: `Pin::taken_by` refuses only an owner that
+changed after the pin (an agent's mirrored list written again under another tab's name),
+naming who took it, and finishing a leaf uses the same rule, where it would have left the
+to-do open as `todo_owner_changed`. The rest was already in place in 0.31.0: Assign types a
+line into the lead's tab, and `native inbox` lists the work to it; the other roles' files
+say to wait to be told, and the lead's note tells it to pass separate-session work on with
+`cellix agent send`. Tests: `work_the_lead_made_and_pinned_goes_to_the_session_it_is_given_to`
+(fails before: "To-do already has another owner"), and the real binary's
+`a_pinned_to_do_is_given_to_the_lead_from_manage_harness`, whose to-do is now made by
+`cellix todo add` with `CELLIX_AGENT=Claude Code` and pinned by number, as the lead does.
+Nothing on the page looks different, so no tour. Unverified: a real lead taking the work
+after the note, and a stage given to a separate session after the lead made the to-do (the
+same check, untested end to end). Open: the page shows nothing once work is out, so there's
+no press to remind a session that sat on it.

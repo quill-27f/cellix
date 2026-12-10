@@ -5108,7 +5108,13 @@ To assign then lists for the person to give out. The other roles wait to be told
 
 **To assign** lists the to-dos pinned to the approved revision that nobody has (no binding,
 or one let go), still as pinned and open, whose workflow stage, where one is linked, is ready
-(`manage::read`'s `work`). **Assign…** asks in the foot, with no reason box (the scheduler keeps
+(`manage::read`'s `work`). A to-do's owner doesn't keep it from the session it's given to
+when it's still the owner it had when pinned (asked for 10 December 2026: the lead made its
+work with `cellix todo add`, which names its agent, "Claude Code", the owner, and Assign
+refused every one as having another owner): pinning gives it to the harness, whose bindings
+say who has it from then on (`Pin::taken_by`, in the scheduler and in finishing a leaf). One
+whose owner changed after the pin has been taken since, and is refused naming who took it.
+**Assign…** asks in the foot, with no reason box (the scheduler keeps
 who and what, not why), who takes it: the recorded lead's live tab (a `harness-lead-` one
 first), and for a stage of its own the tab Team opened for that role, else one of the role's
 preferred agents, else any other agent not marked unavailable. A lead only preferred, never

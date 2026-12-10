@@ -805,6 +805,26 @@ pub fn preflight(root: &Path, id: &str) -> io::Result<Preflight> {
 }
 
 impl Pin {
+    /// Who has taken pinned to-do `item` from the harness since it was pinned, where it isn't
+    /// `worker`: nobody when its owner is the person, `worker`, or still the one it had when
+    /// it was pinned. That one is who made it (`cellix todo add` names the agent that runs
+    /// it), and pinning gave it to the harness, whose bindings say who has it from then on.
+    pub fn taken_by<'a>(&self, log: &WorkLog, item: &'a Item, worker: &str) -> Option<&'a str> {
+        let owner = item.owner.as_str();
+        if owner.is_empty() || owner == todos::YOU || owner == worker {
+            return None;
+        }
+        let pinned = log.bytes.get(..self.journal_bytes).and_then(|prefix| {
+            let since = prefix
+                .split(|b| *b == b'\n')
+                .filter(|l| !l.is_empty())
+                .count();
+            let (items, _) = todos::replay(log.events.get(..since)?);
+            items.into_iter().find(|i| i.id == item.id).map(|i| i.owner)
+        });
+        (pinned.as_deref() != Some(owner)).then_some(owner)
+    }
+
     pub fn work_blocker(&self, log: &WorkLog, id: &str) -> Option<&'static str> {
         let Some(prefix) = log.bytes.get(..self.journal_bytes) else {
             return Some("todo_history_changed");

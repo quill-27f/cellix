@@ -72,7 +72,7 @@ pub(super) fn plan(
         .iter()
         .find(|i| i.id == binding.task)
         .ok_or_else(|| invalid("missing work item"))?;
-    if !item.owner.is_empty() && item.owner != todos::YOU && item.owner != binding.worker.name {
+    if pin.taken_by(&log, item, &binding.worker.name).is_some() {
         return unchanged("todo_owner_changed");
     }
     Ok(Intent::Leaf {

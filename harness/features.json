@@ -10624,5 +10624,12 @@
     "title": "An agent kept by Stop and Quit comes back saying it stopped when you quit, and closed, its record is forgotten",
     "test": "an_agent_stopped_by_quitting_says_so_and_closing_it_forgets_it",
     "passes": true
+  },
+  {
+    "id": "assign-work-the-lead-pinned",
+    "milestone": 15,
+    "title": "Work the lead made with cellix todo add and pinned, its agent the owner, is given to the session the person assigns it to; one taken by another owner since the pin is refused naming who",
+    "test": "work_the_lead_made_and_pinned_goes_to_the_session_it_is_given_to",
+    "passes": true
   }
 ]
