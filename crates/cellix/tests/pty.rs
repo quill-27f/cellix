@@ -3993,7 +3993,9 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
         assert!(out.status.success(), "git {args:?}");
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };
-    git(&["init", "-q"]);
+    // On a branch of a known name: the machine's default (`master` on CI's runners) took two
+    // more columns of the bar, which then cut the message the test waits for short.
+    git(&["init", "-q", "-b", "main"]);
     git(&["config", "user.email", "t@example.com"]);
     git(&["config", "user.name", "T"]);
     git(&["add", "-A"]);

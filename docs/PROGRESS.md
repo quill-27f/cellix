@@ -7559,3 +7559,13 @@ keeps agents to resume, Assign gives out the lead's pinned work, a Terminal tab 
 Cellix's plugin, the side pane on the left, several rows in the Explorer, Settings on the foot.
 Seven scenes across them were taken together and look right. Unverified: real Claude Code in a
 real Ghostty for the Terminal tab's plugin and for resuming after Stop and Quit.
+
+## 2026-12-10: 0.33.0's CI
+
+CI held 0.33.0 back twice. First, CI's newer clippy refused two index loops in a test of the
+Terminal tab's agents (fixed in 3f746e32). Then `pty_a_catch_up_agent_notes_with_dates_and_sources`
+failed on Linux and macOS: its repository took the machine's default branch, `master` on CI's
+runners, two columns longer than `main` here, and with Settings' four columns now on the bar the
+message it waits for lost its last letter ("2 note"). The test now makes its repository on
+`main`. Left open, for the person: in a window of about 100 columns the bar cuts a message
+mid-word before the right group gives way; Compass's word or the needs-you count could go first.
