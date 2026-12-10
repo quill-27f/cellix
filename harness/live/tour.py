@@ -265,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 462
+SCENES_IN_ALL = 464
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1498,6 +1498,79 @@ def agent_in_terminal(scratch):
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
         # What the stand-in wrote as Claude Code's goes with it.
+        shutil.rmtree(f"{HOME}/.claude/sessions", ignore_errors=True)
+        shutil.rmtree(f"{HOME}/.claude/projects/{folder}", ignore_errors=True)
+
+
+def agents_in_terminals(scratch):
+    """Three Terminal tabs, each with an earlier conversation resumed at its prompt
+    (`claude -r <id>`), as a person did with seven. The stand-in loads plugins as Claude Code
+    does, from the folders `CLAUDE_CODE_PLUGIN_DIRS` names, which is how a Terminal tab gives
+    it Cellix's, and runs each event's hook as its `hooks/hooks.json` says, through a shell
+    from its own process. It writes what Claude Code writes of its process and its
+    conversation's transcript, titled, in the stand-in home. The first finishes its turn
+    behind the others, the second asks for a permission, the third works on in front: each
+    tab's mark says so, and so does the Agents list."""
+    tools = f"{scratch}/terminals-bin"
+    os.makedirs(tools)
+    said = {
+        "alpha": ("Refund route for unpaid orders", ["SessionStart", "UserPromptSubmit", "Stop"]),
+        "bravo": ("Login redirect after a reset", ["SessionStart", "UserPromptSubmit", "Notification"]),
+        "charlie": ("Flaky checkout test", ["SessionStart", "UserPromptSubmit"]),
+    }
+    for id, (title, events) in said.items():
+        lines = [{"type": "user", "message": {"role": "user", "content": title}},
+                 {"type": "ai-title", "aiTitle": title, "sessionId": id}]
+        with open(f"{tools}/{id}.jsonl", "w") as f:
+            f.write("".join(json.dumps(line) + "\n" for line in lines))
+        for event in events:
+            word = {"session_id": id, "cwd": ROOT, "hook_event_name": event, "source": "resume",
+                    "prompt": title, "notification_type": "permission_prompt",
+                    "message": "Claude needs your permission to use Bash"}
+            with open(f"{tools}/{id}-{event}.json", "w") as f:
+                f.write(json.dumps(word))
+        with open(f"{tools}/{id}.events", "w") as f:
+            f.write(" ".join(events))
+    record = ('{"pid":%s,"sessionId":"%s","cwd":"%s","kind":"interactive","entrypoint":"cli",'
+              '"name":"queue","nameSource":"derived","status":"busy"}')
+    with open(f"{tools}/claude", "w") as f:
+        f.write("#!/bin/sh\n"
+                "id=$2\n"
+                'home="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"\n'
+                "folder=$(printf '%s' \"$PWD\" | tr -c 'a-zA-Z0-9' '-')\n"
+                'mkdir -p "$home/sessions" "$home/projects/$folder"\n'
+                f"cp '{tools}/'\"$id.jsonl\" \"$home/projects/$folder/$id.jsonl\"\n"
+                f"printf '{record}' $$ \"$id\" \"$PWD\" > \"$home/sessions/$$.json\"\n"
+                "printf '\\033]0;\\342\\234\\263 Claude Code\\007'\n"
+                "printf 'Claude Code (stand-in), resumed %s\\n' \"$id\"\n"
+                "hook() {\n"
+                "  for dir in $(printf '%s' \"$CLAUDE_CODE_PLUGIN_DIRS\" | tr ':' ' '); do\n"
+                "    cmd=$(sed -n \"/\\\"$1\\\"/,/\\\"command\\\":/p\" \"$dir/hooks/hooks.json\" 2>/dev/null |"
+                " sed -n 's/.*\"command\": \"\\(.*\\)\"$/\\1/p' | head -1 | sed 's/\\\\\"/\"/g')\n"
+                f"    [ -n \"$cmd\" ] && sh -c \"$cmd\" < '{tools}/'\"$id-$1.json\"\n"
+                "  done\n"
+                "}\n"
+                f"for event in $(cat '{tools}/'\"$id.events\"); do hook \"$event\"; done\n"
+                "exec sleep 300\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    typed = []
+    for id, (title, _) in said.items():
+        typed += [*command("New Terminal", F1), ["wait", 1.5], ["keys", f"claude -r {id}\r"],
+                  ["until", f"resumed {id}"], ["wait", 1.0]]
+    typed += [["until", "Flaky checkout"], ["wait", 1.0]]
+    scenes = [
+        ("m1-agents-in-terminals", typed),
+        ("m1-agents-in-terminals-list", [*typed, *command("List Agents", F1), ["until", "NEEDS YOU"],
+                                         ["wait", 0.6]]),
+    ]
+    folder = "".join(c if c.isascii() and c.isalnum() else "-" for c in ROOT)
+    for name, steps in scenes:
+        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        own = os.path.dirname(os.path.abspath(binary))
+        env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{own}:{os.environ['PATH']}"}
+        shoot(name, steps, CODE_FILE, size="150x44", env=env)
+        subprocess.run(["pkill", "-9", "-f", cache])
+        shutil.rmtree(cache, ignore_errors=True)
         shutil.rmtree(f"{HOME}/.claude/sessions", ignore_errors=True)
         shutil.rmtree(f"{HOME}/.claude/projects/{folder}", ignore_errors=True)
 
@@ -3181,6 +3254,7 @@ with tempfile.TemporaryDirectory() as made:
     stop_and_resume(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)
+    agents_in_terminals(scratch)
     prompt_keys(scratch)
     hero_scene(scratch)
     agents_by_urgency(scratch)

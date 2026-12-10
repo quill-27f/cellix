@@ -2928,6 +2928,139 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
     screen.send(b"\x11");
 }
 
+/// A stand-in for Claude Code resuming a conversation (`claude -r <id>`), typed at a Terminal
+/// tab's prompt. It loads plugins as Claude Code does, from `--plugin-dir` and the folders
+/// `CLAUDE_CODE_PLUGIN_DIRS` names, and has none otherwise. It writes what Claude Code writes
+/// of its process (`sessions/<pid>.json`) and the conversation's transcript with its title,
+/// then runs each plugin's hook for an event as Claude Code does, the command its
+/// `hooks/hooks.json` gives, through `sh -c` with the event on its input: its start, and for
+/// each line typed at it, `work` a prompt, `ask` a permission it asks for, `done` its turn's
+/// end.
+#[cfg(unix)]
+const RESUMING_CLAUDE: &str = r#"#!/bin/sh
+dirs=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -r|--resume) id=$2; shift 2 ;;
+    --plugin-dir) dirs="$dirs:$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+dirs="$dirs:$CLAUDE_CODE_PLUGIN_DIRS"
+home="$HOME/.claude"
+folder=$(printf %s "$PWD" | sed 's/[^A-Za-z0-9]/-/g')
+mkdir -p "$home/sessions" "$home/projects/$folder"
+printf '{"type":"user","message":{"role":"user","content":"Look at %s"}}\n{"type":"ai-title","aiTitle":"Fix %s","sessionId":"%s"}\n' "$id" "$id" "$id" > "$home/projects/$folder/$id.jsonl"
+printf '{"pid":%s,"sessionId":"%s","cwd":"%s","kind":"interactive","entrypoint":"cli","name":"x","nameSource":"derived"}' $$ "$id" "$PWD" > "$home/sessions/$$.json"
+hook() {
+  input=$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"%s","source":"resume","prompt":"Go on","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}' "$id" "$PWD" "$1")
+  ran=0
+  saved=$IFS
+  IFS=:
+  for dir in $dirs; do
+    IFS=$saved
+    [ -f "$dir/hooks/hooks.json" ] || continue
+    cmd=$(sed -n "/\"$1\"/,/\"command\":/p" "$dir/hooks/hooks.json" | sed -n 's/.*"command": "\(.*\)"$/\1/p' | head -1 | sed 's/\\"/"/g')
+    [ -n "$cmd" ] || continue
+    printf '%s' "$input" | sh -c "$cmd" > /dev/null 2>&1
+    ran=$((ran + 1))
+  done
+  IFS=$saved
+  echo "$ran hooks for $1"
+}
+hook SessionStart
+echo "resumed $id"
+while IFS= read -r line; do
+  case "$line" in
+    work) hook UserPromptSubmit; echo "working on $id" ;;
+    ask) hook Notification; echo "asking for $id" ;;
+    done) hook Stop; echo "done with $id" ;;
+  esac
+done
+"#;
+
+/// Three Terminal tabs, each with an earlier conversation resumed at its prompt, as the user
+/// did with seven (`claude -r`), who never installed Cellix's plugin for every session: the
+/// real binary, its session hosts, and the hooks of the plugin a Terminal tab gives Claude
+/// Code. Each is an agent of its own in the Agents list, under what its own hooks last said
+/// (the user, 10 December: "I only see the first agent", "it keeps saying idle although it's
+/// working"). `cellix` isn't on the shell's PATH, so the hooks find it by `CELLIX_BIN`.
+#[test]
+#[cfg(unix)]
+fn pty_each_agent_resumed_at_a_terminals_prompt_is_listed_as_its_hooks_say() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, RESUMING_CLAUDE).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path =
+        std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let path = std::path::PathBuf::from(path);
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let claude_home = home.path().join(".claude");
+    let data = home.path().join(".local/share");
+    let env = [
+        ("HOME", home.path()),
+        ("PATH", path.as_path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("XDG_DATA_HOME", data.as_path()),
+        ("CLAUDE_CONFIG_DIR", claude_home.as_path()),
+        ("CLAUDE_CODE_PLUGIN_DIRS", Path::new("")),
+        ("CELLIX_BIN", Path::new("")),
+        ("CELLIX_AGENT", Path::new("")),
+        ("CELLIX_NAME", Path::new("")),
+        ("CELLIX_HELD", Path::new("")),
+        ("TMUX", Path::new("")),
+    ];
+    let mut screen = Screen::start_with(dir.path(), &[], &env);
+    screen.wait_for("other.txt");
+    let palette = |screen: &mut Screen, words: &str, command: &str| {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(words.as_bytes());
+        screen.wait_for(command);
+        std::thread::sleep(Duration::from_millis(200));
+        screen.send(b"\r");
+        screen.wait_gone("Type to search");
+    };
+    for (n, id) in ["alpha", "bravo", "charlie"].iter().enumerate() {
+        if n == 0 {
+            screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane
+        } else {
+            palette(&mut screen, "New Terminal", "Terminal: New Terminal");
+        }
+        screen.wait_for("$ ");
+        screen.send(format!("claude -r {id}\r").as_bytes());
+        screen.wait_for(&format!("resumed {id}"));
+        // Claude Code found the plugin the Terminal gave it, and ran its hook.
+        screen.wait_for("1 hooks for SessionStart");
+    }
+    // The one in front starts on something.
+    screen.send(b"work\r");
+    screen.wait_for("working on charlie");
+    palette(&mut screen, "List Agents", "Agent: List Agents");
+    let listed = |screen: &mut Screen, words: &str| {
+        let deadline = Instant::now() + WAIT;
+        while !screen.contents().contains(words) {
+            assert!(
+                Instant::now() < deadline,
+                "never {words:?} in the list:\n{}",
+                screen.contents()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    listed(&mut screen, "WORKING 1");
+    listed(&mut screen, "IDLE 2");
+    for id in ["alpha", "bravo", "charlie"] {
+        listed(&mut screen, &format!("Fix {id}"));
+    }
+    screen.send(b"\x11");
+}
+
 /// Kiro CLI isn't installed here, so a stand-in for it is: it says it's 3.5.0 when asked, and
 /// started, it runs the hooks `cellix setup kiro` wrote, as Kiro CLI's docs say a command hook
 /// is run: found by its trigger, in a shell, with the event's JSON on its input and the prompt

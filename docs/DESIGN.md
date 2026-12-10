@@ -3876,6 +3876,19 @@ gives its context meter, and the Agents list calls it what its tab does. It's st
 comments never go to it. When the shell is back at its prompt, or runs something else, what the
 agent held goes, and the tab is a Terminal again.
 
+For those hooks to run, a Terminal tab's shell starts with Cellix's Claude Code plugin in
+`CLAUDE_CODE_PLUGIN_DIRS`, after any folders the person's own environment names there, and
+`CELLIX_BIN`, where this Cellix is, for the hooks to find it by when the shell's PATH doesn't.
+A `claude` typed there loads the plugin as one Cellix starts does with `--plugin-dir`. Where
+the person has installed it for every session (Settings, or `cellix setup claude`) it's left
+out, since loaded twice every hook would run twice. Without it a `claude` typed at a prompt ran
+none of Cellix's hooks: each tab only turned, as a command does, and the Agents list never had
+it (the user, 10 December, seven conversations resumed with `claude -r` in Terminal tabs: "I
+only see the first agent", "I can't see which agent is running, which is idle, which is
+waiting for my input"). It's an environment variable of a terminal Cellix runs, not a change
+to a file of the person's, so it needs no asking. Codex, Gemini CLI and the others load their
+hooks from what they install, so one typed at a prompt reports only once those are installed.
+
 A shell's tab is named after the program running in it, as VS Code names a terminal's tab:
 `cargo` while `cargo test` runs, with a shell's mark (`>_`, `>` on cells) before the name and
 the spinner after it, and the shell's own name again, still, once it's back at its prompt. A

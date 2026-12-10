@@ -355,3 +355,124 @@ fn an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation() {
     });
     assert!(!tabs(&app).contains("Refund"), "{}", tabs(&app));
 }
+
+/// A stand-in `claude` on the path, and a shell to type it at: one that gives each command a
+/// process group of its own, as a person's interactive shell does.
+#[cfg(unix)]
+fn shell_with_claude(dir: &Path) -> ([String; 2], [String; 3]) {
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    fs::write(&claude, "#!/bin/sh\nsleep \"$1\"\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "PATH={}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let shell = ["sh".to_string(), "-i".to_string()];
+    let env = ["PS1=ready$ ".to_string(), "ENV=".to_string(), path];
+    (shell, env)
+}
+
+/// Terminal tabs, each with an earlier conversation resumed at its prompt (`claude -r`), as
+/// the user did with seven: each tab is its own agent, named by its own conversation, listed,
+/// and marked by its own hooks' news, working, asking or done (the user, 10 December: "I only
+/// see the first agent", "it keeps saying idle although it's working", "I can't see which
+/// agent is running, which is idle, which is waiting for my input").
+#[test]
+#[cfg(unix)]
+fn each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs() {
+    use crate::agents::Urgency;
+    use crate::dock::TabMark;
+    let (dir, home, mut app) = project();
+    app.turn_at = Some(3);
+    let root = app.workspace.root().to_path_buf();
+    let (shell, env) = shell_with_claude(dir.path());
+    let titles = [
+        "Refund route for unpaid orders",
+        "Login redirect loop",
+        "Flaky checkout test",
+    ];
+    for _ in &titles {
+        app.start_session(crate::agents::SHELL.0, &shell, &env, &root);
+    }
+    let count = titles.len();
+    until(&mut app, "a prompt in each", |app| {
+        (0..count).all(|i| {
+            let lines = app.dock.sessions[i].lines();
+            lines.iter().any(|line| line.contains("ready$"))
+        })
+    });
+    for i in 0..count {
+        app.dock.sessions[i].send_line("claude 60");
+    }
+    until(&mut app, "something in front of each", |app| {
+        (0..count).all(|i| app.dock.sessions[i].running_program().is_some())
+    });
+    let pids: Vec<u32> = (0..count)
+        .map(|i| {
+            app.dock.sessions[i]
+                .agent_pid()
+                .expect("the command in front")
+        })
+        .collect();
+    let id = |i: usize| format!("resumed-{i}");
+    // Claude Code says what each process holds: the conversation each resumed.
+    for (i, title) in titles.iter().enumerate() {
+        register(home.path(), pids[i], &id(i), &root);
+        write_lines(
+            &transcript(home.path(), &root, &id(i)),
+            &[prompt(&format!("Ask {i}")), titled(title, &id(i))],
+        );
+    }
+    until(&mut app, "each named by its conversation", |app| {
+        (0..count).all(|i| app.dock.sessions[i].label() == titles[i])
+    });
+
+    // Each one's hooks: all at work at first.
+    for (i, pid) in pids.iter().enumerate() {
+        app.serve(news(&id(i), Some(*pid), AgentState::Idle, "Ready"));
+        app.serve(news(&id(i), Some(*pid), AgentState::Working, "Working"));
+    }
+    let rows = app.agent_rows();
+    let mut names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    names.sort_unstable();
+    let mut wanted = titles.to_vec();
+    wanted.sort_unstable();
+    assert_eq!(names, wanted, "each agent listed, by its tab's name");
+    assert!(
+        rows.iter().all(|row| row.urgency == Urgency::Working),
+        "all at work"
+    );
+    for i in 0..count {
+        assert_eq!(
+            app.dock.sessions[i].mark(),
+            Some(TabMark::Working),
+            "tab {i}"
+        );
+    }
+
+    // Then one asks, one finishes behind another tab, and one works on.
+    let front = app.dock.active.expect("a tab in front");
+    let behind = (0..count).find(|&i| i != front).unwrap();
+    let asking = (0..count).find(|&i| i != front && i != behind).unwrap();
+    let state =
+        |i: usize, state: AgentState, detail: &str| news(&id(i), Some(pids[i]), state, detail);
+    app.serve(state(asking, AgentState::NeedsYou, "Allow Bash?"));
+    app.serve(state(behind, AgentState::Idle, "Finished"));
+    assert_eq!(app.dock.sessions[asking].mark(), Some(TabMark::NeedsYou));
+    assert_eq!(app.dock.sessions[behind].mark(), Some(TabMark::Done));
+    assert_eq!(app.dock.sessions[front].mark(), Some(TabMark::Working));
+    let urgency = |app: &App, i: usize| {
+        let rows = app.agent_rows();
+        let row = rows.iter().find(|row| row.name == titles[i]);
+        row.map(|row| row.urgency)
+    };
+    assert_eq!(urgency(&app, asking), Some(Urgency::NeedsYou));
+    assert_eq!(urgency(&app, behind), Some(Urgency::Done));
+    assert_eq!(urgency(&app, front), Some(Urgency::Working));
+}

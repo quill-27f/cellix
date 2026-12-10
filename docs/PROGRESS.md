@@ -7408,3 +7408,40 @@ Nothing on the page looks different, so no tour. Unverified: a real lead taking 
 after the note, and a stage given to a separate session after the lead made the to-do (the
 same check, untested end to end). Open: the page shows nothing once work is out, so there's
 no press to remind a session that sat on it.
+
+## 2026-12-10: Agents resumed in Terminal tabs report
+
+A user on macOS and Ghostty opened seven Terminal tabs and resumed a conversation in each with
+`claude -r`: the Agents list had only one of them, which said idle while it worked, and no tab
+said which was working, idle or waiting on them. The cause: a Terminal tab's shell started with
+nothing of Cellix's, so a `claude` typed there loaded Cellix's plugin only if the person had
+installed it for every session (Settings, `cellix setup claude`); Cellix's own agent tabs get it
+by `--plugin-dir`. With no hooks, nothing reported: the tabs only turned, as a command does, and
+nothing was listed. A Terminal tab's shell now starts with the plugin in
+`CLAUDE_CODE_PLUGIN_DIRS`, after the person's own folders there, unless it's installed already,
+and with `CELLIX_BIN`. DESIGN says so under "An agent typed at a shell's prompt".
+
+Tests: `pty_each_agent_resumed_at_a_terminals_prompt_is_listed_as_its_hooks_say`, the real
+binary and its hosts with three Terminal tabs, a stand-in `claude` that loads plugins as Claude
+Code does (`--plugin-dir`, `CLAUDE_CODE_PLUGIN_DIRS`) and runs their `hooks.json` commands
+through `sh -c`, with `cellix` off the shell's PATH; it failed before the fix (no hook ran, the
+list empty) and passes after. `each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs`
+(App test: three shells, resumed conversations, each listed and marked working, asking or done
+by its own news) passed before the fix too: with hooks, routing by process already held, so it
+guards that rather than reproducing the report. Also
+`a_terminal_gives_claude_code_the_plugin_after_the_persons_own`. Tour scenes
+`m1-agents-in-terminals` and `m1-agents-in-terminals-list`, reviewed by the ui-expert: the
+marks (idle, needs you, working) and the list's rows read right. What it raised was there
+before and is left open: with three agent tabs the ones behind shrink to their icon, so which
+one needs you shows only in the list (keep an asking tab's name before the others when names
+are cut, or name it in the bar's "An agent needs you"); a Terminal's text starts a cell left
+of the tab row's icons and the list; its block cursor is a whole row tall; an agent row's
+detail line sits 9 px lower under its name than other lists' details; the bell counted 2
+beside "needs you (1)", the other a turn finished in front.
+
+Unverified: a real Claude Code typed in a real Ghostty (only stand-ins ran). Why exactly one
+agent was listed for the user isn't explained by this: with no hooks none should be; one of
+their sessions may have had the plugin another way. If it recurs with the plugin loaded, what
+the hooks send (`pid`, `session_id`) against `tcgetpgrp`'s leader is the next thing to look at.
+Codex, Gemini CLI and the others typed at a prompt still report only once their hooks are
+installed.

@@ -11983,7 +11983,11 @@ impl App {
         let root = self.workspace.root().to_path_buf();
         let shell = crate::agents::shell();
         let (name, env, launch) = if agent == crate::agents::SHELL.1 {
-            (crate::agents::SHELL.0.to_string(), Vec::new(), vec![shell])
+            (
+                crate::agents::SHELL.0.to_string(),
+                terminal_env(),
+                vec![shell],
+            )
         } else {
             let (env, launch) = self.agent_launch(agent);
             // A runner is called by the name given it, and carries its like agent's mark.
@@ -13644,7 +13648,7 @@ impl App {
             }
             None => (
                 crate::agents::SHELL.0,
-                Vec::new(),
+                terminal_env(),
                 vec![crate::agents::shell()],
             ),
         };
@@ -26427,6 +26431,20 @@ pub(crate) fn launch_line(
         launch.extend(["--plugin-dir".to_string(), plugin.display().to_string()]);
     }
     (env, launch)
+}
+
+/// What a Terminal tab's shell starts with, so a `claude` typed at its prompt runs Cellix's
+/// hooks and says what it's doing (`integrations::terminal_env`). A test's terminal has
+/// nothing: the plugin would be written to the person's own data folder.
+fn terminal_env() -> Vec<String> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let var = |name: &str| std::env::var(name).ok();
+    let plugin = (!crate::integrations::claude_installed(var))
+        .then(crate::plugin::install)
+        .flatten();
+    crate::integrations::terminal_env(var, plugin.as_deref())
 }
 
 pub(crate) fn path_with(folder: &Path, path: &std::ffi::OsStr) -> Option<String> {

@@ -136,6 +136,31 @@ pub fn claude_installed(var: impl Fn(&str) -> Option<String>) -> bool {
     env.is_some_and(|env| folders(env).contains(&folder.display().to_string()))
 }
 
+/// What a Terminal tab's shell starts with, so an agent typed at its prompt says what it's
+/// doing as one Cellix starts does: Claude Code loads the plugin in `plugin` as it starts,
+/// after any folders `CLAUDE_CODE_PLUGIN_DIRS` names already, and its hooks find this Cellix
+/// by `CELLIX_BIN` where the shell's PATH doesn't. Without them a `claude` typed there ran no
+/// hook of Cellix's unless the person had installed the plugin for every session, so its tab
+/// only turned and the Agents list never had it (the user, 10 December: seven conversations
+/// resumed in Terminal tabs). `plugin` is None where Claude Code loads it already: loaded
+/// twice, every hook would run twice.
+pub fn terminal_env(var: impl Fn(&str) -> Option<String>, plugin: Option<&Path>) -> Vec<String> {
+    let mut env = Vec::new();
+    if let Some(plugin) = plugin {
+        let ours = plugin.display().to_string();
+        let now = var(PLUGIN_DIRS).unwrap_or_default();
+        let mut listed: Vec<&str> = now.split(LIST).filter(|d| !d.is_empty()).collect();
+        if !listed.contains(&ours.as_str()) {
+            listed.push(&ours);
+            env.push(format!("{PLUGIN_DIRS}={}", listed.join(LIST)));
+        }
+    }
+    if let Some(bin) = cellix_bin(&var) {
+        env.push(format!("{CELLIX_BIN}={}", bin.display()));
+    }
+    env
+}
+
 /// Writes the plugin and adds it to the `env` block of Claude Code's user settings.
 pub fn install_claude(var: impl Fn(&str) -> Option<String>) -> io::Result<()> {
     let missing = || io::Error::new(io::ErrorKind::NotFound, "no home folder");
@@ -750,6 +775,27 @@ mod tests {
 
     fn claude_file(dir: &TempDir) -> PathBuf {
         dir.path().join(".claude/settings.json")
+    }
+
+    /// A Terminal tab's Claude Code loads the plugin after the person's own plugin folders,
+    /// once, and nothing more where it's loaded already; either way the hooks can find Cellix.
+    #[test]
+    fn a_terminal_gives_claude_code_the_plugin_after_the_persons_own() {
+        let plugin = Path::new("/data/cellix/claude-code");
+        let theirs = |name: &str| (name == PLUGIN_DIRS).then(|| format!("/mine{LIST}"));
+        let env = terminal_env(theirs, Some(plugin));
+        let dirs = format!("{PLUGIN_DIRS}=/mine{LIST}/data/cellix/claude-code");
+        assert_eq!(env[0], dirs);
+        assert!(env[1].starts_with("CELLIX_BIN="), "{env:?}");
+        let again = |name: &str| (name == PLUGIN_DIRS).then(|| plugin.display().to_string());
+        let env = terminal_env(again, Some(plugin));
+        assert!(
+            env.iter().all(|pair| !pair.starts_with(PLUGIN_DIRS)),
+            "{env:?}"
+        );
+        let env = terminal_env(|_| None, None);
+        assert_eq!(env.len(), 1, "{env:?}");
+        assert!(env[0].starts_with("CELLIX_BIN="), "{env:?}");
     }
 
     #[test]
