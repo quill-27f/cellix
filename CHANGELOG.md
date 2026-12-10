@@ -2,6 +2,13 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.32.0] - 2026-12-10
+
+All of Cellix, larger or smaller: Interface size sets words, icons, code and rows together, as your terminal's zoom does, for Cellix alone.
+
+### Added
+- **Interface size.** Settings → Appearance, under Row height: 80%, 90%, 100%, 110%, 125% or 150% of your terminal's size. A click lays the whole window out again at once, the Explorer, tabs, bars, code, pages and Settings with it, and the window holds fewer columns and rows, or more, as a terminal's zoom does. It's kept for the machine (`interface_size` in `~/.config/cellix/settings.json`). **View: Larger Interface**, **Smaller Interface** and **Reset Interface Size** in the palette step through the same sizes, and searching Settings for "zoom" or "font" finds it. It works where Cellix lays out rows of its own, as in Ghostty and kitty; under tmux and on the cell tier the terminal draws every letter, so there it changes nothing and Cellix says to use the terminal's zoom.
+
 ## [0.31.0] - 2026-12-09
 
 A harness opened from Manage harness gets going: its lead finds the next work and is told when work is given out. The Brief's summary is a status of where the project stands against its plan.

@@ -7350,3 +7350,9 @@ Workspace" a bare "+" at 80% and 90%); the theme cards stop short of the page's 
 10 to 13). All left open: each also shows in a window that many columns wide at 100%.
 Unverified: a real Ghostty window (the tour's terminal stands for it; whether Ghostty takes
 `X=` as it takes `Y=` is untried), and kitty or WezTerm.
+
+## 2026-12-10: Release 0.32.0
+
+The person asked for Interface size to be implemented, tested through the UI and released
+without waiting. README and CHANGELOG describe it. Unverified until it's used in a real
+Ghostty: tiles placed by `X=` (the tour's terminal stands in for it).

@@ -29,7 +29,8 @@ a GUI IDE to see what happened in the terminal.
   the folder for a new project, with a git repository if you like.
 - **A real editor.** Highlighting and suggestions in every file type, language servers, a minimap,
   Vim and Neovim modes, Find across the project, Source Control with its graph and stashes, a
-  terminal and a browser in a pane, and zoom per tab for code and pages. One static binary in Rust,
+  terminal and a browser in a pane, zoom per tab for code and pages, and an Interface size that
+  draws all of Cellix larger or smaller than your terminal. One static binary in Rust,
   drawing real pixels in Ghostty, Kitty and WezTerm, and text cells everywhere else.
 - **Roles and a harness for each project.** The Agents tab lists the roles you can start (Reviewer,
   Tester, Harness Architect, and your own, for one project or all of them). A harness says how the
@@ -125,7 +126,10 @@ quits. In Ghostty and kitty a row has more air than a line of your terminal, and
 own settings aren't touched: Row height in Settings is Airy unless you choose Comfortable or the
 terminal's own line. A row's height is fitted to your window, a pixel or two either way, so the
 bar at the foot stands level in what's left under the file; where the workspaces have a row of
-their own, the two rows share that space evenly.
+their own, the two rows share that space evenly. **Interface size**, under Row height, draws all
+of Cellix at 80% to 150% of your terminal's size, words, icons, code and rows together, as the
+terminal's zoom would, without changing the terminal; **View: Larger Interface** and **Smaller
+Interface** step it from the palette.
 
 ![The Agents tab: the project's harness, the agents to start, and its roles](docs/images/roles-and-harness.png)
 
@@ -992,7 +996,8 @@ tables and code boxes out again at the larger size; code is drawn with larger le
 selections and Find land on them. Each tab keeps its zoom across restarts and the status bar shows
 it. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
 110% for code on Airy rows; Settings → Row height gives more). On the cell tier the terminal's own
-zoom is the one to use, and Cellix says so.
+zoom is the one to use, and Cellix says so. To size the whole window rather than one file, use
+Settings → Interface size.
 
 ![A LaTeX paper at 125%, its formulas and table laid out at the larger size](docs/images/zoom.png)
 
