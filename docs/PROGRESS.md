@@ -7549,3 +7549,13 @@ to the 81-letter message its tab brings, as waits are meant to (it fit by a colu
 13-stacked-pane fails to show WORKTREES; it hasn't been written by a tour since 16 November, so
 it isn't this change's. Unverified: the gear on a real cell-tier terminal (the tests read it),
 and a real Ghostty window.
+
+## 2026-12-10: Release 0.33.0
+
+The person passed on a new user's notes from a week of use, with two of their own (Settings on
+the foot, choosing several rows in the Explorer), and asked to release the fixes. Six agents
+built them in worktrees; each branch was brought onto main with its own verify: Stop and Quit
+keeps agents to resume, Assign gives out the lead's pinned work, a Terminal tab gives Claude Code
+Cellix's plugin, the side pane on the left, several rows in the Explorer, Settings on the foot.
+Seven scenes across them were taken together and look right. Unverified: real Claude Code in a
+real Ghostty for the Terminal tab's plugin and for resuming after Stop and Quit.

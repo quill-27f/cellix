@@ -2,6 +2,22 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.33.0] - 2026-12-10
+
+Fixes and options from a week of a new user's real use: agents started in a Terminal tab are tracked, agents stopped at quit come back to resume, a harness's lead's work can be assigned, Settings moves to the bar at the foot, the Explorer selects several rows, and the side pane can stand on the left.
+
+### Added
+- **Choose several rows in the Explorer.** Ctrl+click (Cmd+click where the terminal sends it) adds or removes a row, Shift+click selects a range, Esc lets go. Right-click on the selection acts on all of it, as in VS Code: Delete asks once and deletes them all, Cut or Copy then Paste Files moves or copies every file, Copy Path gives a path a line.
+- **Side pane on the left.** Settings → Appearance → Side pane: Left puts the agents' pane at the window's left, then the sidebar, then the file. Right stays the default.
+
+### Changed
+- **Settings is on the bar at the foot**, after the bell and before Quit, since it's for every workspace; it left the sidebar's row of views.
+- **Stop and Quit keeps your agents to resume.** Stopping them at quit used to forget them, so each had to be resumed by hand; now the next Cellix in that folder offers Resume and Resume All for each agent's own conversation, as after a restart. The quit dialog says Keep Running lets them go on working while Cellix is closed, and either way they're here next time.
+
+### Fixed
+- **Agents started at a Terminal tab's prompt are tracked.** A `claude` typed in a Terminal tab (`claude -r` included) didn't load Cellix's Claude Code plugin unless it was installed for every session, so its tab showed no working, idle or needs-you mark and the Agents list didn't list it. A Terminal tab now gives Claude Code the plugin.
+- **Assign gives out the work a harness's lead made.** The lead makes to-dos with `cellix todo add`, which names the agent as their owner, and Assign refused them as already owned. The owner a to-do had when it was pinned no longer blocks it; only one who took it since does, and the message names them.
+
 ## [0.32.0] - 2026-12-10
 
 All of Cellix, larger or smaller: Interface size sets words, icons, code and rows together, as your terminal's zoom does, for Cellix alone.

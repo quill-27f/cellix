@@ -119,11 +119,13 @@ only their names, never their contents. Every agent has a switch there: turned o
 nowhere new, and what's already running keeps its tab.
 
 The window is your terminal's own colour, and the file and the side pane are sheets on it. The
-views (files, search, outline, source control, agent context, To-dos, and Settings at the end) run across
-the top of the sidebar, and the button after them hides it; the same mark at the start of the tabs
-brings it back. Every file has an icon of its kind, in the tree and on its tab. One bar at
-the foot holds your workspaces, the branch, the file's details, the bell, and the button that
-quits. In Ghostty and kitty a row has more air than a line of your terminal, and your terminal's
+views (files, search, outline, source control, agent context, To-dos) run across the top of the
+sidebar, and the button after them hides it; the same mark at the start of the tabs brings it back.
+Every file has an icon of its kind, in the tree and on its tab. Ctrl+click or Shift+click chooses
+several rows in the Explorer, and Delete, Cut, Copy and Copy Path act on them all, as in VS Code. One
+bar at the foot holds your workspaces, the branch, the file's details, the bell, Settings, which are
+for every workspace, and the button that quits. The side pane stands at the window's right, or at
+its left if you choose Left under Settings → Appearance → Side pane. In Ghostty and kitty a row has more air than a line of your terminal, and your terminal's
 own settings aren't touched: Row height in Settings is Airy unless you choose Comfortable or the
 terminal's own line. A row's height is fitted to your window, a pixel or two either way, so the
 bar at the foot stands level in what's left under the file; where the workspaces have a row of
