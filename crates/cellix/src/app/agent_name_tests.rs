@@ -407,8 +407,8 @@ fn each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs() {
             lines.iter().any(|line| line.contains("ready$"))
         })
     });
-    for i in 0..count {
-        app.dock.sessions[i].send_line("claude 60");
+    for session in app.dock.sessions.iter_mut().take(count) {
+        session.send_line("claude 60");
     }
     until(&mut app, "something in front of each", |app| {
         (0..count).all(|i| app.dock.sessions[i].running_program().is_some())
@@ -448,12 +448,8 @@ fn each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs() {
         rows.iter().all(|row| row.urgency == Urgency::Working),
         "all at work"
     );
-    for i in 0..count {
-        assert_eq!(
-            app.dock.sessions[i].mark(),
-            Some(TabMark::Working),
-            "tab {i}"
-        );
+    for (i, session) in app.dock.sessions.iter().take(count).enumerate() {
+        assert_eq!(session.mark(), Some(TabMark::Working), "tab {i}");
     }
 
     // Then one asks, one finishes behind another tab, and one works on.
