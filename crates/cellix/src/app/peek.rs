@@ -453,9 +453,9 @@ impl App {
                 if word.is_some_and(|word| self.look_at_name(&word, index)) {
                     return true;
                 }
-                if let Some((file, line)) = self.dock.sessions[index].path_at(spot) {
+                if self.dock.sessions[index].path_at(spot).is_some() {
                     self.peek = None;
-                    self.go_to_place(&file, line);
+                    self.go_to_session_place(index, spot);
                 }
                 return true;
             }

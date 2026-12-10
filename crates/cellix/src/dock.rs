@@ -471,6 +471,9 @@ pub struct Session {
     /// Whether it has a tab of its own. A helper an agent started has none: it's looked at
     /// from the Agents list, over the pane, until the person keeps it as a tab.
     pub tabbed: bool,
+    /// The folder it was started in, as a worktree is for an agent working in one: where the
+    /// paths its output names are from, when they aren't from the project's own folder.
+    folder: Option<std::path::PathBuf>,
     /// For a shell, the program in front of it by name, and since when: what its tab is
     /// called while it runs, once it has run a moment.
     running: Option<(String, std::time::Instant)>,
@@ -775,13 +778,9 @@ impl Session {
             killer,
             pid,
         };
-        Ok(Self::around(
-            name,
-            link,
-            writer,
-            (output, finished),
-            (size, cell),
-        ))
+        let mut session = Self::around(name, link, writer, (output, finished), (size, cell));
+        session.folder = Some(folder.to_path_buf());
+        Ok(session)
     }
 
     /// Joins a program running under a host of its own.
@@ -801,6 +800,9 @@ impl Session {
         session.output_trace = session
             .socket()
             .and_then(|socket| crate::prof::PtyTrace::start(socket, "consumed"));
+        // The folder its host was told to start it in.
+        let job = session.socket().and_then(crate::hold::job_beside);
+        session.folder = job.map(|job| job.folder);
         session.keep = true;
         Ok(session)
     }
@@ -880,6 +882,7 @@ impl Session {
             typed: Typed::default(),
             prompted: None,
             tabbed: true,
+            folder: None,
             running: None,
             shown_running: None,
             own_front: None,
@@ -1757,6 +1760,21 @@ impl Session {
         }
     }
 
+    /// The folders a path its output names may be from, in the order to look: the one its
+    /// agent (or the program in front of its shell, or the shell) is in now, then the one it
+    /// was started in. The project's own folder comes after these, and is the caller's.
+    pub fn folders(&self) -> Vec<std::path::PathBuf> {
+        let now = (self.agent_pid().or_else(|| self.program_pid()))
+            .and_then(crate::hold::folder_of_process);
+        let mut folders: Vec<std::path::PathBuf> = now.into_iter().collect();
+        if let Some(folder) = &self.folder
+            && !folders.contains(folder)
+        {
+            folders.push(folder.clone());
+        }
+        folders
+    }
+
     /// The name other agents reach it by.
     pub fn called(&self) -> Option<&str> {
         self.member.as_ref().map(|m| m.name.as_str())
@@ -2397,13 +2415,15 @@ fn asked_colour(index: usize, theme: &Theme) -> Rgb {
     }
 }
 
-/// What ends a path in a line of output.
+/// What ends a path in a line of output: spaces, quotes (curly ones too, as an agent writes
+/// them), brackets, and a table's lines.
 fn path_edge(c: &char) -> bool {
-    c.is_whitespace() || "\"'`()[]<>,".contains(*c)
+    c.is_whitespace() || "\"'`()[]<>,“”‘’│".contains(*c)
 }
 
 /// The file, and the line it names when it names one, that the word at char `at` of `line`
-/// is: a chat's output and a page's words are read the same way.
+/// is: a chat's output and a page's words are read the same way. A sentence may end on it, as
+/// "I wrote docs/plan.md.", so what ends a sentence after it isn't its name's.
 pub(crate) fn place_in(line: &str, at: usize) -> Option<(String, Option<usize>)> {
     let chars: Vec<char> = line.chars().collect();
     if chars.get(at).is_none_or(path_edge) {
@@ -2415,7 +2435,7 @@ pub(crate) fn place_in(line: &str, at: usize) -> Option<(String, Option<usize>)>
         .position(path_edge)
         .map_or(chars.len(), |i| at + i);
     let word: String = chars[start..end].iter().collect();
-    place_of(&word)
+    place_of(word.trim_end_matches(['.', ';', '!', '?']))
 }
 
 /// A word as a file and the line it names, as in `src/main.rs:12:5`.

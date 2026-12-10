@@ -92,6 +92,39 @@ pub fn parent_of(_pid: u32) -> Option<u32> {
     None
 }
 
+/// The folder process `pid` is in now, where the system says: where an agent that moved into
+/// a worktree, or a shell after `cd`, names its files from.
+#[cfg(target_os = "linux")]
+pub fn folder_of_process(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn folder_of_process(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: an all-zero proc_vnodepathinfo is a valid value of it, and proc_pidinfo writes
+    // at most the size it's given into it, saying how much it did.
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, into, size) };
+    if read != size {
+        return None;
+    }
+    // The path is one run of chars, ended by a zero, kept as rows of 32 for old compilers.
+    let bytes: Vec<u8> = (info.pvi_cdir.vip_path.iter().flatten())
+        .map(|c| *c as u8)
+        .take_while(|b| *b != 0)
+        .collect();
+    (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn folder_of_process(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 /// Where a held program's output goes: a channel, or a session's feed, which wakes Cellix's
 /// loop as it comes (`wake.rs`).
 pub trait Sink: Send + 'static {

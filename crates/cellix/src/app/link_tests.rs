@@ -711,3 +711,130 @@ fn a_pages_file_link_and_a_bare_path_open_their_files() {
     press(&mut app, MouseKind::Up, (x + 1, y), ctrl);
     assert!(in_front(&app, &file), "{}", screen(&app).text());
 }
+
+/// Moves the pointer to `at`, with Ctrl held or not.
+fn hover(app: &mut App, at: (u16, u16), ctrl: bool) {
+    let mods = Mods {
+        ctrl,
+        ..Mods::default()
+    };
+    press(app, MouseKind::Move, at, mods);
+}
+
+fn ctrl_click(app: &mut App, at: (u16, u16)) {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(app, MouseKind::Left, at, ctrl);
+    press(app, MouseKind::Up, at, ctrl);
+}
+
+/// Where `word` starts on the first row that has `row`.
+fn word_on(app: &App, row: &str, word: &str) -> (u16, u16) {
+    let grid = screen(app);
+    let (_, y) = find(&grid, row);
+    let text = grid.row_text(y);
+    let at = text
+        .find(word)
+        .unwrap_or_else(|| panic!("no {word} in {text}"));
+    (text[..at].chars().count() as u16, y)
+}
+
+/// Waits until the side pane's terminal shows `want`.
+fn shows(app: &mut App, want: &str) {
+    let deadline = Instant::now() + BACKGROUND;
+    while !screen(app).text().contains(want) {
+        assert!(
+            Instant::now() < deadline,
+            "no {want}: {}",
+            screen(app).text()
+        );
+        app.poll();
+        app.fit_dock();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The hand over `word` on the row with `row` with Ctrl held, and Ctrl+click there opens
+/// `file` in the file area.
+fn opens(app: &mut App, row: &str, word: &str, file: &Path) {
+    let (x, y) = word_on(app, row, word);
+    hover(app, (x + 2, y), true);
+    assert_eq!(app.pointer(), "pointer", "the hand over {word} in {row:?}");
+    ctrl_click(app, (x + 2, y));
+    assert!(
+        in_front(app, file),
+        "{word} in {row:?} didn't open {}: {}\n{}",
+        file.display(),
+        app.message.borrow(),
+        screen(app).text()
+    );
+    app.dock.focused = true;
+}
+
+/// A document an agent wrote while it ran, named in its output as Claude Code names one: by
+/// its path from the project, after its marks, at the end of a sentence, in quotes, with a
+/// line after it. Over each the pointer takes the hand with Ctrl, and Ctrl+click opens the
+/// file in the file area. Over words that name no file, and over a path to one that isn't
+/// there, it doesn't: the hand is only where a click opens something (the user, 10 December:
+/// "even though I see the hand cursor, it's not opening the file").
+#[test]
+#[cfg(unix)]
+fn a_document_an_agent_wrote_opens_from_its_output() {
+    let (dir, mut app, _log) = project();
+    app.show_sidebar = false;
+    // Made by the stand-in after it started, as an agent writes a document.
+    let script = "mkdir -p docs/notes; printf '# Plan\\nsteps\\n' > docs/notes/plan.md; \
+         printf '# Report\\n' > report.md; \
+         echo '● Write(docs/notes/plan.md)'; \
+         echo '  ⎿  Wrote 2 lines to report.md'; \
+         echo 'I put the plan in docs/notes/plan.md.'; \
+         echo 'See “report.md” and docs/notes/plan.md:2 then'; \
+         echo 'Nothing in gone/missing.md yet'; \
+         echo ready; sleep 60";
+    terminal(&mut app, script, "ready");
+    let plan = dir.path().join("docs/notes/plan.md");
+    let report = dir.path().join("report.md");
+
+    opens(&mut app, "● Write(", "docs/notes/plan.md", &plan);
+    opens(&mut app, "⎿  Wrote", "report.md", &report);
+    opens(&mut app, "I put the plan", "docs/notes/plan.md", &plan);
+    opens(&mut app, "See “report.md”", "report.md", &report);
+    opens(&mut app, "See “report.md”", "docs/notes/plan.md:2", &plan);
+    let head = app.editors[app.active()].selections.primary().head;
+    assert_eq!(head, 7, "line 2");
+
+    // No hand where a click opens nothing.
+    let (x, y) = word_on(&app, "⎿  Wrote", "Wrote");
+    hover(&mut app, (x + 1, y), true);
+    assert_eq!(app.pointer(), "text", "a word that names no file");
+    let (x, y) = word_on(&app, "Nothing in", "gone/missing.md");
+    hover(&mut app, (x + 2, y), true);
+    assert_eq!(app.pointer(), "text", "a path to a file that isn't there");
+}
+
+/// An agent working in a folder of its own, as one in a worktree is, names its documents
+/// from there: they open from the folder it started in, and from the one it has moved to
+/// since, as well as from the project's.
+#[test]
+#[cfg(unix)]
+fn a_document_named_from_an_agents_own_folder_opens() {
+    let (dir, mut app, _log) = project();
+    app.show_sidebar = false;
+    let away = dir.path().join("trees/agent");
+    fs::create_dir_all(&away).unwrap();
+    let script = "printf '# Own\\n' > own.md; echo 'Wrote own.md here'; mkdir -p later; \
+         cd later; printf '# Moved\\n' > moved.md; echo 'Then moved.md there'; echo ready; \
+         sleep 60";
+    let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
+    app.start_session("Stand-in", &argv, &[], &away);
+    shows(&mut app, "ready");
+    opens(&mut app, "Wrote own.md", "own.md", &away.join("own.md"));
+    opens(
+        &mut app,
+        "Then moved.md",
+        "moved.md",
+        &away.join("later/moved.md"),
+    );
+}

@@ -211,9 +211,25 @@ impl App {
         if let Some(id) = session.comment_at(spot) {
             return Some(Linked::Comment(id));
         }
-        let (file, line) = session.path_at(spot)?;
-        let (path, _) = self.file_named(&file)?;
+        let (path, line) = self.session_file(index, spot)?;
         Some(Linked::File(path, line))
+    }
+
+    /// The file session `index`'s output names at `spot`, and the line where it names one,
+    /// when that file is there: read from the folder its program is in now, then from the one
+    /// it started in, as an agent in a worktree names its files from there, then from the
+    /// project's. Asked afresh each time, so a file an agent wrote a moment ago is found.
+    pub(super) fn session_file(
+        &self,
+        index: usize,
+        spot: (u16, u16),
+    ) -> Option<(PathBuf, Option<usize>)> {
+        let session = self.dock.sessions.get(index)?;
+        let (file, line) = session.path_at(spot)?;
+        let found = (session.folders().iter())
+            .find_map(|folder| self.file_named_from(&file, folder))
+            .or_else(|| self.file_named(&file))?;
+        Some((found.0, line))
     }
 
     /// A right click on a terminal's text at `at`, its place in it being `spot`: on a link,
@@ -251,14 +267,15 @@ impl App {
     }
 
     /// Whether a Ctrl+press on a terminal's text at `spot` opens something: a web address, a
-    /// comment a mention names, a file its output names, or the name of another agent.
+    /// comment a mention names, a file its output names that is there, or the name of another
+    /// agent. Any other word is no link, however much it looks like a path.
     pub(super) fn session_ctrl_link(&self, index: usize, spot: (u16, u16)) -> bool {
         let Some(session) = self.dock.sessions.get(index) else {
             return false;
         };
         session.link_at(spot).is_some()
             || session.comment_at(spot).is_some()
-            || session.path_at(spot).is_some()
+            || self.session_file(index, spot).is_some()
             || session
                 .word_at(spot)
                 .is_some_and(|word| self.looks_at_name(&word, index))

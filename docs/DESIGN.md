@@ -763,7 +763,14 @@ Picture); a link to a place on the page itself, `#section`, has neither. The pla
 words and its replies in the Comments pane, a file's text, rendered or as source (transcripts
 are pages), and a terminal's output in the side pane and in peek, where a web address now opens
 on Ctrl+click too, found whole where it wrapped onto the rows under it. A file path there is
-found whole the same way, so one a chat wrapped onto the rows under it opens. Ctrl+click in a
+found whole the same way, so one a chat wrapped onto the rows under it opens. A terminal's path
+is read from the folder its program is in now (an agent that moved into a worktree, a shell
+after `cd`), then from the one it was started in, then from the project's, and the disk is
+asked afresh each time, so a document an agent has just written opens. What ends a sentence
+after it (". ; ! ?") isn't its name's, and curly quotes and a table's `│` end it as straight
+quotes do. With Ctrl held, the hand is only over a path whose file is there: over any other
+word it promised a click that opened nothing (the user, 10 December 2026: "even though I see
+the hand cursor, it's not opening the file"). Ctrl+click in a
 file does what the hand promises: a link to a file opens the file, a web address opens in the
 browser, and a bare path the words name (a transcript's step, a page's aside) opens too, as a
 terminal's path does; elsewhere Ctrl+click is the page's own browser, as it was. In a paper,

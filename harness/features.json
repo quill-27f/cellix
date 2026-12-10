@@ -10820,6 +10820,20 @@
     "title": "The palette's Preferences: Open Settings still opens Settings",
     "test": "the_palette_still_opens_settings",
     "passes": true
+  },
+  {
+    "id": "terminal-path-opens-written-doc",
+    "milestone": 15,
+    "title": "Ctrl+click on a document an agent just wrote, named in its output by a relative path (after its marks, ending a sentence, in curly quotes, with a line), opens it; the hand shows only over a path whose file is there",
+    "test": "a_document_an_agent_wrote_opens_from_its_output",
+    "passes": true
+  },
+  {
+    "id": "terminal-path-from-agents-folder",
+    "milestone": 15,
+    "title": "A path an agent names from its own folder (a worktree it started in, or one it moved to since) opens from there, as well as from the project's",
+    "test": "a_document_named_from_an_agents_own_folder_opens",
+    "passes": true
   }
 ]
 

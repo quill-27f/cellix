@@ -7600,3 +7600,29 @@ system on a Mac); a real Ghostty window.
 The person found Ctrl+- didn't zoom out and asked for the bar's zoom to be pressable with preset
 sizes and a reset, then to release it without waiting. Unverified: what a terminal without the
 Kitty keyboard protocol sends for Ctrl+- (likely Ctrl+_, which stays Toggle Comment there).
+
+## 2026-12-11: A document an agent wrote opens from its output
+
+The person: "When I click a created local doc in the agents view even though I see the hand
+cursor, it's not opening the file (its relative path)". Two causes. The hand with Ctrl came
+from a check of the word's shape alone (`path_at`), so it showed over any word, while the click
+needed the file to be there, read only from the project's folder: the hand promised what the
+click didn't do. And a path was taken with what ended its sentence ("docs/plan.md." named no
+file), and read only from the project's folder, so one an agent in a worktree named from there
+was never found. Now a terminal's path is read from the folder its program is in now (the
+agent's process, or the one in front of a shell; `hold::folder_of_process`, by proc_pidinfo on
+a Mac and /proc on Linux), then from the folder it was started in (kept on the session, or the
+held job's), then from the project's; the disk is asked each time, so a file written a moment
+ago is found. A sentence's ". ; ! ?" after it are dropped, and curly quotes and `│` end it.
+The hand, the click, the right-click menu and peek all ask one `session_file`. Tests:
+`a_document_an_agent_wrote_opens_from_its_output` (a stand-in writes docs after it starts and
+prints them after Claude Code's marks, ending a sentence, in curly quotes, with `:2`; the hand
+and Ctrl+click on each, and no hand over a plain word or a missing file) and
+`a_document_named_from_an_agents_own_folder_opens` (a session started in a subfolder, and one
+that `cd`s after). Nothing drawn changed, so no tour scene. Unverified: whether Claude Code's
+process itself changes folder when it enters a worktree (its Bash tool's `cd` doesn't move the
+process; such a path is still found from the folder the tab started in or the project's, but
+not from a worktree entered mid-session unless the process moved); a path Claude Code wrapped
+itself onto the next row with an indent (not the terminal's soft wrap) is still read as two
+words; a real Ghostty window; and that the person held Ctrl, not Cmd, which a terminal
+doesn't send with a press and which Ghostty may take for its own links.

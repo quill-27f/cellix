@@ -10624,6 +10624,12 @@ impl App {
     /// folder when it's inside. The path may be from the folder, from the top of the disk,
     /// from home with `~`, or as a diff writes it, after `a/` or `b/`.
     fn file_named(&self, typed: &str) -> Option<(PathBuf, Option<PathBuf>)> {
+        self.file_named_from(typed, self.workspace.root())
+    }
+
+    /// The file a path names read from `folder`, as `file_named` reads one from the
+    /// workspace's: a terminal's output names its files from the folder its program is in.
+    fn file_named_from(&self, typed: &str, folder: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
         let root = self.workspace.root();
         let typed = typed.strip_prefix("./").unwrap_or(typed);
         if typed.is_empty() {
@@ -10636,12 +10642,12 @@ impl App {
             (Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', '\\'])),
             _ => PathBuf::from(typed),
         };
-        let mut full = root.join(&named);
+        let mut full = folder.join(&named);
         if !full.is_file() {
             let rest = typed
                 .strip_prefix("a/")
                 .or_else(|| typed.strip_prefix("b/"))?;
-            full = root.join(rest);
+            full = folder.join(rest);
             if !full.is_file() {
                 return None;
             }
@@ -15116,15 +15122,30 @@ impl App {
         {
             return;
         }
-        let found = self.dock.session().and_then(|s| s.path_at(spot));
-        if let Some((file, line)) = found {
-            self.go_to_place(&file, line);
-        }
+        let Some(index) = self.dock.active else {
+            return;
+        };
+        self.go_to_session_place(index, spot);
     }
 
     /// Opens a file of the project at a line, as output names it.
     fn go_to_place(&mut self, file: &str, line: Option<usize>) {
         let Some((path, _)) = self.file_named(file) else {
+            self.say(format!("No file called {file} here"));
+            return;
+        };
+        self.open_file_at(&path, line);
+    }
+
+    /// Opens the file session `index`'s output names at `spot`, at the line it names.
+    fn go_to_session_place(&mut self, index: usize, spot: (u16, u16)) {
+        let Some(session) = self.dock.sessions.get(index) else {
+            return;
+        };
+        let Some((file, _)) = session.path_at(spot) else {
+            return;
+        };
+        let Some((path, line)) = self.session_file(index, spot) else {
             self.say(format!("No file called {file} here"));
             return;
         };
