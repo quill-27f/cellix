@@ -1884,6 +1884,9 @@ pub struct App {
     clipboard_image: Vec<String>,
     /// The answer to quitting was to leave things running.
     keep_running: bool,
+    /// The quit under way closes this workspace from its tile, on purpose, rather than
+    /// quitting Cellix: what it stops is forgotten, as a closed tab's is.
+    pub closing_workspace: bool,
     /// The answer to quitting was not to save, so unsaved edits aren't kept for next time.
     discarded: bool,
     /// Something for the workspaces around this one to do, taken by them.
@@ -2190,6 +2193,7 @@ impl App {
             hover_at: None,
             sync_result: None,
             keep_running: false,
+            closing_workspace: false,
             discarded: false,
             workspace_request: None,
             setup_page: None,
@@ -11080,7 +11084,6 @@ impl App {
         let area = self.focused_area();
         match command {
             Command::Quit if !self.stop_confirmed && !self.dock.busy().is_empty() => {
-                let names = self.dock.busy().join(", ");
                 let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
                 let mut buttons = vec![("Cancel", Choice::Cancel)];
                 if can_keep {
@@ -11089,11 +11092,7 @@ impl App {
                 buttons.push(("Stop and Quit", Choice::Stop));
                 self.overlay = Overlay::Confirm(Confirm {
                     title: "Stop what's running?".to_string(),
-                    detail: if can_keep {
-                        format!("{names} can keep running, and be here next time you open this.")
-                    } else {
-                        format!("{names} will stop if you quit.")
-                    },
+                    detail: self.quit_detail(can_keep),
                     buttons,
                     selected: 0,
                 });
@@ -12670,9 +12669,80 @@ impl App {
     /// Quits. What's in the side pane stops with it unless it was asked to stay.
     fn quit_now(&mut self) {
         if !self.keep_running {
+            // An agent stopped by quitting is kept to be resumed next time, as one the
+            // machine's restart stopped is; one in a workspace closed on purpose isn't.
+            if !self.closing_workspace {
+                for session in &self.dock.sessions {
+                    if self.resumes_after_stop(session)
+                        && let Some(socket) = session.socket()
+                    {
+                        crate::hold::keep_to_resume(socket);
+                    }
+                }
+            }
             self.dock.stop_all();
         }
         self.quit = true;
+    }
+
+    /// Whether Stop and Quit keeps `session` to be resumed: an agent running under a host,
+    /// whose hooks left its own session's id, of an agent that can be told which to pick up.
+    /// A terminal, even with an agent in it, is started again rather than resumed.
+    fn resumes_after_stop(&self, session: &Session) -> bool {
+        if !session.can_outlive() || !session.agent() || session.stopped.is_some() {
+            return false;
+        }
+        let word = session
+            .socket()
+            .and_then(|socket| std::fs::read(socket.with_extension("agent")).ok())
+            .and_then(|bytes| serde_json::from_slice::<cellix_agent::hook::Resumable>(&bytes).ok());
+        word.is_some_and(|w| self.resume_args_for(&session.name, &w.session).is_some())
+    }
+
+    /// What the dialog asking before quitting says: that Keep Running lets what's running go
+    /// on while Cellix is closed, that Stop and Quit stops it now, and that either way an
+    /// agent is here next time with its conversation. Keeping on working and being remembered
+    /// are two things, and Stop read as forgetting them (a user who stopped to restart the
+    /// machine). "Stops", not "ends", which read as ending the conversation.
+    fn quit_detail(&self, can_keep: bool) -> String {
+        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        let names = and_list(busy.iter().map(|s| s.name.as_str()));
+        if !can_keep {
+            return format!("{names} will stop if you quit.");
+        }
+        if self.closing_workspace {
+            return format!("{names} can keep running, and be here next time you open this.");
+        }
+        let one = busy.len() == 1;
+        let them = if one { "it" } else { "them" };
+        let keep = format!("Keep Running lets {names} go on working while Cellix is closed");
+        let resumed: Vec<&Session> = busy
+            .iter()
+            .copied()
+            .filter(|s| self.resumes_after_stop(s))
+            .collect();
+        if resumed.is_empty() {
+            return format!("{keep}, and be here next time; Stop and Quit stops {them} now.");
+        }
+        if resumed.len() == busy.len() {
+            let (here, whose) = if one {
+                ("it's", "its conversation")
+            } else {
+                ("they're", "their conversations")
+            };
+            return format!(
+                "{keep}; Stop and Quit stops {them} now. Either way {here} here next time, \
+                 with {whose}."
+            );
+        }
+        let who = and_list(resumed.iter().map(|s| s.name.as_str()));
+        let whose = if resumed.len() == 1 || !who.contains(" and ") {
+            let plural = if resumed.len() == 1 { "" } else { "s" };
+            format!("{who}'s conversation{plural}")
+        } else {
+            format!("the conversations of {who}")
+        };
+        format!("{keep}; Stop and Quit stops {them} now, and keeps {whose} to resume next time.")
     }
 
     /// Picks up what the last Cellix here left running, in tabs of the side pane.
@@ -13346,7 +13416,9 @@ impl App {
     /// What the card says, and the buttons it has, for the session showing.
     fn stopped_offer(&self) -> Option<(String, String, Vec<Offer>)> {
         let stopped = self.dock.session()?.stopped.as_ref()?;
-        let title = if stopped.by_restart() {
+        let title = if stopped.by_quit {
+            "Stopped when you quit".to_string()
+        } else if stopped.by_restart() {
             format!("Stopped when {} restarted", machine_name())
         } else {
             "Stopped without finishing".to_string()
@@ -26552,6 +26624,21 @@ enum Revive {
 /// This machine's name as people know it, without its domain. `CELLIX_MACHINE` names it
 /// instead: the tour sets it, so no picture of Cellix has the name of the machine it was
 /// taken on.
+/// Names in a line of words, each once, in the order first met: "A", "A and B", "A, B and C".
+fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for name in names {
+        if !seen.contains(&name) {
+            seen.push(name);
+        }
+    }
+    match seen.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 pub(crate) fn machine_name() -> String {
     if let Some(named) = std::env::var("CELLIX_MACHINE")
         .ok()
@@ -32665,6 +32752,35 @@ mod tests {
             .unwrap();
         }
         notes
+    }
+
+    /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its
+    /// record goes with the mark that says how it stopped.
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_stopped_by_quitting_says_so_and_closing_it_forgets_it() {
+        let (dir, mut app) = project();
+        let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+        fs::write(notes.with_extension("quit"), "").unwrap();
+        app.rejoin_sessions();
+        let text = screen(&app).text();
+        assert!(text.contains("Stopped when you quit"), "{text}");
+        assert!(text.contains("The conversation is saved"), "{text}");
+        let (x, y) = find(&screen(&app), "[Close]");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert_eq!(app.stopped_count(), 0);
+        assert!(!notes.exists() && !notes.with_extension("quit").exists());
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    #[test]
+    fn names_are_listed_once_each_with_and_before_the_last() {
+        assert_eq!(and_list(["Codex"].into_iter()), "Codex");
+        assert_eq!(
+            and_list(["Claude Code", "Codex", "Claude Code"].into_iter()),
+            "Claude Code and Codex"
+        );
+        assert_eq!(and_list(["A", "B", "C"].into_iter()), "A, B and C");
     }
 
     /// Unix only: sessions outlive Cellix only on Unix, and the stand-in agent is a shell script.

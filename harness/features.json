@@ -10610,5 +10610,19 @@
     "title": "Under another Interface size a band stands between the terminal's columns, placed so many pixels across, and the last runs over what's left at the right",
     "test": "a_wider_column_stands_between_the_terminals_columns",
     "passes": true
+  },
+  {
+    "id": "stop-and-quit-keeps-agents-to-resume",
+    "milestone": 11,
+    "title": "Stop and Quit keeps each agent's own conversation, so the next Cellix in the folder offers Resume and Resume All as after a restart; the quit dialog says Keep Running lets agents go on working while Cellix is closed, and Stop and Quit stops them now, and either way they are here next time with their conversations",
+    "test": "agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations",
+    "passes": true
+  },
+  {
+    "id": "stopped-by-quit-card",
+    "milestone": 11,
+    "title": "An agent kept by Stop and Quit comes back saying it stopped when you quit, and closed, its record is forgotten",
+    "test": "an_agent_stopped_by_quitting_says_so_and_closing_it_forgets_it",
+    "passes": true
   }
 ]

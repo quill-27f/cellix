@@ -265,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 459
+SCENES_IN_ALL = 462
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1286,6 +1286,53 @@ def transcripts(scratch):
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
         shutil.rmtree(f"{ROOT}/.cellix/transcripts", ignore_errors=True)
+def stop_and_resume(scratch):
+    """Quitting with agents running says what each choice does with them: Keep Running lets
+    them go on working, and Stop and Quit ends them but keeps their conversations. The next
+    Cellix in the folder shows each as stopped by quitting, to resume. The agents are stand-ins
+    that leave their session's id through Cellix's real hook, as Claude Code and Codex do."""
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    tools = f"{scratch}/quit-bin"
+    os.makedirs(tools)
+    for program, agent, session in (("claude", "Claude Code", "cl-1"), ("codex", "Codex", "cx-1")):
+        with open(f"{tools}/{program}", "w") as f:
+            f.write(f"#!/bin/sh\nprintf '{program} (stand-in)\\n'\n"
+                    f"printf '{{\"session_id\":\"{session}\",\"cwd\":\"%s\"}}' \"$PWD\" | "
+                    f"sh -c \"'{binary}' hook --agent '{agent}' session-start >/dev/null; true\"\n"
+                    "printf 'Working on the refund route\\n'\nexec sleep 600\n")
+        os.chmod(f"{tools}/{program}", 0o755)
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}}
+    agents = [*command("Open Claude Code"), ["until", "claude (stand-in)"], ["wait", 0.6],
+              *command("Open Codex"), ["until", "codex (stand-in)"], ["wait", 1.5]]
+    later = ["287-stopped-by-quit", "287-stopped-by-quit-light"]
+    shoot("286-quit-keeps-conversations", [*agents, ["keys", CTRL("q")], ["until", "Stop and Quit"],
+                                           ["wait", 0.4]],
+          CODE_FILE, size="150x44", setup_for=later, **space)
+    # What Stop and Quit leaves, as `hold::keep_to_resume` leaves it: each agent's job, log and
+    # session id put aside with the hosts that held them gone, marked as stopped by quitting.
+    subprocess.run(["pkill", "-9", "-f", cache])
+    base = f"{cache}/cellix/sessions"
+    for folder in os.listdir(base) if os.path.isdir(base) else []:
+        folder = f"{base}/{folder}"
+        for name in os.listdir(folder):
+            stem, extension = os.path.splitext(name)
+            if extension != ".sock":
+                continue
+            aside = f"{folder}/stopped"
+            os.makedirs(aside, mode=0o700, exist_ok=True)
+            for kept in (".json", ".log", ".agent", ".pid"):
+                if os.path.exists(f"{folder}/{stem}{kept}"):
+                    os.replace(f"{folder}/{stem}{kept}", f"{aside}/{stem}{kept}")
+            open(f"{aside}/{stem}.quit", "w").close()
+            os.unlink(f"{folder}/{name}")
+    shoot("287-stopped-by-quit", [["wait", 1.0]], CODE_FILE, size="150x44", expect="Stopped when you quit",
+          **space)
+    shoot("287-stopped-by-quit-light", [["wait", 1.0]], CODE_FILE, size="150x44", background="eff1f5",
+          expect="Stopped when you quit", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    shutil.rmtree(cache, ignore_errors=True)
+
+
 def agent_tabs(scratch):
     """Agents in the side pane, each tab with its program's mark, the name its own title gives
     it, and what it's doing: working, asking, done while behind another tab, or nothing. The
@@ -3131,6 +3178,7 @@ with tempfile.TemporaryDirectory() as made:
     install_card(scratch)
     transcripts(scratch)
     agent_tabs(scratch)
+    stop_and_resume(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)
     prompt_keys(scratch)

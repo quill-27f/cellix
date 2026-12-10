@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-pub use host::{Held, Keys, left_running, serve, start, stopped};
+pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, stopped};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -116,6 +116,10 @@ pub const HELD_VAR: &str = cellix_agent::hook::HELD_VAR;
 /// The folder, among a project's sessions, for those that stopped without finishing.
 #[cfg(unix)]
 const STOPPED: &str = "stopped";
+/// Beside a stopped session's job, when it was stopped by quitting Cellix rather than by the
+/// machine or its host going.
+#[cfg(unix)]
+const QUIT: &str = "quit";
 
 /// A session whose host died without finishing, as when the machine restarted.
 #[derive(Clone, Debug)]
@@ -127,6 +131,9 @@ pub struct Stopped {
     pub agent: Option<cellix_agent::hook::Resumable>,
     /// When it last showed anything, which is about when it stopped.
     pub ended: Option<std::time::SystemTime>,
+    /// Whether it was stopped by Stop and Quit, kept to be resumed, rather than by the machine
+    /// or its host going.
+    pub by_quit: bool,
     /// Its job on disk, which names the rest.
     notes: PathBuf,
 }
@@ -145,7 +152,7 @@ impl Stopped {
 
     /// Forgets it, once it has been resumed, started fresh or closed.
     pub fn forget(&self) {
-        for extension in ["json", "log", "agent", "pid"] {
+        for extension in ["json", "log", "agent", "pid", "quit"] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
     }
@@ -389,6 +396,8 @@ mod host {
     pub fn stopped(_folder: &Path) -> Vec<super::Stopped> {
         Vec::new()
     }
+
+    pub fn keep_to_resume(_socket: &Path) {}
 
     pub fn serve(_socket: &Path) -> io::Result<()> {
         Err(unsupported())

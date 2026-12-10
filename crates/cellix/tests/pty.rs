@@ -2625,6 +2625,158 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
     screen.wait_exit();
 }
 
+/// A user quit with Stop and Quit to restart his machine for an update, and next time had to
+/// resume every agent himself with `claude -r`: Stop forgot them, where a restart keeps them.
+/// Stand-ins for Claude Code and Codex, each leaving its session's id through the hook as the
+/// real one does, are stopped by quitting; the dialog says Stop and Quit doesn't lose their
+/// conversations. Cellix started again in the folder shows each tab as stopped by quitting,
+/// and Resume All starts each agent on its own session.
+#[test]
+#[cfg(unix)]
+fn agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let args = bin.path().join("args.log");
+    // Each says how it was started, then runs the hook through a shell as the agent does: one
+    // that runs on after it, so the shell is its parent and the stand-in the hook's agent.
+    for (program, agent, session) in [
+        ("claude", "Claude Code", "cl-1"),
+        ("codex", "Codex", "cx-1"),
+    ] {
+        let script = format!(
+            "#!/bin/sh\necho \"{program} $*\" >> '{log}'\necho \"stand-in {program} $*\"\n\
+             printf '{{\"session_id\":\"{session}\",\"cwd\":\"%s\"}}' \"$PWD\" | \
+             sh -c 'cellix hook --agent \"{agent}\" session-start; true'\n\
+             echo 'stand-in {program} hooked'\nexec sleep 60\n",
+            log = args.display()
+        );
+        let path = bin.path().join(program);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
+    let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
+        .unwrap();
+    let path = std::path::PathBuf::from(path);
+    // A cache of the test's own, short enough for a socket's path, to find the hosts in.
+    let cache = tempfile::Builder::new()
+        .prefix("cxq")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("TMUX", Path::new("")),
+        ("PATH", path.as_path()),
+    ];
+    let press = |screen: &mut Screen, words: &str| {
+        let (x, y) = cell_of(screen, words).unwrap_or_else(|| panic!("no {words}"));
+        let x = x + 1;
+        screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    };
+    let open = |screen: &mut Screen, command: &str| {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(command.as_bytes());
+        screen.wait_for(&format!("Agent: {command}"));
+        std::thread::sleep(Duration::from_millis(200));
+        screen.send(b"\r");
+    };
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    open(&mut screen, "Open Claude Code");
+    screen.wait_for("stand-in claude hooked");
+    open(&mut screen, "Open Codex");
+    screen.wait_for("stand-in codex hooked");
+    // Each one's session is left beside its host.
+    let left = |kind: &str| -> Vec<std::path::PathBuf> {
+        walk(cache.path())
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == kind))
+            .collect()
+    };
+    let deadline = Instant::now() + WAIT;
+    while left("agent").len() < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "no sessions left: {:?} {:?}\n{}",
+            walk(cache.path()),
+            std::fs::read_to_string(&args),
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Quitting says what each choice does with them, in the dialog's own lines.
+    screen.send(b"\x11");
+    screen.wait_for("Stop and Quit");
+    let (column, row) = cell_of(&screen, "Stop what's running?").unwrap();
+    let said: Vec<String> = screen
+        .contents()
+        .lines()
+        .skip(usize::from(row) - 1)
+        .take(8)
+        .map(|line| {
+            let words: String = line
+                .chars()
+                .skip(usize::from(column) - 1)
+                .take(52)
+                .collect();
+            words.trim().to_string()
+        })
+        .collect();
+    let said = said.join(" ");
+    for words in [
+        "Keep Running lets Claude Code and Codex go on working while Cellix is closed;",
+        "Stop and Quit stops them now. Either way they're here next time, with their \
+         conversations.",
+    ] {
+        assert!(said.contains(words), "{words:?} in {said:?}");
+    }
+    press(&mut screen, "Stop and Quit");
+    screen.wait_exit();
+    // Both are kept aside, marked as stopped by quitting.
+    let aside: Vec<_> = left("quit")
+        .into_iter()
+        .filter(|p| p.parent().is_some_and(|d| d.ends_with("stopped")))
+        .collect();
+    assert_eq!(aside.len(), 2, "{:?}", walk(cache.path()));
+    for marker in &aside {
+        assert!(marker.with_extension("agent").exists(), "{marker:?}");
+        assert!(marker.with_extension("json").exists(), "{marker:?}");
+    }
+
+    // Started again in the folder, each tab is back, stopped by quitting, to resume.
+    let mut again = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    again.wait_for("Stopped when you quit");
+    again.wait_for("The conversation is saved");
+    again.wait_for("Resume All");
+    press(&mut again, "Resume All");
+    let deadline = Instant::now() + WAIT;
+    let started = |program: &str, wanted: &str| {
+        std::fs::read_to_string(&args)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.starts_with(&format!("{program} {wanted}")))
+    };
+    while !(started("claude", "--resume cl-1") && started("codex", "resume cx-1")) {
+        assert!(
+            Instant::now() < deadline,
+            "not resumed on their own sessions: {:?}\n{}",
+            std::fs::read_to_string(&args),
+            again.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    again.wait_gone("Stopped when you quit");
+    again.send(b"\x11");
+    again.wait_for("Stop and Quit");
+    press(&mut again, "Stop and Quit");
+    again.wait_exit();
+}
+
 /// Copilot CLI and Cursor's agent aren't installed here, so stand-ins for them are: each runs
 /// the hooks `cellix setup` installed for it, as its own agent's docs say it runs them, with
 /// what they say it sends, and prints that it ran. Started from the Agents list as the real

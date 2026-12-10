@@ -186,6 +186,24 @@ fn put_aside(socket: &Path) {
     }
 }
 
+/// Keeps a running session's job, log and agent's session id aside, as a host that died
+/// leaves them, before Stop and Quit ends it: the next Cellix here then offers to resume it
+/// as it does after a restart. Marked as stopped by quitting. The host, ending, takes away
+/// only what's left beside its socket.
+pub fn keep_to_resume(socket: &Path) {
+    put_aside(socket);
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return;
+    };
+    let kept = folder
+        .join(super::STOPPED)
+        .join(name)
+        .with_extension("json");
+    if kept.exists() {
+        let _ = std::fs::write(kept.with_extension(super::QUIT), "");
+    }
+}
+
 /// What stopped without finishing, as when the machine restarted, oldest first. Each has the
 /// job it ran, what it last showed, and how to resume it if an agent left word.
 pub fn stopped(folder: &Path) -> Vec<Stopped> {
@@ -215,6 +233,7 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
         let agent = std::fs::read(path.with_extension("agent"))
             .ok()
             .and_then(|a| serde_json::from_slice(&a).ok());
+        let by_quit = path.with_extension(super::QUIT).exists();
         found.push((
             when,
             Stopped {
@@ -222,6 +241,7 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
                 output,
                 agent,
                 ended,
+                by_quit,
                 notes: path,
             },
         ));

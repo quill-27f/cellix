@@ -2792,6 +2792,14 @@ A host that dies without finishing, as when the machine restarts, leaves its job
 id; the next Cellix puts them aside and shows the tab as it was, with Resume (Claude Code's
 `--resume`, Codex's `resume`, and the others' as below), Start Fresh or Start Again, and Close, and with others stopped too,
 Resume All. It says "restarted" only when the machine booted after the log was last written.
+Stop and Quit keeps the same for each agent whose hooks left its session id, before it stops it
+(`hold::keep_to_resume`), marked as stopped by quitting: the next Cellix in that folder shows it
+"Stopped when you quit" with Resume, as after a restart. Keeping on working and being
+remembered are two things, and a user who stopped to restart his machine read Stop as
+forgetting his agents, so the dialog keeps the two apart: Keep Running lets them go on working
+while Cellix is closed; Stop and Quit stops them now; either way they're here next time, with
+their conversations. "Stops", not "ends", which read as ending the conversation. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+tile or a closed tab stops: those were closed on purpose.
 
 ### Where the keys are
 

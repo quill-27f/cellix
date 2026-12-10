@@ -7356,3 +7356,30 @@ Unverified: a real Ghostty window (the tour's terminal stands for it; whether Gh
 The person asked for Interface size to be implemented, tested through the UI and released
 without waiting. README and CHANGELOG describe it. Unverified until it's used in a real
 Ghostty: tiles placed by `X=` (the tour's terminal stands in for it).
+
+## 2026-12-10: Stop and Quit keeps agents to resume
+
+A user quit with Stop and Quit to restart his machine for an update, and next time had to
+resume every agent with `claude -r`. It wasn't only the wording: Stop forgot them. Each host,
+asked to stop, took its job, log and the agent's session id away with it, so the Resume a
+restart offers had nothing to read. Now, before Stop and Quit stops them, each agent whose hooks
+left its session id, of an agent that can be told which to resume, is put aside as a restart
+leaves it (`hold::keep_to_resume`), marked as stopped by quitting: the next `cellix` in that
+folder shows its tab "Stopped when you quit" with Resume, Start Fresh, Close and Resume All.
+A terminal (even with an agent in it), a closed tab and a workspace closed from its tile stay
+forgotten. The dialog now says "Keep Running lets Claude Code and Codex go on working while
+Cellix is closed; Stop and Quit stops them now. Either way they're here next time, with their
+conversations." (the ui-expert's point: "ends" read as ending the conversation, and the first
+wording lost Keep Running's "here next time"). Left open from its review, as they're every
+dialog's and card's, not this change's: the dialog's default is Cancel at the left where the
+card's is Resume at the right; wrapped body lines a full row apart; button padding that varies
+with whole cells (27 to 39 px); the dialog's and card's padding differ, heavier at the foot;
+the card's Close and Start Fresh don't say what happens to the saved conversation; the card's
+Resume All is the bar's "Resume 2 Sessions".
+Tests: `agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations` (PTY:
+stand-in Claude Code and Codex leave their ids through the real hook, quit with Stop, Cellix
+started again offers Resume All, which starts each on its own id),
+`an_agent_stopped_by_quitting_says_so_and_closing_it_forgets_it`,
+`names_are_listed_once_each_with_and_before_the_last`. Tour scenes 286 (the dialog) and 287
+(the card, dark and light). Unverified: real Claude Code and Codex, and a workspace closed
+from its tile forgetting its agents (no test reaches a held session there).

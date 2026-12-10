@@ -25,7 +25,8 @@ a GUI IDE to see what happened in the terminal.
 - **Agents that keep working.** Each project is a workspace with its own agents and terminals. Close
   the laptop or lose the connection and they carry on; the next `cellix` has them back, with your
   tabs and unsaved edits, and a bar along the bottom says which agent is working, done or waiting
-  for you. After a reboot, Resume picks up each agent's own conversation. New Workspace can make
+  for you. After a reboot, or quitting with Stop and Quit, Resume picks up each agent's own
+  conversation. New Workspace can make
   the folder for a new project, with a git repository if you like.
 - **A real editor.** Highlighting and suggestions in every file type, language servers, a minimap,
   Vim and Neovim modes, Find across the project, Source Control with its graph and stashes, a
@@ -1104,7 +1105,10 @@ A transfer that breaks off leaves no half-written file behind.
 
 If the server restarts, what was running has stopped. Its tab comes back with what it last showed,
 and Resume picks up the agent's own conversation (Claude Code and Codex), or Start Again opens a
-new terminal in the same folder. Resume in the bar does it for every workspace at once. Some Linux
+new terminal in the same folder. Resume in the bar does it for every workspace at once. Quitting
+asks first: Keep Running lets your agents go on working while Cellix is closed, and Stop and Quit
+stops them now but keeps each agent's conversation, so the next `cellix` in that folder offers
+Resume for it in the same way. Some Linux
 servers end your programs when you log out; Cellix says so the first time something runs there and
 offers to turn on lingering (`loginctl enable-linger`), which keeps them.
 

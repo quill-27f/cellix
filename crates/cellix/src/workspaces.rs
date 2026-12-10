@@ -681,11 +681,12 @@ impl Workspaces {
         if cancelled {
             self.quitting = None;
         }
-        let closing = self.closing.as_deref();
-        if closing
-            .and_then(|root| self.find(root))
-            .is_some_and(|index| !self.list[index].app.quit && !self.list[index].app.asking())
+        let closing = self.closing.as_deref().and_then(|root| self.find(root));
+        if let Some(index) =
+            closing.filter(|&i| !self.list[i].app.quit && !self.list[i].app.asking())
         {
+            // Cancelled: a later quit is Cellix's, whose agents are kept to resume.
+            self.list[index].app.closing_workspace = false;
             self.closing = None;
         }
         while let Some(index) = self.list.iter().position(|w| w.app.quit) {
@@ -767,6 +768,7 @@ impl Workspaces {
     fn close(&mut self, index: usize) {
         self.switch(index);
         self.closing = Some(self.app().workspace.root().to_path_buf());
+        self.app_mut().closing_workspace = true;
         self.app_mut().run(Command::Quit);
     }
 
