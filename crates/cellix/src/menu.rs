@@ -48,6 +48,8 @@ pub enum Action {
     Run(Command),
     /// Lists the Comments pane in another order.
     SortComments(crate::threads::Sort),
+    /// Sets the file in front at this zoom, in percent, from the bar's zoom.
+    Zoom(u16),
     /// One of a comment card's buttons, from its "⋯" where it has no room on the card: Edit
     /// and Delete, and on a short card what doesn't fit its row.
     Card(crate::threads::Hit),
@@ -486,6 +488,45 @@ impl Menu {
             self.shift = left - column;
         }
         self.hang_under(measure, screen, clear);
+    }
+
+    /// Opened upward from a button on the bar at the foot, whose chip's left edge is at
+    /// `left`, in columns with their fraction: its panel stands on that edge, and stops
+    /// `LINE_AIR` over the line at the foot of its last row, the sheets' over the bar, rather
+    /// than on it, taking a row more above where it has to. Painted menus only.
+    pub fn over(&mut self, left: f32, measure: &dyn Measure, screen: Rect) {
+        let Some((_, row)) = measure.cell_pixels().filter(|_| self.fine) else {
+            return;
+        };
+        let column = left.max(0.0).floor();
+        if f32::from(self.area.x) == column {
+            self.shift = left - column;
+        }
+        // The air, in whole sixty-fourths of a row, rounded up, as paint places it.
+        let unit = cellix_render::UNIT as f32;
+        let air = crate::measures::LINE_AIR + crate::measures::line_pixels(measure);
+        let foot = (air / row.max(1) as f32 * unit).ceil() / unit;
+        let rules = self.items.iter().filter(|i| i.rule).count();
+        let rows = self.items.len() as f32 + rules as f32 * RULE_ROOM;
+        let height = (rows + PADDING * 2.0 + foot).ceil() as u16;
+        let bottom = self.area.bottom();
+        if height + 1 > bottom.saturating_sub(screen.y) {
+            return;
+        }
+        // What whole rows leave over goes where it goes in every menu: to the rules, or
+        // shared over and under the rows where there are none.
+        let spare = (f32::from(height) - rows - PADDING * 2.0 - foot).max(0.0);
+        self.area.y = bottom - height;
+        self.area.h = height;
+        self.drop = 0.0;
+        self.foot = foot;
+        (self.pad, self.rule_room) = match rules {
+            0 => (PADDING + spare / 2.0, RULE_ROOM),
+            rules => (PADDING, RULE_ROOM + spare / rules as f32),
+        };
+        self.subs = (0..self.items.len())
+            .map(|row| self.place_submenu(row, measure, screen))
+            .collect();
     }
 
     /// Moves it `by` columns along, as far as the screen allows, its submenus with it.

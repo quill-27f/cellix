@@ -267,7 +267,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 483
+SCENES_IN_ALL = 486
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -4056,6 +4056,17 @@ with tempfile.TemporaryDirectory() as made:
     smaller = [*command("View: Zoom Out"), *command("View: Zoom Out"), ["until", "Zoom 80%"],
                ["wait", 0.8]]
     shoot("50-note-zoom-out", smaller, NOTE_FILE, size="150x44")
+    # Ctrl+- zooms out, as in VS Code and browsers: 90% after one press.
+    zoom_out = ["keys", "\x1b[45;5u"]
+    shoot("50-note-zoom-minus", [zoom_out, ["until", "Zoom 90%"], ["wait", 0.8]], NOTE_FILE,
+          size="150x44")
+    # The bar's "Zoom 125%" is a button: a press opens the sizes over it, 125% checked and
+    # those past what Airy rows hold greyed. Its words' cells stand left of where they're
+    # painted, as the bar's details are right-aligned by their letters' widths, so the press
+    # is eight columns into them, on the painted words.
+    zoom_menu = [*zoomed, ["click", ["Zoom 125%", 8]], ["until", "Reset to 100%"], ["wait", 0.6]]
+    shoot("50-note-zoom-menu", zoom_menu, NOTE_FILE, size="150x44")
+    shoot("50-note-zoom-menu-light", zoom_menu, NOTE_FILE, size="150x44", background="eff1f5")
     shoot("52-paper-zoom", [*zoomed, ["wait", 1.0]], PAPER_FILE, size="150x44", background="eff1f5")
     # Build, the toolbar's last button.
     BUILD = ["click", *ON("▶", 0)]

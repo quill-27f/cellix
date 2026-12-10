@@ -1758,19 +1758,39 @@ Zoom (below) is something else: the words of the file in front, in its own tab.
 
 ## Zoom
 
-**View: Zoom In** and **Zoom Out**, Ctrl+= (Ctrl++ and Ctrl+Shift+= too), Ctrl+0 (**View:
-Reset Zoom**) and Ctrl with the wheel set the words of the file in front larger or smaller, as
-a browser zooms a page (asked for on 6 December 2026: "add zoom functionality to the files
-(md, tex, code files, etc.)", then "work on code zoom"). A press steps through 50, 67, 75, 80,
-90, 100, 110, 125, 150, 175 and 200 per cent, as browsers and VS Code do. Ctrl+- was Go Back
-first and stays so, so Zoom Out has no key of its own: the wheel and the palette do it. A PDF
-or a picture keeps the zoom of its own preview.
+**View: Zoom In** and **Zoom Out**, Ctrl+= (Ctrl++ and Ctrl+Shift+= too), Ctrl+-, Ctrl+0
+(**View: Reset Zoom**) and Ctrl with the wheel set the words of the file in front larger or
+smaller, as a browser zooms a page (asked for on 6 December 2026: "add zoom functionality to
+the files (md, tex, code files, etc.)", then "work on code zoom"). A press steps through 50,
+67, 75, 80, 90, 100, 110, 125, 150, 175 and 200 per cent, as browsers and VS Code do. A PDF or
+a picture keeps the zoom of its own preview.
+
+Ctrl+- was Go Back first, and Zoom Out had no key of its own, until the person found Ctrl+-
+not zooming out (10 December 2026: "I can zoom in with CTRL+ but CTRL- is not working"). It's
+Zoom Out now, as in VS Code and browsers, and Go Back moved to Ctrl+Alt+-, VS Code's on Linux
+and Windows; Go Forward stays Ctrl+Shift+-. Telling Ctrl+- from Ctrl+/ needs the Kitty
+keyboard protocol: without it most terminals send the two as one byte, which stays Toggle
+Comment (as does Ctrl+_), so there the wheel, the palette and the bar's menu zoom out.
 
 It's the tab's, not the machine's: kept with the tab in the workspace's session (`zoom` on a
 kept file in `state.json`, left out at 100), so a restart brings it back, and a file opened
 in another tab, or again later, starts at its own size. While a tab isn't at 100 the status
 bar says "Zoom 125%" beside the caret's place, which it outlasts as the bar narrows, and a
 press says only that Ctrl+0 resets it: saying the size there too put it on the bar twice.
+
+The bar's "Zoom 125%" is a button, as the branch, the problems and the bell are (asked for
+the same day: "that part should be actionable"): a hand and a chip under the pointer, a tip
+naming the keys, and a press opens a menu just over it, from its left edge: **Reset to 100%**,
+a rule, then every step from 50% to 200%, the one shown checked in a column of its own as the
+Comments pane's order is, and Reset with Ctrl+0 at its end. Choosing one sets the tab there as
+the keys do. A step larger than the rows hold is greyed rather than hidden, so the menu keeps
+its shape, and the first of them says "needs taller rows: Settings", the reason a press past it
+gives and where Row height is (said on each, it named nothing to do); a press on one leaves the
+menu open. The menu's panel stands on the chip's left edge and stops 8 px over the sheets' line
+above the bar. The words stand lit on the tint while their menu is open (the hover's colour is
+lighter than the light theme's bar), their chip moved back by what the "%" stops short of its
+advance, so it has as much air either side of their ink. Where they are is the bar's to know as it lays out its details
+(a message can push them out), so it keeps their place as it draws them.
 
 Rows don't grow. A row's height is the window's (see Row height), so words go only as large as
 a row holds them with its air, their em at most 0.7 of the row (`zoom::FILLS_ROW`,

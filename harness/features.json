@@ -10292,8 +10292,29 @@
   {
     "id": "zoom-keys",
     "milestone": 12,
-    "title": "Ctrl+= zooms in and Ctrl+0 resets, Ctrl+- stays Go Back",
-    "test": "ctrl_equals_zooms_in_and_ctrl_minus_still_goes_back",
+    "title": "Ctrl+= zooms in, Ctrl+- out and Ctrl+0 resets; Go Back is Ctrl+Alt+-",
+    "test": "ctrl_minus_zooms_out_and_ctrl_alt_minus_goes_back",
+    "passes": true
+  },
+  {
+    "id": "zoom-out-key-app",
+    "milestone": 12,
+    "title": "Ctrl+- zooms the file out through the app, and Ctrl+Alt+- goes back from a jump",
+    "test": "ctrl_minus_zooms_the_file_out_and_ctrl_alt_minus_goes_back",
+    "passes": true
+  },
+  {
+    "id": "zoom-bar-menu",
+    "milestone": 12,
+    "title": "The bar's Zoom 125% is a button: a hand and lit under the pointer, and a press opens a menu of Reset to 100% and the steps, the one shown checked",
+    "test": "the_bars_zoom_opens_a_menu_of_sizes",
+    "passes": true
+  },
+  {
+    "id": "zoom-bar-menu-greyed",
+    "milestone": 12,
+    "title": "In the bar's zoom menu a step past what the rows hold is greyed, says why, and does nothing; the keyboard walks the rest",
+    "test": "a_step_past_what_the_rows_hold_is_greyed",
     "passes": true
   },
   {

@@ -993,11 +993,12 @@ at the pane's left edge, as code's are, so a reviewer or an agent can point at "
 Each row that shows something carries the source line it starts on, the caret's brighter. The choice
 is kept for every page, and the same command turns it off.
 
-**Zoom.** Ctrl+= zooms the open file in, Ctrl+0 back to 100%, and **View: Zoom Out** (or Ctrl with
-the wheel) out, per tab, as a browser does. A Markdown or LaTeX page lays its words, formulas,
+**Zoom.** Ctrl+= zooms the open file in, Ctrl+- out and Ctrl+0 back to 100%, per tab, as a browser
+does; Ctrl with the wheel and **View: Zoom In** and **Zoom Out** do too. (Go Back is Ctrl+Alt+-, as
+in VS Code on Linux and Windows.) A Markdown or LaTeX page lays its words, formulas,
 tables and code boxes out again at the larger size; code is drawn with larger letters, and clicks,
 selections and Find land on them. Each tab keeps its zoom across restarts and the status bar shows
-it. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
+it; click "Zoom 125%" there to pick a size from 50% to 200% or reset. Rows keep their height, so zooming in stops where a row would lose its air (125% for pages and
 110% for code on Airy rows; Settings → Row height gives more). On the cell tier the terminal's own
 zoom is the one to use, and Cellix says so. To size the whole window rather than one file, use
 Settings → Interface size.

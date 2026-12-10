@@ -7569,3 +7569,28 @@ runners, two columns longer than `main` here, and with Settings' four columns no
 message it waits for lost its last letter ("2 note"). The test now makes its repository on
 `main`. Left open, for the person: in a window of about 100 columns the bar cuts a message
 mid-word before the right group gives way; Compass's word or the needs-you count could go first.
+
+## 2026-12-10: Ctrl+- zooms out, and the bar's zoom is a button
+
+The person: "I can zoom in with CTRL+ but CTRL- is not working; also we show the zoom level in
+the bottom bar but that part should be actionable". Ctrl+- is Zoom Out now, as in VS Code and
+browsers; Go Back moved to Ctrl+Alt+- (VS Code's on Linux and Windows) and Go Forward stays
+Ctrl+Shift+-. Ctrl+_ stays Toggle Comment: without the Kitty protocol it's what Ctrl+/ arrives
+as. The palette shows the new keys, and Settings' Keyboard page reads them off the key map. The
+bar's "Zoom 125%" takes the hand, lights and has a tip; a press opens a menu over it, Reset to
+100% then every step, the one shown checked, those past what the rows hold greyed with "needs
+taller rows: Settings" on the first of them, and Reset shows Ctrl+0. The bar keeps where it
+drew the words, since a message can move them. The ui-expert's review found the menu's panel
+on the sheets' foot line (it now stops 8 px over it, a new `Menu::over`, on the chip's left
+edge), the chip 6 px off centre on the words' ink, the open chip invisible in the light theme
+(now the tint, as Settings'), and the note said three times naming nothing to do. Left, as not
+this change's: the light theme's greyed rows are near its live ones, a menu's rule is as dark as
+its border, and on the cell grid a painted menu's note is cut short at its cells (a cell-only
+terminal measures it in cells, so fits). The tour clicks "Zoom 125%" eight columns into its
+words: the bar's details are right-aligned by their painted widths, so their cells stand left
+of the painted words.
+`zoom-keys` names the renamed keymap test (`ctrl_minus_zooms_out_and_ctrl_alt_minus_goes_back`,
+which asserted Ctrl+- was Go Back). Scenes `50-note-zoom-minus`, `50-note-zoom-menu` and its
+light twin. Unverified: what a terminal without the Kitty protocol sends for Ctrl+- and
+Ctrl+Alt+- (most send 0x1F, read as Ctrl+7, Toggle Comment; Ctrl+Alt+- may be taken by the
+system on a Mac); a real Ghostty window.

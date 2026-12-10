@@ -51,10 +51,9 @@ impl App {
     pub(super) fn zoom(&mut self, command: Command) {
         if self.measure.in_cells() {
             // Letters on cells are the terminal's, at the size it sets.
-            self.say("Here the terminal's own zoom sizes the text: Cmd or Ctrl with +");
+            self.say(ON_CELLS);
             return;
         }
-        let area = self.focused_area();
         let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
             return;
         };
@@ -67,28 +66,122 @@ impl App {
         };
         let Some(next) = next else {
             let said = match command {
-                Command::ZoomIn if most <= zoom::NORMAL => {
-                    "Words can't be set larger on rows the terminal's height: Settings, \
-                     Appearance, Row height: Airy gives them room"
-                        .to_string()
-                }
-                Command::ZoomIn => format!(
-                    "{most}% is as large as these rows hold: taller rows, in Settings, \
-                     Appearance, give the words more room"
-                ),
+                Command::ZoomIn => too_large(most),
                 Command::ZoomOut => format!("{shown}% is the smallest. Ctrl+0 resets the zoom"),
                 _ => "The file is at its own size".to_string(),
             };
             self.say(said);
             return;
         };
-        editor.set_zoom(area, next);
+        self.set_tab_zoom(next);
+    }
+
+    /// Sets the file in front at `size`, chosen from the bar's menu: as far as its rows hold
+    /// words, and saying why not where they don't, as a press past that does.
+    pub(super) fn zoom_to(&mut self, size: u16) {
+        if self.measure.in_cells() {
+            self.say(ON_CELLS);
+            return;
+        }
+        let Some(editor) = self.editor_mut().filter(|e| e.pdf.is_none()) else {
+            return;
+        };
+        let most = editor.zoom_most();
+        if size > most {
+            self.say(too_large(most));
+            return;
+        }
+        self.set_tab_zoom(size);
+    }
+
+    /// Sets the tab in front at `size` and says how to undo it.
+    fn set_tab_zoom(&mut self, size: u16) {
+        let area = self.focused_area();
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        editor.set_zoom(area, size);
         // The bar says the size beside the caret's place; this says how to undo it.
-        let said = if next == zoom::NORMAL {
+        let said = if size == zoom::NORMAL {
             "The file is at its own size again"
         } else {
             "Ctrl+0 resets the zoom"
         };
         self.say(said);
+    }
+
+    /// The sizes the tab in front can take, in a menu over the bar's "Zoom 125%": Reset to
+    /// 100% first, then every step, the one shown marked with a check in its own column, as
+    /// the Comments pane's order is, and those larger than its rows hold greyed, with why.
+    pub(super) fn show_zoom_menu(&mut self) {
+        let Some((at, _)) = self.status_zoom() else {
+            return;
+        };
+        let Some(editor) = self.editors.get(self.active()).filter(|e| e.pdf.is_none()) else {
+            return;
+        };
+        let (shown, most) = (editor.zoom_shown(), editor.zoom_most());
+        let asked = editor.zoom_asked();
+        let colour = self.theme.text.fg;
+        // Reset with its key at its end, as a menu row that runs a command has.
+        let reset = MenuItem {
+            keys: crate::palette::keys_of(Command::ResetZoom),
+            ..MenuItem::new(RESET, MenuAction::Zoom(zoom::NORMAL))
+        };
+        let mut items = vec![reset.when(shown != zoom::NORMAL || asked != zoom::NORMAL)];
+        for (index, step) in zoom::STEPS.into_iter().enumerate() {
+            let mut item = MenuItem::new(format!("{step}%"), MenuAction::Zoom(step));
+            if step == shown {
+                item = item.icon(Icon::Check, colour);
+            }
+            // Greyed past what the rows hold, the first of them saying why and where to
+            // look: on each, the same words three times over named nothing to do.
+            if step > most {
+                if step == zoom::STEPS.into_iter().find(|s| *s > most).unwrap_or(step) {
+                    item = item.note(TOO_LARGE);
+                }
+                item = item.when(false);
+            }
+            items.push(if index == 0 { item.after_rule() } else { item });
+        }
+        // Over the bar, its panel on the left edge of the words' chip and clear of the
+        // sheets' line over the bar, and the words lit while it's open.
+        let row = self.size.1.saturating_sub(1);
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let start = self
+            .status_zoom
+            .get()
+            .map_or(f32::from(at), |(start, _)| start);
+        let left = (start - STATUS_PAD - PERCENT_BEARING).max(0.0);
+        let mut menu = Menu::new((left.floor() as u16, row), items, &*self.measure, screen);
+        menu.over(left, &*self.measure, screen);
+        let by = measures::clear_of_lines(&self.sheet_lines(), menu.edges(), &*self.measure);
+        if by != 0 {
+            menu.move_along(by, &*self.measure, screen);
+        }
+        menu.from = Some((at, row));
+        self.overlay = Overlay::Menu(menu);
+    }
+}
+
+/// The first row of the bar's zoom menu.
+pub(super) const RESET: &str = "Reset to 100%";
+/// What the first step larger than the rows hold says at its end, greyed: why, and where
+/// Row height is.
+pub(super) const TOO_LARGE: &str = "needs taller rows: Settings";
+/// What zooming says on the cell tier, where the terminal's own zoom sizes the letters.
+const ON_CELLS: &str = "Here the terminal's own zoom sizes the text: Cmd or Ctrl with +";
+
+/// What a press or a pick past the largest these rows hold says, and where there's room.
+fn too_large(most: u16) -> String {
+    if most <= zoom::NORMAL {
+        "Words can't be set larger on rows the terminal's height: Settings, Appearance, Row \
+         height: Airy gives them room"
+            .to_string()
+    } else {
+        format!(
+            "{most}% is as large as these rows hold: taller rows, in Settings, Appearance, \
+             give the words more room"
+        )
     }
 }

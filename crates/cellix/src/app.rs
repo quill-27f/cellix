@@ -226,6 +226,11 @@ const QUIT_SIDE: f32 = 1.3;
 const SETTINGS_WIDTH: u16 = BELL_WIDTH;
 pub(crate) const SETTINGS_MARK: &str = "⚙";
 const SETTINGS_TIP: &str = "Settings";
+/// Columns the bar's "%" stops short of its advance, by which the zoom's chip is moved back
+/// to be as far from the words' ink on each side.
+const PERCENT_BEARING: f32 = 0.18;
+/// The bar's zoom under the pointer: what a press on it does, and the keys that do the same.
+const ZOOM_TIP: &str = "Choose a zoom: Ctrl+= in, Ctrl+- out, Ctrl+0 resets";
 /// What the corner's button says while the side pane is hidden.
 const SHOW_PANE_TIP: &str = "Show Side Pane";
 const HIDE_PANE_TIP: &str = "Hide pane. What runs here keeps running.";
@@ -1860,6 +1865,10 @@ pub struct App {
     /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
     /// raises it with its own where the two share a row.
     pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
+    /// Where the status bar last drew its "Zoom 125%", its words' left and right edges in
+    /// columns with their fractions, for a press on it to open its menu. Where it goes is
+    /// the bar's to work out as it lays its details out, beside a message or not.
+    status_zoom: std::cell::Cell<Option<(f32, f32)>>,
     /// A change to smooth scrolling for the terminal loop to pick up.
     smooth_change: Option<bool>,
     /// A row height just chosen in Settings, as how many of the terminal's lines a row is
@@ -2379,6 +2388,7 @@ impl App {
             terminal_look: (None, None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
+            status_zoom: std::cell::Cell::new(None),
             smooth_change: None,
             row_height_change: None,
             interface_size_change: None,
@@ -19585,6 +19595,12 @@ impl App {
             if mouse.kind == MouseKind::Left && on_settings {
                 self.run(Command::OpenSettings);
             }
+            let on_zoom = self
+                .status_zoom()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_zoom {
+                self.show_zoom_menu();
+            }
             let on_quit = self.quit_button().is_some_and(|cell| cell.contains(x, y));
             if mouse.kind == MouseKind::Left && on_quit {
                 self.run(Command::Quit);
@@ -20774,6 +20790,7 @@ impl App {
                 }
             }
             MenuAction::Run(command) => self.run(command),
+            MenuAction::Zoom(size) => self.zoom_to(size),
             // A tool from the description's More: used on the description as its button is.
             MenuAction::Tool(tool) if self.todo_under.is_some() => {
                 if let Some(form) = self.todo_under.take() {
@@ -22794,6 +22811,18 @@ impl App {
                 let name = settings_tip.as_str();
                 let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
+            }
+            // The zoom's, over its words, clear of the window's edge.
+            Overlay::None
+                if self
+                    .status_zoom()
+                    .is_some_and(|(at, end)| y + 1 == self.size.1 && x >= at && x < end) =>
+            {
+                let (start, end) = self.status_zoom.get().unwrap_or_default();
+                let middle = (start + end) / 2.0;
+                let left =
+                    (middle - wide(ZOOM_TIP) / 2.0).min(self.size.0 as f32 - wide(ZOOM_TIP) - 0.5);
+                Some((ZOOM_TIP, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
             }
             Overlay::None if self.show_pane().is_some_and(|cell| cell.contains(x, y)) => {
                 let name = if self.dock.open {
@@ -26116,6 +26145,9 @@ impl App {
         // The rest stays only while it leaves `left` room, the cursor longest: only a message
         // that still doesn't fit has its place too.
         let mut right = Vec::new();
+        // The zoom's words, where the tab in front isn't at 100%: a button among the details.
+        let mut zoom_words = None;
+        self.status_zoom.set(None);
         if let Some(editor) = self.editors.get(self.active()) {
             let head = editor.selections.primary().head;
             let rope = editor.buffer.rope();
@@ -26170,11 +26202,13 @@ impl App {
                     editor.indentation.label()
                 },
             ];
-            // A tab zoomed says so beside the caret's place, which it outlasts: Ctrl+0 is what
-            // takes it back, and the palette's View: Reset Zoom says that too.
+            // A tab zoomed says so beside the caret's place, which it outlasts: a press on it
+            // lists the sizes, Ctrl+0 takes it back, and the palette's View: Reset Zoom too.
             let zoom = editor.zoom_shown();
             if zoom != crate::zoom::NORMAL {
-                right.insert(1, format!("Zoom {zoom}%"));
+                let words = format!("Zoom {zoom}%");
+                zoom_words = Some(words.clone());
+                right.insert(1, words);
             }
         }
         // A PDF tab reads as its page: its placeholder buffer has no counts to show.
@@ -26387,7 +26421,12 @@ impl App {
                 status_font,
             );
         }
-        grid.label_right(right_end, y, &right, bar, 90);
+        self.draw_status_details(
+            grid,
+            (right_end, y),
+            (&shown, &right),
+            zoom_words.as_deref(),
+        );
         if let Some(spot) = self.status_workspaces() {
             self.draw_status_workspaces(grid, spot, y);
         }
@@ -26404,6 +26443,99 @@ impl App {
             let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
             draw_quit(grid, cell, hovered, (&self.theme, self.measure.as_ref()));
         }
+    }
+
+    /// The file's details at the bar's right end, `right` being `shown` as one line, ending
+    /// at `right_end`. Among them the zoom's words are a button: lit under the pointer and
+    /// while their menu is open, as the branch is, and kept for a press to find.
+    fn draw_status_details(
+        &self,
+        grid: &mut Grid,
+        (right_end, y): (u16, u16),
+        (shown, right): (&[String], &str),
+        zoom: Option<&str>,
+    ) {
+        let bar = self.theme.status;
+        let at = zoom
+            .filter(|_| !right.is_empty())
+            .and_then(|words| shown.iter().position(|s| s == words));
+        let (Some(at), Some(words)) = (at, zoom) else {
+            grid.label_right(right_end, y, right, bar, 90);
+            return;
+        };
+        let in_cells = self.measure.in_cells();
+        let wide = |text: &str| {
+            if in_cells {
+                text.chars().count() as f32
+            } else {
+                self.measure.width(text, STATUS_FONT)
+            }
+        };
+        let cells = |text: &str| text.chars().count() as u16;
+        // The details are parted by three spaces: those after the zoom's words, and before.
+        const PART: &str = "   ";
+        let parted = |text: &str| if text.is_empty() { 0.0 } else { wide(PART) };
+        let tail = shown[at + 1..].join(PART);
+        let head = shown[..at].join(PART);
+        let end = f32::from(right_end) - wide(&tail) - parted(&tail);
+        let start = end - wide(words);
+        self.status_zoom.set(Some((start, end)));
+        let (from, to) = (start.floor() as u16, end.ceil() as u16);
+        let hovered = self
+            .hover
+            .is_some_and(|h| h.1 == y && h.0 >= from && h.0 < to);
+        let opened = matches!(&self.overlay, Overlay::Menu(menu) if menu.from == Some((from, y)));
+        if !hovered && !opened {
+            grid.label_right(right_end, y, right, bar, 90);
+            return;
+        }
+        // Lit, its words are in the words' own colour on a chip, as the branch's are, and
+        // the details either side as they were. The chip is centred on the words' ink: the
+        // "%" they end with stops well short of its advance, which left the chip 8 px of
+        // air before the words and 14 after them (the ui-expert's review of the menu).
+        let (top, bottom) = status_chip(self.measure.as_ref());
+        let chip = Bounds::cells(
+            start - STATUS_PAD - PERCENT_BEARING,
+            y as f32 + top,
+            end - start + STATUS_PAD * 2.0,
+            bottom - top,
+        );
+        // Open, on the tint as Settings' is: in the light theme the hover's colour is
+        // lighter than the bar and the chip read as nothing.
+        let fill = if opened {
+            self.theme.tint
+        } else {
+            self.theme.row_hover
+        };
+        grid.panel(chip, 22, Some(fill), None);
+        let lit = Style {
+            fg: self.theme.text.fg,
+            ..bar
+        };
+        let gap = |text: &str| if text.is_empty() { 0 } else { cells(PART) };
+        let words_cell = right_end.saturating_sub(cells(&tail) + gap(&tail));
+        if !tail.is_empty() {
+            grid.label_right_at(f32::from(right_end), right_end, y, &tail, bar, 90);
+        }
+        grid.label_right_at(end, words_cell, y, words, lit, 90);
+        if !head.is_empty() {
+            let head_cell = words_cell.saturating_sub(cells(words) + cells(PART));
+            grid.label_right_at(start - wide(PART), head_cell, y, &head, bar, 90);
+        }
+    }
+
+    /// Where the bar's "Zoom 125%" is, as (start, end) columns, while the tab in front is
+    /// zoomed and the bar last had room for it.
+    pub(crate) fn status_zoom(&self) -> Option<(u16, u16)> {
+        let zoomed = self
+            .editors
+            .get(self.active())
+            .is_some_and(|e| e.zoom_shown() != crate::zoom::NORMAL);
+        if !zoomed || self.settings_page.is_some() {
+            return None;
+        }
+        let (start, end) = self.status_zoom.get()?;
+        Some((start.floor() as u16, end.ceil() as u16))
     }
 
     /// The bell at the right end of the status bar, as VS Code has it, with how much waits in
@@ -26662,6 +26794,9 @@ impl App {
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
                     .status_settings()
+                    .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .status_zoom()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
         let dock = self.dock_area().filter(|a| a.contains(x, y));

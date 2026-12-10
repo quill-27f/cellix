@@ -332,7 +332,7 @@ impl App {
             return path.is_file().then_some(Linked::File(path, None));
         }
         // A citation or label key in a paper: a press on what it prints goes to its entry or
-        // its label, and Go Back (Ctrl+-) comes back to the words. The file in front is read
+        // its label, and Go Back (Ctrl+Alt+-) comes back to the words. The file in front is read
         // as it stands, unsaved words and all; the rest of the paper as it's saved.
         if editor.dialect() == Dialect::Latex
             && let Some((slot, key)) = cellix_doc::latex::key_under(&text, column)

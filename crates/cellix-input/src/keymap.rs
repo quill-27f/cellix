@@ -60,15 +60,18 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         // Ctrl+Shift+[ and ], which arrive as the shifted characters too.
         Key::Char('[' | '{') if mods.ctrl && mods.shift => Fold,
         Key::Char(']' | '}') if mods.ctrl && mods.shift => Unfold,
-        // Terminals without the Kitty protocol send Ctrl+/ as Ctrl+_ or Ctrl+7.
-        // Ctrl+- and Ctrl+Shift+-, as in VS Code, where the terminal tells them apart.
-        Key::Char('-') if mods.ctrl && !shift => GoBack,
-        // Ctrl+= and Ctrl++ zoom in and Ctrl+0 goes back to the file's own size, as in VS Code
-        // and browsers. Ctrl+- is Go Back above, so zooming out has no key of its own. Only
-        // the Kitty keyboard protocol tells these from the plain keys.
+        // Go Back and Go Forward are Ctrl+Alt+- and Ctrl+Shift+-, VS Code's on Linux and
+        // Windows. Go Back was Ctrl+- until that became Zoom Out, as it is in VS Code and
+        // browsers.
+        Key::Char('-') if mods.ctrl && mods.alt && !shift => GoBack,
+        // Ctrl+= and Ctrl++ zoom in, Ctrl+- out, and Ctrl+0 goes back to the file's own size.
+        // Only the Kitty keyboard protocol tells these from the plain keys.
+        Key::Char('-') if mods.ctrl && !shift => ZoomOut,
         Key::Char('=' | '+') if mods.ctrl => ZoomIn,
         Key::Char('0') if mods.ctrl && !mods.alt => ResetZoom,
         Key::Char('_' | '-') if mods.ctrl && shift => GoForward,
+        // Terminals without the Kitty protocol send Ctrl+/ as Ctrl+_ or Ctrl+7, and most send
+        // Ctrl+- as the same byte, so there Ctrl+_ stays Toggle Comment and isn't Zoom Out.
         Key::Char('/' | '_' | '7') if mods.ctrl => ToggleComment,
         Key::Esc => Cancel,
         Key::F(1) => CommandPalette,
@@ -183,29 +186,33 @@ mod tests {
         assert_eq!(key(Key::Tab, false, false, false), Some(Command::Indent));
     }
 
-    /// Ctrl+= and Ctrl++ zoom in and Ctrl+0 resets, as in VS Code; Ctrl+- stays Go Back,
-    /// which it was first, so zooming out is left to the palette and the wheel.
+    /// Ctrl+= and Ctrl++ zoom in, Ctrl+- out and Ctrl+0 resets, as in VS Code and browsers;
+    /// Go Back is Ctrl+Alt+- and Go Forward Ctrl+Shift+-, VS Code's on Linux and Windows.
     #[test]
-    fn ctrl_equals_zooms_in_and_ctrl_minus_still_goes_back() {
-        let key = |c, ctrl, shift| {
+    fn ctrl_minus_zooms_out_and_ctrl_alt_minus_goes_back() {
+        let key = |c, ctrl, shift, alt| {
             simple_keymap(KeyEvent {
                 key: Key::Char(c),
-                mods: Mods {
-                    ctrl,
-                    shift,
-                    alt: false,
-                },
+                mods: Mods { ctrl, shift, alt },
             })
         };
-        assert_eq!(key('=', true, false), Some(Command::ZoomIn));
-        assert_eq!(key('=', true, true), Some(Command::ZoomIn));
-        assert_eq!(key('+', true, true), Some(Command::ZoomIn));
-        assert_eq!(key('0', true, false), Some(Command::ResetZoom));
-        assert_eq!(key('-', true, false), Some(Command::GoBack));
-        assert_eq!(key('-', true, true), Some(Command::GoForward));
+        assert_eq!(key('=', true, false, false), Some(Command::ZoomIn));
+        assert_eq!(key('=', true, true, false), Some(Command::ZoomIn));
+        assert_eq!(key('+', true, true, false), Some(Command::ZoomIn));
+        assert_eq!(key('0', true, false, false), Some(Command::ResetZoom));
+        assert_eq!(key('-', true, false, false), Some(Command::ZoomOut));
+        assert_eq!(key('-', true, false, true), Some(Command::GoBack));
+        assert_eq!(key('-', true, true, false), Some(Command::GoForward));
+        assert_eq!(key('_', true, true, false), Some(Command::GoForward));
+        // Ctrl+_ is what a terminal without the Kitty protocol sends for Ctrl+/, so it stays
+        // Toggle Comment rather than zooming out.
+        assert_eq!(key('_', true, false, false), Some(Command::ToggleComment));
+        assert_eq!(key('/', true, false, false), Some(Command::ToggleComment));
+        assert_eq!(key('7', true, false, false), Some(Command::ToggleComment));
         // Typed plainly, they're text.
-        assert_eq!(key('=', false, false), None);
-        assert_eq!(key('0', false, false), None);
+        assert_eq!(key('=', false, false, false), None);
+        assert_eq!(key('-', false, false, false), None);
+        assert_eq!(key('0', false, false, false), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
-//! Zoom for an open file: Ctrl+= and Ctrl+0, the palette's View: Zoom In, Zoom Out and Reset
-//! Zoom, and Ctrl with the wheel set the words in front larger or smaller, in that tab only,
-//! as a browser zooms a page. Driven through the app and read off the drawn grid's paint.
+//! Zoom for an open file: Ctrl+=, Ctrl+- and Ctrl+0, the palette's View: Zoom In, Zoom Out and
+//! Reset Zoom, Ctrl with the wheel and the menu over the bar's "Zoom 125%" set the words in
+//! front larger or smaller, in that tab only, as a browser zooms a page. Driven through the
+//! app and read off the drawn grid's paint.
 
 use std::fs;
 use std::rc::Rc;
@@ -500,4 +501,238 @@ fn code_on_rows_the_terminals_height_only_zooms_out() {
     );
     app.run(Command::ZoomOut);
     assert_eq!(app.editors[0].zoom_shown(), 90);
+}
+
+fn key_with(app: &mut App, c: char, mods: Mods) {
+    app.handle(Event::Key(KeyEvent {
+        key: Key::Char(c),
+        mods,
+    }));
+}
+
+/// Ctrl+- zooms out, as in VS Code and browsers, and Ctrl+Alt+- goes back to where a jump
+/// left, VS Code's Go Back on Linux and Windows.
+#[test]
+fn ctrl_minus_zooms_the_file_out_and_ctrl_alt_minus_goes_back() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    ctrl(&mut app, '-');
+    assert_eq!(app.editors[0].zoom_shown(), 90);
+    let grid = screen(&app);
+    assert_eq!(run_of(&grid, "The quick").2, 90, "the words are smaller");
+    assert!(grid.text().contains("Zoom 90%"), "the bar says so");
+    ctrl(&mut app, '-');
+    assert_eq!(app.editors[0].zoom_shown(), 80);
+    ctrl(&mut app, '0');
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+
+    // Go to Line is a jump; Ctrl+Alt+- comes back from it and leaves the zoom alone.
+    let (_dir, mut app) = open("main.rs", CODE, Some(false));
+    let line = |app: &App| {
+        let editor = &app.editors[0];
+        let rope = editor.buffer.rope();
+        rope.char_to_line(editor.selections.primary().head)
+    };
+    ctrl(&mut app, 'l');
+    typed(&mut app, '3');
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    assert_eq!(line(&app), 2, "went to line 3");
+    let both = Mods {
+        ctrl: true,
+        alt: true,
+        ..Mods::default()
+    };
+    key_with(&mut app, '-', both);
+    assert_eq!(line(&app), 0, "back where the jump left");
+    assert_eq!(app.editors[0].zoom_shown(), 100, "and not zoomed");
+}
+
+/// The words a menu row is painted with: where to press it, in columns and rows with their
+/// fractions, its middle.
+fn menu_spot(grid: &Grid, label: &str) -> (f32, f32) {
+    grid.paint
+        .iter()
+        .find_map(|p| match p {
+            Paint::Text { x, y, text, .. } if text == label => {
+                Some((*x as f32 / UNIT as f32 + 0.5, *y as f32 / UNIT as f32 + 0.5))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{label:?} isn't painted"))
+}
+
+fn press_fine(app: &mut App, (x, y): (f32, f32)) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        app.handle(Event::Mouse(MouseEvent {
+            kind,
+            x: x as u16,
+            y: y as u16,
+            fine_x: x,
+            fine_y: y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// The rows of the menu that's open, if one is.
+fn menu_labels(app: &App) -> Option<Vec<String>> {
+    match &app.overlay {
+        super::Overlay::Menu(menu) => Some(menu.labels()),
+        _ => None,
+    }
+}
+
+/// Presses the bar's "Zoom 125%", where the bar drew it.
+fn press_bar_zoom(app: &mut App) {
+    let _ = screen(app);
+    let (at, end) = app.status_zoom().expect("the bar's zoom");
+    let y = app.size().1 - 1;
+    let x = f32::from(at + end) / 2.0;
+    press(app, (x, y));
+}
+
+/// The bar's "Zoom 125%" is a button: under the pointer it takes the hand and is lit in the
+/// words' colour, and a press opens a menu over it of Reset to 100% and every step, the one
+/// shown checked. Choosing 150% sets the tab there and the bar says so; Reset takes it back
+/// to 100% and the bar's zoom goes.
+#[test]
+fn the_bars_zoom_opens_a_menu_of_sizes() {
+    let (_dir, mut app) = open_in("note.md", PAGE, Some(false), 140);
+    // Rows tall enough for 150%: a row two of the terminal's lines tall.
+    app.set_measure(Rc::new(FontMeasure::new(10, 40).with_type_row(20)));
+    let most = app.editors[0].zoom_most();
+    assert!(most >= 150, "{most}");
+    ctrl(&mut app, '=');
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 125);
+    app.say("");
+    let grid = screen(&app);
+    assert!(grid.text().contains("Zoom 125%"));
+    let (at, end) = app.status_zoom().expect("a place on the bar");
+    let y = app.size().1 - 1;
+    // Under the pointer: a hand, and its words painted on their own, lit.
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Move,
+        x: at + 1,
+        y,
+        fine_x: f32::from(at) + 1.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+    assert_eq!(app.pointer(), "pointer");
+    let lit = screen(&app);
+    let words = lit.paint.iter().find_map(|p| match p {
+        Paint::Text { text, color, x, .. } if text == "Zoom 125%" => Some((*color, *x)),
+        _ => None,
+    });
+    let (color, right) = words.expect("the zoom's words painted on their own");
+    assert_eq!(color, app.theme.text.fg);
+    let right = right as f32 / UNIT as f32;
+    assert!(
+        right > f32::from(at) && right <= f32::from(end) + 0.01,
+        "{right} outside {at}..{end}"
+    );
+
+    press_bar_zoom(&mut app);
+    let labels = menu_labels(&app).expect("a menu");
+    assert_eq!(labels[0], "Reset to 100%");
+    let steps: Vec<String> = crate::zoom::STEPS.iter().map(|s| format!("{s}%")).collect();
+    assert_eq!(labels[1..], steps[..]);
+    let super::Overlay::Menu(menu) = &app.overlay else {
+        unreachable!()
+    };
+    assert!(menu.area().bottom() <= y, "over the bar, not on it");
+    assert!(menu.offers("150%") && menu.offers("Reset to 100%"));
+    let grid = screen(&app);
+    // The one shown is checked: the one check is beside 125%'s words, nearer them than any
+    // other row's.
+    let checks: Vec<f32> = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Icon {
+                icon: cellix_render::Icon::Check,
+                bounds,
+                ..
+            } => Some((bounds.y + bounds.h / 2) as f32 / UNIT as f32),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(checks.len(), 1, "one row checked");
+    let nearest = steps
+        .iter()
+        .min_by(|a, b| {
+            let off = |label: &str| (menu_spot(&grid, label).1 - checks[0]).abs();
+            off(a).total_cmp(&off(b))
+        })
+        .unwrap();
+    assert_eq!(nearest, "125%", "125% has the check");
+
+    press_fine(&mut app, menu_spot(&grid, "150%"));
+    assert!(menu_labels(&app).is_none(), "chosen, it closes");
+    assert_eq!(app.editors[0].zoom_shown(), 150);
+    app.say("");
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Zoom 150%"),
+        "the bar says the new size"
+    );
+    assert_eq!(run_of(&grid, "The quick").2, 150);
+
+    press_bar_zoom(&mut app);
+    let grid = screen(&app);
+    press_fine(&mut app, menu_spot(&grid, "Reset to 100%"));
+    assert_eq!(app.editors[0].zoom_shown(), 100);
+    app.say("");
+    let grid = screen(&app);
+    assert!(
+        !grid.text().contains("Zoom "),
+        "at 100% the bar has no zoom"
+    );
+    assert_eq!(app.status_zoom(), None);
+}
+
+/// A step larger than the rows hold is greyed and says so, and a press on it leaves the
+/// zoom as it was and the menu open; the keyboard walks the rest and Enter picks.
+#[test]
+fn a_step_past_what_the_rows_hold_is_greyed() {
+    let (_dir, mut app) = open("note.md", PAGE, Some(false));
+    // Airy rows hold a page's words to 125%.
+    assert_eq!(app.editors[0].zoom_most(), 125);
+    ctrl(&mut app, '=');
+    assert_eq!(app.editors[0].zoom_shown(), 110);
+    press_bar_zoom(&mut app);
+    let super::Overlay::Menu(menu) = &app.overlay else {
+        panic!("no menu")
+    };
+    for step in crate::zoom::STEPS {
+        let label = format!("{step}%");
+        assert_eq!(menu.offers(&label), step <= 125, "{label}");
+    }
+    let grid = screen(&app);
+    let says_why = grid
+        .paint
+        .iter()
+        .filter(|p| matches!(p, Paint::Text { text, .. } if text == super::zooming::TOO_LARGE))
+        .count();
+    assert_eq!(says_why, 1, "the first greyed step says why, once");
+    // Reset has its key at its end.
+    let keyed = grid
+        .paint
+        .iter()
+        .any(|p| matches!(p, Paint::Text { text, .. } if text == "Ctrl+0"));
+    assert!(keyed, "Reset shows Ctrl+0");
+    press_fine(&mut app, menu_spot(&grid, "150%"));
+    assert_eq!(app.editors[0].zoom_shown(), 110, "nothing changed");
+    assert!(menu_labels(&app).is_some(), "the menu stays open");
+
+    // The keyboard: Up from nothing goes round to the last row that can be picked.
+    app.handle(Event::Key(KeyEvent::plain(Key::Up)));
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    assert_eq!(app.editors[0].zoom_shown(), 125);
+    assert!(menu_labels(&app).is_none());
+    // And Esc closes it with nothing chosen.
+    press_bar_zoom(&mut app);
+    app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+    assert!(menu_labels(&app).is_none());
+    assert_eq!(app.editors[0].zoom_shown(), 125);
 }
