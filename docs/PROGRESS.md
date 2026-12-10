@@ -7658,3 +7658,9 @@ Unverified: a real Finder copy's types (not run, to leave the person's clipboard
 that Finder puts the icon there is from the long-known Preview "New from Clipboard" behaviour);
 a real Ghostty and kitty over a real SSH link; where the paste lands if focus moves while kitty
 asks to accept the file.
+
+## 2026-12-11: Release 0.33.3
+
+The person's second report of the day, a Finder-copied PNG pasted over SSH as its Mac path, was
+fixed as far as terminals allow and released on their standing word. Unverified: a real Finder copy
+in a real Ghostty and kitty over a real SSH link.

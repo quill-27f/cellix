@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.33.3] - 2026-12-11
+
+### Fixed
+- **A file copied in Finder and pasted over SSH.** It pasted as its path on your own computer, which doesn't exist on the server. A Finder copy puts the file's path and icon on the clipboard, never the picture inside it, so in Ghostty Cellix still pastes the path but says in the bar that it's on your computer and to open the picture and copy it. In kitty, Cellix fetches the file over the connection into `.cellix/pasted` and pastes its path on the server. The file's icon is never taken for the picture.
+- **Receive Files and Save to Local finish in kitty again.** With paste events on (kitty 0.44.1 and later), every reply of kitty's file transfer was read as a clipboard message, so both waited out their time and failed.
+
 ## [0.33.2] - 2026-12-11
 
 ### Fixed

@@ -1097,7 +1097,9 @@ show the same workspace at once; whichever typed into an agent last sets its siz
 
 Paste a picture from your own machine with Cmd+V in Ghostty 1.4 or kitty 0.44 and later: Cellix
 asks the terminal for it, saves it in `.cellix/pasted` and pastes its path, which is how Claude
-Code takes an image. Inside tmux or Zellij, and in other terminals, only text comes across; copy
+Code takes an image. A file copied in Finder carries only its path, not the picture: in kitty Cellix
+fetches it over the connection and pastes its path on the server; in Ghostty open the picture and
+copy it instead. Inside tmux or Zellij, and in other terminals, only text comes across; copy
 the file over with `scp` and paste its path. `CELLIX_PASTE_EVENTS=0` turns it off.
 
 In kitty, whole files cross the connection both ways, through kitty's own file transfer: right-click
