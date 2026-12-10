@@ -265,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 473
+SCENES_IN_ALL = 479
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3349,6 +3349,23 @@ with tempfile.TemporaryDirectory() as made:
     shoot("04-menu-page", [["right", 60, 12]], PAGE_FILE)
     shoot("05-menu-code", [["right", 60, 12]], CODE_FILE)
     shoot("06-menu-explorer", [["right", 12, 2]])
+    # More than one row chosen in the Explorer, as in VS Code: Ctrl with a press adds a row
+    # (docs and README.md apart, so two shapes), Shift with a press takes the rows from the
+    # one pressed last (one shape of three). A right click in the selection acts on all of it,
+    # and Delete asks once, saying how many; the scene stops at the question, since the
+    # project is every scene's.
+    tree_ctrl = [["click", *ON("Cargo.toml")], ["ctrl", *ON("docs")], ["ctrl", *ON("README.md")],
+                 ["move", 90, 30], ["wait", 0.5]]
+    tree_shift = [["click", *ON(".gitignore")], ["shift", *ON("README.md")], ["move", 90, 30],
+                  ["wait", 0.5]]
+    shoot("286-tree-select-ctrl", tree_ctrl, CODE_FILE)
+    shoot("287-tree-select-shift", tree_shift, CODE_FILE)
+    shoot("288-tree-select-menu", [*tree_shift, ["right", *ON("Cargo.toml")], ["until", "Paste Files"],
+                                   ["wait", 0.3]], CODE_FILE)
+    shoot("289-tree-select-delete", [*tree_shift, ["right", *ON("Cargo.toml")], ["until", "Paste Files"],
+                                     ["click", *ON("Delete")], ["wait", 0.4]], CODE_FILE, expect="Delete 3 items?")
+    shoot("290-tree-select-cells", tree_ctrl, CODE_FILE, env={"CELLIX_TIER": "cells"})
+    shoot("291-tree-select-light", tree_ctrl, CODE_FILE, background="eff1f5")
     shoot("07-menu-tab", [["wait", 1.0], ["right", 36, 0], ["wait", 0.3]], CODE_FILE)
     shoot("08-open-file", [["keys", CTRL("p")]], CODE_FILE)
     # A path as a chat or a compiler writes it: the file, and the line it will open at.

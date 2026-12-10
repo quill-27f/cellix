@@ -59,12 +59,19 @@ pub enum Action {
     NewFile(PathBuf),
     NewFolder(PathBuf),
     Rename(PathBuf),
-    Delete(PathBuf),
+    /// What's selected in the Explorer, one row or many, after one question.
+    Delete(Vec<PathBuf>),
     CopyPath(PathBuf),
     CopyRelativePath(PathBuf),
-    /// The Explorer's own clipboard: this file, copied or cut, and the folder to paste into.
+    /// The paths of the rows selected in the Explorer, one a line, whole or from the project.
+    CopyPaths {
+        paths: Vec<PathBuf>,
+        relative: bool,
+    },
+    /// The Explorer's own clipboard: the files selected, copied or cut, for a folder to
+    /// paste into.
     CopyFile {
-        path: PathBuf,
+        paths: Vec<PathBuf>,
         cut: bool,
     },
     PasteFiles(PathBuf),

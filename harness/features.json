@@ -10715,6 +10715,55 @@
     "title": "A pane stacked under the file goes back beside it on the window's left edge when Settings has it on the left",
     "test": "a_stacked_pane_goes_back_to_the_left",
     "passes": true
+  },
+  {
+    "id": "tree-select-ctrl",
+    "milestone": 15,
+    "title": "Ctrl with a press in the Explorer puts a row in the selection or takes it out without opening it, and every row chosen has the selection's wash, one shape a run, and on cells as its cells",
+    "test": "ctrl_click_chooses_rows_together_and_each_is_washed",
+    "passes": true
+  },
+  {
+    "id": "tree-select-shift",
+    "milestone": 15,
+    "title": "Shift with a press in the Explorer selects the rows from the one last pressed without Shift, both in, without opening a folder",
+    "test": "shift_click_selects_the_range_from_the_last_row_pressed",
+    "passes": true
+  },
+  {
+    "id": "tree-select-clear",
+    "milestone": 15,
+    "title": "Esc after a press in the Explorer, or a plain press, lets go of the rows chosen together",
+    "test": "esc_and_a_plain_click_let_go_of_the_rows_chosen_together",
+    "passes": true
+  },
+  {
+    "id": "tree-select-delete",
+    "milestone": 15,
+    "title": "Delete on a row in the Explorer's selection asks once, saying how many and naming them, and deletes them all",
+    "test": "delete_on_the_selection_deletes_every_row_after_one_question",
+    "passes": true
+  },
+  {
+    "id": "tree-select-right-click-outside",
+    "milestone": 15,
+    "title": "A right click on a row outside the Explorer's selection acts on that row alone and makes it the selection",
+    "test": "a_right_click_outside_the_selection_acts_on_that_row_alone",
+    "passes": true
+  },
+  {
+    "id": "tree-select-copy-paths",
+    "milestone": 15,
+    "title": "Copy Path and Copy Relative Path on the Explorer's selection copy a path a line",
+    "test": "copy_path_on_the_selection_copies_a_path_a_line",
+    "passes": true
+  },
+  {
+    "id": "tree-select-cut-paste",
+    "milestone": 15,
+    "title": "Cut File on the Explorer's selection and Paste Files on a folder moves every file chosen into it",
+    "test": "cut_and_paste_moves_every_selected_file_into_a_folder",
+    "passes": true
   }
 ]
 

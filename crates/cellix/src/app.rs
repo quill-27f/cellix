@@ -12,7 +12,7 @@ use std::sync::mpsc::Sender;
 
 use cellix_core::{Buffer, Selection, Workspace};
 use cellix_input::{
-    Command, Event, Format, Key, KeyEvent, MouseEvent, MouseKind, Vim, VimAction, VimMode,
+    Command, Event, Format, Key, KeyEvent, Mods, MouseEvent, MouseKind, Vim, VimAction, VimMode,
     simple_keymap,
 };
 use cellix_lang::Registry;
@@ -815,7 +815,8 @@ enum Choice {
     Cells(CellEdit),
     Save(Leaving),
     Discard(Leaving),
-    Delete(PathBuf),
+    /// The Explorer's selection, one row or many.
+    Delete(Vec<PathBuf>),
     /// Save over a change made on disk.
     Overwrite,
     /// Take the change made on disk, and lose the unsaved edits.
@@ -1165,6 +1166,13 @@ struct Confirm {
 /// The most of a file Copy File puts on the person's clipboard as text: OSC 52 carries it all
 /// at once, and some terminals and multiplexers drop what's much bigger.
 const CLIPBOARD_FILE_MOST: u64 = 1 << 20;
+
+/// The last part of a path, as a question about it names it.
+fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
 
 /// A file's text, for the person's clipboard, where it's text and small enough to go there.
 fn clipboard_text_of(path: &Path) -> Option<String> {
@@ -1681,6 +1689,9 @@ pub struct App {
     clipboard: String,
     /// The files copied or cut in the Explorer, waiting for a folder to paste into.
     file_clip: Option<crate::files::Clip>,
+    /// Whether the last press was on the Explorer's rows, so Esc lets go of its selection
+    /// there rather than meaning something to the file.
+    tree_pressed: bool,
     /// Text for the terminal's clipboard, sent with OSC 52 by the terminal loop.
     pub outgoing_clipboard: Option<String>,
     /// OSC 5113 packets and cancels for the terminal, written by its loop.
@@ -2151,6 +2162,7 @@ impl App {
             message: RefCell::new(String::new()),
             clipboard: String::new(),
             file_clip: None,
+            tree_pressed: false,
             outgoing_clipboard: None,
             outgoing_terminal: Vec::new(),
             transfer: crate::transfer::Transfer::default(),
@@ -8585,6 +8597,18 @@ impl App {
         if key.key == Key::Esc && self.cancel_drag() {
             return;
         }
+        // Esc lets go of rows chosen together in the Explorer, where it was pressed last, as
+        // it does in VS Code's tree, leaving the focused row.
+        if key.key == Key::Esc
+            && key.mods == Mods::default()
+            && self.tree_pressed
+            && matches!(self.overlay, Overlay::None)
+            && !self.pane_has_keyboard()
+            && !self.explorer.chosen.is_empty()
+        {
+            self.explorer.clear_chosen();
+            return;
+        }
         if self.box_clipboard(key) {
             return;
         }
@@ -9222,12 +9246,7 @@ impl App {
                 self.discarded |= leaving == Leaving::Quit;
                 self.leave(leaving);
             }
-            Choice::Delete(path) => {
-                if let Err(e) = self.workspace.delete(&path) {
-                    self.say(format!("Could not delete it: {e}"));
-                }
-                self.refresh_tree();
-            }
+            Choice::Delete(paths) => self.delete_paths(&paths),
             Choice::SaveReview(path) => self.write_review(&path),
             Choice::DeleteRole(path) => self.delete_role(&path),
             Choice::EndReview(slug) => self.end_review(&slug),
@@ -19554,6 +19573,12 @@ impl App {
             return;
         }
         let in_sidebar = self.sidebar_area().is_some_and(|a| a.contains(x, y));
+        if matches!(
+            mouse.kind,
+            MouseKind::Left | MouseKind::Right | MouseKind::Middle
+        ) {
+            self.tree_pressed = in_sidebar && self.sidebar_view == SidebarView::Explorer;
+        }
         // The sidebar's button at the start of the tabs is its own before any page's: Compass's
         // page, Settings and the setup page each took the press on it as one on themselves.
         let on_button = self.sidebar_button() && y == 0 && self.on_tabs_button(x);
@@ -19759,7 +19784,7 @@ impl App {
             MouseKind::Left if in_sidebar && self.on_explorer_header(y) => {
                 self.run(Command::SwitchBranch);
             }
-            MouseKind::Left if in_sidebar => self.click_explorer(y),
+            MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
             MouseKind::Left
                 if y == 1
                     && !in_sidebar
@@ -20195,51 +20220,101 @@ impl App {
     }
 
     fn open_explorer_menu(&mut self, x: u16, y: u16) {
-        let target = self.sidebar_area().and_then(|area| {
+        // VS Code's rule: a right click on a row that's in the selection acts on the whole
+        // selection, and on one outside it acts on that row alone, which becomes the selection.
+        let pressed = self.sidebar_area().and_then(|area| {
             let index = self.explorer.entry_at(area, y)?;
-            self.explorer.selected = Some(index);
+            if !self.explorer.is_chosen(index) {
+                self.explorer.choose_one(index);
+            } else {
+                self.explorer.selected = Some(index);
+            }
             Some(self.explorer.entries[index].path.clone())
         });
         let root = self.workspace.root().to_path_buf();
-        let target = target.unwrap_or_else(|| root.clone());
+        let targets = match &pressed {
+            Some(_) => self.explorer.selection(),
+            None => Vec::new(),
+        };
+        let target = pressed.unwrap_or_else(|| root.clone());
         let dir = if target.is_dir() {
             target.clone()
         } else {
             target.parent().unwrap_or(&root).to_path_buf()
         };
         let entry = target != root;
+        let one = targets.len() <= 1;
+        // Only regular files are copied yet: a folder among them is left out of the copy.
+        let files: Vec<PathBuf> = targets.iter().filter(|p| p.is_file()).cloned().collect();
+        let paths = if targets.is_empty() {
+            vec![target.clone()]
+        } else {
+            targets.clone()
+        };
+        // On many rows the menu says how many it acts on, so a press on one row of the
+        // selection plainly takes the rest with it.
+        let (delete, copy, cut) = match (targets.len(), files.len()) {
+            (0 | 1, 0 | 1) => (
+                "Delete".to_string(),
+                "Copy File".to_string(),
+                "Cut File".to_string(),
+            ),
+            (rows, 0 | 1) => (
+                format!("Delete {rows} Items"),
+                "Copy File".to_string(),
+                "Cut File".to_string(),
+            ),
+            (rows, n) => (
+                format!("Delete {rows} Items"),
+                format!("Copy {n} Files"),
+                format!("Cut {n} Files"),
+            ),
+        };
         let items = vec![
             MenuItem::new("New File", MenuAction::NewFile(dir.clone())),
             MenuItem::new("New Folder", MenuAction::NewFolder(dir.clone())),
             MenuItem::new("Rename", MenuAction::Rename(target.clone()))
                 .after_rule()
-                .when(entry),
-            MenuItem::new("Delete", MenuAction::Delete(target.clone())).when(entry),
+                .when(entry && one),
+            MenuItem::new(delete, MenuAction::Delete(targets.clone())).when(entry),
             MenuItem::new(
-                "Copy File",
+                copy,
                 MenuAction::CopyFile {
-                    path: target.clone(),
+                    paths: files.clone(),
                     cut: false,
                 },
             )
             .after_rule()
-            .when(target.is_file()),
+            .when(!files.is_empty()),
             MenuItem::new(
-                "Cut File",
+                cut,
                 MenuAction::CopyFile {
-                    path: target.clone(),
+                    paths: files.clone(),
                     cut: true,
                 },
             )
-            .when(target.is_file()),
+            .when(!files.is_empty()),
             MenuItem::new("Save to Local", MenuAction::Run(Command::SaveToLocal))
-                .when(target.is_file()),
+                .when(one && target.is_file()),
             MenuItem::new("Receive Files…", MenuAction::Run(Command::ReceiveFiles))
-                .when(target.is_dir()),
+                .when(one && target.is_dir()),
             MenuItem::new("Paste Files", MenuAction::PasteFiles(dir))
                 .when(self.file_clip.is_some()),
-            MenuItem::new("Copy Path", MenuAction::CopyPath(target.clone())).after_rule(),
-            MenuItem::new("Copy Relative Path", MenuAction::CopyRelativePath(target)),
+            MenuItem::new(
+                "Copy Path",
+                MenuAction::CopyPaths {
+                    paths: paths.clone(),
+                    relative: false,
+                },
+            )
+            .after_rule(),
+            MenuItem::new(
+                "Copy Relative Path",
+                MenuAction::CopyPaths {
+                    paths,
+                    relative: true,
+                },
+            ),
         ];
         self.show_menu((x, y), items);
     }
@@ -20644,7 +20719,10 @@ impl App {
         }
         self.show_explorer();
         self.show_sidebar = true;
-        self.explorer.selected = self.explorer.entries.iter().position(|e| e.path == path);
+        match self.explorer.entries.iter().position(|e| e.path == path) {
+            Some(index) => self.explorer.choose_one(index),
+            None => self.explorer.selected = None,
+        }
     }
 
     fn menu_action(&mut self, action: MenuAction) {
@@ -20844,24 +20922,15 @@ impl App {
                 let input = name(&target);
                 self.overlay = prompt("Rename", input, PromptAction::Rename(target));
             }
-            MenuAction::Delete(target) => {
-                self.overlay = Overlay::Confirm(Confirm {
-                    title: format!("Delete {}?", name(&target)),
-                    detail: "This can't be undone.".to_string(),
-                    buttons: vec![
-                        ("Delete", Choice::Delete(target)),
-                        ("Cancel", Choice::Cancel),
-                    ],
-                    selected: 1,
-                });
-            }
+            MenuAction::Delete(targets) => self.ask_delete(targets),
             MenuAction::CopyPath(path) => {
                 self.copy_text(path.display().to_string(), "Copied the path");
             }
             MenuAction::CopyRelativePath(path) => {
                 self.copy_text(self.relative(&path), "Copied the relative path");
             }
-            MenuAction::CopyFile { path, cut } => self.copy_file(path, cut),
+            MenuAction::CopyPaths { paths, relative } => self.copy_paths(&paths, relative),
+            MenuAction::CopyFile { paths, cut } => self.copy_files(paths, cut),
             MenuAction::PasteFiles(dir) => self.paste_files_into_checked(dir),
             MenuAction::Reveal(path) => self.reveal_in_sidebar(&path),
             MenuAction::OpenLink(address) => {
@@ -21462,14 +21531,25 @@ impl App {
         grid.glyph_in(at, tab.y, (Icon::Close, theme.tab.fg), "×", style);
     }
 
-    fn click_explorer(&mut self, y: u16) {
+    fn click_explorer(&mut self, y: u16, mods: Mods) {
         let Some(area) = self.sidebar_area() else {
             return;
         };
         let Some(index) = self.explorer.entry_at(area, y) else {
             return;
         };
-        self.explorer.selected = Some(index);
+        // As in VS Code: Ctrl (Cmd, where the terminal sends it) puts a row in the selection
+        // or takes it out, and Shift selects the rows from the last one pressed without it.
+        // Neither opens a file or a folder: the press is about what's selected.
+        if mods.ctrl {
+            self.explorer.toggle(index);
+            return;
+        }
+        if mods.shift {
+            self.explorer.extend_to(index);
+            return;
+        }
+        self.explorer.choose_one(index);
         let entry = self.explorer.entries[index].clone();
         if entry.is_dir {
             // A double click opens a folder, as one click does, rather than opening and
@@ -21499,13 +21579,118 @@ impl App {
             .map(|entry| entry.path.clone())
     }
 
-    /// Copies or cuts the file chosen in the Explorer, to paste into a folder there.
+    /// Copies or cuts the files selected in the Explorer, to paste into a folder there.
     fn copy_explorer_file(&mut self, cut: bool) {
-        let Some(path) = self.explorer_chosen() else {
+        let selection = self.explorer.selection();
+        if selection.is_empty() {
             self.say("Choose a file in the Explorer first");
             return;
+        }
+        let files: Vec<PathBuf> = selection.into_iter().filter(|p| p.is_file()).collect();
+        self.copy_files(files, cut);
+    }
+
+    /// Copies or cuts `paths`, the files of the Explorer's selection: one as `copy_file`
+    /// does, and several held together for one paste, the person's clipboard getting their
+    /// paths a line each, since a terminal's clipboard holds one text.
+    fn copy_files(&mut self, paths: Vec<PathBuf>, cut: bool) {
+        let [_, _, ..] = paths.as_slice() else {
+            match paths.into_iter().next() {
+                Some(path) => self.copy_file(path, cut),
+                None => self.say("Only regular files can be copied yet"),
+            }
+            return;
         };
-        self.copy_file(path, cut);
+        let count = paths.len();
+        let text = paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.file_clip = Some(crate::files::Clip { paths, cut });
+        self.clipboard.clone_from(&text);
+        self.outgoing_clipboard = Some(text);
+        self.say(if cut {
+            format!("Cut {count} files. Choose a folder and paste them there")
+        } else {
+            format!(
+                "Copied {count} files: paste them in a folder here; your clipboard has their paths"
+            )
+        });
+    }
+
+    /// Copy Path and Copy Relative Path on the Explorer's selection: a path a line.
+    fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
+        let text = paths
+            .iter()
+            .map(|p| {
+                if relative {
+                    self.relative(p)
+                } else {
+                    p.display().to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let note = match (paths.len(), relative) {
+            (1, false) => "Copied the path".to_string(),
+            (1, true) => "Copied the relative path".to_string(),
+            (n, false) => format!("Copied {n} paths"),
+            (n, true) => format!("Copied {n} relative paths"),
+        };
+        self.copy_text(text, &note);
+    }
+
+    /// Asks once before deleting what's selected in the Explorer, naming it, or how many.
+    fn ask_delete(&mut self, targets: Vec<PathBuf>) {
+        let (title, detail) = match targets.as_slice() {
+            [] => return,
+            [one] => (
+                format!("Delete {}?", file_name_of(one)),
+                "This can't be undone.".to_string(),
+            ),
+            many => {
+                let names: Vec<String> = many.iter().map(|p| file_name_of(p)).collect();
+                let shown = if names.len() > 4 {
+                    format!("{} and {} more", names[..3].join(", "), names.len() - 3)
+                } else {
+                    let (last, rest) = names.split_last().expect("more than one");
+                    format!("{} and {last}", rest.join(", "))
+                };
+                (
+                    format!("Delete {} items?", many.len()),
+                    format!("{shown}. This can't be undone."),
+                )
+            }
+        };
+        self.overlay = Overlay::Confirm(Confirm {
+            title,
+            detail,
+            buttons: vec![
+                ("Delete", Choice::Delete(targets)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 1,
+        });
+    }
+
+    /// Deletes `paths`, leaving out any inside a folder that's going too.
+    fn delete_paths(&mut self, paths: &[PathBuf]) {
+        let mut failed = Vec::new();
+        for path in paths {
+            let inside = paths.iter().any(|p| p != path && path.starts_with(p));
+            if inside || !path.exists() {
+                continue;
+            }
+            if let Err(e) = self.workspace.delete(path) {
+                failed.push(format!("{}: {e}", file_name_of(path)));
+            }
+        }
+        if !failed.is_empty() {
+            self.say(format!("Could not delete it: {}", failed.join("; ")));
+        }
+        self.explorer.chosen.clear();
+        self.refresh_tree();
     }
 
     fn copy_file(&mut self, path: PathBuf, cut: bool) {
@@ -26909,6 +27094,8 @@ mod table_typing_tests;
 mod theme_tests;
 #[cfg(test)]
 mod todos_tests;
+#[cfg(test)]
+mod tree_select_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]

@@ -3564,6 +3564,33 @@ doesn't answer that it has them (Ghostty 1.4 and kitty 0.44.1 do; others weren't
 paste events, so there a paste is text only and a picture can't cross. There, copy the file to
 the server (`scp`) or save it in the project and paste its path.
 
+### Choosing more than one row in the Explorer
+
+As in VS Code's tree (the user, 10 December 2026: "selecting multiple files folders from the
+tree not possible"): Ctrl with a press puts a row in the selection or takes it out, and Shift with
+a press selects the rows from the one last pressed without Shift to the one pressed, both in.
+Neither opens a file or a folder. A plain press leaves the row it's on alone in the selection, and
+opens it as before; Esc, while the tree was the last thing pressed, lets go of the rest and keeps
+the focused row. Cmd with a press counts as Ctrl where the terminal sends it as a modifier, which
+most macOS terminals don't for a mouse press (they keep Cmd+click for links); Ctrl+click is the
+one to rely on. The tree takes no keys of its own (Up and Down are the file's caret), so there's
+no Shift+Up or Shift+Down for it yet.
+
+Every row chosen has the selection's wash. Rows side by side are one shape, as VS Code joins
+them, not a stack of chips; with more than one row chosen, the focused one (where a Ctrl press was
+last) has a line round it in the accent. On the cell tier, which has no shapes, a chosen
+row's cells take the wash as their background.
+
+A right click on a row in the selection acts on all of it; on a row outside it, on that row alone,
+which becomes the selection (VS Code's rule). On a selection of more than one the menu says how many it takes (Delete 3 Items, Copy 2 Files), and Delete asks once,
+"Delete 3 items?", naming them (four at most, then "and so many more"), and deletes them all, a
+row inside a folder that's going too left to the folder. Copy File and Cut File hold every file
+chosen for one Paste Files, a folder among them left out since only regular files are copied yet;
+the person's clipboard gets their paths, a line each, since a terminal's clipboard holds one text.
+Copy Path and Copy Relative Path give a path a line. Rename, Save to Local and Receive Files are
+about one row, and greyed. Dragging rows onto a folder to move them isn't in the tree for one row
+either, so it isn't here: Cut File and Paste Files move them.
+
 ### Copy File and the person's clipboard
 
 Copy File (and Cut File) in the Explorer holds the file for Paste Files in a folder here, and also

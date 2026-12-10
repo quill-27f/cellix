@@ -15,7 +15,13 @@ const BRANCH_SIZE: u8 = 90;
 pub struct Explorer {
     pub entries: Vec<Entry>,
     pub top: usize,
+    /// The row in focus: the one a plain press chose, or the last one Ctrl or Shift pressed.
     pub selected: Option<usize>,
+    /// The rows chosen together with Ctrl and Shift, as VS Code's tree has them, by path so a
+    /// refresh keeps them. Empty while the selection is the focused row alone.
+    pub chosen: Vec<PathBuf>,
+    /// Where a Shift press's range starts: the row last pressed without Shift.
+    pub anchor: Option<PathBuf>,
     /// Git status letters by absolute path, with directories marked for what they hold.
     pub status: HashMap<PathBuf, char>,
 }
@@ -33,6 +39,93 @@ impl Explorer {
             .map(|e| e.path.clone());
         self.entries = entries;
         self.selected = selected.and_then(|p| self.entries.iter().position(|e| e.path == p));
+        // A chosen row that's gone, deleted or in a folder now closed, is chosen no longer.
+        let listed: std::collections::HashSet<&PathBuf> =
+            self.entries.iter().map(|e| &e.path).collect();
+        self.chosen.retain(|path| listed.contains(path));
+    }
+
+    /// What the selection is, in the tree's order: the rows chosen together, or the focused
+    /// row alone.
+    pub fn selection(&self) -> Vec<PathBuf> {
+        if self.chosen.is_empty() {
+            return self
+                .selected
+                .and_then(|i| self.entries.get(i))
+                .map(|e| vec![e.path.clone()])
+                .unwrap_or_default();
+        }
+        self.entries
+            .iter()
+            .filter(|e| self.chosen.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    /// Whether row `index` is in the selection, and so drawn with its wash.
+    pub fn is_chosen(&self, index: usize) -> bool {
+        if self.chosen.is_empty() {
+            return self.selected == Some(index);
+        }
+        self.entries
+            .get(index)
+            .is_some_and(|e| self.chosen.contains(&e.path))
+    }
+
+    /// A plain press: row `index` alone is the selection, and where a Shift range starts.
+    pub fn choose_one(&mut self, index: usize) {
+        self.selected = Some(index);
+        self.chosen.clear();
+        self.anchor = self.entries.get(index).map(|e| e.path.clone());
+    }
+
+    /// Ctrl with a press: row `index` goes into the selection, or out of it if it's there, and
+    /// has the focus either way.
+    pub fn toggle(&mut self, index: usize) {
+        let Some(path) = self.entries.get(index).map(|e| e.path.clone()) else {
+            return;
+        };
+        if self.chosen.is_empty() {
+            self.chosen = self.selection();
+        }
+        if let Some(at) = self.chosen.iter().position(|p| *p == path) {
+            self.chosen.remove(at);
+        } else {
+            self.chosen.push(path.clone());
+        }
+        // Ctrl on the last row chosen leaves nothing chosen, as in VS Code.
+        self.selected = (!self.chosen.is_empty()).then_some(index);
+        self.anchor = Some(path);
+    }
+
+    /// Shift with a press: the rows from the anchor to row `index`, both in, are the selection.
+    pub fn extend_to(&mut self, index: usize) {
+        if index >= self.entries.len() {
+            return;
+        }
+        let from = self
+            .anchor
+            .as_ref()
+            .and_then(|a| self.entries.iter().position(|e| e.path == *a))
+            .or(self.selected)
+            .unwrap_or(index);
+        if self.anchor.is_none() {
+            self.anchor = Some(self.entries[from].path.clone());
+        }
+        let (start, end) = (from.min(index), from.max(index));
+        self.chosen = self.entries[start..=end]
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        self.selected = Some(index);
+    }
+
+    /// Esc: the rows chosen together let go, leaving the focused one.
+    pub fn clear_chosen(&mut self) {
+        self.chosen.clear();
+        if let Some(i) = self.selected {
+            self.anchor = self.entries.get(i).map(|e| e.path.clone());
+        }
     }
 
     pub fn entry_at(&self, area: Rect, y: u16) -> Option<usize> {
@@ -94,21 +187,62 @@ impl Explorer {
                 color: theme.status.fg,
             });
         }
+        // The selection's wash, joined across rows chosen side by side, as VS Code's tree
+        // joins them, so they read as one block and not a stack of chips. Each row is the
+        // chip a lone row is, so a run's ends stand where a lone chip's do and the focused
+        // row's line fits them, and a band from one row's middle to the next fills the air
+        // between two chips: a shape over several rows isn't stood as a row's control is, and
+        // drawn so its ends were 3 px from the row's edges where a chip's are 6.
+        let first = area.y + HEADER_ROWS;
+        let rows = usize::from(area.bottom().saturating_sub(first));
+        for row in 0..rows {
+            if !self.is_chosen(self.top + row) {
+                continue;
+            }
+            let y = first + row as u16;
+            let line = Rect::new(area.x, y, area.w, 1);
+            grid.panel(
+                Bounds::inset(line, 0.4, 0.055),
+                18,
+                Some(theme.row_active),
+                None,
+            );
+            if row + 1 < rows && self.is_chosen(self.top + row + 1) {
+                let bridge = Bounds::cells(
+                    area.x as f32 + 0.4,
+                    y as f32 + 0.5,
+                    area.w as f32 - 0.8,
+                    1.0,
+                );
+                grid.panel(bridge, 0, Some(theme.row_active), None);
+            }
+        }
+        // With rows chosen together, the focused one has a line round it, as in VS Code, so
+        // it's plain where a Shift press ranges to and which row Ctrl last pressed.
+        let many = !self.chosen.is_empty();
         for (row, entry) in self.entries.iter().skip(self.top).enumerate() {
             let y = area.y + HEADER_ROWS + row as u16;
             if y >= area.bottom() {
                 break;
             }
-            let selected = self.selected == Some(self.top + row);
+            let selected = self.is_chosen(self.top + row);
             let hovered = hover.is_some_and(|h| h.1 == y && area.contains(h.0, h.1));
-            if selected || hovered {
-                let fill = if selected {
-                    theme.row_active
-                } else {
-                    theme.row_hover
-                };
-                let line = Rect::new(area.x, y, area.w, 1);
-                grid.panel(Bounds::inset(line, 0.4, 0.055), 18, Some(fill), None);
+            let line = Rect::new(area.x, y, area.w, 1);
+            if hovered && !selected {
+                grid.panel(
+                    Bounds::inset(line, 0.4, 0.055),
+                    18,
+                    Some(theme.row_hover),
+                    None,
+                );
+            }
+            if many && self.selected == Some(self.top + row) {
+                grid.panel(
+                    Bounds::inset(line, 0.4, 0.055),
+                    18,
+                    None,
+                    Some(theme.accent),
+                );
             }
             let status = self.status.get(&entry.path).copied();
             let style = match status {
@@ -184,6 +318,13 @@ impl Explorer {
                     style,
                     90,
                 );
+            }
+            // The cell tier has no shapes: a chosen row's cells take the wash themselves.
+            if selected && measure.in_cells() {
+                grid.set_style(line, |cell| Style {
+                    bg: theme.row_active,
+                    ..cell
+                });
             }
         }
     }

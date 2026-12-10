@@ -7479,3 +7479,27 @@ pane's sheet edge, the narrow Settings page's section tabs unevenly spaced, and 
 on a 100-column status bar's second row.
 Unverified: a real terminal (the tour's stands in for it), the cell tier only through the App
 test, and how it merges with the Settings icon moving to the foot bar.
+
+## 2026-12-10: More than one row in the Explorer
+
+The person: "Selecting multiple files folders from the tree not possible - it should be similar
+to VS code." Ctrl+click puts a row in the selection or takes it out, Shift+click selects the
+range from the row last pressed without Shift, and neither opens anything; a plain click and
+Esc (after a press in the tree) leave one row. Every chosen row has the wash, rows side by side
+joined into one shape, the focused one outlined in the accent; on cells the rows' cells take
+the wash. A right click in the selection acts on all of it, outside it on that row alone (VS
+Code's rule), and the menu then names how many: Delete 3 Items (one question, naming them),
+Copy and Cut n Files (one paste moves them all), Copy Path and Copy Relative Path a line each.
+Rename, Save to Local and Receive Files grey out for many. Tests in `app/tree_select_tests.rs`;
+tour scenes 286 to 291.
+
+The ui-expert's review: a run's ends stood 3 px from the row's edges where a lone chip's
+stand 6, so the focus outline didn't fit (fixed: each row is the chip and a band joins them);
+the outline was the pale focus grey in the dark theme (now the accent); the menu didn't say it
+acts on several (it names how many now). Left: the menu opens at the pointer and covers part
+of the selection (the menu rule everywhere); the outline is a hairline, not 2 device pixels;
+the light theme's icons are faint on the wash and the dark wash is faint (both were so before).
+Not done, since the tree has neither for one row: dragging rows onto a folder (Cut and Paste
+move them), and Shift+Up/Down (the tree takes no keys). Unverified: Cmd+click, which most macOS
+terminals keep for links and don't send; the cell tier's look in a real terminal (the tour's
+terminal can't picture cells; the test reads the cells' colour).
