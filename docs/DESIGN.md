@@ -3602,6 +3602,28 @@ knows nothing of the replies, so Cellix puts them back together from the keys cr
 them, as it does a Windows paste; with the Kitty keyboard protocol on in those terminals, a real
 Esc or Alt+] can't be taken for one. `CELLIX_PASTE_EVENTS=0` leaves pastes as plain text.
 
+A file copied in Finder (Cmd+C on the file, not the picture opened) isn't a picture on the
+clipboard: the Mac keeps the file's address, its name as text and its icon, never what's in it
+(the person, 11 December 2026: "when I copy the file and paste it's pasted as its path rather
+than the file itself"). Ghostty lists that as `text/plain` (the path, shell-escaped),
+`text/uri-list` (a `file://` address) and `image/tiff`, which is the icon: Ghostty's
+`NSPasteboard+Extension.swift` maps the pasteboard's types through UTType, and the system makes
+a TIFF of an icon put there as `com.apple.icns`. kitty on a Mac lists `text/plain` (the paths, a
+line each), `text/local-path-list` and the same icon. So a file list is never read as a picture.
+Over SSH, where those paths aren't paths here, the list is read: in kitty, each file is fetched
+by its path with kitty's file transfer (as Receive Files does, the person accepting it in the
+terminal) into `.cellix/pasted` under its own name, spaces closed up, and its path here is
+pasted. Anywhere else the path is pasted as the terminal would have, and the bar says it's a
+path on the person's computer and to open the picture and copy it (or copy a screenshot, which
+crosses as a picture; or `scp`). A copied file that is here too, and any copied file run
+locally, pastes as its path as before.
+
+Both the clipboard's messages and kitty's file transfer's (`ESC ] 5113 ;`) are read from the keys
+crossterm makes of them, and a kind ruled out by a byte stays out: both starts end in `;`, and
+up to 0.33.1 a transfer's reply checked a byte at a time against both came out as the
+clipboard's wherever paste events were on, so in kitty from 0.44.1 Receive Files and Save to
+Local waited out their 30 s and failed.
+
 What other setups can't do: tmux and Zellij don't pass paste events on, and a terminal that
 doesn't answer that it has them (Ghostty 1.4 and kitty 0.44.1 do; others weren't checked) gets no
 paste events, so there a paste is text only and a picture can't cross. There, copy the file to

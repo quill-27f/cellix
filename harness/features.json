@@ -10834,6 +10834,27 @@
     "title": "A path an agent names from its own folder (a worktree it started in, or one it moved to since) opens from there, as well as from the project's",
     "test": "a_document_named_from_an_agents_own_folder_opens",
     "passes": true
+  },
+  {
+    "id": "copied-file-path-over-ssh",
+    "milestone": 15,
+    "title": "A file copied in Finder and pasted over SSH in Ghostty: its file list is read, never its icon; the path is pasted as Ghostty would and the bar says it's on the person's computer and what crosses instead; a copied file that's here pastes as its path",
+    "test": "a_file_copied_on_the_terminals_machine_pastes_its_path_and_says_it_isnt_here",
+    "passes": true
+  },
+  {
+    "id": "copied-file-fetched-in-kitty",
+    "milestone": 15,
+    "title": "A file copied in Finder and pasted over SSH in kitty is fetched by its path with kitty's file transfer into .cellix/pasted, and its path here is pasted",
+    "test": "a_file_copied_on_the_terminals_machine_is_fetched_and_pasted_in_kitty",
+    "passes": true
+  },
+  {
+    "id": "transfer-with-paste-events",
+    "milestone": 15,
+    "title": "kitty's file transfer replies are read as the transfer's with paste events on (kitty 0.44.1+), not as clipboard messages, so Receive Files and Save to Local finish there",
+    "test": "a_transfer_message_is_the_transfers_with_paste_events_on",
+    "passes": true
   }
 ]
 

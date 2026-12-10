@@ -482,6 +482,97 @@ fn a_picture_pasted_from_the_terminals_clipboard_lands_in_the_project() {
     );
 }
 
+/// Waits for `path` to hold what `done` accepts, and gives it.
+#[cfg(unix)]
+fn wait_file(path: &Path, done: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if done(&text) {
+            return text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} holds {text:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A picture's file copied in Finder and pasted into Cellix over SSH in Ghostty. Ghostty lists
+/// what the Mac's clipboard has for it (its NSPasteboard mapping): the path as text, the file
+/// as a `text/uri-list`, and the file's icon as TIFF. Not what's in the file: so the icon is
+/// never taken for it, the path is pasted as Ghostty would have, and since that path is on the
+/// person's Mac and not here, the bar says so and what does cross. A copied file that is here
+/// pastes as its path, said nothing of.
+#[test]
+#[cfg(unix)]
+fn a_file_copied_on_the_terminals_machine_pastes_its_path_and_says_it_isnt_here() {
+    let dir = project();
+    let has_them = (b"\x1b[?5522$p".to_vec(), b"\x1b[?5522;2$y".to_vec());
+    let env = [
+        ("TERM", Path::new("xterm-ghostty")),
+        ("SSH_CONNECTION", Path::new("10.0.0.1 50000 10.0.0.2 22")),
+    ];
+    let answers = Arc::new(Mutex::new(vec![has_them]));
+    let mut screen = Screen::start_full(
+        dir.path(),
+        &["hello.txt"],
+        &env,
+        (Colour::default(), answers),
+    );
+    screen.wait_for("hello from a file");
+    wait_written(&mut screen, b"\x1b[?5522h");
+
+    // Over SSH the file list is read, never the icon.
+    screen.send(&paste_offer(
+        "text/plain text/uri-list image/tiff",
+        "copied",
+    ));
+    wait_written(
+        &mut screen,
+        b"\x1b]5522;type=read:pw=Y29waWVk:name=UGFzdGUgZXZlbnQ=;dGV4dC91cmktbGlzdA==\x1b\\",
+    );
+    let tiff_read = b"aW1hZ2UvdGlmZg==";
+    let asked = |screen: &Screen| {
+        let all = screen.all.lock().unwrap();
+        all.windows(tiff_read.len()).any(|w| w == tiff_read)
+    };
+    assert!(!asked(&screen), "the icon was asked for");
+    screen.send(&paste_data(
+        "text/uri-list",
+        b"file:///Users/nobody-here/Desktop/my%20shot.png\r\n",
+    ));
+    screen.wait_for("That's a path on your computer: open the picture and copy it");
+    screen.send(b"\x13"); // Ctrl+S
+    let file = dir.path().join("hello.txt");
+    let text = wait_file(&file, |text| text.contains("my\\ shot.png"));
+    assert_eq!(
+        text,
+        "/Users/nobody-here/Desktop/my\\ shot.pnghello from a file\n"
+    );
+
+    // One that's here too, such as on a shared disk, is pasted as its path and nothing said.
+    let here = dir.path().join("here shot.png");
+    std::fs::write(&here, b"\x89PNG\r\n\x1a\n").unwrap();
+    screen.send(&paste_offer("text/plain text/uri-list image/tiff", "again"));
+    wait_written(
+        &mut screen,
+        b"\x1b]5522;type=read:pw=YWdhaW4=:name=UGFzdGUgZXZlbnQ=;dGV4dC91cmktbGlzdA==\x1b\\",
+    );
+    let address = format!(
+        "file://{}\r\n",
+        here.display().to_string().replace(' ', "%20")
+    );
+    screen.send(&paste_data("text/uri-list", address.as_bytes()));
+    screen.send(b"\x13"); // Ctrl+S
+    let escaped = here.display().to_string().replace(' ', "\\ ");
+    let text = wait_file(&file, |text| text.contains(&escaped));
+    assert!(text.starts_with("/Users/nobody-here"), "{text}");
+    assert!(!asked(&screen), "the icon was asked for");
+}
+
 /// Where `text` starts on screen, as the column and row, counting from one, that a terminal
 /// reports a press at: on the last row that says it, a wide letter taking two columns.
 #[cfg(unix)]

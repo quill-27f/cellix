@@ -7632,3 +7632,29 @@ doesn't send with a press and which Ghostty may take for its own links.
 The person reported that a document an agent wrote didn't open from its output though the hand
 showed; the fix was released at once on their standing word. Open question for them: which key
 they held (Ctrl assumed; a plain click or Cmd would be another matter).
+
+## 2026-12-11: A file copied in Finder and pasted over SSH
+
+The person, over SSH in Ghostty on a Mac: "when I copy the file and paste it's pasted as its
+path rather than the file itself (within Ghostty a png file copy)". What a Finder copy offers:
+Ghostty's source (`macos/Sources/Helpers/Extensions/NSPasteboard+Extension.swift`) lists
+`text/plain` (the escaped path), `text/uri-list` (a `file://` address) and whatever UTType maps
+of the rest; a private, named pasteboard on this Mac given a file URL, its name and an icon as
+`com.apple.icns`, as Finder writes them, showed the system adds `public.tiff`, so Ghostty lists
+`image/tiff`, the icon (4 MB of it), and no `image/png`. kitty's Cocoa code lists `text/plain`
+(the paths, a line each), `text/local-path-list` and the same. The picture's bytes never cross,
+so: a file list is never read as a picture; over SSH it's read by its list. In kitty each file is
+fetched by its path with the file transfer into `.cellix/pasted` and its path here pasted; in
+Ghostty and elsewhere the path is pasted as before and the bar says "That's a path on your
+computer: open the picture and copy it" (short enough beside an open file's details). A copied
+file that's here, and any run locally, pastes as before. Tests: `clipboard` unit test of the
+kinds and the list's parsing, a PTY test as Ghostty, and one in `tests/transfer.rs` as kitty,
+whose simulated terminal now answers paste events over SSH and reads paths under a stand-in Mac
+home. That test found an older bug: with paste events on, the OSC reader took every kitty file
+transfer reply (`ESC ] 5113 ;`) for a clipboard message, since a byte was checked against both
+starts afresh and both end in `;`; so in kitty 0.44.1+ Receive Files and Save to Local timed
+out. A ruled-out kind now stays out (`a_transfer_message_is_the_transfers_with_paste_events_on`).
+Unverified: a real Finder copy's types (not run, to leave the person's clipboard alone:
+that Finder puts the icon there is from the long-known Preview "New from Clipboard" behaviour);
+a real Ghostty and kitty over a real SSH link; where the paste lands if focus moves while kitty
+asks to accept the file.

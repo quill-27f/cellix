@@ -787,6 +787,8 @@ impl Osc {
         };
         let starts: [(Msg, &[Sent; 7]); 2] =
             [(Msg::Clipboard, &OSC_START), (Msg::Transfer, &OSC_XFER)];
+        // A kind already ruled out stays out: both starts end in `;`, so a transfer's message,
+        // checked a byte at a time against both, once came out as the clipboard's.
         let survivors: Vec<(Msg, &[Sent; 7])> = starts
             .into_iter()
             .filter(|(kind, prefix)| {
@@ -794,7 +796,8 @@ impl Osc {
                     Msg::Clipboard => self.on,
                     Msg::Transfer => self.transfer_on,
                 };
-                open && self.matched + bytes.len() <= prefix.len()
+                open && self.kind.is_none_or(|narrowed| narrowed == *kind)
+                    && self.matched + bytes.len() <= prefix.len()
                     && prefix[self.matched..self.matched + bytes.len()] == bytes[..]
             })
             .collect();
@@ -1403,6 +1406,10 @@ pub fn run(options: Options) -> io::Result<()> {
     // The terminal's answers that come after their questions' waits, never keys.
     let mut replies = cellix_term::Replies::default();
     let mut clipboard = cellix_term::clipboard::Reader::default();
+    // Whether the read under way is of files copied on the terminal's machine, which over SSH
+    // are read by their list, since their paths there aren't paths here.
+    let mut reading_files = false;
+    let remote = crate::pane::over_ssh();
     let mut redraw = true;
     let mut shape = None;
     // A paste on Windows that the console handed over in parts.
@@ -1832,14 +1839,29 @@ pub fn run(options: Options) -> io::Result<()> {
                         spaces.app_mut().transfer_message(&body);
                         continue;
                     }
-                    use cellix_term::clipboard::{Pasted, choose, read_request};
+                    use cellix_term::clipboard::{
+                        Pasted, choose, copied_files, copied_paths, read_request,
+                    };
                     match clipboard.take(&body) {
-                        // A paste: what to read of it is asked for with its password.
+                        // A paste: what to read of it is asked for with its password. Files
+                        // copied on the terminal's machine are read by their list over SSH,
+                        // or where there's no text, so they're taken as files and not text.
                         Some(Pasted::Offer { types, password }) => {
-                            if let Some(mime) = choose(&types) {
+                            let files = copied_files(&types);
+                            let mime = files.filter(|_| remote).or_else(|| choose(&types));
+                            // Here, kitty's text of them pastes as it always has.
+                            reading_files = files.is_some()
+                                && mime == files
+                                && (remote || mime == Some("text/uri-list"));
+                            if let Some(mime) = mime {
                                 write!(out, "{}", read_request(mime, password.as_deref()))?;
                                 out.flush()?;
                             }
+                        }
+                        Some(Pasted::Data { mime, bytes }) if reading_files => {
+                            reading_files = false;
+                            let paths = copied_paths(&mime, &bytes);
+                            spaces.app_mut().paste_copied_files(paths);
                         }
                         Some(Pasted::Data { mime, bytes }) if mime.starts_with("text/") => {
                             let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -1850,6 +1872,7 @@ pub fn run(options: Options) -> io::Result<()> {
                         }
                         // Nothing pastes then, so how to have plain pastes back is said.
                         Some(Pasted::Refused(why)) => {
+                            reading_files = false;
                             spaces.app_mut().say(format!(
                                 "The terminal didn't hand over the clipboard ({why}): \
                                  CELLIX_PASTE_EVENTS=0 pastes as before"
@@ -2510,6 +2533,32 @@ mod tests {
         let (messages, keys) = osc_messages(&mut Osc::new(false), sent_as_keys(two, false));
         assert!(messages.is_empty());
         assert!(keys > 0);
+    }
+
+    /// A file transfer's message is the transfer's with paste events on too, as in kitty from
+    /// 0.44.1: both starts end in `;`, and checked a byte at a time against both, `ESC ] 5113 ;`
+    /// once came out as the clipboard's, so Receive Files and Save to Local never heard the
+    /// terminal. A clipboard message beside it is still the clipboard's.
+    #[test]
+    fn a_transfer_message_is_the_transfers_with_paste_events_on() {
+        let said = "\x1b]5113;ac=status;id=cellix;st=T0s=\x1b\\\x1b]5522;type=read:status=OK\x1b\\";
+        for on in [false, true] {
+            for split in [false, true] {
+                let mut osc = Osc::new(on);
+                osc.transfer_on = true;
+                let mut kinds = Vec::new();
+                for event in sent_as_keys(said, split) {
+                    if let Took::Message(kind, body) = osc.take(event) {
+                        kinds.push((kind, body));
+                    }
+                }
+                let mut want = vec![(Msg::Transfer, "ac=status;id=cellix;st=T0s=".to_string())];
+                if on {
+                    want.push((Msg::Clipboard, "type=read:status=OK".to_string()));
+                }
+                assert_eq!(kinds, want, "paste events {on}, split {split}");
+            }
+        }
     }
 
     /// What reaches Cellix of keys read in one go, as the loop takes them: through the

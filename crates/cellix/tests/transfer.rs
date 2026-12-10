@@ -13,6 +13,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 const WAIT: Duration = Duration::from_secs(60);
 const ID: &str = "cellix";
+/// Where the simulated terminal's machine has its home, as a Mac names it: a path there isn't
+/// one on the machine Cellix runs on, as over SSH, and the terminal reads it from `local`.
+const THEIR_HOME: &str = "/Users/nobody-here/";
 
 type Input = Arc<Mutex<Box<dyn Write + Send>>>;
 type Screen = Arc<Mutex<vt100::Parser>>;
@@ -38,6 +41,8 @@ struct Seen {
     bytes: Vec<u8>,
     written: Option<PathBuf>,
     cancelled: bool,
+    /// Everything Cellix wrote, for what never shows on screen, such as a clipboard read.
+    raw: Vec<u8>,
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -78,6 +83,16 @@ type Started = (Child, Shared<Seen>, Screen, Input, portable_pty::PtyPair);
 /// Starts Cellix in a PTY whose other end is a kitty-like terminal, with `local` where the
 /// terminal puts what it receives.
 fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
+    start_full(remote, local, mode, &[], false)
+}
+
+/// Starts Cellix over SSH, as the environment says, in a kitty that has paste events (the
+/// Kitty clipboard protocol, mode 5522), on the files `args` name.
+fn start_pasting(remote: &Path, local: &Path, mode: Mode, args: &[&str]) -> Started {
+    start_full(remote, local, mode, args, true)
+}
+
+fn start_full(remote: &Path, local: &Path, mode: Mode, args: &[&str], ssh: bool) -> Started {
     let pty = native_pty_system()
         .openpty(PtySize {
             rows: 30,
@@ -88,7 +103,14 @@ fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
         .unwrap();
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
     command.cwd(remote);
+    command.args(args);
     command.env("TERM", "xterm-kitty");
+    if ssh {
+        command.env("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22");
+    } else {
+        command.env_remove("SSH_CONNECTION");
+        command.env_remove("SSH_TTY");
+    }
     command.env("SHELL", "/bin/sh");
     // Personal Compass notifications alter the space available for transfer status.
     command.env("HOME", local);
@@ -112,11 +134,16 @@ fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
                 break;
             }
             let read = &buf[..n];
+            seen_w.lock().unwrap().raw.extend_from_slice(read);
             // The terminal's start-up answers: its colour and attributes, and a cursor place.
+            // Over SSH it's one with paste events, and says so before its attributes.
             if read.windows(5).any(|w| w == b"]11;?") {
+                let paste_events: &[u8] = if ssh { b"\x1b[?5522;2$y" } else { b"" };
                 let mut input = input_w.lock().unwrap();
                 let _ = input
-                    .write_all(b"\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?62c")
+                    .write_all(b"\x1b]11;rgb:0000/0000/0000\x1b\\")
+                    .and_then(|()| input.write_all(paste_events))
+                    .and_then(|()| input.write_all(b"\x1b[?62c"))
                     .and_then(|()| input.flush());
             }
             if read.windows(4).any(|w| w == b"\x1b[6n") {
@@ -175,7 +202,12 @@ fn start(remote: &Path, local: &Path, mode: Mode) -> Started {
                         if let Some(name) = packets.get("n") {
                             let path = text(name);
                             if matches!(mode, Mode::Receive | Mode::ReceiveFail) {
-                                let bytes = std::fs::read(&path).unwrap_or_default();
+                                // The terminal's own machine: its home is `local` here.
+                                let at = match path.strip_prefix(THEIR_HOME) {
+                                    Some(rest) => local.join(rest),
+                                    None => PathBuf::from(&path),
+                                };
+                                let bytes = std::fs::read(&at).unwrap_or_default();
                                 let named = Path::new(&path)
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
@@ -511,4 +543,122 @@ fn a_failed_receive_writes_nothing() {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     assert!(leftovers.is_empty(), "no temporary: {leftovers:?}");
+}
+
+/// Writes to Cellix as the terminal.
+fn send(input: &Input, bytes: &[u8]) {
+    let mut input = input.lock().unwrap();
+    let _ = input.write_all(bytes).and_then(|()| input.flush());
+}
+
+/// Waits for Cellix to have written `what` to the terminal.
+fn wait_written(seen: &Shared<Seen>, what: &[u8]) {
+    let deadline = Instant::now() + WAIT;
+    while !seen
+        .lock()
+        .unwrap()
+        .raw
+        .windows(what.len())
+        .any(|w| w == what)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "never wrote {:?}",
+            String::from_utf8_lossy(what)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A file copied in Finder and pasted into Cellix over SSH in kitty. kitty on a Mac lists
+/// what its clipboard has for it (its Cocoa clipboard code): the path as text, a
+/// `text/local-path-list`, and the file's icon as TIFF. Cellix reads the path, never the icon,
+/// and fetches the file by it with kitty's file transfer, as Receive Files does, into the
+/// project's pasted folder; then pastes its path here, which an agent can open. The bytes come
+/// from the transfer's packets, read by the terminal at its end.
+#[test]
+#[cfg(unix)]
+fn a_file_copied_on_the_terminals_machine_is_fetched_and_pasted_in_kitty() {
+    let remote = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(remote.path().join("notes.txt"), "hello from a file\n").unwrap();
+    let mut picture = b"\x89PNG\r\n\x1a\n".to_vec();
+    picture.extend(binary());
+    std::fs::write(local.path().join("my shot.png"), &picture).unwrap();
+    // Its path on the person's Mac, which isn't a path here.
+    let source = format!("{THEIR_HOME}my shot.png");
+    assert!(!Path::new(&source).exists());
+    let (_child, seen, screen, input, _pty) =
+        start_pasting(remote.path(), local.path(), Mode::Receive, &["notes.txt"]);
+    wait_for(&screen, "hello from a file");
+    wait_written(&seen, b"\x1b[?5522h");
+
+    // The person pastes: kitty lists the kinds, with a one-time password.
+    let pw = b64(b"copied");
+    let offer = format!(
+        "\x1b]5522;type=read:status=OK:pw={pw}\x1b\\\x1b]5522;type=read:status=DATA:mime=Lg==:pw={pw};{}\x1b\\\x1b]5522;type=read:status=DONE:pw={pw}\x1b\\",
+        b64(b"text/plain text/local-path-list image/tiff\n")
+    );
+    send(&input, offer.as_bytes());
+    // Its text, which kitty serves as the paths, is asked for with the password.
+    let read_text = format!(
+        "\x1b]5522;type=read:pw={pw}:name={};{}\x1b\\",
+        b64(b"Paste event"),
+        b64(b"text/plain")
+    );
+    wait_written(&seen, read_text.as_bytes());
+    let data = format!(
+        "\x1b]5522;type=read:status=OK\x1b\\\x1b]5522;type=read:status=DATA:mime={};{}\x1b\\\x1b]5522;type=read:status=DONE\x1b\\",
+        b64(b"text/plain"),
+        b64(source.as_bytes())
+    );
+    send(&input, data.as_bytes());
+
+    // The terminal sends the file; it lands in the pasted folder under its name, spaces closed.
+    let deadline = Instant::now() + WAIT;
+    while !contents(&screen).contains("fetched from your computer") {
+        if Instant::now() > deadline {
+            let seen = seen.lock().unwrap();
+            let tail = &seen.raw[seen.raw.len().saturating_sub(3000)..];
+            panic!(
+                "never fetched:\n{}\npackets: {:?}\nwrote last: {}",
+                contents(&screen),
+                seen.packets,
+                String::from_utf8_lossy(tail)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let kept = remote.path().join(".cellix/pasted/my-shot.png");
+    let got = std::fs::read(&kept).expect("the fetched file");
+    assert_eq!(digest(&got), digest(&picture), "the same bytes");
+    assert_eq!(
+        std::fs::read_to_string(remote.path().join(".cellix/pasted/.gitignore")).unwrap(),
+        "*\n"
+    );
+    let tiff_read = b64(b"image/tiff");
+    let raw = seen.lock().unwrap().raw.clone();
+    assert!(
+        !raw.windows(tiff_read.len())
+            .any(|w| w == tiff_read.as_bytes()),
+        "the icon was asked for"
+    );
+
+    // Its path here was pasted where the caret was.
+    send(&input, b"\x13"); // Ctrl+S
+    let file = remote.path().join("notes.txt");
+    let deadline = Instant::now() + WAIT;
+    let text = loop {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if text.contains("my-shot.png") || Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let (path, rest) = text
+        .split_once("my-shot.png")
+        .unwrap_or_else(|| panic!("no path pasted: {text:?}"));
+    assert_eq!(rest, "hello from a file\n");
+    assert!(path.ends_with("/.cellix/pasted/"), "{text}");
+    assert!(Path::new(&format!("{path}my-shot.png")).is_file(), "{text}");
 }

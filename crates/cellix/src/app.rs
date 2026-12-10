@@ -1369,6 +1369,33 @@ fn is_image(path: &Path) -> bool {
 /// Where pasted pictures are kept: Cellix's own notes in the project, ignored by git.
 pub const PASTED: &str = ".cellix/pasted";
 
+/// Files copied on the person's machine, coming over kitty's file transfer to be pasted.
+struct FetchingPasted {
+    /// Their paths on the person's machine still to fetch, in order.
+    waiting: std::collections::VecDeque<String>,
+    /// Where those already here were written.
+    got: Vec<PathBuf>,
+}
+
+/// Where a file fetched for a paste is written in `folder`: under its own name with any
+/// spaces closed up, as a dropped picture is kept, and a number after it if that's taken.
+fn fetch_target(folder: &Path, name: &str) -> PathBuf {
+    let name = name.split_whitespace().collect::<Vec<_>>().join("-");
+    let named = Path::new(&name);
+    let stem = named.file_stem().unwrap_or_default().to_string_lossy();
+    let ending = named
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let mut target = folder.join(&name);
+    let mut n = 2;
+    while target.exists() {
+        target = folder.join(format!("{stem}-{n}{ending}"));
+        n += 1;
+    }
+    target
+}
+
 /// Writes a pasted picture into `folder` as `pasted-<time>.png` or the like, and says where.
 /// `ignored` keeps the folder out of git, as Cellix's own notes are.
 fn keep_pasted(folder: &Path, bytes: &[u8], mime: &str, ignored: bool) -> io::Result<PathBuf> {
@@ -1716,6 +1743,9 @@ pub struct App {
     pub outgoing_terminal: Vec<String>,
     /// A file going to or coming from the terminal, kitty's OSC 5113.
     transfer: crate::transfer::Transfer,
+    /// Files copied on the person's machine and pasted here, being fetched by kitty's file
+    /// transfer one at a time, to be pasted by their paths here once all have come.
+    fetching_pasted: Option<FetchingPasted>,
     ticks: u32,
     review: Option<Review>,
     /// The Task page, kept while something else is in front so it comes back where it was.
@@ -2188,6 +2218,7 @@ impl App {
             outgoing_clipboard: None,
             outgoing_terminal: Vec::new(),
             transfer: crate::transfer::Transfer::default(),
+            fetching_pasted: None,
             ticks: 0,
             review: None,
             task_page: None,
@@ -6301,6 +6332,113 @@ impl App {
                 ));
             }
             Err(e) => self.say(format!("Could not keep the pasted picture: {e}")),
+        }
+    }
+
+    /// Files copied in the person's file manager (a Finder copy, say) and pasted, by their
+    /// paths on the machine they were copied on: the clipboard has those, and the file's icon,
+    /// but not what's in it. Where those paths are here too, they're pasted as they are, as
+    /// any terminal pastes a copied file. Over SSH they aren't: in kitty, whose file transfer
+    /// can fetch a file by its path there, each is fetched into the project's pasted folder,
+    /// with the person's consent, and then pasted by its path here. Anywhere else the path is
+    /// pasted as the terminal would have, and the bar says what does cross.
+    pub fn paste_copied_files(&mut self, paths: Vec<String>) {
+        use cellix_term::clipboard::shell_escaped;
+        if paths.is_empty() {
+            return;
+        }
+        let joined = |paths: &[String]| {
+            let escaped: Vec<String> = paths.iter().map(|p| shell_escaped(p)).collect();
+            escaped.join(" ")
+        };
+        if paths.iter().all(|path| Path::new(path).exists()) {
+            self.paste(&joined(&paths));
+            return;
+        }
+        if crate::transfer::supported() {
+            self.fetching_pasted = Some(FetchingPasted {
+                waiting: paths.into(),
+                got: Vec::new(),
+            });
+            self.fetch_next_pasted();
+            return;
+        }
+        self.paste(&joined(&paths));
+        let pictures = paths.iter().all(|path| {
+            let path = Path::new(path);
+            let ext = path.extension().and_then(|e| e.to_str());
+            let ext = ext.map(str::to_ascii_lowercase);
+            is_image(path) || matches!(ext.as_deref(), Some("tif" | "tiff" | "heic"))
+        });
+        // Short enough for the bar beside an open file's details, about 60 columns: what
+        // works, the likeliest first. A screenshot copied crosses too, as a picture does.
+        let (what, which) = match paths.len() {
+            1 => ("That's a path", "the picture"),
+            _ => ("Those are paths", "each picture"),
+        };
+        self.say(if pictures {
+            format!("{what} on your computer: open {which} and copy it")
+        } else {
+            format!("{what} on your computer: scp it here, or use kitty")
+        });
+    }
+
+    /// Asks the terminal for the next file of a paste, into the project's pasted folder.
+    fn fetch_next_pasted(&mut self) {
+        let Some(fetch) = &mut self.fetching_pasted else {
+            return;
+        };
+        let Some(local) = fetch.waiting.pop_front() else {
+            let got = std::mem::take(&mut fetch.got);
+            self.fetching_pasted = None;
+            let shown: Vec<String> = got
+                .iter()
+                .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
+                .collect();
+            self.paste(&shown.join(" "));
+            let folder = self.relative(&self.workspace.root().join(PASTED));
+            let names: Vec<String> = got
+                .iter()
+                .filter_map(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect();
+            self.say(format!(
+                "Pasted {}, fetched from your computer into {folder}",
+                names.join(", ")
+            ));
+            return;
+        };
+        let folder = self.workspace.root().join(PASTED);
+        let ready = std::fs::create_dir_all(&folder).and_then(|()| {
+            let ignore = folder.join(".gitignore");
+            if ignore.exists() {
+                Ok(())
+            } else {
+                std::fs::write(&ignore, "*\n")
+            }
+        });
+        if let Err(e) = ready {
+            self.fetching_pasted = None;
+            self.say(format!("Couldn't make {PASTED} for the pasted file: {e}"));
+            return;
+        }
+        let name = Path::new(&local)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let target = fetch_target(&folder, &name);
+        match self.transfer.receive(local, target, false) {
+            Ok(()) => {
+                self.poll_transfer();
+                self.say(format!(
+                    "Fetching {name} from your computer to paste: accept it in your terminal. \
+                     Esc cancels"
+                ));
+            }
+            Err(why) => {
+                self.fetching_pasted = None;
+                self.say(format!("{why}, so the copied file wasn't pasted"));
+            }
         }
     }
 
@@ -22025,6 +22163,23 @@ impl App {
         let Some(outcome) = self.transfer.take_outcome() else {
             return;
         };
+        // A file fetched for a paste: the next one is asked for, or all are pasted.
+        if let Some(fetch) = &mut self.fetching_pasted {
+            if let crate::transfer::Outcome::Received { path } = outcome {
+                fetch.got.push(path);
+                self.explorer.refresh(&self.workspace);
+                self.fetch_next_pasted();
+                return;
+            }
+            self.fetching_pasted = None;
+            let why = match outcome {
+                crate::transfer::Outcome::Declined => "The terminal's user declined".to_string(),
+                crate::transfer::Outcome::Failed(why) => format!("The file transfer failed: {why}"),
+                _ => "The file transfer was cancelled".to_string(),
+            };
+            self.say(format!("{why}, so the copied file wasn't pasted"));
+            return;
+        }
         match outcome {
             crate::transfer::Outcome::Sent { files } => self.say(format!(
                 "Sent {files} file{} to your terminal, which saves it where it asks",
