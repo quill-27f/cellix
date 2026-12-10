@@ -1169,7 +1169,9 @@ takes the hand over a link you can open — with Ctrl held on a page or in a ter
 comment's card, where a plain click opens it. Right-click a
 link, on a page, in code, in a comment or in a terminal's output, for **Open Link** and **Copy
 Link**: Copy Link copies where it goes (a Markdown link's target, not its words), through your
-terminal's clipboard. A `file:line` a terminal prints has **Open File** and **Copy Path**. Set
+terminal's clipboard. A `file:line` a terminal prints has **Open File** and **Copy Path**, and Ctrl+click
+opens a file an agent names in its output, one it has just written too, from the agent's own folder
+or the project's; the hand shows only where there's a file to open. Set
 `browser` in the settings file to use another command first, such as
 [terminal-browser](https://github.com/zenbu-labs/terminal-browser). If that fails, the
 system's browser takes over. An agent shows you a page the same way with `cellix open <url>`.

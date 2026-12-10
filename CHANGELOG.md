@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.33.2] - 2026-12-11
+
+### Fixed
+- **A file an agent names in its output opens when you Ctrl+click it.** The hand showed over any word, but the click needed a file, and a path at the end of a sentence kept its full stop, so `docs/plan.md.` opened nothing. Now the hand shows only over a path whose file is there, a file the agent wrote a moment ago included. A path is looked up from the agent's own folder (a worktree, a subfolder, a shell after `cd`) and then the project's. A trailing full stop, curly quotes and a table's `│` end a path, and `file.md:2` opens at line 2.
+
 ## [0.33.1] - 2026-12-10
 
 Zooming a file out from the keyboard, and choosing its size from the bar.

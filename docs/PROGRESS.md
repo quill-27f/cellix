@@ -7626,3 +7626,9 @@ not from a worktree entered mid-session unless the process moved); a path Claude
 itself onto the next row with an indent (not the terminal's soft wrap) is still read as two
 words; a real Ghostty window; and that the person held Ctrl, not Cmd, which a terminal
 doesn't send with a press and which Ghostty may take for its own links.
+
+## 2026-12-11: Release 0.33.2
+
+The person reported that a document an agent wrote didn't open from its output though the hand
+showed; the fix was released at once on their standing word. Open question for them: which key
+they held (Ctrl assumed; a plain click or Cmd would be another matter).
