@@ -2662,6 +2662,10 @@ pub struct Dock {
     pub icons_air: Cell<u16>,
     /// Whether the tabs start flush, under the file's, with no line beside them.
     pub tabs_flush: Cell<bool>,
+    /// Whether the pane stands at the window's left (Settings' Side pane), beside the file or
+    /// maximized, where the button that hides it stands at the top right, not in its row.
+    pub on_left: Cell<bool>,
+
     /// Rows the pane was dragged to, standing under the file.
     pub height: Option<u16>,
     /// When the hint on moving a page wider than the pane showed, and whether it's done
@@ -4366,6 +4370,10 @@ impl Dock {
             // The size of the icons at the top right, which it stands among.
             crate::toolbar::draw_icon(grid, (icon, ACTION_ICON), button, fg, theme.tab);
         }
+        // With the pane at the window's left the button stands at the top right instead.
+        if self.on_left.get() {
+            return;
+        }
         // Drawn last, over any tabs that reach this far, so it can always be found.
         let hide = Rect::new(
             area.right().saturating_sub(HIDE_WIDTH),
@@ -4400,6 +4408,7 @@ impl Dock {
         } else {
             Icon::HidePane
         };
+
         crate::toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, fg, theme.tab);
     }
 }

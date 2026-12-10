@@ -221,6 +221,7 @@ const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
 const QUIT_SIDE: f32 = 1.3;
 /// What the corner's button says while the side pane is hidden.
 const SHOW_PANE_TIP: &str = "Show Side Pane";
+const HIDE_PANE_TIP: &str = "Hide pane. What runs here keeps running.";
 /// Columns kept for tabs beside them, in the pane and over the file. A window with less goes
 /// without them, sooner than move them somewhere else.
 const PANE_TABS_ROOM: u16 = 14;
@@ -715,9 +716,9 @@ enum Landing {
     Show(usize),
     /// Among the side pane's tabs.
     PaneTabs(usize),
-    /// The side pane under the file, or back on the right.
+    /// The side pane under the file, or back beside it, on the side Settings has it.
     Under,
-    Right,
+    Beside,
     Nowhere,
 }
 
@@ -5193,14 +5194,73 @@ impl App {
         !self.measure.in_cells()
     }
 
-    /// The rail down the left edge, where the views are on a terminal without pictures.
+    /// The rail down the left edge, where the views are on a terminal without pictures: the
+    /// window's left edge, or the pane's right where that stands at the left.
     fn rail(&self) -> Rect {
-        let width = if self.compact() || self.views_on_top() {
+        let height = self.size.1.saturating_sub(1);
+        Rect::new(self.frame_left(), 0, self.rail_width(), height)
+    }
+
+    /// How many columns the activity rail takes, wherever it stands.
+    pub fn rail_width(&self) -> u16 {
+        if self.compact() || self.views_on_top() {
             0
         } else {
             ACTIVITY_WIDTH_CELLS
-        };
-        Rect::new(0, 0, width, self.size.1.saturating_sub(1))
+        }
+    }
+
+    /// Whether Settings' Side pane puts the pane at the window's left.
+    pub(crate) fn pane_side_left(&self) -> bool {
+        crate::settings::side_pane_name(self.settings.side_pane.as_deref()) == "left"
+    }
+
+    /// Whether the side pane stands at the window's left now: chosen there, open, and beside
+    /// the file. Under the file, or with the window to itself, it stands where it does on the
+    /// right, since there's no side to it.
+    pub(crate) fn pane_on_left(&self) -> bool {
+        self.pane_side_left() && self.dock.open && self.maximized.is_none() && !self.dock_under()
+    }
+
+    /// The sidebar's width where it stands beside the file, not as a drawer over it.
+    fn sidebar_beside(&self) -> Option<u16> {
+        if self.maximized.is_some() || self.compact() || self.crowded() {
+            return None;
+        }
+        // Review uses the explorer's width: side-by-side code needs it more. Source Control
+        // stays, since it's what the diff was opened from.
+        let beside = self.review.is_none() || self.sidebar_view == SidebarView::Source;
+        (self.show_sidebar && beside).then(|| self.sidebar_width())
+    }
+
+    /// A column of the frame between the pane at the left and the file, where neither the
+    /// rail nor the sidebar stands between them to part the two sheets.
+    fn left_gap(&self) -> u16 {
+        u16::from(
+            self.pane_side_left() && self.rail_width() == 0 && self.sidebar_beside().is_none(),
+        )
+    }
+
+    /// The columns the frame takes across the window, the rail and the sidebar beside the
+    /// file, wherever they stand: what the file and the pane share the rest of.
+    fn frame_width(&self) -> u16 {
+        self.rail_width() + self.sidebar_beside().unwrap_or(0) + self.left_gap()
+    }
+
+    /// The pane's width beside the file.
+    fn pane_width(&self) -> u16 {
+        self.dock
+            .width_in(self.size.0.saturating_sub(self.frame_width()))
+    }
+
+    /// Where the frame starts: the window's left edge, or the pane's right where that stands
+    /// at the left, the rail and the sidebar after it.
+    fn frame_left(&self) -> u16 {
+        if self.pane_on_left() {
+            self.pane_width()
+        } else {
+            0
+        }
     }
 
     /// Where the views are: the rail, or the top row of the sidebar. With the sidebar closed
@@ -5344,17 +5404,15 @@ impl App {
                 let height = self.size.1.saturating_sub(1);
                 let (right, bottom) = match self.dock_area() {
                     Some(dock) if self.dock_under() => (self.size.0, dock.y),
+                    Some(_) if self.pane_on_left() => (self.size.0, height),
                     Some(dock) => (dock.x, height),
                     None => (self.size.0, height),
                 };
                 Rect::new(left, 0, right.saturating_sub(left), bottom)
             });
         }
-        // Review uses the explorer's width: side-by-side code needs it more. Source Control
-        // stays, since it's what the diff was opened from.
-        let beside = self.review.is_none() || self.sidebar_view == SidebarView::Source;
-        (self.show_sidebar && beside)
-            .then(|| Rect::new(activity.right(), 0, self.sidebar_width(), activity.h))
+        self.sidebar_beside()
+            .map(|width| Rect::new(activity.right(), 0, width, activity.h))
     }
 
     /// Every sidebar's width, Review's list's too: a quarter of the window within its bounds,
@@ -5378,7 +5436,7 @@ impl App {
         };
         self.size
             .0
-            .saturating_sub(self.rail().w + crate::dock::MIN_MAIN + pane)
+            .saturating_sub(self.rail_width() + crate::dock::MIN_MAIN + pane)
             .max(SIDEBAR_MIN_WIDTH)
     }
 
@@ -5452,14 +5510,20 @@ impl App {
     }
 
     /// Where the main area starts. A drawer stands over the file and pushes nothing, so the
-    /// main area starts at the rail, as it does with the sidebar closed.
+    /// main area starts at the rail, as it does with the sidebar closed. With the pane at the
+    /// left and nothing of the frame after it, a column of the frame parts the two sheets.
     fn main_left(&self) -> u16 {
+        let gap = if self.pane_on_left() {
+            self.left_gap()
+        } else {
+            0
+        };
         if self.in_drawer() {
-            return self.rail().right();
+            return self.rail().right() + gap;
         }
         match self.sidebar_frame() {
             Some(area) => area.right(),
-            None => self.rail().right(),
+            None => self.rail().right() + gap,
         }
     }
 
@@ -5472,6 +5536,9 @@ impl App {
         match self.dock_area() {
             Some(dock) if self.dock_under() => {
                 Rect::new(x, 0, self.size.0.saturating_sub(x), dock.y)
+            }
+            Some(_) if self.pane_on_left() => {
+                Rect::new(x, 0, self.size.0.saturating_sub(x), height)
             }
             dock => Rect::new(
                 x,
@@ -5489,7 +5556,7 @@ impl App {
         if self.maximized.is_some() {
             return false;
         }
-        let room = self.size.0.saturating_sub(self.main_left());
+        let room = self.size.0.saturating_sub(self.frame_width());
         let chosen = self.dock.open && self.dock.under;
         (chosen || self.dock.too_narrow(room)) && self.size.1 > STACK_HEIGHT
     }
@@ -5521,7 +5588,10 @@ impl App {
         // The same place whatever's open, so a second click finds the same icon.
         let wide =
             ACTION_WIDTH * PANE_ACTIONS.len() as u16 + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
-        let pane = self.dock_area().filter(|_| !self.dock_under());
+        // With the pane at the left, the icons stand over the file's tabs.
+        let pane = self
+            .dock_area()
+            .filter(|_| !self.dock_under() && !self.pane_on_left());
         let least = pane.map_or(self.main_area().x + FILE_TABS_ROOM, |pane| {
             pane.x + PANE_TABS_ROOM
         });
@@ -5539,11 +5609,19 @@ impl App {
     /// it shows, so there's always something in view that brings the pane back. Docked, the
     /// panel's own toggle does that.
     fn show_pane(&self) -> Option<Rect> {
-        if self.dock.open || self.docked() {
+        if self.docked() || (self.dock.open && !self.pane_toggle_in_corner()) {
             return None;
         }
         let last = self.pane_actions().last()?.0;
         Some(Rect::new(last.right() + ACTION_MARGIN, 0, PANE_CLOSE, 1))
+    }
+
+    /// Whether the button that hides the pane stands at the top right, where the one that
+    /// shows it does, rather than at the end of the pane's row: with the pane at the window's
+    /// left, beside it or maximized, where its row's end is beside the sidebar's own button
+    /// and far from the corner the icons keep.
+    fn pane_toggle_in_corner(&self) -> bool {
+        self.pane_side_left() && self.dock.open && !self.dock_under()
     }
 
     /// Docked beside a chat there's no room for five icons at the top right. They lead the
@@ -5617,7 +5695,9 @@ impl App {
     /// panels' icons when docked. Where it reaches the window's right edge it ends a column
     /// short of it, so the button that hides the pane keeps clear of the corner.
     fn title_of(&self, area: Rect) -> Rect {
-        let end = if area.right() >= self.size.0 {
+        // At the window's left, its row ends at the sheet's edge, where the corner's air is
+        // kept as at the window's right.
+        let end = if area.right() >= self.size.0 || self.pane_on_left() {
             ACTION_END.min(area.w)
         } else {
             0
@@ -5709,11 +5789,18 @@ impl App {
             } else {
                 theme.activity.fg
             };
-            let icon = if self.dock.under {
+            // The window with the side the pane comes back on in outline, or with the pane at
+            // the left showing, that side filled.
+            let icon = if self.dock.open {
+                Icon::HidePaneLeft
+            } else if self.dock.under {
                 Icon::Panel
+            } else if self.pane_side_left() {
+                Icon::ShowPaneLeft
             } else {
                 Icon::ShowPane
             };
+
             let mark = Rect::new(cell.x, cell.y, 2, 1);
             toolbar::draw_icon(grid, (icon, ACTION_ICON), mark, color, ground);
         }
@@ -11934,6 +12021,15 @@ impl App {
         (env, launch)
     }
 
+    /// The side of the window the pane stands at beside the file, as said to the person.
+    fn pane_side_word(&self) -> &'static str {
+        if self.pane_side_left() {
+            "left"
+        } else {
+            "right"
+        }
+    }
+
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
         let left = self.main_left();
@@ -11951,8 +12047,13 @@ impl App {
             let room = self.size.0.saturating_sub(left);
             return Some(Rect::new(left, height - rows, room, rows));
         }
-        let width = self.dock.width_in(self.size.0.saturating_sub(left));
-        (width > 0).then(|| Rect::new(self.size.0 - width, 0, width, height))
+        let width = self.pane_width();
+        let x = if self.pane_on_left() {
+            0
+        } else {
+            self.size.0 - width
+        };
+        (width > 0).then(|| Rect::new(x, 0, width, height))
     }
 
     /// How far into the pane's first column its sheet starts, where there are pictures:
@@ -12008,7 +12109,8 @@ impl App {
         if !std::mem::replace(&mut self.pane_explained, true) {
             // It has the keyboard as it starts, so the way back is what's said.
             self.say(format!(
-                "Typing goes to {name}, on the right. Click the file or press Ctrl+` to switch"
+                "Typing goes to {name}, on the {}. Click the file or press Ctrl+` to switch",
+                self.pane_side_word()
             ));
         }
     }
@@ -12899,7 +13001,8 @@ impl App {
     fn corner_frame(&self, wide: u16) -> (u16, u16) {
         let width = wide.min(self.size.0.saturating_sub(4));
         let x = self.size.0.saturating_sub(width + 2);
-        match self.dock_area() {
+        // The pane at the left leaves the corner to the file.
+        match self.dock_area().filter(|_| !self.pane_on_left()) {
             Some(dock) if !self.dock_under() && x + width > dock.x => {
                 if dock.w >= 40 {
                     (dock.x + 1, dock.w.saturating_sub(2))
@@ -13763,11 +13866,6 @@ impl App {
         self.measure.clone()
     }
 
-    /// How many columns the activity rail takes.
-    pub fn rail_width(&self) -> u16 {
-        self.rail().w
-    }
-
     /// Opens the folder finder: suggestions first, and the folders inside a path as it's
     /// typed, with Tab to go into one and Enter to open it as a workspace.
     fn find_folder(&mut self) {
@@ -13810,7 +13908,10 @@ impl App {
     /// column is kept as air, as the half column before the sheet's other edge is.
     fn session_size(&self) -> Option<(u16, u16)> {
         let screen = self.dock_screen()?;
-        let air = u16::from(!self.measure.in_cells() && screen.right() >= self.size.0);
+        // At the window's left, its last column is as far from the sheet's edge as at the
+        // window's right it is from the corner.
+        let edge = screen.right() >= self.size.0 || self.pane_on_left();
+        let air = u16::from(!self.measure.in_cells() && edge);
         Some((screen.w.saturating_sub(air).max(1), screen.h))
     }
 
@@ -13833,8 +13934,11 @@ impl App {
     /// the width or height that asks for: the pane keeps its least and the file its own.
     fn dock_landing(&mut self, x: u16, y: u16) -> (u16, u16) {
         let under = self.dock_under();
+        let left = self.pane_on_left();
         let asked = if under {
             self.size.1.saturating_sub(y + 1)
+        } else if left {
+            x
         } else {
             self.size.0.saturating_sub(x)
         };
@@ -13847,7 +13951,11 @@ impl App {
         let pointer = if under { y } else { x };
         let edge = self
             .dock_area()
-            .map_or(pointer, |area| if under { area.y } else { area.x });
+            .map_or(pointer, |area| match (under, left) {
+                (true, _) => area.y,
+                (false, true) => area.right(),
+                (false, false) => area.x,
+            });
         (self.dock.width, self.dock.height) = was;
         (edge, asked)
     }
@@ -13862,7 +13970,12 @@ impl App {
             return;
         };
         let under = self.dock_under();
-        let edge = if under { area.y } else { area.x };
+        let left = self.pane_on_left();
+        let edge = match (under, left) {
+            (true, _) => area.y,
+            (false, true) => area.right(),
+            (false, false) => area.x,
+        };
         let at = self.dock_guide.map_or(edge, |(landing, _)| landing);
         let accent = self.theme.accent;
         if !self.measure.in_cells() {
@@ -13883,6 +13996,8 @@ impl App {
                 .map(|x| (x, at, "─"))
                 .collect()
         } else {
+            // At the left, in the pane's last column, as at the right it's in its first.
+            let at = if left { at.saturating_sub(1) } else { at };
             (area.y..area.bottom().min(height))
                 .map(|y| (at, y, "│"))
                 .collect()
@@ -13933,7 +14048,14 @@ impl App {
             let on_strip = self.action_at(x, y).is_some();
             return !on_strip && x >= area.x && (y + 1 == area.y || empty_title);
         }
-        (x == area.x || x + 1 == area.x) && y > area.y && y < area.bottom()
+        // At the window's left the line is the pane's right edge: its last column, or the
+        // first after it.
+        let edge = if self.pane_on_left() {
+            area.right()
+        } else {
+            area.x
+        };
+        (x == edge || x + 1 == edge) && y > area.y && y < area.bottom()
     }
 
     /// Asks to close a tab of the pane, checking first if that would stop something.
@@ -13995,9 +14117,12 @@ impl App {
             }
             if self.dock_under() {
                 self.dock.height = Some(self.size.1.saturating_sub(y + 1));
+            } else if self.pane_on_left() {
+                self.dock.width = Some(x);
             } else {
                 self.dock.width = Some(self.size.0.saturating_sub(x));
             }
+
             self.fit_dock();
             return true;
         }
@@ -14152,7 +14277,9 @@ impl App {
                 match hit {
                     Some(TabHit::Pick) => self.show_pane_tabs(),
                     Some(TabHit::Maximize) => self.toggle_maximized(Maximized::Pane),
-                    Some(TabHit::Hide) => self.run(Command::CloseDock),
+                    Some(TabHit::Hide) if !self.pane_toggle_in_corner() => {
+                        self.run(Command::CloseDock)
+                    }
                     Some(TabHit::Tab(index)) => {
                         self.dock.active = Some(index);
                         self.dock.focused = true;
@@ -14172,7 +14299,8 @@ impl App {
                         self.dock.focused = false;
                     }
                     Some(TabHit::CloseView(view)) => self.dock.close_view(view),
-                    None => {}
+                    // With the pane at the left its button is at the top right.
+                    Some(TabHit::Hide) | None => {}
                 }
             }
             return true;
@@ -15001,17 +15129,19 @@ impl App {
             .iter()
             .filter(|(cell, _, command, _)| {
                 let top_right = !docked || *command == Command::TogglePanel;
-                top_right && cell.x >= area.x && cell.y == area.y
+                top_right && cell.x >= area.x && cell.x < area.right() && cell.y == area.y
             })
             .map(|(cell, ..)| cell.x)
             .min();
-        let end = held.map_or(area.right().saturating_sub(PANE_CLOSE), |x| {
-            x - ACTION_MARGIN
-        });
+        // With the pane at the left its button stands at the top right, not at its row's end.
+        let corner = self.pane_toggle_in_corner();
+        let close = if corner { ACTION_MARGIN } else { PANE_CLOSE };
+        let end = held.map_or(area.right().saturating_sub(close), |x| x - ACTION_MARGIN);
         self.dock.tabs_end.set(end);
         let air = if held.is_some() { ACTION_MARGIN } else { 0 };
         self.dock.icons_air.set(air);
         self.dock.tabs_flush.set(self.dock_under());
+        self.dock.on_left.set(corner);
         let maximized = self.maximized == Some(Maximized::Pane);
         // A line under the pane's tabs and the icons after them, as the file's tabs and the
         // views have: beside the file the three are level, one line across the window's top.
@@ -20922,6 +21052,12 @@ impl App {
             Control::InterfaceSize(size) => {
                 note = self.set_interface_size(size);
             }
+            Control::SidePane(side) => {
+                self.settings.side_pane = Some(side.to_string());
+                // The pane has other columns now, and a program in it another width.
+                self.fit_dock();
+                note = store("side_pane", side.into());
+            }
             Control::SmoothScroll => {
                 let on = self.settings.smooth_scroll == Some(false);
                 self.settings.smooth_scroll = Some(on);
@@ -21976,7 +22112,7 @@ impl App {
         let main = self.main_area();
         let mut bands = vec![main.x, main.right()];
         if let Some(area) = self.dock_area().filter(|_| !self.dock_under()) {
-            bands.push(area.x);
+            bands.extend([area.x, area.right()]);
         }
         for (pane, index) in self.panes.iter().enumerate() {
             let area = self.pane_area(pane);
@@ -22091,7 +22227,10 @@ impl App {
             self.raise_sidebar_heading(grid, painted, area);
         }
         self.draw_dock(grid);
-        if !drawer_over_main {
+        // A crowded window's drawer stops at the pane's edge, so the pane's column of the
+        // frame still shows: painted as the pane's sheet, it stood as a band of the sheet's
+        // colour past the pane's round corners.
+        if !drawer_over_main || self.crowded() {
             self.draw_sheets(grid);
         }
         // From here every way out draws the sheets' edges after what's on them, and then
@@ -22133,7 +22272,9 @@ impl App {
                 interface_size: crate::settings::interface_size_percent(
                     self.settings.interface_size,
                 ),
+                side_pane: crate::settings::side_pane_name(self.settings.side_pane.as_deref()),
                 keymap: &keymap,
+
                 smooth_scroll,
                 motion: self.settings.motion != Some(false),
                 minimap,
@@ -22436,8 +22577,12 @@ impl App {
                 f32::from(y) - TOOLTIP_HEIGHT,
             )),
             Overlay::None if self.show_pane().is_some_and(|cell| cell.contains(x, y)) => {
-                let left = self.size.0 as f32 - wide(SHOW_PANE_TIP) - 0.5;
-                Some((SHOW_PANE_TIP, left, 1.2))
+                let name = if self.dock.open {
+                    HIDE_PANE_TIP
+                } else {
+                    SHOW_PANE_TIP
+                };
+                Some((name, self.size.0 as f32 - wide(name) - 0.5, 1.2))
             }
             Overlay::None if self.action_at(x, y).is_some() => {
                 let actions = self.pane_actions();
@@ -22450,12 +22595,16 @@ impl App {
                 })
             }
             Overlay::None
-                if self.dock_area().map(|a| self.title_of(a)).is_some_and(|a| {
-                    y == a.y && x + PANE_CLOSE_REACH >= a.right() && x < a.right()
-                }) =>
+                if !self.pane_toggle_in_corner()
+                    && self.dock_area().map(|a| self.title_of(a)).is_some_and(|a| {
+                        y == a.y && x + PANE_CLOSE_REACH >= a.right() && x < a.right()
+                    }) =>
             {
-                let name = "Hide pane. What runs here keeps running.";
-                Some((name, self.size.0 as f32 - wide(name) - 0.5, 1.2))
+                Some((
+                    HIDE_PANE_TIP,
+                    self.size.0 as f32 - wide(HIDE_PANE_TIP) - 0.5,
+                    1.2,
+                ))
             }
             Overlay::None if self.sidebar_hide().is_some_and(|cell| cell.contains(x, y)) => {
                 let cell = self.sidebar_hide().unwrap_or_default();
@@ -22897,13 +23046,17 @@ impl App {
                 if self.maximized.is_some() {
                     return Landing::Nowhere;
                 }
-                let room = self.size.0.saturating_sub(self.main_left());
+                let room = self.size.0.saturating_sub(self.frame_width());
                 let edge = (self.size.0 / 12).max(6);
                 if self.dock_under() {
                     let fits = !self.dock.too_narrow(room);
-                    let on_edge = x + edge >= self.size.0 && y + 1 < self.size.1;
-                    return if fits && on_edge {
-                        Landing::Right
+                    let on_edge = if self.pane_side_left() {
+                        x < edge
+                    } else {
+                        x + edge >= self.size.0
+                    };
+                    return if fits && on_edge && y + 1 < self.size.1 {
+                        Landing::Beside
                     } else {
                         Landing::Nowhere
                     };
@@ -22925,16 +23078,19 @@ impl App {
             Landing::Split(_, false) => format!("Drop to split left{other}"),
             Landing::Show(_) => "Drop to show it in this pane".to_string(),
             Landing::Under => {
-                "Drop to put the pane under the file · on the right edge to put it back".to_string()
+                let side = self.pane_side_word();
+                format!("Drop to put the pane under the file · on the {side} edge to put it back")
             }
-            Landing::Right => "Drop to put the pane back on the right".to_string(),
+            Landing::Beside => {
+                format!("Drop to put the pane back on the {}", self.pane_side_word())
+            }
             Landing::Nowhere if matches!(drag.what, Dragged::Editor(_)) => {
                 "Drop on the tab bar to move it, or on a pane to split it · Esc cancels".to_string()
             }
-            Landing::Nowhere => {
-                "Drop under the file, or on the right edge, to move the pane · Esc cancels"
-                    .to_string()
-            }
+            Landing::Nowhere => format!(
+                "Drop under the file, or on the {} edge, to move the pane · Esc cancels",
+                self.pane_side_word()
+            ),
         }
     }
 
@@ -22956,7 +23112,7 @@ impl App {
             (Dragged::View(view), Landing::PaneTabs(to)) => self.dock.move_view(view, to),
             (Dragged::Session(from), Landing::PaneTabs(to)) => self.dock.move_session(from, to),
             (_, Landing::Under) => self.dock.under = true,
-            (_, Landing::Right) => self.dock.under = false,
+            (_, Landing::Beside) => self.dock.under = false,
             _ => {}
         }
         self.fit_dock();
@@ -23071,11 +23227,15 @@ impl App {
                 let zone = Rect::new(left, height - rows, self.size.0 - left, rows);
                 self.drop_zone(grid, zone);
             }
-            Landing::Right => {
-                let left = self.main_left();
-                let room = self.size.0.saturating_sub(left);
+            Landing::Beside => {
+                let room = self.size.0.saturating_sub(self.frame_width());
                 let width = self.dock.width.unwrap_or(room * 46 / 100).clamp(1, room);
-                let zone = Rect::new(self.size.0 - width, 1, width, self.size.1.saturating_sub(2));
+                let x = if self.pane_side_left() {
+                    0
+                } else {
+                    self.size.0 - width
+                };
+                let zone = Rect::new(x, 1, width, self.size.1.saturating_sub(2));
                 self.drop_zone(grid, zone);
             }
             Landing::Nowhere => {}
@@ -26737,6 +26897,8 @@ mod select_tests;
 mod setup_tests;
 #[cfg(test)]
 mod shell_tab_tests;
+#[cfg(test)]
+mod side_pane_tests;
 #[cfg(test)]
 mod spacing_tests;
 #[cfg(test)]

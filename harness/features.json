@@ -10652,5 +10652,69 @@
     "title": "A Terminal tab's CLAUDE_CODE_PLUGIN_DIRS keeps the person's own folders and adds Cellix's plugin once, and none where Claude Code loads it already",
     "test": "a_terminal_gives_claude_code_the_plugin_after_the_persons_own",
     "passes": true
+  },
+  {
+    "id": "side-pane-setting",
+    "milestone": 15,
+    "title": "Settings' Appearance has Side pane, Left or Right: a click chooses it for the machine, Right until then",
+    "test": "side_pane_is_chosen_on_appearance",
+    "passes": true
+  },
+  {
+    "id": "side-pane-search",
+    "milestone": 15,
+    "title": "Searching Settings for layout finds Side pane, and its choices work from there",
+    "test": "searching_settings_finds_side_pane",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-layout",
+    "milestone": 15,
+    "title": "On Left the pane stands at the window's left, then the rail and sidebar, then the file to the window's right edge; back on Right it is as it was",
+    "test": "on_the_left_the_pane_comes_first_then_the_sidebar_then_the_file",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-pictures",
+    "milestone": 15,
+    "title": "On Left with pictures a column of the frame parts the pane's sheet from the file's where nothing else does, and the buttons that hide the pane and bring it back are mirrored",
+    "test": "on_the_left_with_pictures_the_frame_parts_the_sheets_and_the_buttons_mirror",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-edge",
+    "milestone": 15,
+    "title": "The pane at the left is dragged by its right edge, as wide as the pointer is from the window's left",
+    "test": "the_panes_edge_at_the_left_drags_from_its_right",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-maximize",
+    "milestone": 15,
+    "title": "The pane at the left maximizes from its own tab row and comes back at the left",
+    "test": "the_pane_at_the_left_maximizes_and_comes_back_there",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-presses",
+    "milestone": 15,
+    "title": "A press in the pane at the left gives it the keyboard, and one on the file takes it back",
+    "test": "presses_in_the_pane_at_the_left_reach_it",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-drawer",
+    "milestone": 15,
+    "title": "In a crowded window with the pane at the left, a view's drawer runs from the pane's edge to the window's right",
+    "test": "a_crowded_windows_drawer_stands_after_the_pane_at_the_left",
+    "passes": true
+  },
+  {
+    "id": "side-pane-left-stacked",
+    "milestone": 15,
+    "title": "A pane stacked under the file goes back beside it on the window's left edge when Settings has it on the left",
+    "test": "a_stacked_pane_goes_back_to_the_left",
+    "passes": true
   }
 ]
+

@@ -2593,6 +2593,32 @@ its host's socket, so a run that ended on an agent's chat starts on it again. An
 running. Panes split side by side only, so a tab
 dropped on a file splits left or right, and there is no split below.
 
+The side pane stands at the window's right unless Settings' Appearance says Left (`side_pane`,
+`right` or `left`, kept machine-wide), asked for on 10 December 2026 by someone for whom agents
+on the right and the editor on the left felt like "writing with the wrong hand": tools that
+put the chat on the left had made that their habit. Right stays the default, the agents beside
+the code and the folders. On Left the window reads pane, sidebar, file, as VS Code's secondary
+side bar does on the side the primary isn't. The sidebar stays beside the file rather than
+going to the window's right edge, because what it holds is what the file is opened from: the
+Explorer, Search and Source Control's changes are pressed and the file answers, so they stay
+next to it, and the person who wants agents on the left still has their files where every
+editor has them. The rail on cells follows the pane, before the sidebar. What's placed by the
+pane goes with it: its edge is its right one, dragged as far as the pointer is from the window's
+left; the icons at the top right stay at the window's top right, over the file's tabs, since
+nothing there moves for the pane, and the button that hides it stands after them in the corner,
+where the one that brings it back stands, rather than at the end of its own row (there it stood
+beside the sidebar's own button, a window with its left part filled as well, and the corner
+had an icon's gap; the ui-expert's review). That one is Lucide's panel-left-close, its left part
+filled with a chevron pointing at it, and panel-left-open once it's hidden, so neither reads as
+the sidebar's plain panel-left, maximized too; a crowded window's
+drawer runs from the pane's edge to the window's right; a stacked pane goes back beside the
+file by being dropped on the window's left edge; and the first note says typing goes to the
+agent "on the left". Inside, the pane is laid out as on the right, its first column the frame's,
+so at the window's left half a column of the frame stands before its sheet, as the program in
+it keeps its last column clear of the sheet's other edge; where nothing of the frame stands
+between it and the file, the sidebar hidden or aside, a column of the frame parts the two
+sheets. Under the file and maximized it stands as on the right: neither has a side.
+
 ### Code
 
 Code is laid out as rows rather than lines (`rows.rs`): a line each, unless word wrap breaks a

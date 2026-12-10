@@ -32,6 +32,9 @@ pub struct Settings {
     /// out a cell of its own (tmux, the cell tier) it changes nothing, and the terminal's zoom
     /// is the one.
     pub interface_size: Option<u16>,
+    /// Where the side pane stands beside the file: `right` (the default) or `left`, where it
+    /// comes first, before the sidebar, for someone used to the chat on the left.
+    pub side_pane: Option<String>,
     /// `false` hides the minimap, however wide the window.
     pub minimap: Option<bool>,
     /// `true` wraps long lines of code at the pane's width. Alt+Z changes one file.
@@ -147,6 +150,18 @@ pub fn row_height_times(setting: Option<&str>) -> f32 {
     named.map_or(1.0, |(_, times)| *times)
 }
 
+/// The sides `side_pane` can name, the first what an unset one means.
+pub const SIDE_PANES: [&str; 2] = ["right", "left"];
+
+/// The side a `side_pane` setting names, whatever was written in it.
+pub fn side_pane_name(setting: Option<&str>) -> &'static str {
+    SIDE_PANES
+        .iter()
+        .find(|side| Some(**side) == setting)
+        .copied()
+        .unwrap_or(SIDE_PANES[0])
+}
+
 /// The sizes Settings' Interface size offers, in per cent of the terminal's: steps a browser
 /// and VS Code also take, from a little smaller to half as large again.
 pub const INTERFACE_SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
@@ -201,6 +216,7 @@ impl Settings {
         self.cursor_blink = other.cursor_blink.or(self.cursor_blink.take());
         self.row_height = other.row_height.or(self.row_height.take());
         self.interface_size = other.interface_size.or(self.interface_size.take());
+        self.side_pane = other.side_pane.or(self.side_pane.take());
         self.minimap = other.minimap.or(self.minimap.take());
         self.inlay_hints = other.inlay_hints.or(self.inlay_hints.take());
         self.keymap = other.keymap.or(self.keymap.take());

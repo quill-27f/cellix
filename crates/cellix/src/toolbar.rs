@@ -373,6 +373,9 @@ pub fn fallback(icon: Icon) -> &'static str {
         Icon::Minimize => "⤡",
         Icon::Close => "×",
         Icon::HidePane => "◨",
+        Icon::HidePaneLeft => "◧",
+        Icon::ShowPaneLeft => "◫",
+
         Icon::ShowPane => "◫",
         Icon::HideSidebar => "◧",
         Icon::ShowSidebar => "◫",

@@ -7445,3 +7445,37 @@ their sessions may have had the plugin another way. If it recurs with the plugin
 the hooks send (`pid`, `session_id`) against `tcgetpgrp`'s leader is the next thing to look at.
 Codex, Gemini CLI and the others typed at a prompt still report only once their hooks are
 installed.
+
+## 2026-12-10: Side pane on the left
+
+A user wrote that agents on the right and the editor on the left felt like writing with the
+wrong hand; the owner keeps Right as the default and asked for Left as an option. Settings'
+Appearance has Side pane under Interface size, Left and Right, kept machine-wide as
+`side_pane`. On Left the window reads pane, sidebar (and the rail on cells), file: the sidebar
+stays beside the file it opens (DESIGN.md says why). The pane's edge is its right one, a
+crowded window's drawer runs from the pane to the window's right, a stacked pane goes back on
+the left edge, the status notes say "left". The icons stay at the window's top right, and the
+pane's own hide button stands after them in the corner (where the show button stands once it's
+hidden) instead of at its row's end, as Lucide's panel-left-close and panel-left-open, so it
+isn't the sidebar's panel-left beside the sidebar's own; maximized too. Inside, the pane is laid
+out as on the right; a column of the frame parts the two sheets where nothing else does.
+Tests (`app/side_pane_tests.rs`): `side_pane_is_chosen_on_appearance`,
+`searching_settings_finds_side_pane`, `on_the_left_the_pane_comes_first_then_the_sidebar_then_the_file`
+(cells), `on_the_left_with_pictures_the_frame_parts_the_sheets_and_the_buttons_mirror`,
+`the_panes_edge_at_the_left_drags_from_its_right`, `the_pane_at_the_left_maximizes_and_comes_back_there`,
+`presses_in_the_pane_at_the_left_reach_it`, `a_crowded_windows_drawer_stands_after_the_pane_at_the_left`,
+`a_stacked_pane_goes_back_to_the_left`. Tour scenes 290 to 295 (wide, light, narrow, drawer,
+maximized, hidden, sidebar hidden, Settings).
+
+The ui-expert's review of the first pictures: the two panel-left toggles side by side (the
+pane's at its row's end, the sidebar's), maximized keeping the right layout's glyph, an icon's
+gap at the top right, and with a crowded window's drawer open the pane's frame column painted
+in the sheet's colour (the right layout had the same 7 px strip). All four fixed as above; the
+drawer's frame column is now painted in both layouts. The description now says "left or right"
+as the choices stand. Left open: the frame's column between the sheets is a whole column on
+the left (17 px) where the right layout's is half (8 px), since the file's sheet starts at its
+first column's edge; and, already there on the right too, a program's text 7 px from the
+pane's sheet edge, the narrow Settings page's section tabs unevenly spaced, and "dev-box" alone
+on a 100-column status bar's second row.
+Unverified: a real terminal (the tour's stands in for it), the cell tier only through the App
+test, and how it merges with the Settings icon moving to the foot bar.

@@ -265,7 +265,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 464
+SCENES_IN_ALL = 473
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1394,6 +1394,61 @@ def agent_tabs(scratch):
         shoot(name, steps, CODE_FILE, size=size, env=env, background=background)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
+
+
+def side_pane_left(scratch):
+    """Settings' Side pane on Left: the pane at the window's left, then the sidebar, then the
+    file, for someone used to the chat on the left. Kept for the machine, with an
+
+    agent in the pane that's a stand-in naming itself as Claude Code does: wide, crowded (the
+    sidebar aside), maximized, hidden (the button that brings it back), with the sidebar
+    hidden (the frame's column between the two sheets), in the light theme, and Settings
+    showing the choice."""
+    tools = f"{scratch}/left-bin"
+    os.makedirs(tools)
+    with open(f"{tools}/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf '\\033]0;✳ pricing page\\007'\nprintf 'claude (stand-in)\\n'\n"
+                "exec sleep 300\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    start = [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4]]
+    scenes = [
+        ("290-side-pane-left", start, "pricing", {}),
+        ("290-side-pane-left-light", start, None, {"background": "eff1f5"}),
+        # Between 70 and 119 columns the sidebar stands aside; Explorer comes as a drawer
+        # from the pane's edge over the file.
+        ("291-side-pane-left-narrow", start, None, {"size": "100x40"}),
+        ("291-side-pane-left-drawer", [*start, *command("View: Toggle Sidebar"), ["wait", 0.6]],
+         None, {"size": "100x40"}),
+        ("292-side-pane-left-maximized", [*start, ["click", *ON("⤢", 0)], ["wait", 0.6],
+                                          ["move", 100, 20]], None, {}),
+        ("293-side-pane-left-hidden", [*start, *command("View: Toggle Side Pane"), ["wait", 0.6]],
+         None, {}),
+        ("294-side-pane-left-no-sidebar", [*start, *command("View: Toggle Sidebar"), ["wait", 0.6]],
+         None, {}),
+        ("295-side-pane-left-settings", [*start, *command("Preferences: Open Settings"),
+                                         ["until", "Changes apply"], ["wait", 0.4]], "Side pane", {}),
+    ]
+    for name, steps, expect, extra in scenes:
+        cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+        env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
+        size = extra.pop("size", "150x44")
+        background = extra.pop("background", DARK)
+        # Kept for the machine, as Settings keeps it: in the workspace's, `.cellix` showed in
+        # the Explorer.
+        home = f"{HOME}/.config/cellix/settings.json"
+        os.makedirs(os.path.dirname(home), exist_ok=True)
+        try:
+            with open(home) as f:
+                kept = json.load(f)
+        except (OSError, ValueError):
+            kept = {}
+        kept["side_pane"] = "left"
+        with open(home, "w") as f:
+            json.dump(kept, f)
+        shoot(name, steps, CODE_FILE, size=size, env=env, background=background, expect=expect)
+        subprocess.run(["pkill", "-9", "-f", cache])
+        shutil.rmtree(cache, ignore_errors=True)
+    forget_setting("side_pane")
 
 
 def agent_names(scratch):
@@ -3252,6 +3307,7 @@ with tempfile.TemporaryDirectory() as made:
     transcripts(scratch)
     agent_tabs(scratch)
     stop_and_resume(scratch)
+    side_pane_left(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)
     agents_in_terminals(scratch)

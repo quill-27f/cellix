@@ -132,13 +132,20 @@ const INTERFACE_SIZE: (&str, &str) = (
 );
 /// A size's choice is wide enough for "125%" with a column and a half either side.
 const SIZE_WIDTH: u16 = 7;
+const SIDE_PANE: (&str, &str) = (
+    "Side pane",
+    "Agents, terminals and comments at the window's left or right.",
+);
+/// The sides as `side_pane` names them and as the page shows them, in the order they stand.
+const SIDE_PANES: [(&str, &str); 2] = [("left", "Left"), ("right", "Right")];
 /// Appearance's parts, in rows from the top of the page: the theme's cards under its
-/// heading, Row height two rows under those, Interface size three under that, and a switch
-/// every three rows after it.
+/// heading, Row height two rows under those, Interface size three under that, Side pane
+/// three under that, and a switch every three rows after it.
 const CARDS_ROW: u16 = 3;
 const ROW_HEIGHT_ROW: u16 = CARDS_ROW + CARD_HEIGHT + 2;
 const SIZE_ROW: u16 = ROW_HEIGHT_ROW + 3;
-const SWITCHES_ROW: u16 = SIZE_ROW + 3;
+const SIDE_ROW: u16 = SIZE_ROW + 3;
+const SWITCHES_ROW: u16 = SIDE_ROW + 3;
 /// Smooth scrolling, motion, the minimap, the view's four and notifications.
 const APPEARANCE_SWITCHES: u16 = 8;
 /// The rows all of that takes, which a short window scrolls through.
@@ -222,6 +229,8 @@ pub enum Control {
     RowHeight(&'static str),
     /// How large everything is drawn, in per cent of the terminal's size.
     InterfaceSize(u16),
+    /// Which side of the window the side pane stands at, as `side_pane` names it.
+    SidePane(&'static str),
     SmoothScroll,
     Motion,
     Minimap,
@@ -279,6 +288,8 @@ pub struct Values<'a> {
     pub row_height: &'a str,
     /// Interface size, in per cent.
     pub interface_size: u16,
+    /// Where the side pane stands, `right` or `left`.
+    pub side_pane: &'a str,
     pub keymap: &'a str,
     pub smooth_scroll: bool,
     pub motion: bool,
@@ -321,6 +332,8 @@ enum Row {
     Height,
     /// How large everything is drawn.
     Size,
+    /// Which side the side pane stands at.
+    Side,
     /// A switch, by what it does.
     Switch(Control),
     AutoSave,
@@ -394,7 +407,7 @@ fn draw_category(
 impl Row {
     fn section(&self) -> Section {
         match self {
-            Row::Theme | Row::Height | Row::Size => Section::Appearance,
+            Row::Theme | Row::Height | Row::Size | Row::Side => Section::Appearance,
             Row::Switch(Control::FormatOnSave | Control::ReadingWidth | Control::CursorBlink) => {
                 Section::Editor
             }
@@ -695,6 +708,10 @@ impl SettingsPage {
         }
         if pair(INTERFACE_SIZE) || fits(&["zoom", "scale", "font", "larger", "smaller"]) {
             rows.push(Row::Size);
+        }
+        let sides = ["left", "right", "layout", "agents", "secondary side bar"];
+        if pair(SIDE_PANE) || fits(&sides) {
+            rows.push(Row::Side);
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
@@ -1223,6 +1240,12 @@ impl SettingsPage {
                 for (x, size) in Self::size_places(page) {
                     spots.push((place(y, x, (SIZE_WIDTH, 1)), Control::InterfaceSize(size)));
                 }
+                let y = self.appearance_row(page, SIDE_ROW, 2);
+                let start = Self::side_start(page);
+                for (i, (name, _)) in SIDE_PANES.iter().enumerate() {
+                    let x = start + i as u16 * SEGMENT_WIDTH;
+                    spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::SidePane(name)));
+                }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
                     let y = self.appearance_row(page, SWITCHES_ROW + 3 * i as u16, 2);
                     spots.push((place(y, page.x, (page.w, 2)), control));
@@ -1350,6 +1373,14 @@ impl SettingsPage {
                     for (x, size) in Self::size_places(page) {
                         let rect = Rect::new(x, y, SIZE_WIDTH, 1);
                         spots.push((rect, Control::InterfaceSize(size)));
+                    }
+                }
+                Row::Side => {
+                    let start = Self::side_start(page);
+                    for (i, (name, _)) in SIDE_PANES.iter().enumerate() {
+                        let x = start + i as u16 * SEGMENT_WIDTH;
+                        let rect = Rect::new(x, y, SEGMENT_WIDTH, 1);
+                        spots.push((rect, Control::SidePane(name)));
                     }
                 }
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
@@ -1540,12 +1571,19 @@ impl SettingsPage {
             .saturating_sub(SIZE_WIDTH * INTERFACE_SIZES.len() as u16 + 1)
     }
 
+    /// Where Side pane's two choices start, at the page's right as Row height's are.
+    fn side_start(page: Rect) -> u16 {
+        page.right()
+            .saturating_sub(SEGMENT_WIDTH * SIDE_PANES.len() as u16)
+    }
+
     /// How far down Appearance a control is, and how many rows it takes.
     fn appearance_place(control: Control) -> Option<(u16, u16)> {
         match control {
             Control::Theme(_) => Some((CARDS_ROW, CARD_HEIGHT)),
             Control::RowHeight(_) => Some((ROW_HEIGHT_ROW, 2)),
             Control::InterfaceSize(_) => Some((SIZE_ROW, 2)),
+            Control::SidePane(_) => Some((SIDE_ROW, 2)),
             other => {
                 let switches = Self::appearance_switches();
                 let at = switches.iter().position(|switch| *switch == other)?;
@@ -1602,6 +1640,11 @@ impl SettingsPage {
                     let rooms = (y, Self::size_room(page), page.right());
                     draw_text_over(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
                 }
+                if let Some(y) = self.appearance_row(page, SIDE_ROW, 2) {
+                    let room = Self::side_start(page).saturating_sub(1);
+                    let rooms = (y, room, page.right());
+                    draw_text_over(grid, page, rooms, SIDE_PANE, (measure, theme));
+                }
                 // What's drawn is what has a place in view: a part the window has no room
                 // for has none, and comes into view as the page scrolls.
                 for (rect, control) in spots.iter().filter(|(rect, _)| rect.h > 0) {
@@ -1611,7 +1654,9 @@ impl SettingsPage {
                             draw_card(grid, *rect, name, (on, hovered(control.clone())), theme);
                         }
                         // Drawn together, as one track each, after this.
-                        Control::RowHeight(_) | Control::InterfaceSize(_) => {}
+                        Control::RowHeight(_)
+                        | Control::InterfaceSize(_)
+                        | Control::SidePane(_) => {}
                         _ => {
                             let words = SWITCHES.iter().find(|(switch, _)| switch == control);
                             if let Some((_, words)) = words {
@@ -1653,6 +1698,23 @@ impl SettingsPage {
                 draw_segments(
                     grid,
                     &sizes,
+                    (hover, theme.text.bg, measure.in_cells()),
+                    theme,
+                );
+                let sides: Vec<(Rect, &str, bool)> = spots
+                    .iter()
+                    .filter(|(rect, _)| rect.h > 0)
+                    .filter_map(|(rect, control)| match control {
+                        Control::SidePane(name) => {
+                            let label = SIDE_PANES.iter().find(|s| s.0 == *name)?.1;
+                            Some((*rect, label, values.side_pane == *name))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                draw_segments(
+                    grid,
+                    &sides,
                     (hover, theme.text.bg, measure.in_cells()),
                     theme,
                 );
@@ -1999,6 +2061,20 @@ impl SettingsPage {
                     segments(grid, y, &|control| match control {
                         Control::InterfaceSize(size) => {
                             Some((format!("{size}%"), values.interface_size == size))
+                        }
+                        _ => None,
+                    });
+                }
+                Row::Side => {
+                    rule(grid, y);
+                    let room = Self::side_start(page).saturating_sub(1);
+                    let rooms = (y, room, page.right());
+                    draw_text_over(grid, page, rooms, SIDE_PANE, (measure, theme));
+                    tag(grid, (SIDE_PANE.0, bold), (y, room), section);
+                    segments(grid, y, &|control| match control {
+                        Control::SidePane(name) => {
+                            let word = SIDE_PANES.iter().find(|s| s.0 == name)?.1;
+                            Some((word.to_string(), values.side_pane == name))
                         }
                         _ => None,
                     });
@@ -3276,6 +3352,8 @@ mod tests {
             theme: "dark",
             row_height: "airy",
             interface_size: 100,
+            side_pane: "right",
+
             keymap: "default",
             smooth_scroll: false,
             motion: false,
@@ -3295,8 +3373,8 @@ mod tests {
     #[test]
     fn every_control_can_be_reached_by_both_mouse_and_keys() {
         // Tall enough for all of Appearance, whose last switch a short window scrolls to
-        // (`row_height_is_chosen_in_settings` has that): 44 rows since Interface size joined it.
-        let area = Rect { h: 47, ..AREA };
+        // (`row_height_is_chosen_in_settings` has that): 47 rows since Side pane joined it.
+        let area = Rect { h: 50, ..AREA };
         let mut settings = page(Section::Appearance);
         let spots = settings.controls(area);
         assert!(spots.contains(&(spots[4].0, Control::Theme("auto"))));
@@ -3348,6 +3426,8 @@ mod tests {
             theme: "dark",
             row_height: "airy",
             interface_size: 100,
+            side_pane: "right",
+
             keymap: "default",
             smooth_scroll: false,
             motion: false,

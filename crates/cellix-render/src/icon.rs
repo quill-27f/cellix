@@ -143,6 +143,13 @@ pub enum Icon {
     RadioOn = 102,
     /// Lucide's trash-2: a bin with its lid and two lines down it. What deletes for good.
     Trash = 103,
+    /// Lucide's panel-left-close, its left part filled: the side pane standing at the window's
+    /// left (Settings' Side pane) shown, and the button that hides it. The chevron in its open
+    /// part, pointing at the pane, tells it from the sidebar's own panel-left.
+    HidePaneLeft = 104,
+    /// Lucide's panel-left-open: the pane at the left hidden, and the button that shows it,
+    /// its chevron pointing out of the outlined part.
+    ShowPaneLeft = 105,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -339,6 +346,8 @@ fn half_stroke(icon: Icon) -> f32 {
         | Icon::ShowPane
         | Icon::HideSidebar
         | Icon::ShowSidebar
+        | Icon::HidePaneLeft
+        | Icon::ShowPaneLeft
         | Icon::ListTodo
         | Icon::Compass
         | Icon::Workspaces
@@ -790,6 +799,15 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         Icon::ShowSidebar => {
             rounded(p, (3.0, 3.0), (21.0, 21.0), 2.0).min(segment(p, (9.0, 3.0), (9.0, 21.0)))
         }
+        // Lucide's panel-left-close and panel-left-open, for the pane at the left.
+        Icon::HidePaneLeft => rounded(p, (3.0, 3.0), (21.0, 21.0), 2.0)
+            .min(segment(p, (9.0, 3.0), (9.0, 21.0)))
+            .min(solid(p, (3.0, 3.0), (9.0, 21.0), 2.0))
+            .min(path(p, &[(16.0, 15.0), (13.0, 12.0), (16.0, 9.0)])),
+        Icon::ShowPaneLeft => rounded(p, (3.0, 3.0), (21.0, 21.0), 2.0)
+            .min(segment(p, (9.0, 3.0), (9.0, 21.0)))
+            .min(path(p, &[(14.0, 9.0), (17.0, 12.0), (14.0, 15.0)])),
+
         Icon::Maximize => path(p, &[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)])
             .min(path(p, &[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]))
             .min(segment(p, (21.0, 3.0), (14.0, 10.0)))
@@ -1207,6 +1225,8 @@ mod tests {
             Icon::ShowPane,
             Icon::HideSidebar,
             Icon::ShowSidebar,
+            Icon::HidePaneLeft,
+            Icon::ShowPaneLeft,
             Icon::Smile,
             Icon::Power,
             Icon::FolderFilled,
