@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.33.4] - 2026-12-11
+
+### Fixed
+- **"Needs you" only when an agent is waiting on you.** A workspace said needs you while its agent was idle with background tasks: a command that only held a test program's words, such as a paper build ending in `grep`, was taken for a failed test run, and a failed run counted as needing you. Now a test run is a command part that starts with a test program, and a failed run is news, listed under Finished with the finished turns (Clear finished lets it go), not a reason to mark the workspace or turn the bell red.
+- **Notifications say what happened.** A failed run reads "cargo test failed" with its own part of the command, never the whole command line; the bar says the same.
+
 ## [0.33.3] - 2026-12-11
 
 ### Fixed

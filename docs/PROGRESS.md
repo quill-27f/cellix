@@ -7676,3 +7676,7 @@ starts with a test program (`hook::test_part`), a failed run is news under FINIS
 finished lets it go) and marks no tile, and it's said by its program, "cargo test failed". The
 Notifications test expected a failed run under NEEDS YOU; changed with the rule, as the person
 asked. Unverified: the person's own session in a real Ghostty.
+
+## 2026-12-11: Release 0.33.4
+
+The false "needs you" and the raw-command notification, released at once as the person asked.

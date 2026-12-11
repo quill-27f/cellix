@@ -735,9 +735,9 @@ Claude's prompt.
 
 When an agent needs you, Cellix says so once and drops it when you've answered: an agent asking, a
 question or a permission dialog in Claude Code from the moment it shows, and until the agent or
-helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, a finished turn, a reply to your comment, or a failed test run. The bell at the right
+helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, or a reply to your comment. A finished turn and a failed test run are news, not needs you: the agent works on. The bell at the right
 of the status bar opens **Notifications** above your workspaces, with every workspace's: what
-needs you first, then finished turns, each under its workspace, with chips to show only one kind
+needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
 or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it. While Cellix is behind another
 window, the terminal shows each as a notification, through tmux too; `notify: false` turns that
 off. An agent's tab shows how full its context is, against its model's window (a million tokens for
