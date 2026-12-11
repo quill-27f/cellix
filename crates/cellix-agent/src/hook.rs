@@ -101,7 +101,50 @@ const TEST_COMMANDS: [&str; 13] = [
 ];
 
 pub fn is_test_command(command: &str) -> bool {
-    TEST_COMMANDS.iter().any(|c| command.contains(c))
+    test_part(command).is_some()
+}
+
+/// The part of a command that runs tests, such as `cargo test -p x` out of
+/// `cd crate && cargo test -p x`: a part, between `;`, `&&`, `||`, `|` and new lines, that starts
+/// with one of `TEST_COMMANDS` once its `VAR=value` settings and an `env`, `time` or `exec` before
+/// it are passed over. A command that only holds one of their words somewhere, in a path, a
+/// pattern or a word such as "digest", runs no tests: an agent's build whose last `grep` found
+/// nothing was taken for a failed test run, and said the person was needed (the person, 11
+/// December 2026).
+pub fn test_part(command: &str) -> Option<String> {
+    command.split(['\n', ';', '&', '|']).find_map(|part| {
+        let words: Vec<&str> = part
+            .split_whitespace()
+            .skip_while(|word| setting(word) || matches!(*word, "env" | "time" | "exec"))
+            .collect();
+        let first = words.first()?;
+        let first = first.strip_prefix("./").unwrap_or(first);
+        let line = std::iter::once(first)
+            .chain(words.iter().skip(1).copied())
+            .collect::<Vec<&str>>()
+            .join(" ");
+        let runs = TEST_COMMANDS
+            .iter()
+            .any(|test| line == *test || line.starts_with(&format!("{test} ")));
+        runs.then_some(line)
+    })
+}
+
+/// The test program a command runs, as one of `TEST_COMMANDS` names it ("cargo test"), to
+/// say a run in words rather than repeat its whole command.
+pub fn test_program(command: &str) -> Option<&'static str> {
+    let part = test_part(command)?;
+    TEST_COMMANDS
+        .iter()
+        .find(|test| part == **test || part.starts_with(&format!("{test} ")))
+        .copied()
+}
+
+/// Whether a word sets a variable for the command after it, as `S=~/scratch` or `RUST_LOG=1`.
+fn setting(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// The folders a Cellix for this session might be serving, most specific first.
@@ -2613,5 +2656,34 @@ mod tests {
         assert_eq!(news(), (Idle, "Finished".into(), String::new()));
         handle_for("Kiro", "session-end", &kiro("SessionEnd", json!({})));
         assert_eq!(news().0, Ended);
+    }
+
+    /// A test run is a command part that starts with a test program, not any command holding
+    /// one of their words: the person's agent built a paper with tectonic and ended with a
+    /// `grep`, which Cellix took for a failed test run that needed them.
+    #[test]
+    fn a_test_run_is_a_part_that_starts_with_a_test_program() {
+        let theirs = "S=~/scratch/sem_search/main_pbrev3.eUGmz1; cd artifacts/paper/B && \
+            tectonic -X compile --keep-intermediates --outdir build main.tex > $S/build.log 2>&1; \
+            echo build=$?; grep -o \"newlabel{paper:contentend}{{[0-9]*}{[0-9]*}\" build/main.aux; \
+            cd ../../.. && echo digest jest pytest done";
+        assert_eq!(test_part(theirs), None, "a build, not a test run");
+        assert!(!is_test_command("cat tests/go test notes.md"));
+        assert!(!is_test_command("ls ~/src/cargo test-data"));
+        assert_eq!(
+            test_part("cd crates/x && cargo test -p x 2>&1 | tail -20").as_deref(),
+            Some("cargo test -p x 2>")
+        );
+        assert_eq!(
+            test_part("RUST_LOG=1 env cargo nextest run").as_deref(),
+            Some("cargo nextest run")
+        );
+        assert_eq!(
+            test_part("./harness/x verify").as_deref(),
+            Some("harness/x verify")
+        );
+        assert!(is_test_command("pytest -q tests/"));
+        assert!(is_test_command("npm test"));
+        assert!(is_test_command("time go test ./..."));
     }
 }

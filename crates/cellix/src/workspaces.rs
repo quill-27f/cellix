@@ -666,6 +666,10 @@ impl Workspaces {
             Some(WorkspaceRequest::ClearFinished) => {
                 for workspace in &mut self.list {
                     workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
+                    workspace
+                        .app
+                        .inbox
+                        .drop_kind(crate::inbox::Kind::TestFailed);
                 }
             }
             Some(WorkspaceRequest::Above(tab)) => self.above(tab),
@@ -1964,6 +1968,10 @@ impl Workspaces {
             LayerHit::ClearFinished => {
                 for workspace in &mut self.list {
                     workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
+                    workspace
+                        .app
+                        .inbox
+                        .drop_kind(crate::inbox::Kind::TestFailed);
                 }
             }
             LayerHit::Attend(index) => {

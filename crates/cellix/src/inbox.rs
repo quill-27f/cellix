@@ -46,11 +46,13 @@ impl Kind {
         }
     }
 
-    /// Whether it waits on the person. A finished turn is news they can take when they like;
-    /// an agent asking, a plan to review, an answer to their comment and a failed run each
-    /// hold something up until they look.
+    /// Whether it waits on the person. An agent asking, a plan to review and an answer to their
+    /// comment each hold something up until they look. A finished turn is news they can take
+    /// when they like, and so is a failed test run: the agent that ran it works on, and nothing
+    /// waits on the person (the person, 11 December 2026: a failed run in an agent's own
+    /// background said "needs you" with nothing for them to do).
     pub fn needs_you(self) -> bool {
-        !matches!(self, Self::Finished)
+        !matches!(self, Self::Finished | Self::TestFailed)
     }
 
     /// What a press on its row does, said on the button the row shows under the pointer.

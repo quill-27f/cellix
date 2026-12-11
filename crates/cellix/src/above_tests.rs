@@ -273,8 +273,8 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
         "From every workspace, what needs you first",
         "Clear finished",
         "All 3",
-        "Needs you 2",
-        "Finished 1",
+        "Needs you 1",
+        "Finished 2",
         "Every workspace ▾",
         "NEEDS YOU",
         "FINISHED",
@@ -282,17 +282,16 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    // Needs you first, the finished turn after, each under its workspace.
+    // Needs you first, the finished turn and the failed run after, each under its workspace. A
+    // failed run is news: the agent that ran it works on, and nothing waits on the person
+    // (the person, 11 December 2026; it stood under NEEDS YOU until then).
     let (_, needs) = find(&grid, "NEEDS YOU");
     let (_, done) = find(&grid, "FINISHED");
     let (_, failed) = find(&grid, "cargo test failed");
     let (x, asked) = find(&grid, "Allow sqlx migrate run?");
     let (_, refunds) = find(&grid, "Claude Code finished: refunds");
-    assert!(needs < failed && needs < asked, "under NEEDS YOU");
-    assert!(
-        done < refunds && failed < done && asked < done,
-        "finished after"
-    );
+    assert!(needs < asked && asked < done, "under NEEDS YOU");
+    assert!(done < refunds && done < failed, "finished after");
     assert!(
         (needs..asked).any(|y| grid.row_text(y).trim_start().starts_with("infra")),
         "under its workspace:\n{text}"

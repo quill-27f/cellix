@@ -92,8 +92,8 @@ impl Filter {
     fn takes(self, kind: Kind) -> bool {
         match self {
             Filter::All => true,
-            Filter::NeedsYou => kind != Kind::Finished,
-            Filter::Finished => kind == Kind::Finished,
+            Filter::NeedsYou => kind.needs_you(),
+            Filter::Finished => !kind.needs_you(),
         }
     }
 }
@@ -669,7 +669,7 @@ fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
             })
         }
         Tab::Notifications => {
-            let needs = shown.rows.iter().any(|r| r.item.kind != Kind::Finished);
+            let needs = shown.rows.iter().any(|r| r.item.kind.needs_you());
             let color = if needs {
                 theme.attention
             } else {
@@ -1189,7 +1189,7 @@ fn new_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16)) {
 
 /// Whether a kind is one that needs the person rather than one that's only finished.
 fn needs(kind: Kind) -> bool {
-    kind != Kind::Finished
+    kind.needs_you()
 }
 
 /// Notifications: what needs the person first, then finished turns, each grouped by
@@ -1197,10 +1197,7 @@ fn needs(kind: Kind) -> bool {
 fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &Shown) -> u16 {
     let theme = ink.theme;
     let rows = shown.rows;
-    let finished = rows
-        .iter()
-        .filter(|r| r.item.kind == Kind::Finished)
-        .count();
+    let finished = rows.iter().filter(|r| !r.item.kind.needs_you()).count();
     let clear = (finished > 0).then_some(("Clear finished", Hit::ClearFinished));
     title(
         ink,

@@ -10855,6 +10855,19 @@
     "title": "kitty's file transfer replies are read as the transfer's with paste events on (kitty 0.44.1+), not as clipboard messages, so Receive Files and Save to Local finish there",
     "test": "a_transfer_message_is_the_transfers_with_paste_events_on",
     "passes": true
+  },
+  {
+    "id": "test-run-by-its-program",
+    "milestone": 15,
+    "title": "A test run is a command part that starts with a test program; a command only holding one's words (an agent's build ending in grep) isn't one",
+    "test": "a_test_run_is_a_part_that_starts_with_a_test_program",
+    "passes": true
+  },
+  {
+    "id": "failed-run-is-news",
+    "milestone": 15,
+    "title": "A failed test run is news under Finished, said by its program, and doesn't mark its workspace as needing the person",
+    "test": "notifications_list_what_waits_everywhere_and_a_press_goes_there",
+    "passes": true
   }
 ]
-

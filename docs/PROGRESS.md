@@ -7664,3 +7664,15 @@ asks to accept the file.
 The person's second report of the day, a Finder-copied PNG pasted over SSH as its Mac path, was
 fixed as far as terminals allow and released on their standing word. Unverified: a real Finder copy
 in a real Ghostty and kitty over a real SSH link.
+
+## 2026-12-11: A failed run isn't "needs you", and a test run is its program
+
+The person: a workspace said "needs you" while its Claude Code was idle with background tasks,
+and the Notifications row was a raw shell command they could do nothing about. Cause:
+`hook::is_test_command` took any command holding a test program's words anywhere for a test run,
+so an agent's tectonic build ending in a `grep` that found nothing was a failed run, and a failed
+run stood under NEEDS YOU titled with its whole command. Now a test run is a command part that
+starts with a test program (`hook::test_part`), a failed run is news under FINISHED (Clear
+finished lets it go) and marks no tile, and it's said by its program, "cargo test failed". The
+Notifications test expected a failed run under NEEDS YOU; changed with the rule, as the person
+asked. Unverified: the person's own session in a real Ghostty.

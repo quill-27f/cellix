@@ -1588,9 +1588,11 @@ same dot at the same size, where a dot half that size stood. What it says is the
 thing any of its tabs says, and the badge on the Agents icon and the status bar count the same
 way: a tab asking stood beside a tile that said "done just now" once another agent's news from
 the same process had taken the asking one's place among the agents (`App::needing_you`). What
-waits in a workspace's Inbox and no tab's mark shows, a failed test run or an agent's answer to
-a comment, gives its tile the needs-you dot too, so the bar names where the next step is: a
-tile had no mark while "1 of 14 tests failed" waited in its Inbox. Only agents the Agents list
+waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a comment, gives its
+tile the needs-you dot too, so the bar names where the next step is. A failed test run doesn't:
+it's news, listed with finished turns, since the agent that ran it works on and nothing waits on
+the person (11 December 2026, after a workspace said "needs you" for a run in an agent's own
+background that the person could do nothing about). Only agents the Agents list
 shows count anywhere, the tiles, the Inbox, the badge and the bell alike: one outside Cellix
 has nothing here a press could act on. The
 first screen, the workspaces to pick from, shows the same marks, a spinner where it had a
@@ -3478,7 +3480,14 @@ run something, a plan to review, a finished turn, an agent's answer to a comment
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
 a passing run, or opened when it only wanted seeing). Notifications, a tab of the layer above
 the workspaces (below), behind a bell at the right end of the status bar as in VS Code, lists
-them all, and a press goes to the workspace and opens the thing. While the terminal says Cellix isn't in front (focus events), new ones become the
+them all, and a press goes to the workspace and opens the thing. Only an agent asking, a plan and
+an answer to a comment stand under NEEDS YOU; a finished turn and a failed test run are listed
+under FINISHED, and Clear finished lets both go. A test run is a part of a command (between
+`;`, `&&`, `||`, `|` and new lines) that starts with a test program, past its `VAR=value`
+settings and an `env`, `time` or `exec` (`hook::test_part`): until then any command holding one
+of their words anywhere counted, and an agent's paper build ending in a `grep` that found nothing
+was a failed test run. A run is said by its program, "cargo test failed", with its own part of
+the command, at most 60 letters, as the detail; the bar says the same. While the terminal says Cellix isn't in front (focus events), new ones become the
 terminal's own notification, so they reach the person over SSH with nothing installed: OSC 777
 where the terminal is known to read it (Ghostty, WezTerm, foot), OSC 99 for Kitty, OSC 9
 elsewhere, wrapped for tmux's passthrough inside tmux. One goes at most every 10 seconds, a

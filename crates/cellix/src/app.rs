@@ -17867,9 +17867,9 @@ impl App {
             Request::Test(run) => {
                 self.note_test(&run);
                 let text = if run.passed {
-                    format!("{} passed", run.command)
+                    format!("{} passed", run_name(&run.command))
                 } else {
-                    format!("⊗ {} failed", run.command)
+                    format!("⊗ {} failed", run_name(&run.command))
                 };
                 self.say(text);
                 self.tests.push(run);
@@ -27238,14 +27238,41 @@ fn test_summary(run: &TestRun) -> (String, String) {
         (Some(failed), Some(passed)) if failed > 0 => {
             format!("{failed} of {} tests failed", failed + passed)
         }
-        _ => format!("{} failed", run.command),
+        _ => format!("{} failed", run_name(&run.command)),
     };
     let detail = match failing.as_slice() {
-        [] => run.command.clone(),
-        [one] => format!("{} · {one}", run.command),
-        [first, rest @ ..] => format!("{} · {first} and {} more", run.command, rest.len()),
+        [] => run_part(&run.command),
+        [one] => format!("{} · {one}", run_part(&run.command)),
+        [first, rest @ ..] => format!(
+            "{} · {first} and {} more",
+            run_part(&run.command),
+            rest.len()
+        ),
     };
     (title, detail)
+}
+
+/// A test run's program in words, "cargo test", for what's said of it: its whole command can be
+/// a line of settings, `cd`s and pipes, which a row and the bar showed as it was (the person,
+/// 11 December 2026: "this message is not really actionable by me").
+fn run_name(command: &str) -> String {
+    cellix_agent::hook::test_program(command).map_or_else(|| run_part(command), str::to_string)
+}
+
+/// The part of a test run's command that runs the tests, at most 60 letters.
+fn run_part(command: &str) -> String {
+    let part = cellix_agent::hook::test_part(command).unwrap_or_else(|| command.to_string());
+    // What's left of a `2>&1` once the command is cut at its `&`.
+    let part = part
+        .trim()
+        .strip_suffix(" 2>")
+        .unwrap_or(part.trim())
+        .trim();
+    if part.chars().count() > 60 {
+        format!("{}…", part.chars().take(59).collect::<String>())
+    } else {
+        part.to_string()
+    }
 }
 
 /// What the workspaces around an app are asked to do.
@@ -35406,10 +35433,22 @@ mod tests {
         assert_eq!(kinds(&app), vec![Kind::TestFailed]);
         assert_eq!(app.inbox.items[0].title, "cargo test failed");
         assert_eq!(app.inbox.items[0].detail, "cargo test · refunds");
-        assert!(marked(&app), "the tile names where the failures are");
+        // News, not something waiting on the person: the agent that ran it works on (the
+        // person, 11 December 2026). The tile marked it as needing them until then.
+        assert!(!marked(&app), "a failed run doesn't say it needs you");
         app.serve(run(true));
         assert!(kinds(&app).is_empty());
         assert!(!marked(&app));
+        // A run inside a longer command is said by its program, never the whole line.
+        app.serve(Request::Test(TestRun {
+            command: "S=/tmp/x; cd crates/queue && cargo test -p queue 2>&1 | tail -40".into(),
+            passed: false,
+            output: String::new(),
+        }));
+        assert_eq!(app.inbox.items[0].title, "cargo test failed");
+        assert_eq!(app.inbox.items[0].detail, "cargo test -p queue");
+        assert!(!app.inbox.items[0].title.contains("S=/tmp/x"));
+        app.serve(run(true));
 
         // Asking, then finishing, then working again, from an agent with a tab here: one
         // outside Cellix isn't noted.
@@ -42554,7 +42593,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
             assert!(!dotted(&app), "news has no dot");
 
-            // A run failed beside it: red.
+            // A run failed beside it: news too, as the agent that ran it works on (the person,
+            // 11 December 2026; it was red until then).
             let run = |passed| {
                 Request::Test(TestRun {
                     command: "cargo test".into(),
@@ -42563,10 +42603,10 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 })
             };
             app.serve(run(false));
-            assert_eq!(bell(&app), (theme.attention, Some(theme.attention)));
-            assert!(dotted(&app), "what needs you has its dot");
+            assert_eq!(bell(&app), (theme.git_modified, Some(theme.git_modified)));
+            assert!(!dotted(&app), "a failed run has no dot");
             app.serve(run(true));
-            assert_eq!(bell(&app).0, theme.git_modified, "back to news");
+            assert_eq!(bell(&app).0, theme.git_modified, "still news");
 
             // An agent's answer to a comment needs the person too.
             app.open(&dir.path().join("note.md")).unwrap();
