@@ -85,11 +85,10 @@ jobs:
           # Both Macs' binaries come from one runner, which builds the Intel one too: GitHub's
           # Mac runners run short, and 0.21.0's Intel job waited for one twice and was dropped.
           - { target: aarch64-apple-darwin, os: macos-latest, runs: true, also: x86_64-apple-darwin }
-          # Static, so it runs on any server, whatever its libc and with no Rust on it.
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, runs: true }
+          # The CLI stays static. Desktop uses the native GNU target for display libraries.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, runs: true }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, runs: true }
-          # Windows is paused while no one tests there (2026-11-09); put this line back to ship it.
-          # - { target: x86_64-pc-windows-msvc, os: windows-latest, runs: true }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, runs: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +101,9 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: |
+          bash .github/desktop-deps.sh
+          sudo apt-get install -y musl-tools
       - run: cargo build --release --locked -p cellix --target ${{ matrix.target }}
         env:
           # The C runtime goes in the binary, so Windows needs no Visual C++ redistributable.
@@ -132,6 +133,21 @@ jobs:
           New-Item -ItemType Directory pack | Out-Null
           Copy-Item target/${{ matrix.target }}/release/cellix.exe, README.md, LICENSE-MIT, LICENSE-APACHE pack/
           Compress-Archive -Path pack/* -DestinationPath cellix-${{ matrix.target }}.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and pack Desktop with the matching CLI
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          for cli in ${{ matrix.target }} ${{ matrix.also }}; do
+            desktop=${cli/-linux-musl/-linux-gnu}
+            cargo build --manifest-path desktop/Cargo.toml --locked --release \
+              --target-dir target/desktop --target "$desktop" --bin cellix-desktop
+            python -I .github/package-desktop.py "$cli" "$desktop" "$VERSION" "$host"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: cellix-${{ matrix.target }}
@@ -173,7 +189,7 @@ jobs:
             echo "made=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A kind with no archive, as Windows while it's paused, is left out, not an error.
+          # Include the desktop archives in the same checksum list as the CLI.
           (cd archives && shopt -s nullglob && shasum -a 256 *.tar.gz *.zip > checksums.txt)
           python3 -I harness/formula.py "$VERSION" archives cellix.rb
           python3 -I harness/notes.py "$VERSION" > notes.md

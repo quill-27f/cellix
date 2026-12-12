@@ -34,6 +34,9 @@ impl App {
     /// handler makes before it does anything, or what the menus grey it by. The keys of a
     /// command this turns down still run it, and it says what's missing as it always has.
     pub(crate) fn can_run(&self, command: Command) -> bool {
+        if self.desktop_command(command) {
+            return false;
+        }
         use Command as C;
         let editor = self.editors.get(self.active());
         let path = editor.and_then(|e| e.buffer.path());

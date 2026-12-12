@@ -146,6 +146,8 @@ impl Windows {
 /// The broker's answer to an attach.
 #[derive(Debug, Serialize, Deserialize)]
 struct Welcome {
+    #[serde(default)]
+    runtime: String,
     attached: bool,
     protocol: u32,
     /// Another window was in front, and this one is now.
@@ -199,6 +201,7 @@ impl Window {
 
 #[derive(Default)]
 pub struct State {
+    runtime: String,
     /// In the order they attached: the last that isn't passive is in front.
     windows: Vec<Window>,
     next: u64,
@@ -273,6 +276,7 @@ pub fn serve(
     let listener = UnixListener::bind(&path)?;
     let made = crate::stamp(&std::fs::symlink_metadata(&path)?);
     let state = Arc::new(Mutex::new(State {
+        runtime: crate::new_token()?,
         idle_since: Some(Instant::now()),
         ..State::default()
     }));
@@ -363,7 +367,13 @@ fn connection(
         String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let line = line.trim_end().to_string();
     match line.split_once(' ') {
-        Some((ATTACH, said)) => attached(reader, out, state, desk, said),
+        Some((ATTACH, said)) => attached(reader, out, state, desk, said, None),
+        Some(("attach-runtime", body)) => {
+            let (expected, said) = body
+                .split_once(' ')
+                .ok_or_else(|| io::Error::other("missing runtime"))?;
+            attached(reader, out, state, desk, said, Some(expected))
+        }
         _ => request(out, state, desk, &line, peer),
     }
 }
@@ -439,6 +449,7 @@ fn attached(
     state: &Arc<Mutex<State>>,
     desk: &Option<Desk>,
     said: &str,
+    expected: Option<&str>,
 ) -> io::Result<()> {
     let count = |state: &State| Heard::Windows {
         count: state.windows.len(),
@@ -455,6 +466,7 @@ fn attached(
         Ok(attach) => attach,
         Err(e) => {
             return welcome(Welcome {
+                runtime: String::new(),
                 attached: false,
                 protocol: PROTOCOL,
                 took: false,
@@ -464,6 +476,7 @@ fn attached(
     };
     if attach.protocol != PROTOCOL {
         return welcome(Welcome {
+            runtime: String::new(),
             attached: false,
             protocol: PROTOCOL,
             took: false,
@@ -475,9 +488,28 @@ fn attached(
     }
     let id = {
         let mut state = state.lock().map_err(|_| io::Error::other("poisoned"))?;
+        // Validate on the same connection, before changing which window owns input.
+        if expected.is_some_and(|id| id != state.runtime) {
+            drop(state);
+            return welcome(Welcome {
+                runtime: String::new(),
+                attached: false,
+                protocol: PROTOCOL,
+                took: false,
+                error: "runtime mismatch".into(),
+            });
+        }
         let before = state.front_id();
         state.next += 1;
         let id = state.next;
+        let took = !attach.passive && before.is_some();
+        welcome(Welcome {
+            runtime: state.runtime.clone(),
+            attached: true,
+            protocol: PROTOCOL,
+            took,
+            error: String::new(),
+        })?;
         state.windows.push(Window {
             id,
             passive: attach.passive,
@@ -488,13 +520,6 @@ fn attached(
         if let Some(desk) = desk {
             let _ = desk.heard.send(count(&state));
         }
-        let took = !attach.passive && before.is_some();
-        welcome(Welcome {
-            attached: true,
-            protocol: PROTOCOL,
-            took,
-            error: String::new(),
-        })?;
         // The one in front before hears it isn't; this one knows from its welcome.
         if !attach.passive
             && let Some(before) = state.windows.iter().find(|w| Some(w.id) == before)
@@ -569,6 +594,7 @@ impl Lock {
 
 /// A window's link to its folder's broker.
 pub struct Link {
+    pub(crate) runtime: String,
     stream: std::os::unix::net::UnixStream,
     pub front: Arc<AtomicBool>,
     out: Words,
@@ -708,6 +734,7 @@ pub(crate) fn attach(
     comments: SharedComments,
     requests: Sender<crate::Request>,
     (passive, always, pane): (bool, bool, bool),
+    expected: Option<&str>,
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Link, bool)> {
     let path = crate::socket_path(root);
@@ -723,7 +750,8 @@ pub(crate) fn attach(
     };
     // One that answers but runs from a program an upgrade took away is ended, and started
     // again from the program installed now.
-    let greeted = match greet(&path, &attach) {
+    let greeted = match greet(&path, &attach, expected) {
+        result if expected.is_some() => Some(result?),
         Ok(greeted) if retire(peer_pid(&greeted.0)) => None,
         Ok(greeted) => Some(greeted),
         Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
@@ -735,7 +763,7 @@ pub(crate) fn attach(
             launch()?;
             let deadline = Instant::now() + START_TIME;
             loop {
-                match greet(&path, &attach) {
+                match greet(&path, &attach, None) {
                     Ok(greeted) => break greeted,
                     Err(e) if e.kind() == ErrorKind::AddrInUse => return Err(e),
                     Err(e) if Instant::now() > deadline => return Err(e),
@@ -787,6 +815,7 @@ pub(crate) fn attach(
     let pid = peer_pid(&stream);
     Ok((
         Link {
+            runtime: welcome.runtime,
             stream,
             front,
             out: words,
@@ -808,10 +837,18 @@ type Greeted = (
 
 /// Connects and attaches. `AddrInUse` if what answers isn't a broker.
 #[cfg(unix)]
-fn greet(path: &PathBuf, attach: &Attach) -> io::Result<Greeted> {
+fn greet(path: &PathBuf, attach: &Attach, expected: Option<&str>) -> io::Result<Greeted> {
     let mut stream = std::os::unix::net::UnixStream::connect(path)?;
     stream.set_read_timeout(Some(WELCOME_TIME))?;
-    writeln!(stream, "{ATTACH} {}", serde_json::to_string(attach)?)?;
+    let message = serde_json::to_string(attach)?;
+    if let Some(id) = expected {
+        if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(io::Error::other("invalid runtime"));
+        }
+        writeln!(stream, "attach-runtime {id} {message}")?;
+    } else {
+        writeln!(stream, "{ATTACH} {message}")?;
+    }
     let mut line = String::new();
     let mut reader = BufReader::new(stream.try_clone()?);
     reader.read_line(&mut line)?;
@@ -821,6 +858,9 @@ fn greet(path: &PathBuf, attach: &Attach) -> io::Result<Greeted> {
             "a Cellix from before brokers has this folder open",
         )
     })?;
+    if expected.is_some_and(|id| id != welcome.runtime) {
+        return Err(io::Error::new(ErrorKind::InvalidData, "runtime mismatch"));
+    }
     if !welcome.attached {
         return Err(io::Error::other(welcome.error));
     }

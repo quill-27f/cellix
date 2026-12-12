@@ -23,7 +23,7 @@ impl App {
     /// Where the button that opens Workspaces sits in the status bar, as (start, end)
     /// columns: before Compass's item, or the bell where Compass has none.
     pub(crate) fn status_workspaces(&self) -> Option<(u16, u16)> {
-        if self.in_pane {
+        if self.desktop || self.in_pane {
             return None;
         }
         let next = self.status_compass().or_else(|| self.status_bell());

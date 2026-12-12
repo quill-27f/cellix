@@ -602,6 +602,7 @@ pub enum Tone {
 
 /// The Settings page, which stands where the file would.
 pub struct SettingsPage {
+    pub(crate) desktop: bool,
     /// The person's own runners that work, by name: the Default agent row offers each after
     /// the built-ins, and the app keeps this in step with what it starts.
     pub custom_agents: Vec<String>,
@@ -654,6 +655,7 @@ struct FilterShown {
 impl SettingsPage {
     pub fn new(found: Found) -> Self {
         Self {
+            desktop: false,
             custom_agents: Vec::new(),
             agents: Vec::new(),
             runners: Vec::new(),
@@ -700,7 +702,7 @@ impl SettingsPage {
         let fits = |texts: &[&str]| texts.iter().any(|t| t.to_lowercase().contains(&query));
         let pair = |(name, says): (&str, &str)| fits(&[name, says]);
         let mut rows = Vec::new();
-        if pair(THEME) || fits(&["dark", "light"]) {
+        if !self.desktop && (pair(THEME) || fits(&["dark", "light"])) {
             rows.push(Row::Theme);
         }
         if pair(ROW_HEIGHT) || ROW_HEIGHTS.iter().any(|r| fits(&[r.1])) {
@@ -715,6 +717,9 @@ impl SettingsPage {
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
+                if self.desktop && control == Control::Notify {
+                    continue;
+                }
                 if Row::Switch(control.clone()).section() == section && pair(words) {
                     rows.push(Row::Switch(control.clone()));
                 }
@@ -881,7 +886,19 @@ impl SettingsPage {
     /// with the page scrolled as it is. Nowhere, if any of it is past either end: half a
     /// switch isn't drawn, and nothing is drawn over the bars under the page.
     fn appearance_row(&self, page: Rect, y: u16, rows: u16) -> Option<u16> {
-        self.scrolled_place(page, (y, rows), APPEARANCE_ROWS)
+        self.scrolled_place(
+            page,
+            (y.saturating_sub(self.theme_gap()), rows),
+            APPEARANCE_ROWS - self.theme_gap() - 3 * u16::from(self.desktop),
+        )
+    }
+
+    fn theme_gap(&self) -> u16 {
+        if self.desktop {
+            ROW_HEIGHT_ROW - CARDS_ROW
+        } else {
+            0
+        }
     }
 
     /// The same on Integrations, whose cards a short window scrolls through: with the Default
@@ -1009,7 +1026,9 @@ impl SettingsPage {
             return;
         }
         let whole = match self.section {
-            Section::Appearance => Some(APPEARANCE_ROWS),
+            Section::Appearance => {
+                Some(APPEARANCE_ROWS - self.theme_gap() - 3 * u16::from(self.desktop))
+            }
             Section::Integrations => Some(self.integration_rows()),
             _ => None,
         };
@@ -1224,11 +1243,13 @@ impl SettingsPage {
                     Some(y) => Rect::new(x, y, w, h),
                     None => Rect::new(x, page.bottom(), w, 0),
                 };
-                let card = CARD_WIDTH.min(page.w.saturating_sub(4) / 3);
-                let y = self.appearance_row(page, CARDS_ROW, CARD_HEIGHT);
-                for (i, (name, _, _)) in THEMES.iter().enumerate() {
-                    let x = page.x + i as u16 * (card + 2);
-                    spots.push((place(y, x, (card, CARD_HEIGHT)), Control::Theme(name)));
+                if !self.desktop {
+                    let card = CARD_WIDTH.min(page.w.saturating_sub(4) / 3);
+                    let y = self.appearance_row(page, CARDS_ROW, CARD_HEIGHT);
+                    for (i, (name, _, _)) in THEMES.iter().enumerate() {
+                        let x = page.x + i as u16 * (card + 2);
+                        spots.push((place(y, x, (card, CARD_HEIGHT)), Control::Theme(name)));
+                    }
                 }
                 let y = self.appearance_row(page, ROW_HEIGHT_ROW, 2);
                 let start = page.right().saturating_sub(SEGMENT_WIDTH * 3);
@@ -1247,6 +1268,9 @@ impl SettingsPage {
                     spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::SidePane(name)));
                 }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
+                    if self.desktop && control == Control::Notify {
+                        continue;
+                    }
                     let y = self.appearance_row(page, SWITCHES_ROW + 3 * i as u16, 2);
                     spots.push((place(y, page.x, (page.w, 2)), control));
                 }
@@ -1444,7 +1468,11 @@ impl SettingsPage {
         let page = Self::content(area);
         let (all, shown, from) = match self.section {
             _ if self.filtering() => return None,
-            Section::Appearance => (APPEARANCE_ROWS, page.h, page.y),
+            Section::Appearance => (
+                APPEARANCE_ROWS - self.theme_gap() - 3 * u16::from(self.desktop),
+                page.h,
+                page.y,
+            ),
             Section::Integrations => (self.integration_rows(), page.h, page.y),
             Section::Editor => {
                 let room = page.h.saturating_sub(SERVERS_ROW);
@@ -1515,7 +1543,12 @@ impl SettingsPage {
         let page = Self::content(area);
         let focused = self.focused(area);
         let (place, all) = match self.section {
-            Section::Appearance => (focused.and_then(Self::appearance_place), APPEARANCE_ROWS),
+            Section::Appearance => (
+                focused
+                    .and_then(Self::appearance_place)
+                    .map(|(y, h)| (y.saturating_sub(self.theme_gap()), h)),
+                APPEARANCE_ROWS - self.theme_gap() - 3 * u16::from(self.desktop),
+            ),
             Section::Integrations => (
                 focused.and_then(|c| self.integration_place(c)),
                 self.integration_rows(),

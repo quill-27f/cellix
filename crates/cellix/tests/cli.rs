@@ -3022,3 +3022,37 @@ fn project_provider_config_directories_never_start_a_native_probe() {
     );
     assert_eq!(std::fs::read(marker).unwrap(), b"invoked");
 }
+
+#[test]
+#[cfg(unix)]
+fn desktop_reconnect_checks_the_original_broker_before_taking_focus() {
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let root = root.canonicalize().unwrap();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let mut broker = None;
+    let modes = (false, false, false);
+    let reconnect = |id: &str| {
+        cellix_agent::attach_runtime(&root, Default::default(), modes, Some(id), || {
+            panic!("must not launch")
+        })
+    };
+    assert!(reconnect(&"0".repeat(32)).is_err());
+    let (window, _) = cellix_agent::attach(&root, Default::default(), modes, || {
+        broker = Some(start_broker(program, &root, &home));
+        Ok(())
+    })
+    .unwrap();
+    let id = window.runtime().unwrap();
+    assert!(reconnect(&"0".repeat(32)).is_err());
+    assert!(!window.lost());
+    let (second, took) = reconnect(id).unwrap();
+    assert!(took);
+    assert_eq!(second.runtime(), Some(id));
+    drop(second);
+    drop(window);
+    drop(broker);
+}

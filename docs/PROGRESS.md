@@ -7680,3 +7680,19 @@ asked. Unverified: the person's own session in a real Ghostty.
 ## 2026-12-11: Release 0.33.4
 
 The false "needs you" and the raw-command notification, released at once as the person asked.
+
+## 2026-12-12 · Desktop client and broker identity
+
+Desktop opens just the requested project, controls appearance and leaves CLI preferences
+alone. A broker checks its per-process ID on the attachment socket before promoting a
+returning client. The broker and Settings regression tests passed. Windows local sessions
+do not have persistent brokers. Next check a real SSH interruption and platform packages.
+
+Desktop runs in a separate Rust package on the cell tier, with a launcher, tabs,
+Spaces, profiles, terminal, text clipboard and a cross-workspace notification inbox.
+System notifications use generic text. The 28 desktop checks passed with the CLI
+smoke feature. Disposable SSH reattached the same held shell 100 times, rejecting
+mismatched and missing brokers. An early series of Retina captures reached the
+GPU guard limit. Individual captures passed with the original limit. Live WAN,
+native Windows and Linux GUI behaviour, OS notification delivery and Kitty graphics
+remain unverified. Next integrate the CLI changes and check release archives.

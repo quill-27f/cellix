@@ -259,6 +259,7 @@ pub fn tilde(root: &Path, branch: Option<&str>) -> String {
 
 /// What the layer shows, from the workspaces around it.
 pub struct Shown<'a> {
+    pub desktop: bool,
     pub cards: &'a [Card],
     /// What waits, in every workspace, newest first.
     pub rows: &'a [Listed],
@@ -729,7 +730,12 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
         if cells { wide.ceil() } else { wide }
     };
     let room = f32::from(area.w.saturating_sub(2));
-    let tabs_full: f32 = Tab::ALL.iter().map(|t| tab_wide(*t, true)).sum();
+    let tabs = if shown.desktop {
+        &Tab::ALL[2..]
+    } else {
+        &Tab::ALL[..]
+    };
+    let tabs_full: f32 = tabs.iter().map(|t| tab_wide(*t, true)).sum();
     let (back, named_all) = if tabs_full + back_wide(&full) + 2.0 <= room {
         (full, true)
     } else if tabs_full + back_wide("Back") + 2.0 <= room {
@@ -741,7 +747,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
     // Chips in the row: half a row tall, in its middle.
     let (chip_top, chip_tall) = (0.24, 0.52);
     let mut at = f32::from(area.x) + if cells { 1.0 } else { 0.5 };
-    for tab in Tab::ALL {
+    for &tab in tabs {
         let named = named_all || tab == layer.tab;
         let wide = tab_wide(tab, named);
         let (first, last) = (at.floor() as u16, (at + wide).ceil() as u16);

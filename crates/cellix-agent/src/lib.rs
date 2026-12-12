@@ -752,8 +752,20 @@ pub fn attach(
     modes: (bool, bool, bool),
     launch: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(Server, bool)> {
+    attach_runtime(root, comments, modes, None, launch)
+}
+
+/// A reconnect must reach the original broker and can never launch a replacement.
+#[cfg(unix)]
+pub fn attach_runtime(
+    root: &Path,
+    comments: SharedComments,
+    modes: (bool, bool, bool),
+    expected: Option<&str>,
+    launch: impl FnOnce() -> io::Result<()>,
+) -> io::Result<(Server, bool)> {
     let (sender, requests) = channel();
-    let (link, took) = route::attach(root, comments.clone(), sender, modes, launch)?;
+    let (link, took) = route::attach(root, comments.clone(), sender, modes, expected, launch)?;
     let server = Server {
         path: socket_path(root),
         owner: Owner::Broker(link.front.clone()),
@@ -787,6 +799,14 @@ impl Server {
         self._link.as_ref().is_some_and(route::Link::gone)
     }
 
+    /// Non-secret identity of this broker incarnation, absent for legacy brokers.
+    pub fn runtime(&self) -> Option<&str> {
+        self._link
+            .as_ref()
+            .map(|link| link.runtime.as_str())
+            .filter(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+    }
+
     /// Attaches again to the folder's broker, as the window first did, starting one with
     /// `launch` where none answers, and ending one whose program an upgrade took away;
     /// `always` is whether agents here may always start others, as the window keeps it now.
@@ -802,7 +822,7 @@ impl Server {
         let (sender, requests) = channel();
         let modes = (rejoin.passive, always, rejoin.pane);
         let comments = rejoin.comments.clone();
-        let (link, _) = route::attach(&rejoin.root, comments, sender, modes, launch)?;
+        let (link, _) = route::attach(&rejoin.root, comments, sender, modes, None, launch)?;
         self.owner = Owner::Broker(link.front.clone());
         self.requests = requests;
         self._link = Some(link);

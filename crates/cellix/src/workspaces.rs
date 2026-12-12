@@ -83,6 +83,7 @@ fn follow_agents(workspace: &mut Workspace) -> bool {
     #[cfg(unix)]
     if let Some(server) = &mut workspace.server
         && server.attached()
+        && !workspace.app.desktop
         && server.broker_gone()
     {
         let app = &mut workspace.app;
@@ -564,7 +565,7 @@ impl Workspaces {
         let front_on = self.list.get(self.active).is_none_or(|w| on(&w.app));
         for workspace in &mut self.list {
             let fresh = workspace.app.inbox.take_fresh();
-            if self.focused || !front_on || !on(&workspace.app) {
+            if workspace.app.desktop || self.focused || !front_on || !on(&workspace.app) {
                 continue;
             }
             let name = name_of(&workspace.app);
@@ -583,7 +584,27 @@ impl Workspaces {
         if self.list.is_empty() {
             return;
         }
-        let request = self.app_mut().workspace_request.take();
+        let request = self.app_mut().workspace_request.take().filter(|request| {
+            if !self.app().desktop {
+                return true;
+            }
+            let allowed = match request {
+                WorkspaceRequest::SetupHarness(root)
+                | WorkspaceRequest::AdoptHarness(root)
+                | WorkspaceRequest::ManageHarness(root)
+                | WorkspaceRequest::ScheduleBrief(root, ..)
+                | WorkspaceRequest::OpenAndStart(root, _) => root == self.app().workspace.root(),
+                WorkspaceRequest::Open(_)
+                | WorkspaceRequest::Next
+                | WorkspaceRequest::Previous
+                | WorkspaceRequest::Above(Tab::Workspaces) => false,
+                _ => true,
+            };
+            if !allowed {
+                self.app().say("Open this workspace in Cellix Desktop");
+            }
+            allowed
+        });
         match request {
             Some(WorkspaceRequest::Open(root)) => {
                 let index = self.open(root);
@@ -1673,6 +1694,9 @@ impl Workspaces {
 
     /// The layer up on `tab`, as it was if it was up already.
     fn show_tab(&mut self, tab: Tab) {
+        if self.app().desktop && tab != Tab::Notifications {
+            return;
+        }
         let fresh = self.layer.is_none();
         let layer = self.layer.get_or_insert_with(|| Layer::new(tab));
         layer.tab = tab;
@@ -1694,6 +1718,9 @@ impl Workspaces {
     /// Reads again what Cellix keeps on this machine, for Workspaces: now, or when it's been
     /// a while. Says whether it read.
     fn read_machine(&mut self, now: bool) -> bool {
+        if self.list.get(self.active).is_some_and(|w| w.app.desktop) {
+            return false;
+        }
         let Some(layer) = &mut self.layer else {
             return false;
         };
@@ -1766,6 +1793,7 @@ impl Workspaces {
         let app = self.app();
         let back = name_of(app);
         let shown = Shown {
+            desktop: app.desktop,
             cards: &cards,
             rows: &rows,
             compass: app.compass(),

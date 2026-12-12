@@ -1,0 +1,245 @@
+use serde::{Deserialize, Serialize};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Theme {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub fn argument(self) -> String {
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+        .into()
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub enum Kind {
+    #[default]
+    Local,
+    Ssh,
+    Custom,
+    Shell,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct Bookmark {
+    pub name: String,
+    pub space: String,
+    pub kind: Kind,
+    pub directory: String,
+    pub host: String,
+}
+
+pub fn cli(current: Option<&Path>) -> PathBuf {
+    let name = if cfg!(windows) {
+        "cellix.exe"
+    } else {
+        "cellix"
+    };
+    current
+        .map(|p| p.with_file_name(name))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
+impl Bookmark {
+    pub fn destination(&self) -> &str {
+        match self.kind {
+            Kind::Ssh | Kind::Custom => &self.host,
+            Kind::Shell => "Terminal",
+            Kind::Local => "Local",
+        }
+    }
+
+    pub fn validate(&mut self) -> Result<(), String> {
+        self.name = self.name.trim().to_owned();
+        self.space = self.space.trim().to_owned();
+        self.host = self.host.trim().to_owned();
+        if self.space.is_empty() || self.name.is_empty() {
+            return Err("Enter a name and Space.".into());
+        }
+        if [&self.name, &self.directory, &self.space, &self.host]
+            .iter()
+            .any(|s| s.chars().any(char::is_control))
+        {
+            return Err("Remove control characters.".into());
+        }
+        match self.kind {
+            Kind::Local | Kind::Shell => {
+                self.host.clear();
+                let path = Path::new(&self.directory);
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err("Choose an existing absolute folder.".into());
+                }
+                self.directory = path
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| "Choose a folder with a Unicode path.")?;
+            }
+            Kind::Ssh => {
+                if self.host.is_empty()
+                    || self.host.starts_with('-')
+                    || !self
+                        .host
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_.-:@+[]".contains(&c))
+                {
+                    return Err("Use an SSH host or config alias without options.".into());
+                }
+                if self.directory.trim().is_empty() {
+                    return Err("Enter a remote folder.".into());
+                }
+            }
+            Kind::Custom => {
+                self.directory.clear();
+                let program = Path::new(&self.host);
+                if !program.is_absolute() || !program.is_file() {
+                    return Err("Choose an executable by absolute path.".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn matches(&self, query: &str) -> bool {
+        [&self.name, &self.space, self.destination(), &self.directory]
+            .iter()
+            .any(|v| v.to_lowercase().contains(&query.to_lowercase()))
+    }
+
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.host == other.host && self.directory == other.directory
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    #[serde(default = "notify_default")]
+    pub notify: bool,
+    pub spaces: Vec<String>,
+    pub bookmarks: Vec<Bookmark>,
+    pub theme: Theme,
+    pub font: Option<f32>,
+    pub restore: bool,
+    pub tabs: Vec<(Bookmark, Option<String>)>,
+    pub selected: usize,
+    pub sidebar_hidden: bool,
+}
+
+fn notify_default() -> bool {
+    true
+}
+
+impl Library {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let mut data: Self = match std::fs::read(path) {
+            Ok(raw) => serde_json::from_slice(&raw)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self {
+                notify: true,
+                ..Self::default()
+            },
+            Err(e) => return Err(e),
+        };
+        if data.spaces.is_empty() {
+            data.spaces.push("Personal".into());
+        }
+        data.font = Some(data.font.unwrap_or(15.).clamp(10., 32.));
+        Ok(data)
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        std::fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(&serde_json::to_vec_pretty(self)?)?;
+        temp.as_file().sync_all()?;
+        temp.persist(path)?;
+        Ok(())
+    }
+
+    pub fn remember(&mut self, entry: Bookmark, editing: Option<usize>) -> Result<(), String> {
+        if self
+            .bookmarks
+            .iter()
+            .enumerate()
+            .any(|(i, b)| Some(i) != editing && b.same_target(&entry))
+        {
+            return Err("This destination is already bookmarked.".into());
+        }
+        if !self.spaces.contains(&entry.space) {
+            self.spaces.push(entry.space.clone());
+        }
+        if let Some(i) = editing {
+            self.bookmarks[i] = entry;
+        } else {
+            self.bookmarks.push(entry);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_options_and_control_characters() {
+        let mut p = Bookmark {
+            kind: Kind::Ssh,
+            name: "Lab".into(),
+            space: "Research".into(),
+            directory: "~/a b".into(),
+            ..Default::default()
+        };
+        for bad in ["-V", "a\nb", "u@x -p 22", "x;echo"] {
+            p.host = bad.into();
+            assert!(p.validate().is_err());
+        }
+        p.host = "dev@lab".into();
+        p.validate().unwrap();
+        assert!(p.matches("LAB") && p.matches("research") && p.matches("a b"));
+    }
+    #[test]
+    fn round_trip_and_duplicate_prevention() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.json");
+        let mut data = Library::load(&path).unwrap();
+        let mut b = Bookmark {
+            name: "One".into(),
+            space: "Test".into(),
+            directory: dir.path().display().to_string(),
+            ..Default::default()
+        };
+        b.validate().unwrap();
+        data.remember(b.clone(), None).unwrap();
+        b.name = "Two".into();
+        assert!(data.remember(b.clone(), None).is_err());
+        data.remember(b.clone(), Some(0)).unwrap();
+        data.tabs.push((b, Some("a".repeat(32))));
+        data.save(&path).unwrap();
+        assert!(data == Library::load(&path).unwrap());
+        std::fs::write(&path, b"{").unwrap();
+        assert!(Library::load(&path).is_err());
+    }
+    #[test]
+    fn prefer_packaged_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("desktop");
+        let fallback = cli(None);
+        assert_eq!(cli(Some(&binary)), fallback);
+        let sibling = dir.path().join(fallback);
+        std::fs::write(&sibling, []).unwrap();
+        assert_eq!(cli(Some(&binary)), sibling);
+    }
+}

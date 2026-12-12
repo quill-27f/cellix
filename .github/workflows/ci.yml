@@ -27,6 +27,26 @@ jobs:
             grep -Eq "^test ([a-z_0-9]+::)*$t \.\.\. (ok|ignored)" test.log || { echo "did not pass: $t"; exit 1; }
           done
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - if: runner.os == 'Linux'
+        run: bash .github/desktop-deps.sh
+      - if: runner.os == 'Linux'
+        run: cargo fmt --manifest-path desktop/Cargo.toml --all --check
+      - run: cargo test --manifest-path desktop/Cargo.toml --locked
+
   tex:
     # Build PDF and Export to PDF where TeX Live is the only TeX: latexmk, then plain pdflatex
     # with BibTeX and Biber passes. Tectonic isn't installed here, and the tests hide it besides.
@@ -55,8 +75,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
-  # Paused on 2026-11-09 while no one tests on Windows, since it's the slowest job by far.
-  # Delete the `if` to run it again; the code still builds there.
+  # The full Windows CLI suite has been paused since 2026-11-09. Desktop tests
+  # above run on Windows. The release job also builds and starts the Windows CLI.
   windows:
     if: false
     runs-on: windows-latest

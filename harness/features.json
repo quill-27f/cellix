@@ -10869,5 +10869,33 @@
     "title": "A failed test run is news under Finished, said by its program, and doesn't mark its workspace as needing the person",
     "test": "notifications_list_what_waits_everywhere_and_a_press_goes_there",
     "passes": true
+  },
+  {
+    "id": "desktop-ownership",
+    "milestone": 16,
+    "title": "Desktop selects the theme and workspace while standalone Cellix keeps both controls",
+    "test": "desktop_owns_the_theme_and_workspace_picker",
+    "passes": true
+  },
+  {
+    "id": "desktop-broker",
+    "milestone": 16,
+    "title": "A returning desktop client must reach its original broker before taking focus",
+    "test": "desktop_reconnect_checks_the_original_broker_before_taking_focus",
+    "passes": true
+  },
+  {
+    "id": "desktop-rejoin",
+    "milestone": 16,
+    "title": "After drawing, the embedded client announces its broker and rejects mismatched reconnects",
+    "test": "desktop_announces_identity_after_paint_and_rejects_a_different_runtime",
+    "passes": true
+  },
+  {
+    "id": "desktop-inbox",
+    "milestone": 16,
+    "title": "Each embedded workspace reports inbox changes without transmitting prompt details",
+    "test": "desktop_inbox_updates_and_clears_without_repeating_prompts",
+    "passes": true
   }
 ]

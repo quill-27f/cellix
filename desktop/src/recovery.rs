@@ -1,0 +1,929 @@
+//! One connection per workspace PTY. The UI applies every returned action,
+//! tagging output and exits with its generation. No input is stored here.
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[derive(Clone)]
+pub enum Profile {
+    Local {
+        executable: PathBuf,
+        directory: PathBuf,
+        theme: String,
+    },
+    Ssh {
+        alias: String,
+        directory: String,
+        theme: String,
+    },
+    Custom {
+        executable: PathBuf,
+        args: Vec<String>,
+    },
+    Shell {
+        executable: PathBuf,
+        directory: PathBuf,
+    },
+}
+
+pub enum Action {
+    /// Use a fresh terminal and PTY. Drop any pending keyboard and paste events.
+    Launch { generation: u64, command: Command },
+    /// Close and reap only this generation's PTY child.
+    Cancel { generation: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    Network,
+    Authentication,
+    HostKey,
+    Missing,
+    Mismatch,
+    InvalidProfile,
+    Unsupported,
+    Unverified,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum State {
+    Disconnected,
+    Connecting,
+    Reattaching,
+    Manual,
+    Connected,
+    Restored,
+    WaitingForNetwork,
+    Retrying,
+    Blocked(Failure),
+}
+
+impl State {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Disconnected => "Disconnected",
+            Self::Connecting => "Connecting",
+            Self::Reattaching => "Reattaching workspace",
+            Self::Manual => "Manual connection · confirm when ready",
+            Self::Connected => "Connected",
+            Self::Restored => "Session restored",
+            Self::WaitingForNetwork => "Waiting for network",
+            Self::Retrying => "Connection interrupted · retrying",
+            Self::Blocked(reason) => match reason {
+                Failure::Network => "Transport interrupted",
+                Failure::Authentication => "Sign in to reconnect",
+                Failure::HostKey => "Check host key before reconnecting",
+                Failure::Missing => "Original workspace no longer running",
+                Failure::Mismatch => "Workspace identity changed",
+                Failure::Unsupported => "Install a compatible Cellix on the SSH host",
+                Failure::InvalidProfile => "Check connection settings",
+                Failure::Unverified => "Check connection and authentication",
+                Failure::Ended => "Session ended",
+            },
+        }
+    }
+}
+
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+impl Profile {
+    fn ssh(&self) -> bool {
+        matches!(self, Self::Ssh { .. })
+    }
+
+    fn command(&self, identity: Option<&str>, automatic: bool) -> Option<Command> {
+        let mode = match identity {
+            Some(token) if valid(token) && token != NO_BROKER => vec!["--desktop-attach", token],
+            Some(_) => return None,
+            None if automatic => return None,
+            None => vec!["--desktop"],
+        };
+        let theme_ok = |theme: &str| matches!(theme, "dark" | "light" | "auto");
+        match self {
+            Self::Shell {
+                executable,
+                directory,
+            } if identity.is_none() => {
+                let mut cmd = Command::new(executable);
+                cmd.current_dir(directory);
+                Some(cmd)
+            }
+            Self::Custom { executable, args } if identity.is_none() => {
+                let mut cmd = Command::new(executable);
+                cmd.args(args);
+                Some(cmd)
+            }
+            Self::Local {
+                executable,
+                directory,
+                theme,
+            } if theme_ok(theme) => {
+                let mut cmd = Command::new(executable);
+                cmd.args(mode).arg(theme).arg(directory);
+                Some(cmd)
+            }
+            Self::Ssh {
+                alias,
+                directory,
+                theme,
+            } if theme_ok(theme) => {
+                if alias.is_empty()
+                    || alias.starts_with('-')
+                    || !alias
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.:@%+[]".contains(&c))
+                    || directory.is_empty()
+                    || directory.chars().any(char::is_control)
+                {
+                    return None;
+                }
+                // OpenSSH sends a single string to the user's remote shell.
+                // Quote every argument independently. Only expand initial ~/.
+                let path = match directory.strip_prefix("~/") {
+                    Some(rest) => format!("\"$HOME\"/{}", quote(rest)),
+                    None if directory == "~" => "\"$HOME\"".to_owned(),
+                    None => quote(directory),
+                };
+                let flags = mode.into_iter().map(quote).collect::<Vec<_>>().join(" ");
+                // Older CLIs treat unknown flags as filenames and may silently
+                // open a different workspace. Check compatibility before launch.
+                let remote = format!(
+                    r"cellix --help | grep -F -- '--desktop-attach ' >/dev/null && exec cellix {flags} {} {path} || printf '\033]777;cellix;1;unsupported\033\\'",
+                    quote(theme)
+                );
+                let mut cmd = Command::new("ssh");
+                cmd.args([
+                    "-tt",
+                    "-o",
+                    "ServerAliveInterval=15",
+                    "-o",
+                    "ServerAliveCountMax=3",
+                    "-o",
+                    "ConnectTimeout=10",
+                ]);
+                if automatic {
+                    cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]);
+                }
+                cmd.arg(alias).arg(remote);
+                Some(cmd)
+            }
+            _ => None,
+        }
+    }
+}
+
+const NO_BROKER: &str = "00000000000000000000000000000000";
+const PREFIX: &[u8] = b"\x1b]777;cellix;1;";
+
+fn valid(token: &str) -> bool {
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// Only parse the first complete well-formed handshake of a fresh generation.
+/// A banner, arbitrary prompt, or process name cannot establish readiness.
+#[derive(Default)]
+struct Handshake {
+    matched: usize,
+    payload: Vec<u8>,
+}
+
+impl Handshake {
+    fn receive(&mut self, data: &[u8]) -> Option<Result<String, Failure>> {
+        for &byte in data {
+            if self.matched < PREFIX.len() {
+                if byte == PREFIX[self.matched] {
+                    self.matched += 1;
+                } else {
+                    self.matched = usize::from(byte == PREFIX[0]);
+                }
+            } else if self.payload.last() == Some(&27) {
+                self.payload.pop();
+                self.matched = match byte {
+                    b']' => 2,
+                    27 => 1,
+                    _ => 0,
+                };
+                if byte == b'\\' {
+                    match self.payload.as_slice() {
+                        b"unsupported" => return Some(Err(Failure::Unsupported)),
+                        b"missing" => return Some(Err(Failure::Missing)),
+                        b"mismatch" => return Some(Err(Failure::Mismatch)),
+                        text => {
+                            if let Some(bytes) = text.strip_prefix(b"ready;")
+                                && let Ok(token) = std::str::from_utf8(bytes)
+                                && valid(token)
+                            {
+                                return Some(Ok(token.to_owned()));
+                            }
+                        }
+                    }
+                }
+                self.payload.clear();
+            } else if self.payload.len() < 39 {
+                self.payload.push(byte);
+            } else {
+                self.payload.clear();
+                self.matched = usize::from(byte == 27);
+            }
+        }
+        None
+    }
+}
+
+// Prevent a returning VPN from triggering dozens of simultaneous SSH logins.
+// A discarded workspace releases its slot even without an explicit disconnect.
+static RECOVERING: AtomicUsize = AtomicUsize::new(0);
+struct Slot;
+impl Slot {
+    fn acquire() -> Option<Self> {
+        RECOVERING
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 3).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        RECOVERING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub struct Recovery {
+    profile: Profile,
+    state: State,
+    generation: u64,
+    identity: Option<String>,
+    handshake: Handshake,
+    batch_error: Option<Vec<u8>>,
+    brokerless: bool,
+    online: bool,
+    slot: Option<Slot>,
+    deadline: Option<Instant>,
+    attempt: usize,
+    retries: u64,
+    disconnects: u64,
+    last_healthy: Option<u64>,
+    events: VecDeque<String>,
+}
+
+fn batch_failure(bytes: &[u8]) -> Failure {
+    let line = std::str::from_utf8(bytes).unwrap_or_default().trim_end();
+    if line.contains("Host key verification failed")
+        || line.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+    {
+        Failure::HostKey
+    } else if line.contains("Permission denied") {
+        Failure::Authentication
+    } else if !line.chars().any(char::is_control)
+        && (line.starts_with("ssh: connect to host ")
+            || line.starts_with("ssh: Could not resolve hostname "))
+        && [
+            ": Operation timed out",
+            ": Connection timed out",
+            ": No route to host",
+            ": Network is unreachable",
+            ": Connection refused",
+            ": Temporary failure in name resolution",
+        ]
+        .iter()
+        .any(|message| line.ends_with(message))
+    {
+        Failure::Network
+    } else {
+        Failure::Unverified
+    }
+}
+
+fn timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+impl Recovery {
+    pub fn new(profile: Profile, identity: Option<String>) -> Self {
+        Self {
+            profile,
+            state: State::Disconnected,
+            generation: 0,
+            identity,
+            handshake: Handshake::default(),
+            batch_error: None,
+            brokerless: false,
+            online: true,
+            slot: None,
+            deadline: None,
+            attempt: 0,
+            retries: 0,
+            disconnects: 0,
+            last_healthy: None,
+            events: VecDeque::new(),
+        }
+    }
+
+    pub fn state(&self) -> State {
+        self.state
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn identity(&self) -> Option<&str> {
+        self.identity.as_deref()
+    }
+
+    pub fn label(&self) -> String {
+        if self.state == State::Retrying
+            && let Some(deadline) = self.deadline
+        {
+            let seconds = deadline.saturating_duration_since(Instant::now()).as_secs() + 1;
+            return format!("Connection lost · retry in {seconds}s");
+        }
+        self.state.label().to_owned()
+    }
+
+    pub fn input_enabled(&self) -> bool {
+        matches!(self.state, State::Connected | State::Restored)
+    }
+
+    /// The new login surface may accept interactive input. The prior
+    /// workspace stays frozen and receives no paste or queued keystrokes.
+    pub fn allows_authentication(&self) -> bool {
+        self.state == State::Manual
+            || (self.slot.is_none()
+                && self.profile.ssh()
+                && matches!(self.state, State::Connecting | State::Reattaching))
+    }
+
+    pub fn diagnostics(&self) -> String {
+        let healthy = self
+            .last_healthy
+            .map_or_else(|| "unknown".to_owned(), |t| t.to_string());
+        format!(
+            "disconnects={} retries={} last_healthy_unix={healthy}\n{}",
+            self.disconnects,
+            self.retries,
+            self.events.iter().cloned().collect::<Vec<_>>().join("\n")
+        )
+    }
+
+    fn record(&mut self, category: &'static str) {
+        if self.events.len() >= 64 {
+            self.events.pop_front();
+        }
+        self.events.push_back(format!(
+            "{} generation={} {category}",
+            timestamp(),
+            self.generation
+        ));
+    }
+
+    fn transition(&mut self, state: State) {
+        self.state = state;
+        self.record(state.label());
+    }
+
+    fn running(&self) -> bool {
+        matches!(
+            self.state,
+            State::Connecting
+                | State::Reattaching
+                | State::Manual
+                | State::Connected
+                | State::Restored
+        )
+    }
+
+    pub fn connect(&mut self) -> Option<Action> {
+        if self.state != State::Disconnected {
+            return None;
+        }
+        self.start(false)
+    }
+
+    pub fn retry(&mut self) -> Option<Action> {
+        self.start(false)
+    }
+
+    pub fn disconnect(&mut self) -> Option<Action> {
+        let cancel = self.running().then_some(Action::Cancel {
+            generation: self.generation,
+        });
+        self.batch_error = None;
+        self.slot = None;
+        self.deadline = None;
+        self.attempt = 0;
+        self.transition(State::Disconnected);
+        cancel
+    }
+
+    fn start(&mut self, automatic: bool) -> Option<Action> {
+        if self.running() {
+            return None;
+        }
+        self.deadline = None;
+        if self.brokerless {
+            self.transition(State::Blocked(Failure::Missing));
+            return None;
+        }
+        if self.profile.ssh() && !self.online {
+            self.transition(State::WaitingForNetwork);
+            return None;
+        }
+        let Some(command) = self.profile.command(self.identity(), automatic) else {
+            self.transition(State::Blocked(Failure::InvalidProfile));
+            return None;
+        };
+        if automatic {
+            self.slot = Slot::acquire();
+            if self.slot.is_none() {
+                self.schedule(Duration::from_secs(1));
+                return None;
+            }
+            self.retries += 1;
+        }
+        self.generation += 1;
+        self.handshake = Handshake::default();
+        self.batch_error = automatic.then(Vec::new);
+        self.transition(match self.profile {
+            Profile::Shell { .. } => State::Connected,
+            Profile::Custom { .. } => State::Manual,
+            _ if self.identity.is_some() => State::Reattaching,
+            _ => State::Connecting,
+        });
+        // Never time out interactive MFA. Bound unattended SSH and local
+        // launches in case an older CLI doesn't implement the handshake.
+        if !self.input_enabled() && !self.allows_authentication() {
+            self.deadline = Some(Instant::now() + Duration::from_secs(60));
+        }
+        Some(Action::Launch {
+            generation: self.generation,
+            command,
+        })
+    }
+
+    pub fn confirm_custom(&mut self) {
+        if self.state == State::Manual {
+            self.transition(State::Connected);
+        }
+    }
+
+    pub fn received(&mut self, generation: u64, bytes: &[u8]) -> Option<Action> {
+        if generation != self.generation {
+            return None;
+        }
+        if self.input_enabled() {
+            self.last_healthy = Some(timestamp());
+            return None;
+        }
+        if !matches!(self.state, State::Connecting | State::Reattaching) {
+            return None;
+        }
+        // An unattended OpenSSH job can give one short diagnostic before
+        // exiting. Never collect interactive prompts or include text in reports.
+        if let Some(line) = &mut self.batch_error {
+            if bytes.len() <= 512 - line.len() && !bytes.contains(&27) {
+                line.extend_from_slice(bytes);
+            } else {
+                self.batch_error = None;
+            }
+        }
+        let token = match self.handshake.receive(bytes)? {
+            Ok(token) => token,
+            Err(reason) => return self.fail(reason, true),
+        };
+        if self.identity().is_some_and(|expected| expected != token) {
+            return self.fail(Failure::Mismatch, true);
+        }
+        let restored = self.identity.is_some();
+        self.batch_error = None;
+        self.slot = None;
+        self.deadline = None;
+        self.brokerless = token == NO_BROKER;
+        self.identity = (!self.brokerless).then_some(token);
+        self.attempt = 0;
+        self.last_healthy = Some(timestamp());
+        self.transition(if restored {
+            State::Restored
+        } else {
+            State::Connected
+        });
+        None
+    }
+
+    /// 255 alone cannot distinguish authentication, policy and network errors.
+    /// An isolated SSH diagnostic can narrow an unattended failure, but
+    /// terminal output alone must never authenticate a host or enable input.
+    pub fn terminated(&mut self, generation: u64, status: i32) -> Option<Action> {
+        let reason = if status == 0 {
+            Failure::Ended
+        } else if status == 255 && self.profile.ssh() {
+            if self.input_enabled() {
+                Failure::Network
+            } else {
+                let reason = self
+                    .batch_error
+                    .as_deref()
+                    .map(batch_failure)
+                    .unwrap_or(Failure::Unverified);
+                if !self.online && reason == Failure::Unverified {
+                    Failure::Network
+                } else {
+                    reason
+                }
+            }
+        } else {
+            Failure::Unverified
+        };
+        self.exited(generation, reason)
+    }
+
+    pub fn exited(&mut self, generation: u64, reason: Failure) -> Option<Action> {
+        if !self.running() || generation != self.generation {
+            return None;
+        }
+        self.fail(reason, false)
+    }
+
+    fn fail(&mut self, reason: Failure, cancel: bool) -> Option<Action> {
+        if self.input_enabled() {
+            self.disconnects += 1;
+        }
+        self.batch_error = None;
+        self.slot = None;
+        self.deadline = None;
+        if reason != Failure::Network || !self.profile.ssh() || self.identity.is_none() {
+            self.transition(State::Blocked(reason));
+        } else if !self.online {
+            self.transition(State::WaitingForNetwork);
+        } else {
+            let backoff = [1, 2, 4, 8, 15, 30];
+            let seconds = backoff[self.attempt];
+            self.attempt = (self.attempt + 1).min(backoff.len() - 1);
+            let ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos();
+            let jitter = 800 + u64::from(ns % 401);
+            self.schedule(Duration::from_millis((seconds * jitter).min(30_000)));
+        }
+        cancel.then_some(Action::Cancel {
+            generation: self.generation,
+        })
+    }
+
+    fn schedule(&mut self, delay: Duration) {
+        self.deadline = Some(Instant::now() + delay);
+        self.transition(State::Retrying);
+    }
+
+    pub fn tick(&mut self) -> Option<Action> {
+        self.tick_at(Instant::now())
+    }
+
+    fn tick_at(&mut self, now: Instant) -> Option<Action> {
+        if now < self.deadline? {
+            return None;
+        }
+        if self.state == State::Retrying {
+            self.start(true)
+        } else {
+            self.fail(Failure::Unverified, true)
+        }
+    }
+
+    /// Path changes are hints. OpenSSH's keepalives determine whether an
+    /// established session has actually stopped responding.
+    pub fn network(&mut self, online: bool) -> Option<Action> {
+        if !self.profile.ssh() || online == self.online {
+            return None;
+        }
+        self.online = online;
+        self.record(if online { "online" } else { "offline" });
+        if online && self.state == State::WaitingForNetwork {
+            return self.start(self.identity.is_some());
+        }
+        if !online && self.state == State::Retrying {
+            self.deadline = None;
+            self.transition(State::WaitingForNetwork);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn ssh() -> Profile {
+        Profile::Ssh {
+            alias: "work".into(),
+            directory: "~/My 'project' $(echo bad)".into(),
+            theme: "auto".into(),
+        }
+    }
+
+    fn osc(message: &str) -> Vec<u8> {
+        format!("\x1b]777;cellix;1;{message}\x1b\\").into_bytes()
+    }
+    fn ready() -> Vec<u8> {
+        osc(&format!("ready;{TOKEN}"))
+    }
+
+    fn launch(action: Option<Action>) -> (u64, Command) {
+        let Some(Action::Launch {
+            generation,
+            command,
+        }) = action
+        else {
+            panic!("expected launch")
+        };
+        (generation, command)
+    }
+
+    #[test]
+    fn handshake_survives_fragmentation_and_rejects_malformed_frames() {
+        let data = ready();
+        for split in 0..=data.len() {
+            let mut parser = Handshake::default();
+            let got = parser
+                .receive(&data[..split])
+                .or_else(|| parser.receive(&data[split..]));
+            assert_eq!(got, Some(Ok(TOKEN.to_owned())));
+        }
+        let mut parser = Handshake::default();
+        for invalid in [
+            TOKEN.to_uppercase(),
+            format!("{TOKEN}a"),
+            "a".repeat(10_000),
+        ] {
+            assert!(parser.receive(&osc(&format!("ready;{invalid}"))).is_none());
+        }
+        assert_eq!(parser.receive(&data), Some(Ok(TOKEN.to_owned())));
+        assert_eq!(
+            Handshake::default().receive(&osc("unsupported")),
+            Some(Err(Failure::Unsupported))
+        );
+    }
+
+    #[test]
+    fn remote_path_is_a_single_argument_and_alias_cannot_inject_options() {
+        for alias in ["-V", "work;whoami", "host\nname", "a b", ""] {
+            let bad = Profile::Ssh {
+                alias: alias.into(),
+                directory: ".".into(),
+                theme: "light".into(),
+            };
+            assert!(bad.command(None, false).is_none());
+        }
+        let command = ssh().command(None, false).unwrap();
+        assert_eq!(command.get_program(), "ssh");
+        let remote = command.get_args().last().unwrap().to_str().unwrap();
+        assert!(
+            remote.starts_with("cellix --help | grep -F -- '--desktop-attach ' >/dev/null && ")
+        );
+        assert!(remote.contains(
+            r#"exec cellix '--desktop' 'auto' "$HOME"/'My '\''project'\'' $(echo bad)'"#
+        ));
+        assert!(ssh().command(None, true).is_none());
+        assert!(ssh().command(Some("x"), true).is_none());
+        assert!(ssh().command(Some(NO_BROKER), false).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_peers_cannot_receive_desktop_arguments_and_modern_peers_get_a_literal_path() {
+        let command = ssh().command(Some(TOKEN), true).unwrap();
+        // Exercise the real remote shell syntax with a local stand-in for
+        // both CLI invocations. No network or user configuration is needed.
+        let remote = command
+            .get_args()
+            .last()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace("exec cellix ", r"exec /usr/bin/printf '%s\n' ");
+        let run = |help: &str| {
+            let script = format!(
+                r#"cellix() {{ printf '%s\n' "$HELP"; }}
+{remote}"#
+            );
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(script)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", "/test home")
+                .env("HELP", help)
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert_eq!(run("cellix [files]"), osc("unsupported"));
+        let actual = run("cellix --desktop-attach TOKEN dark|light|auto FOLDER");
+        assert_eq!(
+            String::from_utf8(actual).unwrap(),
+            format!("--desktop-attach\n{TOKEN}\nauto\n/test home/My 'project' $(echo bad)\n")
+        );
+    }
+
+    #[test]
+    fn a_hundred_transport_interruptions_reattach_once_each_to_the_same_runtime() {
+        let mut r = Recovery::new(ssh(), None);
+        let (initial, _) = launch(r.connect());
+        assert!(r.connect().is_none() && r.allows_authentication());
+        r.received(initial, &ready());
+        assert_eq!(r.state(), State::Connected);
+        r.received(initial, &osc("missing"));
+        assert!(r.input_enabled());
+        for _ in 0..100 {
+            let old = r.generation();
+            assert!(r.network(false).is_none() && r.network(true).is_none());
+            assert!(r.input_enabled() && r.generation() == old);
+            assert!(r.terminated(old, 255).is_none());
+            assert_eq!(r.state(), State::Retrying);
+            assert!(!r.input_enabled());
+            assert!(r.exited(old, Failure::Authentication).is_none());
+            let deadline = r.deadline.unwrap();
+            assert!(r.tick_at(deadline - Duration::from_millis(1)).is_none());
+            let (new, command) = launch(r.tick_at(deadline));
+            assert_ne!(old, new);
+            assert_eq!(r.state(), State::Reattaching);
+            assert!(!r.allows_authentication());
+            let args = command.get_args().collect::<Vec<_>>();
+            assert!(args.iter().any(|a| *a == "BatchMode=yes"));
+            assert!(args.iter().any(|a| *a == "StrictHostKeyChecking=yes"));
+            assert!(
+                args.last()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .contains(&format!("'--desktop-attach' '{TOKEN}'"))
+            );
+            r.received(old, &ready());
+            assert!(!r.input_enabled());
+            r.received(new, &ready());
+            assert!(r.input_enabled() && r.state() == State::Restored);
+            assert_eq!(r.identity(), Some(TOKEN));
+        }
+        assert_eq!((r.disconnects, r.retries), (100, 100));
+        assert_eq!(r.events.len(), 64);
+        assert!(!r.diagnostics().contains(TOKEN) && !r.diagnostics().contains("project"));
+    }
+
+    #[test]
+    fn cancellation_authentication_and_mismatch_never_replay_or_create_a_runtime() {
+        let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
+        let (id, _) = launch(r.connect());
+        let mismatch = osc(&format!("ready;{}", "b".repeat(32)));
+        assert!(
+            matches!(r.received(id, &mismatch), Some(Action::Cancel { generation }) if generation == id)
+        );
+        assert_eq!(r.state(), State::Blocked(Failure::Mismatch));
+        r.terminated(id, 255);
+        assert_eq!(r.state(), State::Blocked(Failure::Mismatch));
+        let (id, _) = launch(r.retry());
+        assert!(matches!(
+            r.received(id, &osc("missing")),
+            Some(Action::Cancel { .. })
+        ));
+        assert_eq!(r.state(), State::Blocked(Failure::Missing));
+        for cause in [
+            Failure::Authentication,
+            Failure::HostKey,
+            Failure::Unverified,
+            Failure::Ended,
+        ] {
+            let (id, command) = launch(r.retry());
+            assert!(r.allows_authentication());
+            assert!(!command.get_args().any(|arg| arg == "BatchMode=yes"));
+            r.exited(id, cause);
+            assert!(r.network(false).is_none() && r.network(true).is_none());
+            assert_eq!(r.state(), State::Blocked(cause));
+            assert!(
+                r.tick_at(Instant::now() + Duration::from_secs(600))
+                    .is_none()
+            );
+        }
+        let (id, _) = launch(r.retry());
+        r.received(id, &ready());
+        r.terminated(id, 255);
+        let deadline = r.deadline.unwrap();
+        r.disconnect();
+        assert!(r.tick_at(deadline).is_none());
+        assert_eq!(r.state(), State::Disconnected);
+    }
+
+    #[test]
+    fn offline_recovery_waits_and_transient_errors_back_off_while_unknown_errors_stop() {
+        let mut r = Recovery::new(ssh(), Some(TOKEN.into()));
+        let (id, _) = launch(r.connect());
+        r.network(false);
+        r.terminated(id, 255);
+        assert_eq!(r.state(), State::WaitingForNetwork);
+        launch(r.network(true));
+        for seconds in [1, 2, 4, 8, 15, 30, 30] {
+            assert!(r.network(true).is_none());
+            let start = Instant::now();
+            r.exited(r.generation(), Failure::Network);
+            let deadline = r.deadline.unwrap();
+            assert!(deadline >= start + Duration::from_millis(800 * seconds));
+            assert!(
+                deadline <= Instant::now() + Duration::from_millis((1200 * seconds).min(30_000))
+            );
+            launch(r.tick_at(deadline));
+        }
+        let id = r.generation();
+        r.received(id, b"ssh: connect to host private-domain port 22: ");
+        r.received(id, b"Connection timed out\r\n");
+        r.terminated(id, 255);
+        assert_eq!(r.state(), State::Retrying);
+        assert!(!r.diagnostics().contains("private-domain"));
+        for (error, expected) in [
+            ("Host key verification failed.", Failure::HostKey),
+            (
+                "user@host: Permission denied (publickey).",
+                Failure::Authentication,
+            ),
+            (
+                "banner\nssh: connect to host private-domain port 22: Connection refused",
+                Failure::Unverified,
+            ),
+            ("", Failure::Unverified),
+        ] {
+            let (id, _) = launch(r.tick_at(r.deadline.unwrap()));
+            r.received(id, error.as_bytes());
+            r.terminated(id, 255);
+            assert_eq!(r.state(), State::Blocked(expected));
+            let (new, _) = launch(r.retry());
+            r.received(new, &ready());
+            r.terminated(new, 255);
+        }
+    }
+
+    #[test]
+    fn local_legacy_cli_times_out_and_windows_without_broker_cannot_reattach() {
+        let profile = Profile::Local {
+            executable: "cellix".into(),
+            directory: "space here".into(),
+            theme: "dark".into(),
+        };
+        let mut r = Recovery::new(profile, None);
+        let (id, command) = launch(r.connect());
+        assert_eq!(command.get_args().last().unwrap(), "space here");
+        assert!(
+            matches!(r.tick_at(r.deadline.unwrap()), Some(Action::Cancel { generation }) if generation == id)
+        );
+        assert_eq!(r.state(), State::Blocked(Failure::Unverified));
+        let (new, _) = launch(r.retry());
+        r.received(new, &osc(&format!("ready;{NO_BROKER}")));
+        assert!(r.input_enabled() && r.identity().is_none());
+        r.terminated(new, 255);
+        assert!(r.retry().is_none());
+        assert_eq!(r.state(), State::Blocked(Failure::Missing));
+    }
+
+    #[test]
+    fn custom_commands_need_manual_confirmation_and_shells_need_no_handshake() {
+        let mut r = Recovery::new(
+            Profile::Custom {
+                executable: "custom".into(),
+                args: vec!["connect".into()],
+            },
+            None,
+        );
+        let (id, _) = launch(r.connect());
+        r.received(id, &ready());
+        assert!(r.state() == State::Manual && r.allows_authentication());
+        r.confirm_custom();
+        r.network(false);
+        assert!(r.input_enabled() && r.identity().is_none());
+        r.exited(id, Failure::Network);
+        assert_eq!(r.state(), State::Blocked(Failure::Network));
+        let mut shell = Recovery::new(
+            Profile::Shell {
+                executable: "sh".into(),
+                directory: "/tmp".into(),
+            },
+            None,
+        );
+        let (id, cmd) = launch(shell.connect());
+        assert!(shell.input_enabled());
+        assert_eq!(cmd.get_current_dir(), Some(std::path::Path::new("/tmp")));
+        assert!(
+            matches!(shell.disconnect(), Some(Action::Cancel { generation }) if generation == id)
+        );
+        assert!(!shell.input_enabled());
+    }
+}

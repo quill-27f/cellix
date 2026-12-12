@@ -246,7 +246,18 @@ fn start_workspace(
     (look, left): (&Look, &Left),
     wait: bool,
 ) -> Workspace {
-    let mut app = App::new(root, size);
+    let app = App::new(root, size);
+    let attached = attach_broker(app.workspace.root(), &app, wait);
+    finish_workspace(app, look, left, wait, attached)
+}
+
+fn finish_workspace(
+    mut app: App,
+    look: &Look,
+    left: &Left,
+    wait: bool,
+    attached: Option<(Option<cellix_agent::Server>, bool)>,
+) -> Workspace {
     // The loop keeps the caret's blink: the harness's tour holds it still, for pictures that
     // don't change from one take to the next.
     if std::env::var("CELLIX_CURSOR_BLINK").as_deref() != Ok("0") {
@@ -263,7 +274,7 @@ fn start_workspace(
     // gone in a moment, and leaves the folder's agents where they are. Anything else that
     // stops agents reaching this one is said, not swallowed.
     let root = app.workspace.root().to_path_buf();
-    let (server, took) = match attach_broker(&root, &app, wait) {
+    let (server, took) = match attached {
         Some(attached) => attached,
         None => match cellix_agent::start(&root, app.comments.clone()) {
             Ok(server) => (Some(server), false),
@@ -1299,10 +1310,71 @@ fn window_cell() -> Option<(usize, usize)> {
     (cell.0 > 0 && cell.1 > 0).then_some(cell)
 }
 
+/// Mirror the client's inbox even when its PTY is hidden. Send only changes
+/// and never include the underlying prompt, command line, or comment body.
+#[derive(Default)]
+struct DesktopInbox {
+    previous: Option<Vec<crate::inbox::Waiting>>,
+}
+
+impl DesktopInbox {
+    fn sync(&mut self, out: &mut impl Write, items: &[crate::inbox::Waiting]) -> io::Result<()> {
+        use std::hash::{Hash, Hasher};
+        let items = &items[items.len().saturating_sub(100)..];
+        if self.previous.as_deref() == Some(items) {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let rows: Vec<_>=items.iter().map(|item|{
+            let mut id=std::collections::hash_map::DefaultHasher::new();
+            (&item.key,item.since).hash(&mut id);
+            let title:String=item.title.chars().filter(|c|!c.is_control()).take(160).collect();
+            serde_json::json!({"id":format!("{:016x}",id.finish()),"title":title,"kind":format!("{:?}",item.kind),"needs":item.kind.needs_you(),"age":now.saturating_duration_since(item.since).as_secs()})
+        }).collect();
+        write!(
+            out,
+            "\x1b]777;cellix;1;inbox;{}\x1b\\",
+            serde_json::to_string(&rows)?
+        )?;
+        out.flush()?;
+        self.previous = Some(items.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn desktop_inbox_updates_and_clears_without_repeating_prompts() {
+    use crate::inbox::{Kind, Target, Waiting};
+    let mut inbox = DesktopInbox::default();
+    let mut bytes = Vec::new();
+    let item = Waiting {
+        key: "secret-key".into(),
+        kind: Kind::Permission,
+        target: Target::Session("codex".into()),
+        title: "Codex asks\x07".into(),
+        detail: "secret-body".into(),
+        since: Instant::now(),
+    };
+    inbox.sync(&mut bytes, std::slice::from_ref(&item)).unwrap();
+    let first = bytes.clone();
+    inbox.sync(&mut bytes, &[item]).unwrap();
+    assert_eq!(bytes, first);
+    inbox.sync(&mut bytes, &[]).unwrap();
+    let wire = String::from_utf8(bytes).unwrap();
+    assert!(
+        wire.contains("Codex asks") && wire.contains("\"needs\":true") && wire.contains("inbox;[]")
+    );
+    assert!(!wire.contains("secret") && !wire.contains('\x07'));
+}
+
 /// What the command line asked for.
 #[derive(Debug, Default)]
 pub struct Options {
     pub paths: Vec<PathBuf>,
+    /// Theme supplied by the desktop window, scoped to this client.
+    pub desktop: Option<String>,
+    /// Require the same broker on reconnect. Never start or take over another one.
+    pub runtime: Option<String>,
     /// Behave as `$VISUAL`: write review comments into the file before exiting.
     pub wait: bool,
 }
@@ -1315,7 +1387,9 @@ pub fn run(options: Options) -> io::Result<()> {
     // Started at home with nothing named, there's no project here: what's running on the
     // machine comes first, if anything is.
     let home = std::env::var_os("HOME").and_then(|h| dunce::canonicalize(h).ok());
-    let away = named.is_none() && paths.is_empty() && home.as_deref() == Some(root.as_path());
+    let desktop = options.desktop.is_some();
+    let away =
+        !desktop && named.is_none() && paths.is_empty() && home.as_deref() == Some(root.as_path());
     let settings = crate::settings::Settings::load(&root);
     let left: Left = Default::default();
     catch_stops(left.clone());
@@ -1354,6 +1428,47 @@ pub fn run(options: Options) -> io::Result<()> {
         background: display.background,
     }));
     let wait = options.wait;
+    #[cfg(not(unix))]
+    let embedded = if let Some(theme) = options.desktop {
+        if options.runtime.is_some() {
+            return Err(io::Error::other("persistent broker unavailable"));
+        }
+        let mut app = App::new(root.clone(), display.grid_size(size()?));
+        app.use_desktop(theme);
+        Some((
+            finish_workspace(app, &look.borrow(), &left, false, None),
+            "0".repeat(32),
+        ))
+    } else {
+        None
+    };
+    #[cfg(unix)]
+    let embedded = if let Some(theme) = options.desktop {
+        let mut app = App::new(root.clone(), display.grid_size(size()?));
+        let modes = (false, app.agents_may_start(), false);
+        let (server, took) = cellix_agent::attach_runtime(
+            &root,
+            app.comments.clone(),
+            modes,
+            options.runtime.as_deref(),
+            || crate::broker::launch(&root),
+        )?;
+        let id = server
+            .runtime()
+            .ok_or_else(|| io::Error::other("broker lacks desktop support"))?
+            .to_owned();
+        app.use_desktop(theme);
+        let workspace = finish_workspace(
+            app,
+            &look.borrow(),
+            &left,
+            false,
+            Some((Some(server), took)),
+        );
+        Some((workspace, id))
+    } else {
+        None
+    };
     let starting = (look.clone(), left.clone());
     let start = Box::new(move |root: PathBuf, size: (u16, u16)| {
         start_workspace(root, size, (&starting.0.borrow(), &starting.1), wait)
@@ -1363,7 +1478,12 @@ pub fn run(options: Options) -> io::Result<()> {
         crate::app::machine_name(),
         start,
     );
-    spaces.bar = !wait;
+    spaces.bar = !wait && !desktop;
+    let mut desktop_inbox = DesktopInbox::default();
+    let mut desktop_ready = embedded.map(|(workspace, id)| {
+        spaces.list.push(workspace);
+        id
+    });
     if away {
         spaces.open_running();
         spaces.choosing = !spaces.list.is_empty();
@@ -1471,6 +1591,16 @@ pub fn run(options: Options) -> io::Result<()> {
             // on the screen it was leaving, and ended Cellix with 101.
             if spaces.quit || STOPPED.load(Ordering::Relaxed) {
                 break;
+            }
+            #[cfg(unix)]
+            if desktop
+                && spaces.list.iter().any(|w| {
+                    w.server
+                        .as_ref()
+                        .is_none_or(cellix_agent::Server::broker_gone)
+                })
+            {
+                return Err(io::Error::other("desktop broker unavailable"));
             }
             // Polled as well as signalled: a resize during slow startup is otherwise lost.
             let lines = size()?;
@@ -1633,6 +1763,11 @@ pub fn run(options: Options) -> io::Result<()> {
                     backend.set_lines(lines.1);
                     let mark = out.total();
                     backend.present(&grid, &mut out)?;
+                    if let Some(id) = desktop_ready.take() {
+                        write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
+                        out.flush()?;
+                    }
+
                     if let Some(prof) = &mut prof {
                         prof.presented(out.total() - mark);
                     }
@@ -1928,6 +2063,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     look.light = Some(light);
                     look.background = Some(background);
                     for workspace in &mut spaces.list {
+                        if workspace.app.desktop {
+                            workspace.app.use_desktop("auto".into());
+                        }
                         workspace.app.follow_terminal_theme(Some(light));
                         workspace.app.match_terminal_background(Some(background));
                     }
@@ -1983,6 +2121,9 @@ pub fn run(options: Options) -> io::Result<()> {
             phases.poll += started.elapsed();
             if let Some(prof) = &mut prof {
                 prof.took(Phase::Poll, started.elapsed());
+            }
+            if desktop && desktop_ready.is_none() && !spaces.list.is_empty() {
+                desktop_inbox.sync(&mut out, &spaces.app().inbox.items)?;
             }
             if !spaces.notifications.is_empty() {
                 for (title, body) in spaces.notifications.drain(..) {

@@ -1,0 +1,537 @@
+mod alerts;
+pub mod recovery;
+mod terminal;
+mod views;
+
+use cellix_desktop::{Bookmark, Kind, Library, Theme, cli};
+use egui::{Color32, Context, Key, Modifiers, Ui};
+use recovery::Profile;
+use std::path::PathBuf;
+use terminal::Terminal;
+
+fn main() -> eframe::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--version" || s == "-V")
+    {
+        println!("cellix-desktop {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let options = eframe::NativeOptions {
+        clipboard_shortcuts: cfg!(target_os = "macos"),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size(if cfg!(feature = "visual") {
+                [1024., 640.]
+            } else {
+                [1190., 780.]
+            })
+            .with_min_inner_size([680., 440.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Cellix",
+        options,
+        Box::new(|cc| {
+            #[cfg(all(feature = "visual", unix))]
+            if let Some(scene) = std::env::args()
+                .nth(1)
+                .and_then(|s| s.strip_prefix("--visual=").map(str::to_owned))
+            {
+                return Ok(Box::new(visual::scene(&cc.egui_ctx, &scene)?));
+            }
+            let path = directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop")
+                .ok_or("Cannot find the configuration directory")?
+                .config_dir()
+                .join("desktop.json");
+            Ok(Box::new(Desktop::load(path, &cc.egui_ctx)?))
+        }),
+    )
+}
+
+fn shell() -> PathBuf {
+    if cfg!(windows) {
+        std::env::var_os("COMSPEC")
+            .unwrap_or_else(|| "cmd.exe".into())
+            .into()
+    } else {
+        std::env::var_os("SHELL")
+            .unwrap_or_else(|| "/bin/sh".into())
+            .into()
+    }
+}
+
+fn profile(b: &Bookmark, theme: Theme) -> Profile {
+    let directory = b.directory.clone();
+    let theme = theme.argument();
+    match b.kind {
+        Kind::Local => Profile::Local {
+            executable: cli(std::env::current_exe().ok().as_deref()),
+            directory: directory.into(),
+            theme,
+        },
+        Kind::Ssh => Profile::Ssh {
+            alias: b.host.clone(),
+            directory,
+            theme,
+        },
+        Kind::Shell => Profile::Shell {
+            executable: shell(),
+            directory: directory.into(),
+        },
+        Kind::Custom => Profile::Custom {
+            executable: b.host.clone().into(),
+            args: vec![],
+        },
+    }
+}
+
+fn workspace_shell(b: &Bookmark) -> Option<Profile> {
+    match b.kind {
+        Kind::Local => Some(Profile::Shell {
+            executable: shell(),
+            directory: b.directory.clone().into(),
+        }),
+        Kind::Ssh => {
+            let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+            let path = match b.directory.strip_prefix("~/") {
+                Some(rest) => format!("\"$HOME\"/{}", quote(rest)),
+                None if b.directory == "~" => "\"$HOME\"".to_string(),
+                None => quote(&b.directory),
+            };
+            Some(Profile::Custom {
+                executable: "ssh".into(),
+                args: vec![
+                    "-tt".into(),
+                    b.host.clone(),
+                    format!("cd -- {path} && exec \"${{SHELL:-/bin/sh}}\" -l"),
+                ],
+            })
+        }
+        _ => None,
+    }
+}
+
+struct Tab {
+    entry: Bookmark,
+    client: Terminal,
+    shell: Option<Terminal>,
+    in_shell: bool,
+    disconnected: bool,
+}
+
+impl Tab {
+    fn active(&mut self) -> &mut Terminal {
+        if self.in_shell {
+            self.shell.as_mut().unwrap_or(&mut self.client)
+        } else {
+            &mut self.client
+        }
+    }
+
+    fn toggle_shell(&mut self) {
+        if let Some(command) = workspace_shell(&self.entry) {
+            self.shell
+                .get_or_insert_with(|| Terminal::new(command, None));
+            self.in_shell = !self.in_shell;
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Notifications,
+    Home,
+    Session,
+    Edit,
+    Settings,
+    Search,
+    Diagnostics,
+    Close,
+    Delete,
+}
+
+struct Desktop {
+    alerts: alerts::Center,
+    path: PathBuf,
+    library: Library,
+    saved: Library,
+    tabs: Vec<Tab>,
+    current: usize,
+    space: String,
+    page: Page,
+    draft: Bookmark,
+    editing: Option<usize>,
+    query: String,
+    new_space: String,
+    focus: bool,
+    error: String,
+    previous: Vec<(Bookmark, Option<String>)>,
+}
+
+impl Desktop {
+    fn load(path: PathBuf, ctx: &Context) -> std::io::Result<Self> {
+        let library = Library::load(&path)?;
+        let mut app = Self {
+            alerts: Default::default(),
+            path,
+            space: library.spaces[0].clone(),
+            saved: library.clone(),
+            previous: library.tabs.clone(),
+            library,
+            tabs: vec![],
+            current: 0,
+            page: Page::Home,
+            draft: Bookmark::default(),
+            editing: None,
+            query: String::new(),
+            new_space: String::new(),
+            focus: false,
+            error: String::new(),
+        };
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |s| {
+                s.spacing.button_padding = egui::vec2(10., 6.);
+                s.spacing.item_spacing = egui::vec2(8., 7.);
+                let dark = theme == egui::Theme::Dark;
+                s.visuals.override_text_color = Some(if dark {
+                    Color32::from_rgb(238, 238, 239)
+                } else {
+                    Color32::from_rgb(62, 65, 88)
+                });
+                s.visuals.weak_text_color = Some(if dark {
+                    Color32::from_rgb(172, 174, 189)
+                } else {
+                    Color32::from_rgb(81, 84, 108)
+                });
+                s.spacing.text_edit_width = 360.;
+                s.visuals.panel_fill = if dark {
+                    Color32::from_rgb(16, 17, 20)
+                } else {
+                    Color32::from_rgb(220, 224, 232)
+                };
+                s.visuals.window_fill = if dark {
+                    Color32::from_rgb(23, 25, 29)
+                } else {
+                    Color32::from_rgb(239, 241, 245)
+                };
+                s.visuals.selection.bg_fill = if dark {
+                    Color32::from_rgb(64, 53, 92)
+                } else {
+                    Color32::from_rgb(203, 196, 245)
+                };
+            });
+        }
+        app.appearance(ctx);
+        if app.library.restore {
+            app.restore();
+        }
+        Ok(app)
+    }
+
+    fn appearance(&self, ctx: &Context) {
+        ctx.set_theme(match self.library.theme {
+            Theme::Auto => egui::ThemePreference::System,
+            Theme::Dark => egui::ThemePreference::Dark,
+            Theme::Light => egui::ThemePreference::Light,
+        });
+    }
+
+    fn restore(&mut self) {
+        let selected = self.library.selected;
+        for (i, (b, id)) in std::mem::take(&mut self.previous).into_iter().enumerate() {
+            if matches!(b.kind, Kind::Local | Kind::Ssh)
+                && id.as_deref().is_some_and(|s| {
+                    s.len() == 32
+                        && s.bytes().all(|c| c.is_ascii_hexdigit())
+                        && s.bytes().any(|c| c != b'0')
+                })
+            {
+                self.open(b, id);
+                if i == selected {
+                    self.library.selected = self.current;
+                }
+            }
+        }
+        if !self.tabs.is_empty() {
+            self.select(self.library.selected.min(self.tabs.len() - 1));
+        }
+    }
+
+    fn save_changes(&mut self) {
+        if self.previous.is_empty() || !self.tabs.is_empty() {
+            self.library.tabs = self
+                .tabs
+                .iter()
+                .map(|t| {
+                    (
+                        t.entry.clone(),
+                        if t.disconnected {
+                            None
+                        } else {
+                            t.client.identity().map(str::to_owned)
+                        },
+                    )
+                })
+                .collect();
+            self.library.selected = self.current;
+        }
+        if self.library != self.saved {
+            match self.library.save(&self.path) {
+                Ok(()) => self.saved = self.library.clone(),
+                Err(e) => self.error = format!("Could not save settings. {e}"),
+            }
+        }
+    }
+
+    fn select(&mut self, index: usize) {
+        self.error.clear();
+        self.current = index;
+        self.space = self.tabs[index].entry.space.clone();
+        self.page = Page::Session;
+    }
+
+    fn open(&mut self, mut b: Bookmark, id: Option<String>) {
+        if let Err(message) = b.validate() {
+            self.error = message;
+            return;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.entry.same_target(&b)) {
+            self.select(i);
+            return;
+        }
+        let client = Terminal::new(profile(&b, self.library.theme), id);
+        self.previous.clear();
+        self.tabs.push(Tab {
+            entry: b,
+            client,
+            shell: None,
+            in_shell: false,
+            disconnected: false,
+        });
+        self.select(self.tabs.len() - 1);
+    }
+
+    fn choose_space(&mut self, name: String) {
+        self.space = name;
+        if let Some(i) = self.tabs.iter().position(|t| t.entry.space == self.space) {
+            self.select(i);
+        } else {
+            self.page = Page::Home;
+            self.focus = false;
+        }
+    }
+
+    fn edit(&mut self, kind: Kind, index: Option<usize>) {
+        self.editing = index;
+        self.draft = index
+            .map(|i| self.library.bookmarks[i].clone())
+            .unwrap_or_else(|| Bookmark {
+                kind,
+                space: self.space.clone(),
+                directory: match kind {
+                    Kind::Ssh => "~".into(),
+                    Kind::Custom => String::new(),
+                    _ => directories::BaseDirs::new()
+                        .map(|d| d.home_dir().display().to_string())
+                        .unwrap_or_default(),
+                },
+                ..Default::default()
+            });
+        self.page = Page::Edit;
+    }
+
+    fn back(&mut self) {
+        self.page = if self.tabs.is_empty() {
+            Page::Home
+        } else {
+            Page::Session
+        };
+        self.error.clear();
+    }
+
+    fn shortcuts(&mut self, ctx: &Context) {
+        let desktop = if ctx.os().is_mac() {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::CTRL | Modifiers::SHIFT
+        };
+        let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if self.page != Page::Session && key(Modifiers::NONE, Key::Escape) {
+            self.back();
+            return;
+        }
+        if !matches!(self.page, Page::Session | Page::Home) {
+            return;
+        }
+        if key(desktop, Key::K) {
+            self.query.clear();
+            self.page = Page::Search;
+        }
+        if key(desktop, Key::B) {
+            self.library.sidebar_hidden = !self.library.sidebar_hidden;
+        }
+        if key(desktop, Key::Comma) {
+            self.page = Page::Settings;
+        }
+        if key(desktop, Key::N) {
+            self.page = Page::Home;
+        }
+        for (index, k) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if key(desktop, k)
+                && let Some(s) = self.library.spaces.get(index)
+            {
+                self.choose_space(s.clone());
+            }
+        }
+        if self.page == Page::Session {
+            if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
+                self.focus = !self.focus;
+            }
+            if key(Modifiers::CTRL, Key::Backtick) {
+                self.tabs[self.current].toggle_shell();
+            }
+            if key(desktop, Key::W) {
+                self.page = Page::Close;
+            }
+        }
+    }
+
+    fn draw(&mut self, ui: &mut Ui) {
+        let previous = (
+            self.page,
+            self.current,
+            self.tabs.get(self.current).map(|t| t.in_shell),
+        );
+        self.shortcuts(ui.ctx());
+        if self.page != Page::Session || !self.focus {
+            self.chrome(ui);
+        }
+        if !self.error.is_empty() {
+            egui::Panel::bottom("error").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
+                    if ui.button("Dismiss").clicked() {
+                        self.error.clear();
+                    }
+                });
+            });
+        }
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.page == Page::Session {
+                // Do not forward the search field’s Enter, paste, or a switch shortcut
+                // to the newly selected PTY in the same frame.
+                if previous
+                    != (
+                        Page::Session,
+                        self.current,
+                        Some(self.tabs[self.current].in_shell),
+                    )
+                {
+                    ui.ctx().input_mut(|i| {
+                        i.events.retain(|e| {
+                            !matches!(
+                                e,
+                                egui::Event::Text(_)
+                                    | egui::Event::Key { .. }
+                                    | egui::Event::Paste(_)
+                                    | egui::Event::Copy
+                                    | egui::Event::Cut
+                                    | egui::Event::Ime(_)
+                            )
+                        })
+                    });
+                }
+                let size = self.library.font.unwrap_or(15.);
+                self.tabs[self.current].active().show(ui, size);
+            } else {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(28.);
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(580.);
+                        ui.vertical(|ui| self.page_content(ui));
+                    });
+                });
+            }
+        });
+        self.save_changes();
+    }
+}
+
+// With eframe translation disabled, terminal Ctrl+C remains a real key.
+fn route_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
+    for event in &mut raw.events {
+        let egui::Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if !modifiers.ctrl || modifiers.alt || modifiers.shift != terminal {
+            continue;
+        }
+        match key {
+            Key::C => *event = egui::Event::Copy,
+            Key::X if !terminal => *event = egui::Event::Cut,
+            Key::V => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                *event = egui::Event::Key {
+                    key: Key::V,
+                    modifiers: *modifiers,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for Desktop {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
+        if !cfg!(target_os = "macos") {
+            route_clipboard(ctx, raw, self.page == Page::Session);
+        }
+        if self.library.theme == Theme::Auto
+            && raw.system_theme.is_some()
+            && ctx.system_theme() != raw.system_theme
+        {
+            ctx.request_repaint();
+        }
+    }
+
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        for tab in &mut self.tabs {
+            tab.client.tick(ctx);
+            if let Some(term) = &mut tab.shell {
+                term.tick(ctx);
+            }
+        }
+        self.notify(ctx);
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(all(feature = "visual", unix))]
+mod visual;

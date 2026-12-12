@@ -33,6 +33,10 @@ if old == new:
     sys.exit(f"already {new}")
 
 edit("Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
+edit("desktop/Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
+edit("desktop/Cargo.lock", lambda t: t.replace(
+    f'name = "cellix-desktop"\nversion = "{old}"',
+    f'name = "cellix-desktop"\nversion = "{new}"', 1))
 crates = sorted(os.listdir(os.path.join(root, "crates")))
 for crate in crates:
     manifest = f"crates/{crate}/Cargo.toml"

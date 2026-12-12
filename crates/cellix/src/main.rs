@@ -176,6 +176,8 @@ fn agent(args: &[&str]) -> ExitCode {
 
 const USAGE: &str = "\
 Usage: cellix [--wait] [files]
+  cellix --desktop dark|light|auto FOLDER
+  cellix --desktop-attach TOKEN dark|light|auto FOLDER
 
   cellix ls                 What's running in Cellix on this machine, by folder
 
@@ -1410,13 +1412,43 @@ fn main() -> ExitCode {
         _ => {}
     }
     let mut options = Options::default();
-    for word in words {
-        match word {
-            "--wait" => options.wait = true,
-            path => options.paths.push(PathBuf::from(path)),
+    let desktop = match words.as_slice() {
+        ["--desktop", theme, folder] => Some((*theme, *folder, None)),
+        ["--desktop-attach", id, theme, folder]
+            if id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            Some((*theme, *folder, Some(id.to_string())))
+        }
+        ["--desktop" | "--desktop-attach", ..] => return ExitCode::from(2),
+        _ => None,
+    };
+    let embedded = desktop.is_some();
+    if let Some((theme, folder, runtime)) = desktop {
+        if !matches!(theme, "dark" | "light" | "auto") || !std::path::Path::new(folder).is_dir() {
+            eprint!("\x1b]777;cellix;1;missing\x1b\\");
+            return ExitCode::from(78);
+        }
+        options.desktop = Some(theme.into());
+        options.runtime = runtime;
+        options.paths.push(folder.into());
+    } else {
+        for word in words {
+            match word {
+                "--wait" => options.wait = true,
+                path => options.paths.push(PathBuf::from(path)),
+            }
         }
     }
     match cellix::run(options) {
+        Err(e) if embedded => {
+            let reason = if e.kind() == std::io::ErrorKind::InvalidData {
+                "mismatch"
+            } else {
+                "missing"
+            };
+            eprint!("\x1b]777;cellix;1;{reason}\x1b\\");
+            ExitCode::from(78)
+        }
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cellix: {e}");

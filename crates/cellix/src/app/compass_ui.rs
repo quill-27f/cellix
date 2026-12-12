@@ -1876,7 +1876,7 @@ impl App {
     /// Where the Compass item sits in the status bar, as (start, end) columns: before the
     /// bell, when anything is tracked.
     pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
-        if self.in_pane || self.compass.tracking.tracked.is_empty() {
+        if self.desktop || self.in_pane || self.compass.tracking.tracked.is_empty() {
             return None;
         }
         let (name, needs) = self.compass_words();

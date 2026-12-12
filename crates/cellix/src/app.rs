@@ -1887,6 +1887,7 @@ pub struct App {
     /// An agent writing a project's Brief summary, followed until its turn on it is over.
     briefing: Option<compass_ui::BriefingRun>,
     /// What the terminal said of itself, kept for when the theme changes.
+    pub(crate) desktop: bool,
     terminal_look: (Option<bool>, Option<(u8, u8, u8)>),
     /// Columns of the status bar's row that the bar of workspaces has, where the two share
     /// one: at the row's start, for the workspaces, and before the bell, for the machine's
@@ -2416,6 +2417,7 @@ impl App {
             compass_side: crate::compass_view::Side::default(),
             catch_up: None,
             briefing: None,
+            desktop: false,
             terminal_look: (None, None),
             status_room: std::cell::Cell::new((0, 0)),
             status_paint: std::cell::Cell::new((0, 0)),
@@ -2569,6 +2571,24 @@ impl App {
         }
         self.dock.measure = Some(measure.clone());
         self.measure = measure;
+    }
+
+    pub(crate) fn use_desktop(&mut self, theme: String) {
+        self.desktop = true;
+        self.settings.theme = Some(theme);
+        self.apply_theme();
+    }
+
+    fn desktop_command(&self, command: Command) -> bool {
+        self.desktop
+            && matches!(
+                command,
+                Command::ShowWorkspaces
+                    | Command::OpenWorkspace
+                    | Command::NextWorkspace
+                    | Command::PreviousWorkspace
+                    | Command::CompassAllProjects
+            )
     }
 
     /// In `auto`, matches the terminal's background. Terminals that don't say stay dark.
@@ -11332,6 +11352,10 @@ impl App {
     }
 
     pub fn run(&mut self, command: Command) {
+        if self.desktop_command(command) {
+            self.say("Switch workspaces in Cellix Desktop");
+            return;
+        }
         // The sidebar stands behind anything maximized, so asking for it restores first.
         let sidebar = matches!(
             command,
@@ -11777,8 +11801,11 @@ impl App {
                 if !closing {
                     self.refresh_agents();
                 }
-                self.settings_page =
-                    (!closing).then(|| SettingsPage::new(Found::look(&self.machine)));
+                self.settings_page = (!closing).then(|| {
+                    let mut page = SettingsPage::new(Found::look(&self.machine));
+                    page.desktop = self.desktop;
+                    page
+                });
                 // The Default agent row's and the Your agents card's runners, kept in step
                 // with what's offered and what's on the PATH.
                 self.refresh_settings_agents();
@@ -21303,6 +21330,7 @@ impl App {
                     page.focus = None;
                 }
             }
+            Control::Theme(_) if self.desktop => return,
             Control::Theme(name) => {
                 self.settings.theme = Some(name.to_string());
                 self.apply_theme();
@@ -26148,6 +26176,7 @@ impl App {
             ("Getting Started", None, Command::ShowGuide),
         ]);
         rows.iter()
+            .filter(|(_, _, command)| !self.desktop_command(*command))
             .enumerate()
             .map(|(i, (name, keys, command))| (top + i as u16, *name, *keys, *command))
             .collect()
@@ -49529,6 +49558,28 @@ while True:
         assert!(screen(&app).text().contains("Couldn't switch"));
         enter(&mut app);
         assert!(!app.overlay_is_open());
+    }
+
+    #[test]
+    fn desktop_owns_the_theme_and_workspace_picker() {
+        let (_dir, mut app) = project();
+        app.use_desktop("light".into());
+        app.follow_terminal_theme(Some(false));
+        assert_eq!(app.theme.text.bg, Theme::named(Some("light")).text.bg);
+        assert!(!app.can_run(Command::ShowWorkspaces));
+        assert!(app.status_workspaces().is_none());
+        assert!(!screen(&app).text().contains("Open Folder"));
+        app.run(Command::OpenSettings);
+        let text = screen(&app).text();
+        assert!(text.contains("Row height"), "{text}");
+        assert!(!text.contains("Follow terminal"));
+        let page = app.settings_page.as_ref().unwrap();
+        assert!(
+            !page
+                .controls(Rect::new(0, 0, 100, 30))
+                .iter()
+                .any(|(_, c)| matches!(c, Control::Theme(_)))
+        );
     }
 
     #[test]

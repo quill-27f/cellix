@@ -5336,3 +5336,25 @@ missing, so the person's edits survive and a deleted role comes back. Files are 
 `create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
 time that refuses a link on the way, so nothing lands outside the project. The approval stands
 whatever happens to the roles: one that can't be written is said on stderr, not an error.
+
+## Desktop host
+
+The Rust desktop package is a separate Cargo workspace for macOS, Linux and Windows.
+Its window owns Spaces, workspace selection, appearance and system clipboard actions.
+Each project runs the existing client through a PTY. The client keeps its editor,
+agents, in-project layouts and local notifications. Standalone Cellix retains its
+workspace bar and theme picker. Desktop uses the cell tier and the terminal font
+controls its size. The CLI has no dependency on a desktop or graphics library.
+
+A Unix broker has a random identity for its lifetime. A restored desktop client
+requests that exact identity on the attach socket before becoming the front window.
+No process starts when a reconnect cannot find that broker. A new interactive open
+may start a broker. The client emits a ready report after its first frame. Windows
+uses a nonpersistent marker and cannot reattach to a vanished local ConPTY session.
+An independent shell has its own lifetime. Reconnect never replays input.
+
+While embedded, the inbox mirrors the latest hundred entries to Desktop using a
+bounded OSC report. It omits command details and comment bodies. The desktop keeps
+read and dismissed state locally, labels stale sources and coalesces background
+system notifications without putting project content in a system banner. Returning
+to a workspace still requires a separate action to answer a prompt.

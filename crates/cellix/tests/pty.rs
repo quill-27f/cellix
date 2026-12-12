@@ -8837,3 +8837,27 @@ fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
         String::from_utf8_lossy(&pinned.stderr)
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["--desktop", "light", "."]);
+    let ready = b"\x1b]777;cellix;1;ready;";
+    wait_written(&mut screen, ready);
+    let bytes = screen.all.lock().unwrap().clone();
+    let at = bytes.windows(ready.len()).position(|w| w == ready).unwrap();
+    let token = std::str::from_utf8(&bytes[at + ready.len()..at + ready.len() + 32]).unwrap();
+    assert!(token.bytes().all(|c| c.is_ascii_hexdigit()));
+    let mut other = Screen::start(
+        dir.path(),
+        &["--desktop-attach", &"f".repeat(32), "auto", "."],
+    );
+    wait_written(&mut other, b"777;cellix;1;mismatch");
+    assert_eq!(other.wait_end().exit_code(), 78);
+    let mut restored = Screen::start(dir.path(), &["--desktop-attach", token, "dark", "."]);
+    wait_written(
+        &mut restored,
+        format!("777;cellix;1;ready;{token}").as_bytes(),
+    );
+}
