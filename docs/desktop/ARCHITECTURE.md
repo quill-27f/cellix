@@ -48,9 +48,12 @@ starts a fresh handshake. An attached local CLI signals broker loss with exit 78
 Persist bookmarks and layout by atomic replacement in the user config
 directory. Keep shell output, input and authentication outside this file.
 
-Vitrine prefers the interactive console for terminals. A managed workspace
-needs a command channel. Prefer a command-capable Vitrine connection, with
-SSH as fallback. Never inject credentials or scripts into a serial console.
+Vitrine prefers the interactive console for terminals. Prefer a command-capable
+Vitrine connection for workspaces, with SSH as fallback. When a new workspace
+only has a console, wait for a live shell integration prompt (OSC 133 or 633,
+A then B) or an explicit **Start Cellix** click to launch the workspace.
+Never infer readiness from replayed text or send credentials to a console.
+Restoring a specific session requires a command channel.
 Optional SSH passwords live in the OS vault. An askpass helper can redeem
 one short-lived request for a verified host. Bookmarks contain no password.
 

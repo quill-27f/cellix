@@ -57,7 +57,6 @@ console_login() {
     clear_askpass
     if [ "$purpose" = workspace ]; then
         printf '\033]777;cellix;1;console\033\\'
-        echo 'Sign in, then choose Start Cellix at an empty shell prompt.'
     fi
     exec "$v" console "$machine"
 }
@@ -217,7 +216,7 @@ pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     ))
 }
 
-// An explicit action at a signed-in shell only. Send one bounded line so the
+// At a confirmed shell prompt only. Send one bounded line so the
 // login shell never interprets fragments or interpolates a folder name.
 pub fn console_line(theme: &str, directory: &str) -> Option<String> {
     use base64::Engine;

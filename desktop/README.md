@@ -33,9 +33,10 @@ Desktop never types installation scripts into an interactive login prompt.
 For Vitrine, choose **Open console** to sign in directly. A terminal prefers the
 guest console, even when SSH is available. **Open workspace** starts Cellix in the
 specified folder (default `~`) using Vitrine command execution or SSH.
-If only the Linux console is available, sign in and click **Start Cellix**
-at an empty shell prompt. This runs the installer and opens the editor in
-one step. The console needs `base64` and `gzip`. Folder browsing and automatic
+If only a console is available,
+sign in. Cellix starts automatically when the shell signals a new prompt
+(OSC 133 or 633). If the prompt was already there or the shell lacks integration,
+click **Start Cellix** at an empty prompt to install or update and open the editor. The console needs `base64` and `gzip`. Folder browsing and automatic
 session recovery still require a command channel.
 
 Use `user@host` or `user@machine` for a specific SSH account. After verifying

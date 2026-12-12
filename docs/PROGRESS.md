@@ -7933,3 +7933,11 @@ the banner and reached a live editor. Checked the Compass and connection rows
 in native screenshots. The exact Ghostty freeze remains unconfirmed. Earlier
 verification hit a missing profiler file in the blinking caret test and a
 subsequent run passed unchanged. Next, finish Vitrine console launch.
+
+### 2026-12-12 · Vitrine workspace launch
+
+At an integrated shell's fresh prompt, automatically launch the workspace
+after sign-in. Plain text, replayed prompts and terminal-only connections
+do not trigger a launch. The simulated console PTY test covers login,
+startup and receiving a live inbox. No live guest or SSH login was used.
+Next, separate saving machines from opening workspaces.

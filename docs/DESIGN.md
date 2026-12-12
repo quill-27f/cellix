@@ -5434,8 +5434,8 @@ palettes. An appearance change also refreshes the terminal colors in agent panes
 
 Vitrine terminals prefer the interactive console. Use Vitrine's command
 interface or SSH for unattended workspace launch, listing folders and restoring
-a broker. On a console-only guest the user signs in and explicitly starts
-Cellix at an empty prompt. Desktop sends a single bounded shell command with
+a broker. On a console-only guest the user signs in and Cellix opens when shell
+integration signals a fresh prompt. Otherwise choose Start Cellix at an empty prompt. Desktop sends a single bounded shell command with
 the same version and checksum checks and waits for the editor handshake. Only SSH
 can request a saved password from the operating system keychain.
 

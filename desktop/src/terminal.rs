@@ -236,12 +236,82 @@ impl Snapshot {
     }
 }
 
+// Vitrine can echo the last line from an older console session. Never
+// interpret that text as login success. Shell integration explicitly marks
+// prompt start and end. Disarm on typed input, command execution or a newline.
+#[derive(Default)]
+struct ConsolePrompt {
+    parser: alacritty_terminal::vte::Parser,
+    prompt: Prompt,
+    banner: usize,
+    scanned: usize,
+}
+
+#[derive(Default)]
+enum Prompt {
+    #[default]
+    Waiting,
+    Drawing(bool),
+    Ready,
+}
+
+impl alacritty_terminal::vte::Perform for Prompt {
+    fn osc_dispatch(&mut self, fields: &[&[u8]], _: bool) {
+        if let [protocol @ (b"133" | b"633"), marker, ..] = fields {
+            let vscode = *protocol == b"633";
+            *self = match *marker {
+                b"A" => Self::Drawing(vscode),
+                b"B" if matches!(self, Self::Drawing(kind) if *kind == vscode) => Self::Ready,
+                _ => Self::Waiting,
+            }
+        }
+    }
+
+    fn print(&mut self, _: char) {
+        if matches!(self, Self::Ready) {
+            *self = Self::Waiting;
+        }
+    }
+
+    fn execute(&mut self, byte: u8) {
+        if matches!(byte, b'\r' | b'\n') && matches!(self, Self::Ready) {
+            *self = Self::Waiting;
+        }
+    }
+}
+
+impl ConsolePrompt {
+    // Drop Vitrine 0.4.3's standard connection hints once complete. Other
+    // versions, errors and guest output must remain visible, even on a split read.
+    fn observe(&mut self, bytes: &[u8]) -> Option<usize> {
+        self.parser.advance(&mut self.prompt, bytes);
+        const END: &[u8] = b"as in its Settings \xe2\x80\xba Users), not the full name.";
+        for (i, &c) in bytes.iter().enumerate() {
+            if self.scanned >= 4096 {
+                break;
+            }
+            self.scanned += 1;
+            if c == END[self.banner] {
+                self.banner += 1;
+                if self.banner == END.len() {
+                    self.scanned = 4096;
+                    return Some(i + 1);
+                }
+            } else {
+                self.banner = usize::from(c == END[0]);
+            }
+        }
+        None
+    }
+}
+
 pub struct Terminal {
     graphics: crate::graphics::Graphics,
     pixels: bool,
     inbox: Snapshot,
     fresh: bool,
     recovery: Recovery,
+    console: ConsolePrompt,
     session: Option<Session>,
     screen: Term<Events>,
     events: Receiver<Signal>,
@@ -270,6 +340,13 @@ impl Terminal {
         identity: Option<String>,
         use_pixels: bool,
     ) -> Self {
+        let mut this = Self::pending(profile, identity, use_pixels);
+        let action = this.recovery.connect();
+        this.act(action);
+        this
+    }
+
+    fn pending(profile: Profile, identity: Option<String>, use_pixels: bool) -> Self {
         let size = PtySize {
             rows: 32,
             cols: 100,
@@ -284,14 +361,14 @@ impl Terminal {
                 | Profile::Vitrine { .. }
                 | Profile::RemoteCommand { .. }
         );
-        let mut recovery = Recovery::new(profile, identity);
-        let action = recovery.connect();
-        let mut this = Self {
+        let recovery = Recovery::new(profile, identity);
+        Self {
             pixels: client && use_pixels,
             graphics: Default::default(),
             inbox: Snapshot::default(),
             fresh: false,
             recovery,
+            console: Default::default(),
             screen,
             events,
             size,
@@ -308,9 +385,7 @@ impl Terminal {
             client,
             sent_theme: None,
             exited_cleanly: false,
-        };
-        this.act(action);
-        this
+        }
     }
 
     fn act(&mut self, action: Option<Action>) {
@@ -321,6 +396,7 @@ impl Terminal {
             }) => {
                 self.session = None;
                 self.exited_cleanly = false;
+                self.console = Default::default();
                 self.sent_theme = None;
                 self.fresh = false;
                 self.inbox.partial.clear();
@@ -445,6 +521,7 @@ impl Terminal {
     }
 
     fn input(&mut self, data: Vec<u8>) {
+        self.console.prompt = Prompt::Waiting;
         if self.writable() {
             self.screen.scroll_display(Scroll::Bottom);
             self.send(data);
@@ -495,6 +572,7 @@ impl Terminal {
         self.light = !ctx.global_style().visuals.dark_mode;
         let action = self.recovery.tick();
         self.act(action);
+        let mut drained = false;
         for index in 0..32 {
             let Some(p) = &mut self.session else {
                 break;
@@ -508,11 +586,19 @@ impl Terminal {
                     } else {
                         data
                     };
-                    if !data.is_empty() {
-                        self.parser.advance(&mut self.screen, &data);
-                    }
                     let a = self.recovery.received(generation, &data);
                     self.act(a);
+                    let mut visible = data.as_slice();
+                    if self.recovery.state() == State::Console
+                        && let Some(start) = self.console.observe(&data)
+                    {
+                        (self.screen, self.events) = screen(self.size);
+                        self.parser = Processor::new();
+                        visible = &data[start..];
+                    }
+                    if !visible.is_empty() {
+                        self.parser.advance(&mut self.screen, visible);
+                    }
                     if self.client && self.recovery.input_enabled() {
                         let before = self.inbox.at;
                         self.inbox.receive(&data);
@@ -531,8 +617,19 @@ impl Terminal {
                     self.act(a);
                     break;
                 }
-                Err(_) => break,
+                Err(e) => {
+                    drained = e == mpsc::TryRecvError::Empty;
+                    break;
+                }
             }
+        }
+        if drained
+            && self.recovery.state() == State::Console
+            && matches!(self.console.prompt, Prompt::Ready)
+            && !self.screen.mode().contains(TermMode::ALT_SCREEN)
+        {
+            self.console.prompt = Prompt::Waiting;
+            self.start_console();
         }
         // Only a verified Cellix client accepts terminal background reports.
         // Never send them to a custom command, shell or SSH login prompt.
@@ -696,6 +793,7 @@ impl Terminal {
             self.recovery.state(),
             State::Connecting | State::Reattaching
         ) && self.recovery.allows_authentication()
+            && self.console.scanned == 0
         {
             ui.label("Remote login · check the host before entering credentials");
         }
@@ -722,7 +820,10 @@ impl Terminal {
         let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        let rect = if self.client || size.x < 80. || size.y < 48. {
+        let rect = if (self.client && self.recovery.state() != State::Console)
+            || size.x < 80.
+            || size.y < 48.
+        {
             outer
         } else {
             ui.painter()
@@ -1600,5 +1701,93 @@ fn desktop_repaints_the_same_graphical_session_in_both_directions() {
         let id = term.identity().unwrap();
         assert_eq!(broker.get_or_insert_with(|| id.to_owned()).as_str(), id);
     }
+    term.disconnect();
+}
+
+#[test]
+fn console_waits_for_a_live_empty_prompt_and_trims_only_the_vitrine_intro() {
+    let mut c = ConsolePrompt::default();
+    for data in [
+        b"Connected to Linux's console\r\n(as in its Sett".as_slice(),
+        "ings › Users), not the full na".as_bytes(),
+    ] {
+        assert_eq!(c.observe(data), None);
+    }
+    let rest = b"me.\r\nLinux login: ";
+    assert_eq!(&rest[c.observe(rest).unwrap()..], b"\r\nLinux login: ");
+    for line in [
+        b"Password: ".as_slice(),
+        b"user@Linux:~$ ",
+        b"\x1b[?2004h",
+        b"\x1b]133;B\x07",
+        b"\x1b]633;A\x07prompt\x1b]133;B\x07",
+        b"\x1b]133;A\x07prompt\x1b]133;B\x07echo test",
+        b"\x1b]133;A\x07prompt\x1b]133;B\x07\x1b]133;C\x07",
+    ] {
+        c.observe(line);
+        assert!(!matches!(c.prompt, Prompt::Ready));
+    }
+    for &byte in b"\x1b]133;A\x07user@Linux:~$ \x1b]133;B\x1b\\" {
+        c.observe(&[byte]);
+    }
+    assert!(matches!(c.prompt, Prompt::Ready));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_vitrine_workspace_launches_once_after_shell_integration_reports_ready() {
+    // Replace the transport before spawning it. The fixture accepts one
+    // bootstrap line without executing it, then speaks the Cellix handshake.
+    let mut term = Terminal::pending(
+        Profile::Vitrine {
+            machine: "Linux".into(),
+            keepalive: 15,
+            directory: "~/dev".into(),
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+        panic!("no transport")
+    };
+    let mut command = Command::new("/bin/sh");
+    command.args([
+        "-c",
+        r#"
+stty -echo -icanon min 1
+printf '\033]777;cellix;1;console\033\\Linux login: '
+IFS= read -r user
+[ "$user" = test ] || exit 1
+printf '\033]633;A\007guest $ \033]633;B\007'
+IFS= read -r line
+case "$line" in 'sh -c '*gzip*) ;; *) exit 2 ;; esac
+printf '\033]777;cellix;1;ready;1234567890abcdef1234567890abcdef\033\\'
+printf '\033]777;cellix;1;inbox;[]\033\\'
+IFS= read -r done
+"#,
+    ]);
+    term.act(Some(Action::Launch {
+        generation,
+        command,
+    }));
+    let ctx = Context::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    let mut logged_in = false;
+    while !term.live() {
+        term.tick(&ctx);
+        if term.connection_state() == State::Console && !logged_in {
+            term.input(b"test\r".to_vec());
+            logged_in = true;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            term.diagnostics()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(logged_in);
+    assert_eq!(term.identity(), Some("1234567890abcdef1234567890abcdef"));
     term.disconnect();
 }
