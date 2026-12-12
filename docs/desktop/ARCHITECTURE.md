@@ -11,8 +11,10 @@ Host the real CLI on a PTY. Use eframe and egui 0.37 with Glow for the
 window, navigation, font rasterization and painting. Use portable-pty for
 the child and alacritty_terminal for VT state. The terminal widget must
 still translate input, paint cells and selection, handle paste and reply
-to terminal queries. This approach targets the CLI's cell tier first.
-It does not establish Kitty pixel parity.
+to terminal queries. Unix clients send compressed tiles using the direct
+Kitty graphics transport. Desktop accepts bounded, in-band RGB data and uses
+Glow to composite the textures. It never opens a file or shared memory on
+a graphics request. Shells and Windows ConPTY use the cell tier.
 
 | Candidate | Source and license | Engineering and performance tradeoff |
 | --- | --- | --- |
@@ -30,7 +32,7 @@ Minimum supported OS versions remain open.
 
 ## Ownership
 
-Desktop selects the Space, project, host and appearance. It resolves a
+Desktop selects the project, host and appearance. It resolves a
 sibling Cellix executable first and passes the folder and theme as launch
 arguments. The editor owns the Grid, agent panes and broker. Cwd reports,
 terminal titles and shell prompts never change the selected project.

@@ -266,7 +266,7 @@ impl Desktop {
         ui.heading("Notifications");
         ui.horizontal_wrapped(|ui| {
             let count = self.alert_count();
-            ui.weak(format!("All Spaces  ·  {count} unread"));
+            ui.weak(format!("All machines  ·  {count} unread"));
             if ui.button("Mark all as read").clicked() {
                 self.alerts.mark_all_read();
             }
@@ -309,7 +309,7 @@ impl Desktop {
                     ui.add_space(4.);
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(&entry.name);
-                        ui.label(format!("{}  /  {}", entry.space, entry.destination()))
+                        ui.label(format!("{}  /  {}", entry.destination(), entry.directory))
                             .on_hover_text(&entry.directory);
                         ui.weak(age(elapsed));
                     });
@@ -500,7 +500,7 @@ mod tests {
         let rows = paint(&mut app, &ctx, vec![]);
         for label in [
             "Needs you",
-            "Research  /  lab",
+            "lab  /  /work",
             "2 min ago",
             "Offline · last known",
             "Mark all as read",

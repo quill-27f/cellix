@@ -4511,7 +4511,7 @@ pub fn initial(icon: Icon, name: &str) -> Option<char> {
 /// A program's mark on its tab: a shape whose middle is at `middle` where there are pictures,
 /// and its letter in `cell` on cells. Any other program's square has its initial cut out of
 /// it, and on cells is that letter.
-fn tab_icon(
+pub(crate) fn tab_icon(
     grid: &mut Grid,
     (icon, color, letter): ProgramMark,
     (middle, cell): (f32, u16),
@@ -4767,7 +4767,7 @@ fn cut_to(text: &str, letters: usize) -> String {
 
 /// A tab's name cut with "…" until it fits `room`. One told apart by a number keeps its
 /// " (2)" after the "…": cut at its end, two tabs read alike again ("Claude Co…").
-fn elide_name(text: &str, room: f32, measure: &dyn cellix_render::Measure) -> String {
+pub(crate) fn elide_name(text: &str, room: f32, measure: &dyn cellix_render::Measure) -> String {
     let cut = crate::context::elide(text, room, measure);
     let Some((head, _)) = numbered_name(text).filter(|_| cut != text) else {
         return cut;
@@ -4846,7 +4846,7 @@ fn state_ink(state: TabMark, at: f32, measure: &dyn cellix_render::Measure) -> (
 
 /// What an agent is doing, at `x`: turning while it works, a dot when it asks or is done. Its
 /// letter on the cell tier is in a column of its own.
-fn draw_mark_in(
+pub(crate) fn draw_mark_in(
     grid: &mut Grid,
     (at, y): ((f32, u16), u16),
     mark: TabMark,

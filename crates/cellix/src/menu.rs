@@ -733,14 +733,19 @@ impl Menu {
                 .as_deref()
                 .map_or(0.0, |d| DETAIL_GAP + measure.width(d, quiet));
             let preview = if item.layout_preview.is_some() {
-                6.0
+                7.0
             } else {
                 0.0
             };
             lead + preview + measure.width(&item.label, plain) + detail + keys
         };
         let widest = items.iter().map(row).fold(0.0, f32::max);
-        ((widest + INSET * 2.0).ceil() as u16 + 1).max(MIN_WIDTH)
+        let minimum = if items.iter().any(|i| i.layout_preview.is_some()) {
+            40
+        } else {
+            MIN_WIDTH
+        };
+        ((widest + INSET * 2.0).ceil() as u16 + 1).max(minimum)
     }
 
     /// Where an item's row starts, in rows, counting the room of the rules above it.
@@ -922,7 +927,8 @@ impl Menu {
             let hovered = hover.is_some_and(|(x, y)| self.row_at(x, y) == Some(row));
             // The row whose submenu is open stays lit while the pointer is in the submenu.
             let opened = self.open == Some(row);
-            if usable && (self.selected == Some(row) || hovered || opened) {
+            let current = matches!(item.layout_preview, Some((_, true)));
+            if usable && (self.selected == Some(row) || hovered || opened || current) {
                 let fill = if self.selected == Some(row) || opened {
                     theme.pick
                 } else {
@@ -972,11 +978,17 @@ impl Menu {
             }
             let mut x = x + self.lead;
             if let Some((preview, selected)) = &item.layout_preview {
+                let accent = Style {
+                    fg: theme.accent,
+                    ..style
+                };
                 if *selected {
-                    words(grid, (x, top), "✓", style, (area.right(), 100, false));
+                    words(grid, (x, top), "✓", accent, (area.right(), 100, false));
                 }
-                preview.draw(grid, x + 2.0, top, style);
-                x += 6.0;
+                if x + 7.0 < area.right() as f32 {
+                    preview.draw(grid, x + 2.0, top, accent);
+                    x += 7.0;
+                }
             }
             let (end, row_at) = words(
                 grid,
@@ -999,14 +1011,17 @@ impl Menu {
                 };
                 // Smaller than the words, so dropped a pixel to stand on their line.
                 let end = area.right().saturating_sub(INSET as u16);
-                words_in(
-                    grid,
-                    (after, top + KEYS_DROP),
-                    detail,
-                    quiet,
-                    (end, DETAIL_SIZE, false),
-                    after_words,
-                );
+                let right = item.layout_preview.is_some();
+                if !right || after + detail.chars().count() as f32 <= end as f32 {
+                    words_in(
+                        grid,
+                        (if right { end as f32 } else { after }, top + KEYS_DROP),
+                        detail,
+                        quiet,
+                        (end, DETAIL_SIZE, right),
+                        after_words,
+                    );
+                }
             }
             if let Some(keys) = item.keys {
                 // As far from the menu's far edge as its words are from the near one.

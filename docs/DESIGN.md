@@ -5343,11 +5343,12 @@ whatever happens to the roles: one that can't be written is said on stderr, not 
 ## Desktop host
 
 The Rust desktop package is a separate Cargo workspace for macOS, Linux and Windows.
-Its window owns Spaces, workspace selection, appearance and system clipboard actions.
+Its window owns machines, workspace selection, appearance and system clipboard actions.
 Each project runs the existing client through a PTY. The client keeps its editor,
 agents, in-project layouts and local notifications. Standalone Cellix retains its
-workspace bar and theme picker. Desktop uses the cell tier and the terminal font
-controls its size. The CLI has no dependency on a desktop or graphics library.
+workspace bar and theme picker. Desktop on Unix receives Cellix's compressed RGB tiles over
+the PTY and composites them as textures. Pointer events use the same pixel scale.
+Shells and Windows ConPTY use terminal cells. The CLI has no dependency on a desktop or graphics library.
 
 A Unix broker has a random identity for its lifetime. A restored desktop client
 requests that exact identity on the attach socket before becoming the front window.
@@ -5411,8 +5412,8 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 ### Desktop navigation
 
 The launcher groups session recovery, three primary ways to connect and saved
-bookmarks. The workspace sidebar groups projects by environment within the
-selected Space. Search spans Spaces. Global Compass summarizes the connections
+bookmarks. The workspace sidebar groups projects by machine. Each machine has a folder picker.
+Search spans all machines. Global Compass summarizes the connections
 and requests the app can currently observe. Desktop split panes have separate PTYs
 and independent session identities. A divider switches from horizontal placement
 to stacking as the window narrows. A workspace shell docks beneath the client.

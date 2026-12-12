@@ -50,11 +50,20 @@ impl Drop for Session {
 }
 
 impl Session {
-    fn start(command: Command, generation: u64, size: PtySize) -> Result<Self, String> {
+    fn start(
+        command: Command,
+        generation: u64,
+        size: PtySize,
+        pixels: bool,
+    ) -> Result<Self, String> {
         let mut cmd = CommandBuilder::new(command.get_program());
         cmd.args(command.get_args());
         if let Some(dir) = command.get_current_dir() {
             cmd.cwd(dir);
+            #[cfg(any(test, feature = "visual"))]
+            if cfg!(test) || std::env::args().any(|a| a.starts_with("--visual=")) {
+                cmd.env("XDG_CACHE_HOME", dir.join(".cache"));
+            }
         }
         for name in [
             "CELLIX_HELD",
@@ -68,6 +77,7 @@ impl Session {
         ] {
             cmd.env_remove(name);
         }
+        cmd.env("CELLIX_DESKTOP_PIXELS", if pixels { "1" } else { "0" });
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         let pty = native_pty_system()
@@ -194,6 +204,8 @@ impl Snapshot {
 }
 
 pub struct Terminal {
+    graphics: crate::graphics::Graphics,
+    pixels: bool,
     inbox: Snapshot,
     fresh: bool,
     recovery: Recovery,
@@ -215,6 +227,14 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new(profile: Profile, identity: Option<String>) -> Self {
+        Self::with_pixels(profile, identity, cfg!(unix))
+    }
+
+    pub(super) fn with_pixels(
+        profile: Profile,
+        identity: Option<String>,
+        use_pixels: bool,
+    ) -> Self {
         let size = PtySize {
             rows: 32,
             cols: 100,
@@ -232,6 +252,8 @@ impl Terminal {
         let mut recovery = Recovery::new(profile, identity);
         let action = recovery.connect();
         let mut this = Self {
+            pixels: client && use_pixels,
+            graphics: Default::default(),
             inbox: Snapshot::default(),
             fresh: false,
             recovery,
@@ -266,9 +288,10 @@ impl Terminal {
                 self.inbox.partial.clear();
                 self.offered = None;
                 self.warning = None;
-                match Session::start(command, generation, self.size) {
+                match Session::start(command, generation, self.size, self.pixels) {
                     Ok(session) => {
                         (self.screen, self.events) = screen(self.size);
+                        self.graphics = Default::default();
                         self.parser = Processor::new();
                         self.session = Some(session);
                     }
@@ -338,6 +361,10 @@ impl Terminal {
         }
     }
     pub fn copy(&mut self, ctx: &Context) {
+        if self.graphics.visible() && self.recovery.input_enabled() {
+            self.send(b"\x1b[99;6u".to_vec());
+            return;
+        }
         if let Some(s) = self.screen.selection_to_string() {
             ctx.copy_text(s);
         } else {
@@ -371,7 +398,14 @@ impl Terminal {
             let generation = p.generation;
             match p.output.try_recv() {
                 Ok(Output::Data(data)) => {
-                    self.parser.advance(&mut self.screen, &data);
+                    let data = if self.pixels {
+                        self.graphics.feed(&data)
+                    } else {
+                        data
+                    };
+                    if !data.is_empty() {
+                        self.parser.advance(&mut self.screen, &data);
+                    }
                     let a = self.recovery.received(generation, &data);
                     self.act(a);
                     if self.client && self.recovery.input_enabled() {
@@ -554,8 +588,7 @@ impl Terminal {
                 }
             });
         }
-        let font = egui::FontId::monospace(font_size.clamp(8., 64.));
-        let cell = ui.fonts_mut(|f| vec2(f.glyph_width(&font, 'M'), f.row_height(&font).ceil()));
+        let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let cols = (rect.width() / cell.x).clamp(2., 1000.) as u16;
@@ -615,6 +648,9 @@ impl Terminal {
         let painter = ui.painter_at(rect);
         let base = palette(257, self.light);
         painter.rect_filled(rect, 0., base);
+        if self.graphics.paint(&painter, rect, (16, 36), 16. / cell.x) {
+            return;
+        }
         let content = self.screen.renderable_content();
         let offset = content.display_offset as i32;
         for indexed in content.display_iter {
@@ -656,7 +692,13 @@ impl Terminal {
                 if let Some(marks) = c.zerowidth() {
                     text.extend(marks);
                 }
-                painter.text(origin, egui::Align2::LEFT_TOP, text, font.clone(), fg);
+                painter.text(
+                    bounds.left_center(),
+                    egui::Align2::LEFT_CENTER,
+                    text,
+                    font.clone(),
+                    fg,
+                );
             }
             if c.flags.intersects(Flags::UNDERLINE | Flags::STRIKEOUT) {
                 let y = if c.flags.contains(Flags::STRIKEOUT) {
@@ -716,8 +758,24 @@ impl Terminal {
                 .clamp(0., (size.rows - 1) as f32) as i32;
             (x, y)
         };
+        let graphical = self.graphics.visible();
         let report = |pos, button, down| {
-            let (x, y) = point(pos);
+            let mods = ctx.input(|i| i.modifiers);
+            let button = if graphical {
+                button
+                    | (i32::from(mods.shift) * 4)
+                    | (i32::from(mods.alt) * 8)
+                    | (i32::from(mods.ctrl) * 16)
+            } else {
+                button
+            };
+            let (x, y) = if graphical {
+                let pos: egui::Pos2 = pos;
+                let local = (pos - rect.min) * (16. / cell.x);
+                (local.x.max(0.) as i32, local.y.max(0.) as i32)
+            } else {
+                point(pos)
+            };
             format!(
                 "\x1b[<{button};{};{}{}",
                 x + 1,
@@ -738,7 +796,12 @@ impl Terminal {
                 pressed: true,
                 ..
             } if focused => {
-                if let Some(data) = key_bytes(key, modifiers, mode.contains(TermMode::APP_CURSOR)) {
+                if let Some(data) = terminal_key(
+                    key,
+                    modifiers,
+                    mode.contains(TermMode::APP_CURSOR),
+                    self.client && self.recovery.input_enabled(),
+                ) {
                     self.input(data);
                 }
             }
@@ -748,7 +811,10 @@ impl Terminal {
                 pressed,
                 modifiers,
             } if hovered && rect.contains(pos) => {
-                if mouse && !modifiers.shift && self.recovery.input_enabled() {
+                if mouse
+                    && (!modifiers.shift || self.graphics.visible())
+                    && self.recovery.input_enabled()
+                {
                     let b = match button {
                         PointerButton::Primary => 0,
                         PointerButton::Middle => 1,
@@ -771,7 +837,7 @@ impl Terminal {
             Event::PointerMoved(pos) if hovered => {
                 let (down, shift) = ctx.input(|i| (i.pointer.primary_down(), i.modifiers.shift));
                 if mouse
-                    && !shift
+                    && (!shift || self.graphics.visible())
                     && self.recovery.input_enabled()
                     && (mode.contains(TermMode::MOUSE_MOTION)
                         || down && mode.contains(TermMode::MOUSE_DRAG))
@@ -819,6 +885,30 @@ impl Terminal {
     }
 }
 
+// The graphical client renders 16 by 36 physical pixels per cell at 2x.
+// Fit the same JetBrains Mono advance in the dock, including at fractional zoom.
+fn workspace_metrics(ui: &Ui, size: f32) -> (egui::FontId, egui::Vec2) {
+    let cell = vec2(8., 18.) * (size.clamp(8., 64.) / 15.);
+    let probe = egui::FontId::monospace(30.);
+    let width = ui.fonts_mut(|f| f.glyph_width(&probe, 'M')).max(1.);
+    (egui::FontId::monospace(cell.x * probe.size / width), cell)
+}
+
+#[test]
+fn editor_and_shell_share_a_character_grid() {
+    let ctx = egui::Context::default();
+    crate::style::install(&ctx);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        for size in [10., 15., 22.5, 30.] {
+            let (font, cell) = workspace_metrics(ui, size);
+            assert_eq!(cell, vec2(8., 18.) * (size / 15.));
+            let advance = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
+            assert!((cell.x - advance).abs() < 0.6, "{cell:?} {advance}");
+        }
+    });
+    output.textures_delta.clear();
+}
+
 fn paste_bytes(s: &str, bracketed: bool) -> Vec<u8> {
     let s = s
         .replace(['\x1b', '\u{9b}', '\0'], "")
@@ -828,6 +918,17 @@ fn paste_bytes(s: &str, bracketed: bool) -> Vec<u8> {
     } else {
         s.replace('\n', "\r").into_bytes()
     }
+}
+
+fn terminal_key(key: Key, m: Modifiers, application: bool, client: bool) -> Option<Vec<u8>> {
+    // Preserve Shift on client commands such as Ctrl+Shift+P. Interactive
+    // shells retain their traditional Ctrl-letter encoding.
+    if client && m.ctrl && m.shift && !m.alt && !m.mac_cmd && key.name().len() == 1 {
+        return Some(
+            format!("\x1b[{};6u", key.name().as_bytes()[0].to_ascii_lowercase()).into_bytes(),
+        );
+    }
+    key_bytes(key, m, application)
 }
 
 fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
@@ -982,4 +1083,89 @@ mod tests {
         t.search(true);
         assert!(!t.found);
     }
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(dir.path().join("proof.txt"), "desktop selection proof").unwrap();
+    let mut term = Terminal::new(
+        Profile::Local {
+            executable: cli,
+            directory: dir.path().to_owned(),
+            theme: "dark".into(),
+        },
+        None,
+    );
+    let ctx = Context::default();
+    let mut pressed = false;
+    for width in [1024., 850., 1050.] {
+        let mut rendered = false;
+        for _ in 0..180 {
+            term.tick(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+            if term.live() && term.graphics.visible() && out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| (v.pos.x-width).abs()<9.))) {
+                rendered=true;
+            }
+            out.textures_delta.clear();
+            if rendered {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rendered, "{width}: {}", term.diagnostics());
+        if !pressed {
+            // The first file row follows the toolbar and the workspace heading.
+            for down in [true, false] {
+                term.event(
+                    &ctx,
+                    Event::PointerButton {
+                        pos: pos2(63., 84.),
+                        button: PointerButton::Primary,
+                        pressed: down,
+                        modifiers: Modifiers::NONE,
+                    },
+                    Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.)),
+                    vec2(8., 18.),
+                    true,
+                    true,
+                );
+            }
+            pressed = true;
+        }
+    }
+    term.send(vec![1]);
+    term.copy(&ctx);
+    for _ in 0..100 {
+        term.tick(&ctx);
+        if term.offered.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(term.offered.as_deref(), Some("desktop selection proof"));
+    term.disconnect();
+}
+
+#[test]
+fn desktop_palette_and_layout_shortcuts_preserve_modifiers() {
+    let chord = Modifiers::CTRL | Modifiers::SHIFT;
+    assert_eq!(
+        terminal_key(Key::P, chord, false, true).unwrap(),
+        b"\x1b[112;6u"
+    );
+    assert_eq!(terminal_key(Key::P, chord, false, false).unwrap(), vec![16]);
+    assert_eq!(
+        terminal_key(Key::L, Modifiers::CTRL | Modifiers::ALT, false, true).unwrap(),
+        b"\x1b[108;7u"
+    );
 }

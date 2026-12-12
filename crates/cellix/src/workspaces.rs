@@ -201,7 +201,25 @@ const MACHINE_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
 /// Rows a notch of the wheel moves the layer.
 const LAYER_WHEEL: isize = 3;
 
-type LayoutRow = (String, Option<(usize, Option<String>)>, Rgb);
+enum LayoutRow {
+    Workspaces,
+    Workspace(usize),
+    Divider,
+    Agents,
+    Group(usize),
+    Agent(usize, crate::agents::Row),
+}
+
+impl LayoutRow {
+    fn target(&self) -> Option<(usize, Option<String>)> {
+        match self {
+            Self::Workspace(i) => Some((*i, None)),
+            Self::Agent(i, a) => Some((*i, Some(a.session.clone()))),
+            _ => None,
+        }
+    }
+}
+
 impl Workspaces {
     pub fn new(size: (u16, u16), machine: String, start: Starter) -> Self {
         Self {
@@ -440,8 +458,10 @@ impl Workspaces {
             if !self.app().desktop && m.y == 0 && m.x >= crate::app::layouts::RAIL - 5 {
                 self.app_mut().run(Command::OpenWorkspace);
                 self.settle();
-            } else if let Some((_, Some((index, agent)), _)) =
-                self.visible_layout_rows().get(m.y as usize).cloned()
+            } else if let Some((index, agent)) = self
+                .visible_layout_rows()
+                .get(m.y as usize)
+                .and_then(LayoutRow::target)
             {
                 self.switch(index);
                 if let Some(id) = agent {
@@ -1071,46 +1091,211 @@ impl Workspaces {
     }
     fn layout_rows(&self) -> Vec<LayoutRow> {
         use crate::agents::Urgency;
-        let theme = self.theme();
         let mut rows = Vec::new();
         if !self.app().desktop {
-            rows.push(("WORKSPACES".into(), None, theme.text.fg));
-            for (i, w) in self.list.iter().enumerate() {
-                let name = name_of(&w.app);
-                let initial = name.chars().next().unwrap_or(' ').to_ascii_uppercase();
-                let mark = match w.app.tile_state() {
-                    TileState::NeedsYou => "!",
-                    TileState::Working => "●",
-                    TileState::Done(_) => "✓",
-                    _ => " ",
-                };
-                rows.push((
-                    format!("{initial}  {name}  {} {mark}", w.app.layout_branch()),
-                    Some((i, None)),
-                    self.state_word(w.app.tile_state()).2,
-                ));
-            }
-            rows.push((String::new(), None, theme.activity.fg));
+            rows.push(LayoutRow::Workspaces);
+            rows.extend((0..self.list.len()).map(LayoutRow::Workspace));
+            rows.push(LayoutRow::Divider);
         }
-        rows.push(("AGENTS".into(), None, theme.text.fg));
+        rows.push(LayoutRow::Agents);
         for (i, w) in self.list.iter().enumerate() {
             let mut agents = w.app.agent_rows();
             if agents.is_empty() {
                 continue;
             }
-            rows.push((name_of(&w.app), None, theme.gutter.fg));
+            rows.push(LayoutRow::Group(i));
             agents.sort_by_key(|r| match r.urgency {
                 Urgency::NeedsYou => 0,
                 Urgency::Working => 1,
                 Urgency::Done => 2,
                 Urgency::Idle => 3,
             });
-            for a in agents {
-                let (state, color) = match a.urgency {
-                    Urgency::NeedsYou => ("! needs you", theme.attention),
-                    Urgency::Working => ("● working", theme.accent),
-                    Urgency::Done => ("✓ finished", theme.git_added),
-                    Urgency::Idle => ("○ idle", theme.gutter.fg),
+            rows.extend(agents.into_iter().map(|a| LayoutRow::Agent(i, a)));
+        }
+        rows
+    }
+
+    fn draw_layout_row(&self, grid: &mut Grid, y: u16, row: &LayoutRow) {
+        use crate::agents::Urgency;
+        use crate::app::layouts::RAIL;
+        let theme = self.theme();
+        let measure = self.measure();
+        let cells = measure.in_cells();
+        let right = RAIL - 3;
+        let active = match row {
+            LayoutRow::Workspace(i) => *i == self.active,
+            LayoutRow::Agent(i, a) => {
+                *i == self.active && self.app().layout_session_active(&a.session)
+            }
+            _ => false,
+        };
+        let mut base = theme.activity;
+        if active || matches!(row, LayoutRow::Agent(_, a) if a.urgency == Urgency::NeedsYou) {
+            let fill = if active {
+                theme.row_active
+            } else {
+                theme.row_hover
+            };
+            if cells {
+                base.bg = fill;
+                grid.fill(Rect::new(1, y, RAIL - 2, 1), base);
+            }
+            grid.panel(
+                Bounds::cells(1., y as f32 + 0.09, (RAIL - 2) as f32, 0.82),
+                20,
+                Some(fill),
+                None,
+            );
+        }
+        let dim = Style {
+            fg: theme.gutter.fg,
+            ..base
+        };
+        let name = Style {
+            fg: theme.text.fg,
+            bold: active,
+            ..base
+        };
+        let heading = Style { bold: true, ..dim };
+        let mark = |grid: &mut Grid, m: Mark| {
+            let x = (right - 1) as f32;
+            match m {
+                Mark::Spin(color) => grid.spinner(x, y, crate::dock::MARK_SIZE, color, base),
+                Mark::Dot(color) => grid.dot(x, y, crate::dock::MARK_SIZE, color, base),
+                _ => {}
+            }
+        };
+        match row {
+            LayoutRow::Workspaces => {
+                grid.label_at(2.5, 2, y, "WORKSPACES", heading, right, 83);
+                grid.label(right - 1, y, "+", dim, RAIL - 1);
+            }
+            LayoutRow::Divider => {
+                grid.hairline(
+                    Bounds::cells(1., y as f32 + 0.94, (RAIL - 2) as f32, 0.),
+                    theme.border,
+                );
+                grid.put_str(
+                    1,
+                    y,
+                    &"─".repeat((RAIL - 2) as usize),
+                    Style {
+                        painted: true,
+                        fg: theme.border,
+                        ..base
+                    },
+                    RAIL - 1,
+                );
+            }
+            LayoutRow::Agents => {
+                grid.label_at(2.5, 2, y, "AGENTS", heading, 11, 83);
+                grid.label_right(right, y, "by what needs you", dim, 86);
+            }
+            LayoutRow::Group(i) => {
+                grid.label_at(2.5, 2, y, &name_of(&self.list[*i].app), dim, right, 88);
+            }
+            LayoutRow::Workspace(i) => {
+                let app = &self.list[*i].app;
+                let title = name_of(app);
+                let initial = crate::dock::initial(Icon::Program, &title).unwrap_or('·');
+                let color = [theme.git_added, theme.claude_mark(), theme.gemini_mark()][*i % 3];
+                crate::dock::paint_program_mark(
+                    grid,
+                    Bounds::cells(2.5, y as f32 + 0.1, 2., 0.8),
+                    (Icon::Program, color, Some(initial)),
+                    base.bg,
+                );
+                let letter = Style {
+                    fg: color,
+                    painted: true,
+                    bold: true,
+                    ..base
+                };
+                grid.put_str(2, y, &initial.to_string(), letter, 4);
+                if active {
+                    grid.put_str(
+                        1,
+                        y,
+                        "✓",
+                        Style {
+                            fg: theme.accent,
+                            ..letter
+                        },
+                        2,
+                    );
+                }
+                let (branch, dirty) = app.layout_branch();
+                let branch = crate::context::elide(branch, 10., measure.as_ref());
+                let end = right - 5;
+                let width = measure.width(
+                    &branch,
+                    Font {
+                        size: 87,
+                        ..Font::default()
+                    },
+                );
+                let stop = end.saturating_sub(width.ceil() as u16 + 1);
+                let title = crate::context::elide(&title, (stop - 6) as f32, measure.as_ref());
+                grid.label_at(6., 6, y, &title, name, stop, 100);
+                if !branch.is_empty() {
+                    let chip = if active {
+                        theme.activity.bg
+                    } else {
+                        theme.row_hover
+                    };
+                    grid.panel(
+                        Bounds::cells(
+                            end as f32 - width - 0.65,
+                            y as f32 + 0.18,
+                            width + 1.3,
+                            0.64,
+                        ),
+                        19,
+                        Some(chip),
+                        None,
+                    );
+                    grid.label_right(
+                        end,
+                        y,
+                        &branch,
+                        Style {
+                            bg: if cells { chip } else { base.bg },
+                            ..dim
+                        },
+                        87,
+                    );
+                }
+                if dirty {
+                    grid.dot((right - 4) as f32, y, 0.54, theme.git_modified, base);
+                }
+                mark(grid, self.state_word(app.tile_state()).0);
+            }
+            LayoutRow::Agent(_, a) => {
+                let color = crate::dock::icon_colour(a.icon, theme);
+                let letter = crate::dock::initial(a.icon, &a.name);
+                let bounds = Bounds::cells(2.5, y as f32 + 0.17, 2., 0.66);
+                crate::dock::paint_program_mark(grid, bounds, (a.icon, color, letter), base.bg);
+                let mut buf = [0; 4];
+                let fallback = match letter {
+                    Some(c) => c.encode_utf8(&mut buf),
+                    None => crate::toolbar::fallback(a.icon),
+                };
+                grid.put_str(
+                    2,
+                    y,
+                    fallback,
+                    Style {
+                        fg: color,
+                        painted: true,
+                        ..base
+                    },
+                    5,
+                );
+                let (state, dot) = match a.urgency {
+                    Urgency::NeedsYou => ("needs you", Mark::Dot(theme.attention)),
+                    Urgency::Working => ("working", Mark::Spin(theme.accent)),
+                    Urgency::Done => ("finished", Mark::Dot(theme.git_added)),
+                    Urgency::Idle => ("idle", Mark::Dot(theme.disabled)),
                 };
                 let time = a
                     .since
@@ -1120,17 +1305,36 @@ impl Workspaces {
                         n => format!("{}h", n / 3600),
                     })
                     .unwrap_or_default();
-                rows.push((
-                    format!(
-                        "  {} {time} {state}",
-                        a.name.chars().take(13).collect::<String>()
-                    ),
-                    Some((i, Some(a.session))),
-                    color,
-                ));
+                // The terminal keeps the full state words for readers who can't distinguish the dots.
+                let end = if cells { right - 12 } else { right - 2 };
+                let stop = end.saturating_sub(time.len() as u16 + 1);
+                let title = crate::context::elide(&a.name, (stop - 6) as f32, measure.as_ref());
+                grid.label_at(
+                    6.,
+                    6,
+                    y,
+                    &title,
+                    Style {
+                        bold: a.urgency == Urgency::NeedsYou,
+                        ..name
+                    },
+                    stop,
+                    100,
+                );
+                grid.label_right_at((right - 2) as f32, right - 12, y, &time, dim, 87);
+                grid.put_str(
+                    right - 11,
+                    y,
+                    state,
+                    Style {
+                        painted: true,
+                        ..dim
+                    },
+                    right - 1,
+                );
+                mark(grid, dot);
             }
         }
-        rows
     }
     pub fn draw(&self, grid: &mut Grid) {
         if self.choosing {
@@ -1150,60 +1354,13 @@ impl Workspaces {
         } else {
             self.app().draw(grid);
             if self.app().agents_layout() {
-                let end = crate::app::layouts::RAIL;
-                for (y, (label, action, color)) in self
+                for (y, row) in self
                     .visible_layout_rows()
-                    .into_iter()
+                    .iter()
                     .take(self.size.1.saturating_sub(1) as usize)
                     .enumerate()
                 {
-                    let mut style = self.theme().activity;
-                    style.fg = color;
-                    if let Some((index, None)) = action {
-                        if index == self.active {
-                            style.bg = self.theme().tint;
-                            grid.fill(Rect::new(1, y as u16, end - 2, 1), style);
-                            grid.put_str(
-                                end - 3,
-                                y as u16,
-                                "✓",
-                                Style {
-                                    fg: self.theme().accent,
-                                    ..style
-                                },
-                                end - 1,
-                            );
-                        }
-                        style.fg = self.theme().text.fg;
-                        let tint = [
-                            self.theme().accent,
-                            self.theme().git_added,
-                            self.theme().attention,
-                        ];
-                        let letter = Style {
-                            fg: tint[index % tint.len()],
-                            ..style
-                        };
-                        grid.put_str(
-                            2,
-                            y as u16,
-                            &label.chars().take(1).collect::<String>(),
-                            letter,
-                            4,
-                        );
-                        grid.put_str(
-                            5,
-                            y as u16,
-                            &label.chars().skip(3).collect::<String>(),
-                            style,
-                            end - 4,
-                        );
-                    } else {
-                        grid.put_str(2, y as u16, &label, style, end - 1);
-                    }
-                }
-                if !self.app().desktop {
-                    grid.put_str(end - 4, 0, "+", self.theme().activity, end);
+                    self.draw_layout_row(grid, y as u16, row);
                 }
             }
         }
@@ -2972,6 +3129,65 @@ mod tests {
         click(&mut spaces, MouseKind::Left, (137, 0));
         assert!(!spaces.app().agents_layout());
     }
+    #[test]
+    fn agents_layout_aligns_marks_and_follows_focus_across_sessions() {
+        use cellix_render::{Paint, UNIT};
+        let (_dir, first, _) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.handle(Event::Resize(150, 40));
+        spaces.app_mut().tab_for("Claude Code", "s1");
+        spaces
+            .app_mut()
+            .serve(event(AgentState::NeedsYou, "Allow?"));
+        spaces.app_mut().tab_for("Codex", "s2");
+        let Request::Agent(mut working) = event(AgentState::Working, "Working") else {
+            unreachable!()
+        };
+        working.agent = "Codex".into();
+        working.session = "s2".into();
+        spaces.app_mut().serve(Request::Agent(working));
+        spaces.app_mut().run(Command::Layout(2));
+        let grid = screen(&spaces);
+        assert!(
+            grid.paint_on_row(1)
+                .any(|p| matches!(p, Paint::Monogram { letter: 'A', .. }))
+        );
+        assert!(grid.paint_on_row(0).any(|p| matches!(
+            p,
+            Paint::Icon {
+                icon: Icon::Git,
+                ..
+            }
+        )));
+        let rows = spaces.visible_layout_rows();
+        for (id, icon, state) in [
+            ("s1", Icon::AgentClaude, "needs you"),
+            ("s2", Icon::AgentCodex, "working"),
+        ] {
+            let y = rows
+                .iter()
+                .position(|row| matches!(row, LayoutRow::Agent(_,a) if a.session==id))
+                .unwrap() as u16;
+            let grid = screen(&spaces);
+            assert!(grid.row_text(y).contains(state));
+            assert!(grid.paint_on_row(y).any(
+                |p| matches!(p,Paint::Icon{icon:shown,bounds,..} if *shown==icon && bounds.x<5*UNIT)
+            ));
+            assert!(
+                grid.paint_on_row(y)
+                    .any(|p| matches!(p,Paint::Text{align_right:true,x,..} if *x==33*UNIT))
+            );
+            assert!(
+                grid.paint_on_row(y)
+                    .any(|p| matches!(p,Paint::Spinner{bounds,..} if bounds.x==34*UNIT))
+            );
+            click(&mut spaces, MouseKind::Left, (34, y));
+            assert!(spaces.app().layout_session_active(id));
+            assert!(screen(&spaces).paint_on_row(y).any(|p|matches!(p,Paint::Panel{fill:Some(color),bounds,..} if *color==spaces.theme().row_active && bounds.x==UNIT)));
+        }
+    }
+
     #[test]
     fn the_bar_shows_every_workspace_and_a_click_switches() {
         let (_dir, first, second) = projects();

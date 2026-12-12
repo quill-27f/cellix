@@ -640,6 +640,7 @@ version = "0.34.2"
 dependencies = [
  "alacritty_terminal",
  "arboard",
+ "base64 0.22.1",
  "directories",
  "eframe",
  "egui",

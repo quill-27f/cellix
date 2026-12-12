@@ -77,6 +77,13 @@ harness/guard.sh --gpu -- target/desktop-package/Cellix.app/Contents/MacOS/celli
 harness/guard.sh --gpu -- target/desktop-package/cellix-desktop
 ```
 
+## Machines and workspaces
+
+Choose **Local folder** to open a project on this computer. Use **New machine**
+for a remote connection. Click **+** beside the machine to add another folder.
+The sidebar includes all your previous bookmarks. macOS and Linux display the
+graphical Cellix interface. Windows ConPTY and ordinary shells use terminal cells.
+
 ## Using the shell
 
 Choose **Open normal terminal** to launch the system shell in a folder. From an open
@@ -86,8 +93,8 @@ no inferred workspace shell. Point custom profiles at trusted executables or
 wrapper scripts and keep credentials out of names, aliases and paths.
 
 Use Command on macOS and Ctrl+Shift on Windows and Linux with K for search,
-B for the sidebar, N for the launcher, comma for settings, W for close and
-1–9 for Spaces. Use Command/Ctrl+Shift+F for focus mode and Ctrl+backtick
+B for the sidebar, N for a folder, comma for settings, W for close and
+1–9 for open workspaces. Use Command/Ctrl+Shift+F for focus mode and Ctrl+backtick
 for the workspace shell. Click the information icon for diagnostics,
 retry or disconnect. Copy and Paste use the local text clipboard, including
 in SSH sessions. Image transfer is unverified.
@@ -97,7 +104,7 @@ from the launcher. Drag the divider to resize or double-click it to center.
 Click inside a workspace to send keyboard input there. Narrow windows stack
 the panes. **Focus** hides the sidebar, toolbar and other pane. Move the
 pointer to the top right to leave focus mode. **Global Compass** shows
-connection counts and pending requests across open Spaces.
+connection counts and pending requests across open workspaces.
 
 Settings and bookmarks live in desktop.json under the platform's user
 configuration directory for Cellix Desktop. Session restore requires
@@ -130,7 +137,7 @@ actions. Plain Ctrl+C interrupts and Ctrl+W reaches the running program.
 ## Notifications and recovery
 
 **Notifications** collects requests, plans, replies, finished turns and failed tests
-from open Cellix workspaces across Spaces and hosts. Select a row to return to the
+from open Cellix workspaces across hosts. Select a row to return to the
 workspace. Review any permission request in Cellix. Marking an item read or dismissing
 it here never sends approval. Offline entries show the last received state. The inbox
 does not monitor closed tabs or independent shells. In Settings, turn off system

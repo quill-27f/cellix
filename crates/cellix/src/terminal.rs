@@ -1398,6 +1398,17 @@ pub fn run(options: Options) -> io::Result<()> {
     let rows = crate::settings::row_height_times(settings.row_height.as_deref());
     let interface = crate::settings::interface_size_percent(settings.interface_size);
     let mut display = Display::detect(settings.tier.as_deref(), smooth, rows, interface)?;
+    // The Rust host advertises a fixed virtual terminal lattice. Unlike a
+    // normal terminal its pixel size is independent of SSH and PTY reports.
+    if desktop && std::env::var("CELLIX_DESKTOP_PIXELS").as_deref() == Ok("1") {
+        display.placement = Some(Placement::Direct);
+        display.files = None;
+        display.cell = Some((16, 36));
+        display.pixel_mouse = true;
+        display.told_cell = true;
+        display.answers_cell = false;
+        display.bleed = Bleed::default();
+    }
     // A stop the loop can't see to clears the tiles the terminal hasn't taken as well.
     if let (Some(folder), Ok(mut left)) = (
         display.files.as_ref().and_then(TileFiles::folder),
@@ -1453,10 +1464,13 @@ pub fn run(options: Options) -> io::Result<()> {
             options.runtime.as_deref(),
             || crate::broker::launch(&root),
         )?;
-        let id = server
-            .runtime()
-            .ok_or_else(|| io::Error::other("broker lacks desktop support"))?
-            .to_owned();
+        // A pre-Desktop broker can serve an explicit open. Never persist it or
+        // turn a failed identity-bound reconnect into a new workspace.
+        let id = match server.runtime() {
+            Some(id) => id.to_owned(),
+            None if options.runtime.is_none() => "0".repeat(32),
+            None => return Err(io::Error::other("broker lacks desktop support")),
+        };
         app.use_desktop(theme);
         let workspace = finish_workspace(
             app,

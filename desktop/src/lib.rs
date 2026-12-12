@@ -60,6 +60,13 @@ impl Bookmark {
         self.keepalive.unwrap_or(15).clamp(5, 60)
     }
 
+    pub fn machine_key(&self) -> (u8, String) {
+        match self.kind {
+            Kind::Local | Kind::Shell => (0, "Local".into()),
+            _ => (self.kind as u8, self.host.clone()),
+        }
+    }
+
     pub fn destination(&self) -> &str {
         match self.kind {
             Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand | Kind::Custom => &self.host,
@@ -73,7 +80,7 @@ impl Bookmark {
         self.space = self.space.trim().to_owned();
         self.host = self.host.trim().to_owned();
         if self.space.is_empty() || self.name.is_empty() {
-            return Err("Enter a name and Space.".into());
+            return Err("Enter a name.".into());
         }
         if [&self.name, &self.directory, &self.space, &self.host]
             .iter()

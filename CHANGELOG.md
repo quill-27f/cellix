@@ -5,6 +5,9 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 ## [0.34.2] - 2026-12-12
 
 ### Changed
+- Desktop on macOS and Linux renders the graphical Cellix interface with proportional labels, icons and pixel-accurate mouse input. Shells and Windows ConPTY keep the cell renderer.
+- The sidebar lists workspaces by machine. Add folders directly under a machine. The switcher and notification center span all machines.
+- Agents and layout controls now show grouped tabs, focus borders, workspace badges and session status. Search and form fields center their text.
 - A new Cellix icon appears in the Desktop launcher and window, Finder, the macOS Dock and the Windows executable. The Linux archive includes a PNG for desktop launchers.
 - On macOS, upgrade with `brew upgrade --cask quill-27f/tap/cellix-desktop` or download the new application bundle. Earlier standalone Mac updaters do not recognize the new signed icon resource.
 

@@ -36,7 +36,7 @@ fn frame(app: &mut Desktop, ctx: &Context, key: Option<(Modifiers, Key)>) -> Str
 }
 
 #[test]
-fn desktop_shortcuts_drive_launcher_settings_and_spaces() {
+fn desktop_shortcuts_drive_launcher_settings_and_workspaces() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
     let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
@@ -50,6 +50,27 @@ fn desktop_shortcuts_drive_launcher_settings_and_spaces() {
     assert!(
         text.contains("Local folder") && text.contains("SSH connection"),
         "{text}"
+    );
+    for name in ["Personal", "Research"] {
+        app.open(
+            Bookmark {
+                name: name.into(),
+                space: name.into(),
+                kind: Kind::Ssh,
+                host: name.to_lowercase(),
+                directory: "~".into(),
+                ..Default::default()
+            },
+            Some("invalid".into()),
+        );
+    }
+    app.select(0);
+    let sidebar = frame(&mut app, &ctx, None);
+    assert!(
+        sidebar.contains("New machine")
+            && sidebar.contains("Research")
+            && !sidebar.contains("New space"),
+        "{sidebar}"
     );
     assert!(frame(&mut app, &ctx, Some((desktop, Key::Num2))).contains("Research"));
     assert_eq!(app.space, "Research");
@@ -287,13 +308,15 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
         .unwrap();
     std::fs::write(dir.path().join("local-proof.txt"), "hello").unwrap();
     let ctx = Context::default();
-    let mut term = Terminal::new(
+    // Exercise the universal cell fallback independently of the graphics test.
+    let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: bin,
             directory: dir.path().to_owned(),
             theme: "dark".into(),
         },
         None,
+        false,
     );
     for width in [1150., 740., 1100.] {
         let mut text = String::new();

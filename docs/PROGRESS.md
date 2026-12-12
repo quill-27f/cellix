@@ -7779,3 +7779,19 @@ Added the original Cellix mark in SVG and platform sizes. Reviewed the launcher
 capture and the 32-pixel icon. Covered transparency and signed-resource staging.
 Older standalone macOS builds need a manual download for this resource change.
 The macOS Homebrew cask installs the entire bundle.
+
+## 2026-12-12 · Graphical workspaces, machines and layouts
+
+Desktop on Unix now presents Cellix pixel tiles and forwards pixel mouse events.
+The previous text smoke test exercises the explicit cell fallback. The graphical
+smoke test resizes the real CLI, opens a file by mouse and copies its contents.
+The dock and editor share cell metrics. Reviewed eight layout tour scenes including
+Agents, the picker, save and settings. A second native capture exceeded the shared
+GPU guard once. The spaced retry completed within the same limits.
+
+Replaced the Space controls with machine groups, folder selection and passive local
+session discovery. Updated the retired Space switch and notification tests to check
+keyboard selection and labels across machines, retaining legacy bookmark data.
+Tested the folder picker with real directories and a local connector fixture.
+Live remote browsing and Windows GUI behavior remain to be checked. ConPTY keeps
+the cell fallback. Older local brokers allow explicit open without auto-reconnect.

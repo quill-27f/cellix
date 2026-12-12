@@ -1,6 +1,9 @@
 mod alerts;
 mod bootstrap;
 mod chrome;
+mod discovery;
+mod folders;
+mod graphics;
 mod launcher;
 mod preferences;
 pub mod recovery;
@@ -206,6 +209,7 @@ struct Desktop {
     divider: f32,
     updates: update::Updater,
     alerts: alerts::Center,
+    running: discovery::Running,
     path: PathBuf,
     library: Library,
     saved: Library,
@@ -216,7 +220,7 @@ struct Desktop {
     draft: Bookmark,
     editing: Option<usize>,
     query: String,
-    new_space: String,
+    picker: Option<folders::FolderPicker>,
     focus: bool,
     error: String,
     previous: Vec<(Bookmark, Option<String>)>,
@@ -240,6 +244,7 @@ impl Desktop {
             divider: 0.5,
             updates: update::Updater::new(),
             alerts: Default::default(),
+            running: discovery::Running::start(ctx),
             path,
             space: library.spaces[0].clone(),
             saved: library.clone(),
@@ -251,7 +256,7 @@ impl Desktop {
             draft: Bookmark::default(),
             editing: None,
             query: String::new(),
-            new_space: String::new(),
+            picker: None,
             focus: false,
             error: String::new(),
         };
@@ -355,6 +360,7 @@ impl Desktop {
             self.select(i);
             return;
         }
+        let id = id.or_else(|| self.running.find(&b).flatten());
         let client = Terminal::new(profile(&b, self.library.theme), id);
         self.previous.clear();
         self.tabs.push(Tab {
@@ -368,14 +374,42 @@ impl Desktop {
         self.select(self.tabs.len() - 1);
     }
 
-    fn choose_space(&mut self, name: String) {
-        self.space = name;
-        if let Some(i) = self.tabs.iter().position(|t| t.entry.space == self.space) {
-            self.select(i);
-        } else {
-            self.page = Page::Home;
-            self.focus = false;
+    fn add_workspace(&mut self, machine: Option<Bookmark>) {
+        let machine = machine.unwrap_or_else(|| Bookmark {
+            space: self.space.clone(),
+            directory: directories::BaseDirs::new()
+                .map(|d| d.home_dir().display().to_string())
+                .unwrap_or_default(),
+            ..Default::default()
+        });
+        self.picker = Some(folders::FolderPicker::new(machine));
+    }
+
+    fn add_current(&mut self) {
+        self.add_workspace(
+            self.tabs
+                .get(self.current)
+                .map(|t| t.entry.clone())
+                .filter(|b| b.kind != Kind::Custom),
+        );
+    }
+
+    fn open_folder(&mut self, mut b: Bookmark) {
+        if let Some(saved) = self
+            .library
+            .bookmarks
+            .iter()
+            .find(|saved| saved.same_target(&b))
+        {
+            b = saved.clone();
+        } else if let Err(e) = b
+            .validate()
+            .and_then(|_| self.library.remember(b.clone(), None))
+        {
+            self.error = e;
+            return;
         }
+        self.open(b, None);
     }
 
     fn edit(&mut self, kind: Kind, index: Option<usize>) {
@@ -431,7 +465,7 @@ impl Desktop {
             self.page = Page::Settings;
         }
         if key(desktop, Key::N) {
-            self.page = Page::Home;
+            self.add_current();
         }
         for (index, k) in [
             Key::Num1,
@@ -447,10 +481,8 @@ impl Desktop {
         .into_iter()
         .enumerate()
         {
-            if key(desktop, k)
-                && let Some(s) = self.library.spaces.get(index)
-            {
-                self.choose_space(s.clone());
+            if key(desktop, k) && index < self.tabs.len() {
+                self.select(index);
             }
         }
         if self.page == Page::Session {
@@ -467,12 +499,26 @@ impl Desktop {
     }
 
     fn draw(&mut self, ui: &mut Ui) {
+        self.running.poll();
         let previous = (
             self.page,
             self.current,
             self.tabs.get(self.current).map(|t| t.in_shell),
         );
-        self.shortcuts(ui.ctx());
+        if self.picker.is_none() {
+            self.shortcuts(ui.ctx());
+        }
+        if let Some(picker) = &mut self.picker {
+            let folder = picker.show(ui.ctx());
+            if picker.closed() || folder.is_some() {
+                self.picker = None;
+            }
+            if let Some(b) = folder {
+                self.open_folder(b);
+            }
+            ui.disable();
+            ui.ctx().input_mut(|i| i.events.clear());
+        }
         if self.page != Page::Session || !self.focus {
             self.chrome(ui);
         } else {

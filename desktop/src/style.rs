@@ -2,6 +2,11 @@ use egui::{
     Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme,
 };
 
+/// Align the placeholder, caret and entered text to the same axis as adjacent controls.
+pub(super) fn single_line(value: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER)
+}
+
 pub fn install(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     for (family, name, data) in [

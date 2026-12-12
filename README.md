@@ -42,10 +42,12 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 
+![Agents layout with four scripted agent sessions](docs/images/layout-agents.png)
+
 ## Cellix Desktop
 
-Open a folder or save an SSH connection as a bookmark. Group workspaces into Spaces,
-switch projects from the sidebar and choose **System**, **Dark** or **Light** in desktop Settings.
+Open a folder or save an SSH connection as a bookmark. Use **New machine** to connect
+another host and **+** beside a machine to choose a project folder. Choose **System**, **Dark** or **Light** in desktop Settings.
 
 | Start or restore a workspace | Connect to a host |
 | --- | --- |

@@ -324,100 +324,149 @@ impl App {
             tabs = self.visible_tab(g).into_iter().collect();
             room = room.saturating_sub(2);
         }
-        let width = (room / tabs.len().max(1) as u16).min(22);
+        let limit = room / tabs.len().max(1) as u16;
+        let mut x = r.x + 1;
+        // Reserve room for the state and close marks even when idle, so the
+        // hit regions stay put as a session gains focus or starts working.
+        let names = self.dock.session_names();
         tabs.into_iter()
-            .enumerate()
-            .map(|(n, i)| (i, Rect::new(r.x + 1 + n as u16 * width, r.y, width, 1)))
+            .map(|i| {
+                let text = self.measure.width(&names[i].0, Font::default());
+                let context = if self.dock.sessions[i].context().is_some() {
+                    5
+                } else {
+                    0
+                };
+                let width = (text.ceil() as u16)
+                    .saturating_add(11 + context)
+                    .clamp(18, 28)
+                    .min(limit);
+                let tab = Rect::new(x, r.y, width, 1);
+                x += width;
+                (i, tab)
+            })
             .collect()
     }
+    // A close button belongs only to the focused tab. Keep the same hit area
+    // while drawing and handling the press, before the click changes focus.
+    fn split_close(&self, i: usize, t: Rect) -> Option<Rect> {
+        (t.w >= 18 && self.dock.focused && self.dock.active == Some(i))
+            .then(|| Rect::new(t.right() - 3, t.y, 2, 1))
+    }
+
+    fn draw_group_tab(&self, grid: &mut Grid, i: usize, t: Rect, shown: bool, focused: bool) {
+        use crate::dock::{draw_mark_in, elide_name, icon_colour, initial, tab_icon};
+        if t.w == 0 {
+            return;
+        }
+        let theme = &self.theme;
+        let measure = self.measure.as_ref();
+        let front = focused && shown;
+        let hovered = self.hover.is_some_and(|(x, y)| t.contains(x, y));
+        let style = Style {
+            fg: if front || hovered {
+                theme.text.fg
+            } else {
+                theme.tab_behind()
+            },
+            underline: front && measure.in_cells(),
+            ..theme.sidebar
+        };
+        if front {
+            crate::dock::front_tab(grid, t, theme, measure.in_cells());
+        } else if shown {
+            grid.hairline(
+                Bounds::cells(t.x as f32, t.y as f32 + 0.97, t.w as f32, 0.),
+                theme.popup_border,
+            );
+        }
+        let session = &self.dock.sessions[i];
+        let label = self.dock.session_label(i);
+        let icon = session.icon();
+        let color = if session.exited {
+            theme.disabled
+        } else {
+            icon_colour(icon, theme)
+        };
+        let mark = session.mark().filter(|_| t.w >= 6);
+        let close = self.split_close(i, t);
+        let end = close.map_or(t.right() - 1, |r| r.x);
+        let start = t.x + if t.w >= 8 { 4 } else { 1 };
+        let icon_cell = t.x + u16::from(t.w > 2);
+        tab_icon(
+            grid,
+            (icon, color, initial(icon, &label)),
+            (icon_cell as f32 + 0.9, icon_cell),
+            t.y,
+            style,
+        );
+        let mut stop = end.saturating_sub(if mark.is_some() { 3 } else { 0 });
+        let mut next = icon_cell as f32 + 2.;
+        let mut next_cell = icon_cell + 2;
+        if t.w >= 8 && stop > start {
+            // Context is useful only where it doesn't displace the name.
+            let small = Font {
+                size: 86,
+                ..Font::default()
+            };
+            let context = session.context().filter(|s| {
+                measure.width(&label, Font::default()) + measure.width(s, small) + 1.5
+                    <= f32::from(stop - start)
+            });
+            if let Some(percent) = context.as_deref() {
+                stop = stop.saturating_sub(measure.width(percent, small).ceil() as u16 + 1);
+            }
+            let title = elide_name(&label, (stop - start) as f32, measure);
+            next_cell = grid.label(start, t.y, &title, style, stop) + 1;
+            next = start as f32 + measure.width(&title, Font::default()) + 0.85;
+            if let Some(percent) = context {
+                next_cell = grid.label_at(
+                    next,
+                    next_cell,
+                    t.y,
+                    &percent,
+                    Style {
+                        fg: theme.gutter.fg,
+                        ..style
+                    },
+                    end,
+                    small.size,
+                ) + 1;
+                next += measure.width(&percent, small) + 0.65;
+            }
+        }
+        if let Some(mark) = mark {
+            let at = next.min((end - 2) as f32);
+            draw_mark_in(
+                grid,
+                ((at, next_cell.min(end - 2)), t.y),
+                mark,
+                style,
+                theme,
+            );
+        }
+        if let Some(close) = close {
+            grid.small_glyph(close.x as f32, t.y, Icon::Close, theme.tab.fg, "×", style);
+        }
+        grid.hairline(
+            Bounds::cells(t.right() as f32, t.y as f32 + 0.25, 0., 0.5),
+            theme.border,
+        );
+    }
+
     pub(super) fn draw_groups(&self, grid: &mut Grid) -> bool {
         let groups = self.group_rects();
         if groups.is_empty() {
             return false;
         }
         let theme = &self.theme;
-        grid.fill(self.dock_area().unwrap(), theme.activity);
+        let area = self.dock_area().unwrap();
+        let agents = self.agents_layout();
+        grid.fill(area, theme.activity);
         for (g, r) in groups {
             grid.fill(r, theme.sidebar);
             let shown = self.visible_tab(g);
             let focused = g == self.focus_group() && self.dock.focused;
-            let mut style = theme.sidebar;
-            style.fg = if focused { theme.accent } else { theme.text.fg };
-            let tabs = self.group_tabs(g, r);
-            if tabs.len() < self.members(g).len() {
-                let x = self.strip_end(r) - 11;
-                grid.put_str(x, r.y, "⌄", style, x + 1);
-            }
-            for (i, t) in tabs {
-                let look = if Some(i) == shown {
-                    style
-                } else {
-                    theme.sidebar
-                };
-                if focused && Some(i) == shown && t.w > 0 {
-                    crate::dock::front_tab(grid, t, theme, self.measure.in_cells());
-                }
-                let icon = self.dock.sessions[i].icon();
-                let label = self.dock.session_label(i);
-                let lead = if t.w >= 12 {
-                    grid.glyph(
-                        (t.x + 1) as f32,
-                        t.y,
-                        icon,
-                        crate::dock::icon_colour(icon, theme),
-                        crate::toolbar::fallback(icon),
-                        look,
-                    );
-                    4
-                } else {
-                    1
-                };
-                let look = Style {
-                    underline: focused && self.measure.in_cells() && Some(i) == shown,
-                    ..look
-                };
-                grid.put_str(t.x + lead, t.y, &label, look, t.right().saturating_sub(1));
-            }
-            let end = self.strip_end(r);
-            grid.put_str(end - 8, r.y, "+", style, end - 7);
-            if shown.is_some() {
-                grid.glyph(
-                    (end - 5) as f32,
-                    r.y,
-                    if self.dock.splits.zoom {
-                        Icon::Minimize
-                    } else {
-                        Icon::Maximize
-                    },
-                    style.fg,
-                    "↗",
-                    style,
-                );
-            }
-            if r.x > self.dock_area().unwrap().x {
-                grid.hairline(
-                    Bounds::cells(r.x as f32 - 0.5, r.y as f32, 0., r.h as f32),
-                    theme.border,
-                );
-            }
-            if r.y > self.dock_area().unwrap().y {
-                grid.hairline(
-                    Bounds::cells(r.x as f32, r.y as f32 - 0.5, r.w as f32, 0.),
-                    theme.border,
-                );
-            }
-            grid.hairline(self.pane_rule(r), theme.border);
-            if focused {
-                grid.panel(
-                    Bounds::cells(r.x as f32 + 1., r.y as f32, (r.w - 1) as f32, 0.07),
-                    0,
-                    Some(theme.accent),
-                    None,
-                );
-                if self.measure.in_cells() {
-                    grid.put_str(r.x + 1, r.y, "▸", style, r.x + 2);
-                }
-            }
             let screen = Rect::new(r.x + 1, r.y + 1, r.w - 1, r.h - 1);
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
@@ -427,8 +476,80 @@ impl App {
                     self.dock.sessions[i].draw(grid, screen, theme, false);
                     self.inset_program(grid, screen, from);
                 }
+            }
+
+            // Terminal redraws can cover paint at the boundary of the first row.
+            // Put the strip rule, active underline and sheet edges on top of them.
+            grid.hairline(
+                Bounds::cells(r.x as f32, r.y as f32 + 1., r.w as f32, 0.),
+                theme.border,
+            );
+            let tabs = self.group_tabs(g, r);
+            let end = self.strip_end(r);
+            let quiet = Style {
+                fg: theme.tab.fg,
+                ..theme.sidebar
+            };
+            if tabs.len() < self.members(g).len() {
+                let x = end - 11;
+                grid.label(x, r.y, "⌄", quiet, x + 2);
+            }
+            for (i, t) in tabs {
+                self.draw_group_tab(grid, i, t, Some(i) == shown, focused);
+            }
+            grid.label(end - 8, r.y, "+", quiet, end - 6);
+            if shown.is_some() {
+                grid.glyph(
+                    (end - 5) as f32,
+                    r.y,
+                    if self.dock.splits.zoom {
+                        Icon::Minimize
+                    } else {
+                        Icon::Maximize
+                    },
+                    quiet.fg,
+                    "↗",
+                    quiet,
+                );
             } else {
-                grid.put_str(r.x + 2, r.y, "New session", theme.sidebar, end - 8);
+                grid.label(r.x + 2, r.y, "New session", quiet, end - 8);
+            }
+            if agents {
+                let line = if focused { theme.accent } else { theme.border };
+                sheet_edge(grid, Bounds::inset(r, 0., 0.), theme.activity.bg, line);
+            } else {
+                if r.x > area.x {
+                    grid.hairline(
+                        Bounds::cells(r.x as f32 - 0.5, r.y as f32, 0., r.h as f32),
+                        theme.border,
+                    );
+                }
+                if r.y > area.y {
+                    grid.hairline(
+                        Bounds::cells(r.x as f32, r.y as f32 - 0.5, r.w as f32, 0.),
+                        theme.border,
+                    );
+                }
+                if focused {
+                    grid.panel(
+                        Bounds::cells(r.x as f32 + 1., r.y as f32, (r.w - 1) as f32, 0.07),
+                        0,
+                        Some(theme.accent),
+                        None,
+                    );
+                }
+            }
+            if focused && self.measure.in_cells() {
+                grid.put_str(
+                    r.x + 1,
+                    r.y,
+                    "▸",
+                    Style {
+                        fg: theme.accent,
+                        ..theme.sidebar
+                    },
+                    r.x + 2,
+                );
             }
         }
         true
@@ -495,11 +616,20 @@ impl App {
             self.show_menu((x, y + 1), items);
             return true;
         }
-        let tab = self
+        let hit = self
             .group_tabs(g, r)
             .into_iter()
-            .find(|(_, t)| t.contains(x, y))
-            .map(|(i, _)| i);
+            .find(|(_, t)| t.contains(x, y));
+        if let Some((i, t)) = hit
+            && m.kind == MouseKind::Left
+            && self
+                .split_close(i, t)
+                .is_some_and(|close| close.contains(x, y))
+        {
+            self.close_session_tab(i);
+            return true;
+        }
+        let tab = hit.map(|(i, _)| i);
         if let Some(i) = tab.or_else(|| self.visible_tab(g)) {
             self.dock.splits = self.current_splits();
             self.dock.active = Some(i);
@@ -593,28 +723,31 @@ impl App {
 
 /// Rectangles in hundredths of the layout, including the file where present.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Miniature(Vec<Rect>);
+pub(crate) struct Miniature {
+    panes: Vec<Rect>,
+    file: Option<Rect>,
+}
 impl Miniature {
     fn new(cuts: Vec<Cut>, agents: bool) -> Self {
         let pane = if agents {
             Rect::new(0, 0, 100, 100)
         } else {
-            Rect::new(52, 0, 48, 100)
+            Rect::new(65, 0, 35, 100)
         };
-        let (mut cells, _) = Splits {
+        let (panes, _) = Splits {
             cuts,
             ..Default::default()
         }
         .rectangles(pane);
-        if !agents {
-            cells.push(Rect::new(0, 0, 49, 100));
+        Self {
+            panes,
+            file: (!agents).then_some(Rect::new(0, 0, 64, 100)),
         }
-        Self(cells)
     }
     pub(crate) fn draw(&self, grid: &mut Grid, x: f32, y: f32, style: Style) {
-        let fallback = match self.0.len() {
-            2 => "▉▏",
-            3 => "▉▤",
+        let fallback = match (self.file.is_some(), self.panes.len()) {
+            (true, 1) => "▉▏",
+            (true, _) => "▉▤",
             _ => "⊞⊞",
         };
         grid.put_str(
@@ -627,14 +760,22 @@ impl Miniature {
             },
             x as u16 + 2,
         );
-        for r in &self.0 {
+        let mut tile = |r: &Rect, color| {
             let b = Bounds::cells(
-                x + r.x as f32 * 0.026,
-                y + 0.21 + r.y as f32 * 0.0058,
-                (r.w as f32 * 0.026 - 0.18).max(0.10),
-                (r.h as f32 * 0.0058 - 0.06).max(0.04),
+                x + r.x as f32 * 0.034,
+                y + 0.15 + r.y as f32 * 0.0076,
+                (r.w as f32 * 0.034 - 0.18).max(0.10),
+                (r.h as f32 * 0.0076 - 0.06).max(0.04),
             );
-            grid.panel(b, 3, Some(style.fg), None);
+            grid.panel(b, 5, Some(color), None);
+        };
+        if let Some(file) = &self.file {
+            let neutral = crate::theme::mix(style.bg, style.fg, 0.10);
+            tile(&Rect::new(0, 0, 17, 100), neutral);
+            tile(&Rect::new(17, 0, file.w - 17, 100), neutral);
+        }
+        for r in &self.panes {
+            tile(r, crate::theme::mix(style.bg, style.fg, 0.82));
         }
     }
 }
@@ -672,28 +813,44 @@ impl App {
     }
     pub(super) fn layout_menu(&mut self) {
         let mut items = vec![MenuItem::heading("LAYOUTS")];
-        for (i, (name, mini)) in self
-            .layout_names()
-            .iter()
-            .zip(self.miniatures())
-            .enumerate()
-        {
-            if i == 3 {
-                items.push(MenuItem::heading("YOURS"))
+        let builtins = BUILTINS.iter().enumerate().map(|(i, name)| {
+            let detail = match i {
+                1 => Some("2 splits".to_owned()),
+                2 => Some("the grid, as herdr".to_owned()),
+                _ => None,
+            };
+            (
+                name.to_string(),
+                Miniature::new(builtin_cuts(i), i == 2),
+                detail,
+            )
+        });
+        let saved = self.library().saved.into_iter().map(|s| {
+            let detail = match s.launches.len() {
+                0 => None,
+                1 => Some("1 session".to_owned()),
+                n => Some(format!("{n} sessions")),
+            };
+            (s.name, Miniature::new(s.cuts, s.agents_view), detail)
+        });
+        for (i, (name, mini, detail)) in builtins.chain(saved).enumerate() {
+            if i == BUILTINS.len() {
+                items.push(MenuItem::heading("YOURS").after_rule())
             }
-            let mut item = MenuItem::new(name.clone(), MenuAction::Run(Command::Layout(i)));
+            let mut item = MenuItem::new(name, MenuAction::Run(Command::Layout(i)));
             item.layout_preview = Some((mini, self.dock.splits.layout == i));
+            item.detail = detail.map(Into::into);
             items.push(item);
         }
-        items.push(MenuItem::new(
-            "Save Current Layout…",
-            MenuAction::Run(Command::SaveLayout),
-        ));
+        items.push(
+            MenuItem::new("Save Current Layout…", MenuAction::Run(Command::SaveLayout))
+                .after_rule(),
+        );
         items.push(MenuItem::new(
             "Manage Layouts…",
             MenuAction::Run(Command::ManageLayouts),
         ));
-        self.show_menu((self.size.0.saturating_sub(35), 1), items);
+        self.show_menu((self.size.0.saturating_sub(42), 1), items);
     }
     pub(super) fn cycle_layout(&mut self, back: bool) {
         let count = self.layout_names().len();
@@ -782,13 +939,16 @@ impl App {
             && self.size.0 >= CROWDED_WIDTH
             && self.size.1 >= 12
     }
-    pub(crate) fn layout_branch(&self) -> String {
-        let dirty = !self.source.entries.is_empty();
-        format!(
-            "{}{}",
+    pub(crate) fn layout_branch(&self) -> (&str, bool) {
+        (
             self.branch.as_deref().unwrap_or_default(),
-            if dirty { " •" } else { "" }
+            !self.source.entries.is_empty(),
         )
+    }
+    pub(crate) fn layout_session_active(&self, id: &str) -> bool {
+        self.dock
+            .active
+            .is_some_and(|active| self.agent_tab(id) == Some(active))
     }
     fn layout_file(&self) -> Option<String> {
         self.editors
@@ -811,57 +971,129 @@ impl App {
         items
     }
     pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
-        let mut style = self.theme.activity;
-        style.fg = self.theme.accent;
+        let theme = &self.theme;
+        let dim = theme.activity;
+        let strong = Style {
+            fg: theme.text.fg,
+            bold: true,
+            ..dim
+        };
+        let end = self.size.0;
         let name = file_name_of(self.workspace.root());
         let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
-        grid.put_str(
-            RAIL + 2,
+        let suffix = format!(" · {count} sessions");
+        let text_end = end - 52;
+        let start = RAIL + 10;
+        let prefix = if text_end - start >= 28 {
+            "layout · "
+        } else {
+            ""
+        };
+        let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
+        let room = text_end.saturating_sub(start + fixed);
+        let name = crate::context::elide(&name, room as f32, self.measure.as_ref());
+        grid.label_at((RAIL + 2) as f32, RAIL + 2, 0, "AGENTS", strong, start, 85);
+        grid.label_at(
+            start as f32,
+            start,
             0,
-            &format!("Agents  layout · {name} · {count} sessions"),
-            self.theme.activity,
-            self.size.0 - 50,
+            &format!("{prefix}{name}{suffix}"),
+            dim,
+            text_end,
+            89,
         );
-        let buttons = self.header_buttons();
-        for (i, (x, label)) in buttons.iter().enumerate() {
-            if *x == self.size.0 - 5 {
-                grid.glyph(*x as f32, 0, Icon::Table, style.fg, label, style);
-                continue;
-            }
-            let end = buttons.get(i + 1).map_or(self.size.0 - 1, |b| b.0 - 2);
-            if *x == self.size.0 - 25 {
-                let width = self
-                    .measure
-                    .width(label, Font::default())
-                    .min((end - *x) as f32);
-                measures::bar_chip(
-                    grid,
-                    (*x as f32 - 1., 0, width + 2.),
-                    (PILL_RADIUS, self.theme.tint),
-                    self.measure.as_ref(),
-                );
-                grid.label(
-                    *x,
-                    0,
-                    label,
-                    Style {
-                        fg: self.theme.text.fg,
-                        ..style
-                    },
-                    end,
-                );
-            } else {
-                grid.put_str(*x, 0, label, style, end);
+        for (x, label) in self.header_buttons() {
+            match end - x {
+                48 => {
+                    grid.small_glyph((x - 2) as f32, 0, Icon::File, dim.fg, "▤", dim);
+                    grid.label_at(x as f32, x, 0, &label, dim, x + 6, 91);
+                }
+                40 => {
+                    grid.small_glyph((x - 2) as f32, 0, Icon::Git, dim.fg, "⎇", dim);
+                    grid.label_at(x as f32, x, 0, "Changes", dim, x + 8, 91);
+                    let count = self.source.entries.len().to_string();
+                    let chip = Style {
+                        fg: theme.button_text,
+                        bg: if self.measure.in_cells() {
+                            theme.accent
+                        } else {
+                            dim.bg
+                        },
+                        bold: true,
+                        ..dim
+                    };
+                    let width = self
+                        .measure
+                        .width(
+                            &count,
+                            Font {
+                                size: 82,
+                                bold: true,
+                                ..Font::default()
+                            },
+                        )
+                        .clamp(1., 3.);
+                    grid.row_chip(
+                        ((x + 8) as f32 - 0.65, (x + 8) as f32 + width + 0.65),
+                        0,
+                        theme.accent,
+                    );
+                    grid.label_at((x + 8) as f32, x + 8, 0, &count, chip, x + 12, 82);
+                }
+                25 => {
+                    let dirty = self
+                        .editors
+                        .get(self.active())
+                        .is_some_and(|e| e.buffer.is_dirty());
+                    let at = x + if dirty { 2 } else { 0 };
+                    let stop = end - 7;
+                    let file =
+                        crate::context::elide(&label, (stop - at) as f32, self.measure.as_ref());
+                    let width = self.measure.width(
+                        &file,
+                        Font {
+                            size: 91,
+                            ..Font::default()
+                        },
+                    );
+                    grid.row_chip(
+                        ((x - 1) as f32, at as f32 + width + 1.),
+                        0,
+                        theme.row_active,
+                    );
+                    if dirty {
+                        grid.dot(x as f32, 0, 0.65, theme.git_modified, dim);
+                    }
+                    grid.label_at(
+                        at as f32,
+                        at,
+                        0,
+                        &file,
+                        Style {
+                            fg: theme.text.fg,
+                            ..dim
+                        },
+                        stop,
+                        91,
+                    );
+                }
+                _ => {
+                    grid.row_chip((x as f32 - 0.55, x as f32 + 2.55), 0, theme.row_hover);
+                    grid.glyph(x as f32, 0, Icon::Table, strong.fg, &label, strong);
+                }
             }
         }
     }
     pub(super) fn press_agents_header(&mut self, x: u16) {
-        let Some((at, _)) = self
-            .header_buttons()
-            .into_iter()
-            .rev()
-            .find(|(at, label)| x + 1 >= *at && x <= *at + label.chars().count() as u16)
-        else {
+        let Some((at, _)) = self.header_buttons().into_iter().rev().find(|(at, _)| {
+            let width = match self.size.0 - *at {
+                48 => 6,
+                40 => 12,
+                25 => 18,
+                _ => 2,
+            };
+            x + 2 >= *at && x <= *at + width
+        }) else {
             return;
         };
         let offset = self.size.0 - at;
@@ -1035,4 +1267,36 @@ impl App {
             self.refresh_layouts();
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn layout_agents_outlines_the_focused_sheet_and_paints_the_live_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().into(), (150, 44));
+    let i = app.tab_for("Codex", "review");
+    app.dock.sessions[i].doing = crate::dock::Doing::Working;
+    app.run(Command::Layout(2));
+    let mut grid = Grid::new(150, 44, app.background());
+    app.draw(&mut grid);
+    let groups = app.group_rects();
+    assert_eq!(groups.len(), 4);
+    for &(g, r) in &groups {
+        let expected = if g == app.focus_group() {
+            app.theme.accent
+        } else {
+            app.theme.border
+        };
+        assert!(grid.paint.iter().any(|p|matches!(p,Paint::Panel{bounds,border:Some(c),radius,..} if *bounds==Bounds::inset(r,0.,0.) && *c==expected && *radius>0)));
+    }
+    let r = app.active_group_area().unwrap();
+    assert!(
+        grid.paint_on_row(r.y)
+            .any(|p| matches!(p,Paint::Text{text,..} if text.contains("Codex")))
+    );
+    assert!(
+        grid.paint_on_row(r.y)
+            .any(|p| matches!(p,Paint::Spinner{color,..} if *color==app.theme.accent))
+    );
+    assert!(grid.row_text(r.y).contains("Codex"));
 }

@@ -28,7 +28,10 @@ pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     if directory.trim().is_empty() || directory.chars().any(char::is_control) {
         return None;
     }
-    let script = quote(INSTALL);
+    let script = quote(&format!(
+        "export CELLIX_DESKTOP_PIXELS={}\n{INSTALL}",
+        u8::from(cfg!(unix))
+    ));
     let version = quote(env!("CARGO_PKG_VERSION"));
     let flags = mode.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
     Some(format!(

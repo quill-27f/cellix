@@ -289,7 +289,7 @@ impl Desktop {
         ui.add_space(8.);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Add workspace").clicked() {
-                self.page = Page::Home;
+                self.add_current();
             }
             if ui.button("Notifications").clicked() {
                 self.page = Page::Notifications;

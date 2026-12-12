@@ -981,53 +981,174 @@ impl SettingsPage {
             self.layouts.len() as u16 + 2
         }
     }
+    // The actions take precedence over the row: clicking the miniature, name or radio
+    // picks a default, with just one tab stop for all three.
     fn layout_spots(&self, page: Rect, y: Option<u16>, i: usize, spots: &mut Vec<(Rect, Control)>) {
-        let h = u16::from(y.is_some());
-        let y = y.unwrap_or(page.bottom());
-        let end = page.right();
-        let actions = if i >= 3 { 17.min(page.w / 2) } else { 0 };
-        spots.push((
-            Rect::new(page.x, y, page.w - actions, h),
-            Control::LayoutDefault(i),
-        ));
+        let row = Rect::new(
+            page.x,
+            y.unwrap_or(page.bottom()),
+            page.w,
+            u16::from(y.is_some()),
+        );
         if i >= 3 {
-            spots.push((
-                Rect::new(end - actions, y, actions / 2, h),
-                Control::LayoutRename(i),
-            ));
-            spots.push((
-                Rect::new(end - actions / 2, y, actions / 2, h),
-                Control::LayoutDelete(i),
-            ));
+            let [rename, delete] = Self::layout_actions(row);
+            spots.push((rename, Control::LayoutRename(i)));
+            spots.push((delete, Control::LayoutDelete(i)));
         }
+        spots.push((row, Control::LayoutDefault(i)));
     }
-    fn layout_line(&self, grid: &mut Grid, page: Rect, y: u16, i: usize, theme: &Theme) {
-        let radio = if self.layout_default == i {
-            "◉"
-        } else {
-            "○"
-        };
 
-        let kind = if i < 3 { "built in" } else { "yours" };
-        let label = format!("{radio}      {}  {kind}", self.layouts[i]);
-        let actions = if i >= 3 { 17.min(page.w / 2) } else { 0 };
-        grid.put_str(page.x, y, &label, theme.text, page.right() - actions);
-        if let Some(mini) = self.previews.get(i) {
-            mini.draw(grid, page.x as f32 + 3., y as f32, theme.text);
-        }
-        if i >= 3 {
-            let mut style = theme.text;
-            style.fg = theme.accent;
-            grid.put_str(
-                page.right() - actions,
+    fn layout_actions(row: Rect) -> [Rect; 2] {
+        let width = (row.w.saturating_sub(3) / 3).min(9);
+        let right = row.right() - row.w.min(3);
+        [2, 1].map(|n| Rect::new(right - n * width, row.y, width, row.h))
+    }
+
+    fn layout_heading(grid: &mut Grid, page: Rect, y: u16, theme: &Theme) {
+        grid.label(
+            page.x,
+            y,
+            "Layouts",
+            Style {
+                bold: true,
+                ..theme.text
+            },
+            page.right(),
+        );
+        let hint = if page.w >= 34 {
+            "New workspaces start in"
+        } else {
+            "Default"
+        };
+        if page.w >= 16 {
+            grid.label_right(
+                page.right(),
                 y,
-                "Rename",
-                style,
-                page.right() - actions / 2,
+                hint,
+                Style {
+                    fg: theme.gutter.fg,
+                    ..theme.text
+                },
+                NOTE_SIZE,
             );
-            grid.put_str(page.right() - actions / 2, y, "Delete", style, page.right());
         }
     }
+
+    fn layout_line(
+        &self,
+        grid: &mut Grid,
+        page: Rect,
+        y: u16,
+        i: usize,
+        (hover, measure, theme): (Option<(u16, u16)>, &dyn Measure, &Theme),
+    ) {
+        let row = Rect::new(page.x, y, page.w, 1);
+        let quiet = Style {
+            fg: theme.gutter.fg,
+            ..theme.text
+        };
+        let accent = Style {
+            fg: theme.accent,
+            ..theme.text
+        };
+        if hover.is_some_and(|(x, y)| row.contains(x, y)) {
+            grid.panel(
+                Bounds::inset(row, 0.0, ROW_WASH),
+                18,
+                Some(theme.page_hover),
+                None,
+            );
+        }
+        let mut stop = row.right().saturating_sub(3);
+        if i >= 3 {
+            let [rename, delete] = Self::layout_actions(row);
+            stop = rename.x;
+            for (r, label, fg) in [
+                (rename, "Rename", theme.text.fg),
+                (delete, "Delete", theme.error),
+            ] {
+                let x = r.x + u16::from(r.w > 6);
+                let label = if r.w < 6 { &label[..1] } else { label };
+                grid.label_at(
+                    x as f32,
+                    x,
+                    y,
+                    label,
+                    Style { fg, ..theme.text },
+                    r.right(),
+                    NOTE_SIZE,
+                );
+            }
+        }
+        let mut x = row.x;
+        if stop.saturating_sub(x) >= 10
+            && let Some(mini) = self.previews.get(i)
+        {
+            mini.draw(grid, x as f32, y as f32, accent);
+            x += 4;
+        }
+        let name = &self.layouts[i];
+        let end = grid.label(x, y, name, theme.text, stop);
+        let kind = if i < 3 { "built in" } else { "yours" };
+        let tag = x as f32 + measure.width(name, Font::default()) + 1.0;
+        if tag
+            + measure.width(
+                kind,
+                Font {
+                    size: NOTE_SIZE,
+                    ..Font::default()
+                },
+            )
+            <= stop as f32
+        {
+            grid.label_at(tag, end + 1, y, kind, quiet, stop, NOTE_SIZE);
+        }
+
+        if row.w >= 3 {
+            let selected = self.layout_default == i;
+            let radio = if selected { "◉" } else { "○" };
+            let style = if selected { accent } else { quiet };
+            grid.put_str(
+                row.right() - 2,
+                y,
+                radio,
+                Style {
+                    painted: true,
+                    ..style
+                },
+                row.right(),
+            );
+            let (cw, ch) = measure.cell_pixels().unwrap_or((1, 2));
+            let ratio = ch as f32 / measure.row_air().max(1.0) / cw.max(1) as f32;
+            let circle = |h: f32| {
+                let w = (h * ratio).min(2.0);
+                Bounds::cells(
+                    row.right() as f32 - 1.5 - w / 2.,
+                    y as f32 + (1. - h) / 2.,
+                    w,
+                    h,
+                )
+            };
+            if selected {
+                grid.panel(circle(0.56), 28, Some(theme.accent), None);
+                grid.panel(circle(0.25), 13, Some(theme.text.bg), None);
+            } else {
+                grid.panel(circle(0.54), 27, None, Some(theme.field_line()));
+            }
+        }
+        if i + 1 == self.layouts.len() && y + 1 < page.bottom() {
+            grid.label_at(
+                row.x as f32,
+                row.x,
+                y + 1,
+                "Kept in ~/.config/cellix/layouts.json, for every project",
+                quiet,
+                row.right(),
+                NOTE_SIZE,
+            );
+        }
+    }
+
     fn theme_saving(&self, page: Rect) -> u16 {
         if self.desktop {
             ROW_HEIGHT_ROW - CARDS_ROW
@@ -1825,17 +1946,11 @@ impl SettingsPage {
                 if !self.layouts.is_empty()
                     && let Some(y) = self.appearance_row(page, SWITCHES_ROW, 1)
                 {
-                    grid.put_str(
-                        page.x,
-                        y,
-                        "Layouts    New workspaces start in",
-                        theme.text,
-                        page.right(),
-                    );
+                    Self::layout_heading(grid, page, y, theme);
                 }
                 for i in 0..self.layouts.len() {
                     if let Some(y) = self.appearance_row(page, SWITCHES_ROW + 1 + i as u16, 1) {
-                        self.layout_line(grid, page, y, i, theme);
+                        self.layout_line(grid, page, y, i, (hover, measure, theme));
                     }
                 }
                 // What's drawn is what has a place in view: a part the window has no room
@@ -2262,15 +2377,9 @@ impl SettingsPage {
                     });
                 }
                 Row::Layouts => {
-                    grid.put_str(
-                        page.x,
-                        y,
-                        "Layouts    New workspaces start in",
-                        theme.text,
-                        page.right(),
-                    );
+                    Self::layout_heading(grid, page, y, theme);
                 }
-                Row::Layout(i) => self.layout_line(grid, page, y, i, theme),
+                Row::Layout(i) => self.layout_line(grid, page, y, i, (hover, measure, theme)),
                 Row::Side => {
                     rule(grid, y);
                     let room = Self::side_start(page).saturating_sub(1);

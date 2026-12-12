@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Button, Frame, Label, RichText, Stroke, TextEdit, vec2};
+use egui::{Button, Frame, Label, RichText, Stroke, vec2};
 
 fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     Frame::new()
@@ -10,6 +10,7 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(8., 7.);
+            ui.spacing_mut().interact_size.y = 30.;
             ui.label(RichText::new(title).size(18.).strong());
             ui.add_space(5.);
             body(ui);
@@ -24,7 +25,7 @@ fn field(ui: &mut Ui, title: &str) {
 }
 fn input(ui: &mut Ui, value: &mut String, hint: &str, reserve: f32) {
     ui.add(
-        TextEdit::singleline(value)
+        crate::style::single_line(value)
             .hint_text(hint)
             .margin(egui::Margin::symmetric(9, 7))
             .desired_width((ui.available_width() - reserve - 18.).max(40.)),
@@ -89,7 +90,7 @@ fn health_row(ui: &mut Ui, entry: &Bookmark, status: &str, color: Color32) {
                 ui.add(
                     Label::new(
                         RichText::new(if entry.name.trim().is_empty() {
-                            &entry.space
+                            entry.destination()
                         } else {
                             connection_name(entry.kind)
                         })
@@ -246,16 +247,6 @@ impl Desktop {
                     }
                 });
             }
-            field(ui, "Space");
-            egui::ComboBox::from_id_salt("connection_space")
-                .selected_text(&draft.space)
-                .width(ui.available_width())
-                .truncate()
-                .show_ui(ui, |ui| {
-                    for s in &self.library.spaces {
-                        ui.selectable_value(&mut draft.space, s.clone(), s);
-                    }
-                });
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui| {
                 if primary(ui, "Open") {
@@ -396,7 +387,7 @@ impl Desktop {
         });
     }
     pub(super) fn settings(&mut self, ui: &mut Ui) {
-        self.panels(ui, Self::display_options, Self::space_options);
+        self.panels(ui, Self::display_options, Self::shortcut_options);
         ui.add_space(12.);
         if primary(ui, "Done") {
             self.back();
@@ -476,41 +467,7 @@ impl Desktop {
             caption(ui, self.updates.status());
         });
     }
-    fn space_options(&mut self, ui: &mut Ui) {
-        card(ui, "Spaces", |ui| {
-            ui.horizontal(|ui| {
-                input(ui, &mut self.new_space, "New Space name", 100.);
-                let name = self.new_space.trim().to_owned();
-                if ui
-                    .add_enabled(
-                        !name.is_empty() && !self.library.spaces.contains(&name),
-                        Button::new("Add Space"),
-                    )
-                    .clicked()
-                {
-                    self.library.spaces.push(name.clone());
-                    self.new_space.clear();
-                    self.choose_space(name);
-                }
-            });
-            for s in self.library.spaces.clone() {
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&s);
-                    let unused = !self.tabs.iter().any(|t| t.entry.space == s)
-                        && !self.library.bookmarks.iter().any(|b| b.space == s);
-                    if unused
-                        && self.library.spaces.len() > 1
-                        && ui.small_button("Remove empty Space").clicked()
-                    {
-                        self.library.spaces.retain(|name| name != &s);
-                        if self.space == s {
-                            self.space = self.library.spaces[0].clone();
-                        }
-                    }
-                });
-            }
-        });
+    fn shortcut_options(&mut self, ui: &mut Ui) {
         card(ui, "Keyboard shortcuts", |ui| {
             let modifier = if ui.ctx().os().is_mac() {
                 "Cmd"
@@ -520,7 +477,7 @@ impl Desktop {
             for (action, key) in [
                 ("Search", "K"),
                 ("Toggle sidebar", "B"),
-                ("Switch Space", "1–9"),
+                ("Switch workspace", "1–9"),
                 ("Focus workspace", "Shift + F"),
                 ("Toggle terminal", "Ctrl + `"),
             ] {

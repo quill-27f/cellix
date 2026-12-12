@@ -291,7 +291,7 @@ impl Desktop {
                     ui.visuals().panel_fill
                 })
                 .inner_margin(10);
-            egui::Panel::left("spaces")
+            egui::Panel::left("machines")
                 .default_size(253.)
                 .min_size(210.)
                 .max_size((ui.available_width() * 0.32).min(360.))
@@ -352,9 +352,9 @@ impl Desktop {
                     }
                     if !sidebar
                         && !empty
-                        && action(ui, Icon::Plus, "", "Open workspace", false).clicked()
+                        && action(ui, Icon::Plus, "", "Add workspace", false).clicked()
                     {
-                        self.page = Page::Home;
+                        self.add_current();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if action(
@@ -578,34 +578,36 @@ impl Desktop {
         }
         ui.separator();
         let mut groups = std::collections::BTreeMap::new();
-        for (i, t) in self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.entry.space == self.space)
-        {
+        for (i, t) in self.tabs.iter().enumerate() {
             groups
-                .entry(t.entry.destination().to_owned())
+                .entry(t.entry.machine_key())
                 .or_insert_with(Vec::new)
                 .push((t.entry.clone(), Some(i)));
         }
-        for b in &self.library.bookmarks {
-            if b.space == self.space && !self.tabs.iter().any(|t| t.entry.same_target(b)) {
+        let running = self.running.entries(&self.space);
+        for b in self.library.bookmarks.iter().chain(&running) {
+            if !groups
+                .get(&b.machine_key())
+                .is_some_and(|group| group.iter().any(|(entry, _)| entry.same_target(b)))
+            {
                 groups
-                    .entry(b.destination().to_owned())
+                    .entry(b.machine_key())
                     .or_default()
                     .push((b.clone(), None));
             }
         }
+        groups.entry((0, "Local".into())).or_default();
         egui::ScrollArea::vertical()
-            .max_height((ui.available_height() - 104.).max(60.))
+            .max_height((ui.available_height() - 56.).max(60.))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (host, entries) in groups {
+                for ((_, host), entries) in groups {
                     ui.add_space(7.);
                     let (r, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
-                    let local = matches!(entries[0].0.kind, Kind::Local | Kind::Shell);
+                    let local = entries
+                        .first()
+                        .is_none_or(|(b, _)| matches!(b.kind, Kind::Local | Kind::Shell));
                     let heading = if local { muted } else { accent(ui) };
                     draw(
                         ui,
@@ -619,7 +621,7 @@ impl Desktop {
                         } else {
                             "THIS COMPUTER"
                         };
-                        format!("{device} · {host}")
+                        device.to_owned()
                     } else if entries
                         .iter()
                         .any(|(_, index)| index.is_some_and(|i| self.tabs[i].client.live()))
@@ -628,7 +630,36 @@ impl Desktop {
                     } else {
                         host.clone()
                     };
-                    caption(ui, r, vec2(30., 0.), &title.to_uppercase(), 10.5, heading);
+                    let mut header = r;
+                    let default_machine = Bookmark::default();
+                    let machine = entries.first().map_or(&default_machine, |(b, _)| b);
+                    if machine.kind != Kind::Custom {
+                        header.max.x -= 30.;
+                        let add = Rect::from_min_max(egui::pos2(header.max.x, r.top()), r.max);
+                        let response = ui
+                            .interact(
+                                add,
+                                ui.scope_id().with(("add-folder", machine.machine_key())),
+                                Sense::click(),
+                            )
+                            .on_hover_text(format!("Add workspace on {host}"));
+                        if response.hovered() {
+                            ui.painter()
+                                .rect_filled(add, 6., accent(ui).gamma_multiply(0.12));
+                        }
+                        draw(ui, add.center(), Icon::Plus, heading);
+                        if response.clicked() {
+                            self.add_workspace(entries.first().map(|(b, _)| b.clone()));
+                        }
+                    }
+                    caption(
+                        ui,
+                        header,
+                        vec2(30., 0.),
+                        &title.to_uppercase(),
+                        10.5,
+                        heading,
+                    );
                     for (b, index) in entries {
                         let active = index == Some(self.current) && self.page == Page::Session;
                         let shell =
@@ -642,6 +673,8 @@ impl Desktop {
                                 Color32::from_rgb(223, 183, 120)
                             };
                             (status, color)
+                        } else if self.running.find(&b).is_some() {
+                            ("Running in Cellix".into(), Color32::from_rgb(140, 196, 164))
                         } else {
                             (
                                 "Saved workspace".to_owned(),
@@ -682,63 +715,10 @@ impl Desktop {
                     }
                 }
             });
-        if action(ui, Icon::Plus, "Add workspace", "Add workspace", false).clicked() {
-            self.page = Page::Home;
-        }
         ui.separator();
-        ui.horizontal(|ui| {
-            if action(ui, Icon::Plus, "", "New space", false).clicked() {
-                self.page = Page::Settings;
-            }
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, s) in self.library.spaces.clone().into_iter().enumerate() {
-                        let n = self.tabs.iter().filter(|t| t.entry.space == s).count();
-                        let selected = s == self.space;
-                        let (r, response) = tile(
-                            ui,
-                            vec2(34., 34.),
-                            &format!("{s} · {n} open workspaces"),
-                            selected,
-                        );
-                        let ink = if selected {
-                            accent(ui)
-                        } else if ui.visuals().dark_mode {
-                            if i % 2 == 0 {
-                                Color32::from_rgb(151, 191, 177)
-                            } else {
-                                Color32::from_rgb(142, 183, 219)
-                            }
-                        } else {
-                            muted
-                        };
-                        if !selected {
-                            ui.painter().rect_filled(r, 8., ink.gamma_multiply(0.10));
-                        }
-                        let glyph = match s.to_lowercase().as_str() {
-                            "development" => Some(Icon::Code),
-                            "personal" => Some(Icon::Laptop),
-                            "research" => Some(Icon::Compass),
-                            _ => None,
-                        };
-                        if let Some(icon) = glyph {
-                            draw(ui, r.center(), icon, ink);
-                        } else {
-                            ui.painter().text(
-                                r.center(),
-                                Align2::CENTER_CENTER,
-                                i + 1,
-                                FontId::proportional(14.),
-                                ink,
-                            );
-                        }
-                        if response.clicked() {
-                            self.choose_space(s);
-                        }
-                    }
-                });
-            });
-        });
+        if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
+            self.edit(Kind::Ssh, None);
+        }
     }
 }
 

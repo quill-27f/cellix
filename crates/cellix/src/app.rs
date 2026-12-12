@@ -6875,7 +6875,7 @@ impl App {
                 (clamp || on).then(|| palette.field_place(screen, mouse.fine_x, measure))
             }
             Overlay::Prompt(prompt) => {
-                let (_, line) = self.prompt_area();
+                let (_, line) = self.prompt_area_for(prompt);
                 let field = self.prompt_field(prompt);
                 (clamp || line.contains(x, y))
                     .then(|| input_press(line, &field, mouse.fine_x, measure))
@@ -8779,6 +8779,25 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        // Desktop's Copy button must never interrupt a foreground process.
+        if self.desktop
+            && key.mods.ctrl
+            && key.mods.shift
+            && !key.mods.alt
+            && matches!(key.key, Key::Char('c' | 'C'))
+            && matches!(self.overlay, Overlay::None)
+        {
+            if self.pane_has_keyboard() {
+                if let Some((text, ..)) = self.dock.session().and_then(|s| s.selection()) {
+                    self.copy_text(text, "Copied selection");
+                } else {
+                    self.say("Select text to copy");
+                }
+            } else {
+                self.copy();
+            }
+            return;
+        }
         if matches!(self.overlay, Overlay::None)
             && let Some(cmd @ (Command::NextLayout | Command::PreviousLayout)) =
                 self.workflow.keys.command(key)
@@ -20466,21 +20485,26 @@ impl App {
             Overlay::TodoForm(form) => self.todo_form_click(form, mouse),
             // A press in its box puts the caret at the letter pressed, as in any text box.
             Overlay::Prompt(mut prompt) => {
-                let (area, line) = self.prompt_area();
+                let (area, line) = self.prompt_area_for(&prompt);
                 if let PromptAction::SaveLayout(start, default) = &mut prompt.action
                     && mouse.kind == MouseKind::Left
                     && mouse.x >= area.x
                     && mouse.x < area.right()
                 {
-                    match mouse.y.checked_sub(area.y) {
-                        Some(3) => *start = !*start,
-                        Some(4) => *default = !*default,
-                        Some(6) if mouse.x >= area.right().saturating_sub(9) => {
+                    let [first, second, buttons] = Self::layout_prompt_rows(area);
+                    if mouse.y == first {
+                        *start = !*start;
+                    } else if mouse.y == second {
+                        *default = !*default;
+                    } else if mouse.y == buttons && area.w >= 20 {
+                        let from_right = area.right() - mouse.x;
+                        if (3..=9).contains(&from_right) {
                             self.finish_prompt(prompt);
                             return;
                         }
-                        Some(6) if mouse.x >= area.right().saturating_sub(19) => return,
-                        _ => {}
+                        if (12..=19).contains(&from_right) {
+                            return;
+                        }
                     }
                 }
                 if line.contains(mouse.x, mouse.y) {
@@ -24087,6 +24111,22 @@ impl App {
         (area, line)
     }
 
+    fn prompt_area_for(&self, prompt: &Prompt) -> (Rect, Rect) {
+        let (mut area, mut line) = self.prompt_area();
+        if matches!(prompt.action, PromptAction::SaveLayout(..)) {
+            let roomy = self.size.1 >= 15;
+            area.h = if roomy { 11 } else { 7 };
+            area.y = area.y.min(self.size.1.saturating_sub(area.h));
+            line.y = area.y + if roomy { 4 } else { 1 };
+        }
+        (area, line)
+    }
+
+    fn layout_prompt_rows(area: Rect) -> [u16; 3] {
+        let rows = if area.h == 11 { [6, 8, 10] } else { [3, 4, 6] };
+        rows.map(|row| area.y + row)
+    }
+
     /// What the prompt's box shows.
     fn prompt_field<'a>(&self, prompt: &'a Prompt) -> Input<'a> {
         Input {
@@ -24102,10 +24142,7 @@ impl App {
 
     /// Asks in a floating box at the top, as VS Code's quick input does.
     fn draw_prompt(&self, grid: &mut Grid, prompt: &Prompt) {
-        let (mut area, line) = self.prompt_area();
-        if matches!(prompt.action, PromptAction::SaveLayout(..)) {
-            area.h = 7;
-        }
+        let (area, line) = self.prompt_area_for(prompt);
         crate::palette::raised_bar(grid, area, &self.theme);
         let parts = grid.painted_so_far();
         let base = Style {
@@ -24117,69 +24154,104 @@ impl App {
             fg: self.theme.popup_dim,
             ..base
         };
-        // The question and its box on the text edge, two columns in.
-        grid.label_at(
-            area.x as f32 + 2.0,
-            area.x + 2,
-            area.y,
-            &prompt.label,
-            dim,
-            area.right(),
-            90,
-        );
         if let PromptAction::SaveLayout(start, default) = prompt.action {
-            for (row, on, label) in [
-                (3, start, "Start the same agents in it"),
-                (4, default, "Use for new workspaces"),
-            ] {
-                let check = Style {
-                    fg: if on {
-                        self.theme.accent
-                    } else {
-                        self.theme.popup_dim
-                    },
-                    ..base
-                };
-                grid.label(
-                    area.x + 2,
-                    area.y + row,
-                    if on { "☑" } else { "☐" },
-                    check,
-                    area.right(),
-                );
-                grid.label(
-                    area.x + 5,
-                    area.y + row,
-                    label,
-                    base,
-                    area.right().saturating_sub(2),
-                );
-            }
-            grid.label(
-                area.x + 2,
-                area.y + 2,
-                "Saves split sizes and the file’s share of the window.",
+            let [first, second, buttons] = Self::layout_prompt_rows(area);
+            let roomy = area.h == 11;
+            let x = line.x;
+            let right = line.right();
+            grid.label_at(
+                x as f32,
+                x,
+                area.y,
+                &prompt.label,
+                Style { bold: true, ..base },
+                right,
+                110,
+            );
+            grid.label_at(
+                x as f32,
+                x,
+                area.y + if roomy { 1 } else { 2 },
+                "The splits, their sizes, and the file’s share of the window.",
                 dim,
-                area.right().saturating_sub(2),
+                right,
+                90,
             );
-            grid.button(
-                area.right().saturating_sub(19),
-                area.y + 6,
-                " Cancel ",
-                "Cancel",
-                self.theme.tint,
-                base,
-            );
-            grid.button(
-                area.right().saturating_sub(9),
-                area.y + 6,
-                " Save  ",
-                "Save",
-                self.theme.accent,
-                Style {
-                    fg: self.theme.button_text,
-                    ..base
-                },
+            if roomy {
+                grid.label_at(x as f32, x, line.y - 1, "Name", dim, right, 90);
+                let sessions: Vec<_> = self
+                    .dock
+                    .sessions
+                    .iter()
+                    .filter(|s| s.tabbed && !s.browser)
+                    .filter_map(|s| {
+                        if s.shell {
+                            Some("Terminal")
+                        } else if crate::agents::program_of(&s.name).is_some()
+                            || self
+                                .agents
+                                .installed_agents()
+                                .iter()
+                                .any(|a| a.name == s.name)
+                        {
+                            Some(s.name.as_str())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let note = if sessions.is_empty() {
+                    "No agents or terminals to restart".to_owned()
+                } else {
+                    format!("{} · in their saved splits", sessions.join(", "))
+                };
+                grid.label_at((x + 5) as f32, x + 5, first + 1, &note, dim, right, 90);
+            }
+            for (row, on, label) in [
+                (first, start, "Start the same agents in it"),
+                (second, default, "Use for new workspaces"),
+            ] {
+                crate::settings_page::switch_knob(
+                    grid,
+                    row,
+                    x + 3,
+                    on,
+                    (&self.theme, &*self.measure),
+                );
+                grid.label(x + 5, row, label, base, right);
+            }
+            if area.w >= 20 {
+                grid.button(
+                    area.right() - 19,
+                    buttons,
+                    " Cancel ",
+                    "Cancel",
+                    self.theme.popup_hover,
+                    base,
+                );
+                grid.button(
+                    area.right() - 9,
+                    buttons,
+                    " Save  ",
+                    "Save",
+                    self.theme.accent,
+                    Style {
+                        fg: self.theme.button_text,
+                        ..base
+                    },
+                );
+            } else {
+                grid.label(x, buttons, "Enter to save", dim, right);
+            }
+        } else {
+            grid.label_at(
+                area.x as f32 + 2.0,
+                area.x + 2,
+                area.y,
+                &prompt.label,
+                dim,
+                area.right(),
+                90,
             );
         }
         let field = self.prompt_field(prompt);
@@ -33370,6 +33442,40 @@ mod tests {
                 assert!(t.contains("ready-left") && t.contains("ready-right"), "{t}");
             }
             assert_eq!(a.dock.sessions.len(), 2);
+        }
+    }
+
+    #[test]
+    fn layout_switches_and_save_button_follow_the_visible_rows() {
+        for height in [13, 46] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut a = App::new(dir.path().into(), (150, height));
+            a.run(Command::SaveLayout);
+            typed(&mut a, "Pairing");
+            let text = screen(&a).text();
+            let row = |label: &str| text.lines().position(|l| l.contains(label)).unwrap() as u16;
+            let Overlay::Prompt(prompt) = &a.overlay else {
+                panic!()
+            };
+            let (area, line) = a.prompt_area_for(prompt);
+            assert_eq!(row("Pairing"), line.y);
+            click(&mut a, line.x + 1, row("Start the same agents"));
+            click(&mut a, line.x + 1, row("Use for new workspaces"));
+            assert!(matches!(
+                &a.overlay,
+                Overlay::Prompt(Prompt {
+                    action: PromptAction::SaveLayout(false, true),
+                    ..
+                })
+            ));
+            click(&mut a, area.right() - 5, row("Cancel"));
+            assert_eq!(a.library().default, 3);
+            a.run(Command::LayoutMenu);
+            let text = screen(&a).text();
+            assert!(
+                text.contains("2 splits") && text.contains("Pairing"),
+                "{text}"
+            );
         }
     }
 

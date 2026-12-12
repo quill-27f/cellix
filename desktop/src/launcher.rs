@@ -1,8 +1,8 @@
-//! Startup and cross-Space navigation. The same rows serve saved and open projects.
+//! Startup and cross-machine navigation. The same rows serve saved and open projects.
 use super::*;
 use egui::{
     Align2, FontId, Frame, Painter, Pos2, Rect, Response, RichText, Role, Sense, Stroke,
-    StrokeKind, TextEdit, WidgetInfo, pos2, vec2,
+    StrokeKind, WidgetInfo, pos2, vec2,
 };
 
 struct Ink {
@@ -294,7 +294,7 @@ fn project(
         id,
         &format!("Open {} on {}", b.name, b.destination()),
     );
-    let detail = [&b.space, b.destination(), &b.directory]
+    let detail = [b.destination(), &b.directory]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -401,12 +401,19 @@ impl Desktop {
                     .color(colors.muted),
             );
             ui.add_space(23.);
+            if self.running_sessions(ui) {
+                return;
+            }
             if restore(ui, &colors, &self.previous) {
                 self.restore();
                 return;
             }
             if let Some(kind) = card_grid(ui, &colors) {
-                self.edit(kind, None);
+                if kind == Kind::Local {
+                    self.add_workspace(None);
+                } else {
+                    self.edit(kind, None);
+                }
                 return;
             }
             ui.add_space(17.);
@@ -418,17 +425,6 @@ impl Desktop {
                 FontId::proportional(11.),
                 colors.muted,
             );
-            if self.library.spaces.len() > 1 {
-                ui.painter()
-                    .with_clip_rect(Rect::from_min_max(bar.min + vec2(99., 0.), bar.max))
-                    .text(
-                        bar.right_center(),
-                        Align2::RIGHT_CENTER,
-                        &self.space,
-                        FontId::proportional(12.),
-                        colors.muted,
-                    );
-            }
             if self.library.bookmarks.is_empty() {
                 ui.add_space(16.);
                 ui.label(
@@ -488,7 +484,11 @@ impl Desktop {
             ui.painter()
                 .galley(start + vec2(23., -galley.size().y * 0.5), galley, ink);
             if r.clicked() {
-                self.edit(kind, None);
+                if kind == Kind::Local {
+                    self.add_workspace(None);
+                } else {
+                    self.edit(kind, None);
+                }
                 return;
             }
         }
@@ -513,7 +513,7 @@ impl Desktop {
             )
         });
         let mut go = None;
-        let mut space = None;
+
         Frame::new()
             .fill(colors.card)
             .stroke((1., colors.line))
@@ -530,10 +530,10 @@ impl Desktop {
                 );
                 let input = ui.place(
                     Rect::from_min_max(bar.min + vec2(34., 0.), bar.max - vec2(50., 0.)),
-                    TextEdit::singleline(&mut self.query)
+                    crate::style::single_line(&mut self.query)
                         .frame(Frame::NONE)
                         .font(FontId::proportional(15.))
-                        .hint_text("Find workspace or machine…")
+                        .hint_text(RichText::new("Find workspace or machine…").size(15.))
                         .desired_width(f32::INFINITY),
                 );
                 if input.changed() {
@@ -573,15 +573,20 @@ impl Desktop {
                         list.push((b, None, Some(i)));
                     }
                 }
-                let query = self.query.to_lowercase();
-                let spaces = self
-                    .library
-                    .spaces
-                    .iter()
-                    .filter(|s| s.to_lowercase().contains(&query))
-                    .collect::<Vec<_>>();
-                let projects = list.len();
-                let count = projects + spaces.len();
+                let running = self.running.entries(&self.space);
+                for b in &running {
+                    if !b.matches(&self.query) {
+                        continue;
+                    }
+                    if let Some((_, status, _)) =
+                        list.iter_mut().find(|(entry, _, _)| entry.same_target(b))
+                    {
+                        status.get_or_insert_with(|| "Running".to_string());
+                    } else {
+                        list.push((b, Some("Running".to_string()), None));
+                    }
+                }
+                let count = list.len();
                 if count == 0 {
                     ui.add_space(18.);
                     ui.weak("No matching workspaces or bookmarks.");
@@ -609,39 +614,11 @@ impl Desktop {
                         Pick::None => {}
                     }
                 }
-                for (offset, name) in spaces.into_iter().enumerate() {
-                    let chosen = cursor == projects + offset;
-                    let zone = tile(ui, 46.);
-                    let r = action(ui, zone, id.with(name), &format!("Switch to Space {name}"));
-                    if chosen && (up || down) {
-                        r.scroll_to_me(None);
-                    }
-                    let p = ui.painter();
-                    if chosen || r.hovered() {
-                        p.rect_filled(zone, 7, colors.tint);
-                    }
-                    Icon::Folder.draw(p, zone.left_center() + vec2(16., 0.), 20., colors.accent);
-                    text(
-                        p,
-                        zone.shrink2(vec2(40., 0.)),
-                        &format!("Space  ·  {name}"),
-                        14.,
-                        colors.text,
-                    );
-                    Icon::Chevron.draw(p, zone.right_center() - vec2(14., 0.), 16., colors.accent);
-                    if r.clicked() || chosen && enter {
-                        space = Some(name.clone());
-                    }
-                }
                 ui.add_space(10.);
                 ui.weak("↑ ↓  Navigate      Enter  Open      Esc  Back");
                 ui.add_space(4.);
             });
         ui.ctx().data_mut(|data| data.insert_temp(id, cursor));
-        if let Some(name) = space {
-            self.choose_space(name);
-            return;
-        }
         if let Some((b, index)) = go {
             if index.is_some() {
                 self.edit(b.kind, index);
@@ -654,7 +631,11 @@ impl Desktop {
         }
         ui.add_space(20.);
         if let Some(kind) = card_grid(ui, colors) {
-            self.edit(kind, None);
+            if kind == Kind::Local {
+                self.add_workspace(None);
+            } else {
+                self.edit(kind, None);
+            }
         }
         ui.add_space(8.);
         self.launch_links(ui, colors);
@@ -667,11 +648,59 @@ mod tests {
     use egui::{Event, RawInput, Shape};
 
     #[test]
-    fn switcher_uses_arrow_keys_and_enter_to_choose_an_empty_space() {
+    fn switcher_centers_the_hint_and_query_on_the_escape_button() {
         let ctx = Context::default();
         let dir = tempfile::tempdir().unwrap();
         let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
-        app.library.spaces = vec!["Personal".into(), "Research".into()];
+        app.page = Page::Search;
+        for query in ["", "west-remote"] {
+            app.query = query.into();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 720.))),
+                focused: true,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.launcher(ui));
+            out.textures_delta.clear();
+            let center = |label: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.pos.y + t.galley.rect.center().y)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"))
+            };
+            let text = if query.is_empty() {
+                "Find workspace or machine…"
+            } else {
+                query
+            };
+            let offset = center(text) - center("ESC");
+            assert!(offset.abs() <= 1., "{text} is offset by {offset} points");
+        }
+    }
+
+    #[test]
+    fn switcher_uses_arrow_keys_and_enter_to_choose_a_workspace() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        for name in ["Personal", "Research"] {
+            app.open(
+                Bookmark {
+                    name: name.into(),
+                    space: name.into(),
+                    kind: Kind::Ssh,
+                    host: name.to_lowercase(),
+                    directory: "~".into(),
+                    ..Default::default()
+                },
+                Some("invalid".into()),
+            );
+        }
         app.page = Page::Search;
         let mut frame = |key| {
             let mut input = RawInput {
@@ -701,6 +730,7 @@ mod tests {
         let _ = frame(Some(Key::ArrowDown));
         let _ = frame(Some(Key::Enter));
         assert_eq!(app.space, "Research");
-        assert!(app.page == Page::Home);
+        assert!(app.page == Page::Session);
+        assert_eq!(app.tabs[app.current].entry.name, "Research");
     }
 }
