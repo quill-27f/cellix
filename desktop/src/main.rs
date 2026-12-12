@@ -11,6 +11,7 @@ mod style;
 mod terminal;
 mod update;
 mod views;
+mod window;
 mod workspace;
 
 use cellix_desktop::{Bookmark, Kind, Library, Theme, cli};
@@ -34,7 +35,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         clipboard_shortcuts: cfg!(target_os = "macos"),
-        viewport: egui::ViewportBuilder::default()
+        viewport: window::viewport(cfg!(target_os = "macos"))
             .with_icon(app_icon())
             .with_inner_size(if cfg!(feature = "visual") {
                 if matches!(
@@ -645,6 +646,7 @@ impl eframe::App for Desktop {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.draw(ui);
+        window::edges(ui);
     }
 }
 

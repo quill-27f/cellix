@@ -167,11 +167,8 @@ impl App {
         let s = &self.dock.splits;
         if s.cuts.is_empty()
             || (s.agents_view && !self.agents_layout())
-            || self.size.0 < CROWDED_WIDTH
             || self.in_pane
             || self.docked()
-            || self.dock_under()
-            || self.pane_on_left()
             || self.dock.front != Front::Session
         {
             return vec![];
@@ -512,7 +509,30 @@ impl App {
                     quiet,
                 );
             } else {
-                grid.label(r.x + 2, r.y, "New session", quiet, end - 8);
+                if r.w >= 22 {
+                    grid.label(r.x + 2, r.y, "New session", quiet, end - 8);
+                }
+                let label = if r.w >= 20 {
+                    "+ Start session"
+                } else {
+                    "+ Start"
+                };
+                let width = self.measure.width(label, Font::default());
+                let x = r.x as f32 + (r.w as f32 - width) * 0.5;
+                let y = r.y + r.h / 2;
+                grid.row_chip((x - 1., x + width + 1.), y, theme.row_hover);
+                grid.label_at(
+                    x,
+                    x.round() as u16,
+                    y,
+                    label,
+                    Style {
+                        fg: theme.accent,
+                        ..quiet
+                    },
+                    r.right() - 1,
+                    100,
+                );
             }
             if agents {
                 let line = if focused { theme.accent } else { theme.border };
@@ -665,7 +685,7 @@ impl App {
             groups.push((0, self.dock_area()?));
         }
         let (g, r) = groups.into_iter().find(|(_, r)| r.contains(x, y))?;
-        if self.size.0 < CROWDED_WIDTH || self.in_pane || self.pane_on_left() || self.dock_under() {
+        if self.docked() || self.in_pane {
             return None;
         }
         let other = g != self.dock.splits.group(self.dock.sessions.get(i)?);
@@ -931,12 +951,8 @@ impl App {
         self.dock.splits.agents_view
             && self.maximized == Some(Maximized::Pane)
             && self.dock.open
-            && !self.crowded()
             && !self.docked()
-            && !self.pane_side_left()
-            && !self.dock.under
             && !self.in_pane
-            && self.size.0 >= CROWDED_WIDTH
             && self.size.1 >= 12
     }
     pub(crate) fn layout_branch(&self) -> (&str, bool) {
@@ -960,6 +976,14 @@ impl App {
     fn header_buttons(&self) -> Vec<(u16, String)> {
         let end = self.size.0;
         let count = self.source.entries.len();
+        if end < 104 {
+            let mut items = Vec::new();
+            if let Some(name) = self.layout_file() {
+                items.push((end - 25, name));
+            }
+            items.push((end - 5, "⊞".into()));
+            return items;
+        }
         let mut items = vec![
             (end - 48, "Files".into()),
             (end - 40, format!("Changes {count}")),
@@ -981,10 +1005,14 @@ impl App {
         let end = self.size.0;
         let name = file_name_of(self.workspace.root());
         let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
-        let suffix = format!(" · {count} sessions");
-        let text_end = end - 52;
+        let text_end = self.header_buttons()[0].0 - 4;
+        let suffix = if text_end >= RAIL + 28 {
+            format!(" · {count} sessions")
+        } else {
+            String::new()
+        };
         let start = RAIL + 10;
-        let prefix = if text_end - start >= 28 {
+        let prefix = if text_end.saturating_sub(start) >= 28 {
             "layout · "
         } else {
             ""
@@ -1299,4 +1327,25 @@ fn layout_agents_outlines_the_focused_sheet_and_paints_the_live_tab() {
             .any(|p| matches!(p,Paint::Spinner{color,..} if *color==app.theme.accent))
     );
     assert!(grid.row_text(r.y).contains("Codex"));
+}
+
+#[test]
+fn desktop_layouts_keep_their_sheets_below_the_sidebar_breakpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    for width in [80, 90, 96, 103, 104, 119, 120, 144] {
+        let mut app = App::new(dir.path().into(), (width, 33));
+        app.desktop = true;
+        for (layout, n) in [(1, 2), (2, 4), (1, 2)] {
+            app.run(Command::Layout(layout));
+            let mut grid = Grid::new(width, 33, app.background());
+            app.draw(&mut grid);
+            assert_eq!(app.group_rects().len(), n, "width {width}, layout {layout}");
+            for (_, r) in app.group_rects() {
+                assert!(
+                    grid.paint_on_row(r.y + r.h / 2)
+                        .any(|p| matches!(p,Paint::Text{text,..} if text.contains("Start")))
+                );
+            }
+        }
+    }
 }

@@ -7795,3 +7795,20 @@ keyboard selection and labels across machines, retaining legacy bookmark data.
 Tested the folder picker with real directories and a local connector fixture.
 Live remote browsing and Windows GUI behavior remain to be checked. ConPTY keeps
 the cell fallback. Older local brokers allow explicit open without auto-reconnect.
+
+## 2026-12-12 · Shared window bar
+
+Moved the workspace actions into one draggable window bar. Kept native macOS
+traffic lights and added Linux and Windows caption buttons and edge resizing.
+Updated the focus test to click the visible exit button on each platform.
+Headless clicks exercise maximize, minimize, close and Settings. Mac framebuffer
+captures show the application area only. Verify native control placement,
+dragging and resizing on each window manager during hands-on testing.
+
+The live Desktop shortcut check exposed a second fallback at 96 columns. Agents
+now keeps its four groups at 80 columns and up when tall enough. Added empty
+group actions, a width sweep and native pair and Agents scenes. Reviewed both
+after switching from the editor. An initial capture hit the shared GPU guard.
+Removing redundant intermediate waits let both complete within the budget.
+Fixed a race in the custom runner test fixture. It published started.args before
+writing started.agent. It now publishes the marker after both values are ready.

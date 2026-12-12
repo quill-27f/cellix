@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.3] - 2026-12-12
+
+### Changed
+- Agents keeps its four panes down to 80 columns and 12 rows. Code and agents keeps both groups when the side pane fits them. Empty panes offer Start session.
+- Desktop uses one window bar with workspace actions on the right. macOS keeps its native traffic lights. Windows and Linux include minimize, maximize, restore and close controls. Drag empty space to move the window or double-click to maximize and restore.
+
 ## [0.34.2] - 2026-12-12
 
 ### Changed

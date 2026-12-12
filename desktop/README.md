@@ -84,6 +84,13 @@ for a remote connection. Click **+** beside the machine to add another folder.
 The sidebar includes all your previous bookmarks. macOS and Linux display the
 graphical Cellix interface. Windows ConPTY and ordinary shells use terminal cells.
 
+## Window controls
+
+Drag the open area of the window bar to move Cellix. Double-click to maximize
+or restore. macOS keeps its native close, minimize and full-screen controls on
+the left. Windows and Linux place their window buttons at the far right.
+The × beside Focus closes the current workspace after confirmation.
+
 ## Using the shell
 
 Choose **Open normal terminal** to launch the system shell in a folder. From an open
@@ -102,8 +109,8 @@ in SSH sessions. Image transfer is unverified.
 Use **Split** to see two workspaces. When only one is open, select a second
 from the launcher. Drag the divider to resize or double-click it to center.
 Click inside a workspace to send keyboard input there. Narrow windows stack
-the panes. **Focus** hides the sidebar, toolbar and other pane. Move the
-pointer to the top right to leave focus mode. **Global Compass** shows
+the panes. **Focus** hides the sidebar and other pane. Choose **Exit focus**
+in the window bar to return. **Global Compass** shows
 connection counts and pending requests across open workspaces.
 
 Settings and bookmarks live in desktop.json under the platform's user
@@ -123,7 +130,7 @@ The SSH form scene opens no connection.
 
 ```sh
 harness/guard.sh -- cargo build --manifest-path desktop/Cargo.toml --locked --features visual
-for scene in launcher settings profile shell cellix search split dock focus compass; do
+for scene in launcher settings profile shell cellix agents pair search split dock focus compass; do
   EFRAME_SCREENSHOT_TO="$PWD/target/desktop-$scene.png" harness/guard.sh --gpu -- desktop/target/debug/cellix-desktop --visual="$scene"
 done
 ```

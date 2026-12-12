@@ -2318,7 +2318,8 @@ fn a_custom_runner_starts_in_the_side_pane_as_its_like_agent() {
     let (dir, mut app) = project((150, 40));
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    let script = "#!/bin/sh\nprintf '%s' \"$*\" > started.args\nprintf '%s' \"$CELLIX_AGENT\" > started.agent\nprintf '\\033]0;ds agent\\007'\nexec sleep 30\n";
+    // Publish the readiness marker only after both recorded values have been written.
+    let script = "#!/bin/sh\nprintf '%s' \"$*\" > pending.args\nprintf '%s' \"$CELLIX_AGENT\" > started.agent\n/bin/mv pending.args started.args\nprintf '\\033]0;ds agent\\007'\nexec sleep 30\n";
     fs::write(bin.join("claude-ds"), script).unwrap();
     #[cfg(unix)]
     {

@@ -5390,8 +5390,9 @@ Agents replaces the file area with the session grid. Workspaces and agents
 share the left column. Agents are grouped by project and ordered by urgency,
 with working ahead of finished. Files, Changes and the file name return to
 code. The workspace chips and their plus leave the foot while the list is
-visible. Under 120 columns, on the left, below the file or inside Claude Code,
-Agents shows a single group with tabs.
+visible. At 80 columns and 12 rows, Agents can still show four groups. The
+header hides secondary actions first. Below that size or inside Claude Code,
+Agents shows a single group with tabs. Empty groups offer Start session.
 
 Save Current Layout keeps the pane dimensions, partitions and optional starter
 programs in `~/.config/cellix/layouts.json`. It starts programs only for groups
@@ -5417,4 +5418,7 @@ Search spans all machines. Global Compass summarizes the connections
 and requests the app can currently observe. Desktop split panes have separate PTYs
 and independent session identities. A divider switches from horizontal placement
 to stacking as the window narrows. A workspace shell docks beneath the client.
-Focus mode hides the surrounding chrome and the other workspace.
+One full-width bar combines window controls, the current host and workspace, and
+the application actions. macOS uses the native traffic lights. Other platforms
+request window moves, resize and state changes from the window manager.
+Focus mode keeps the window controls and Exit focus above the active workspace.

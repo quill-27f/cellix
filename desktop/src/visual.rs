@@ -72,7 +72,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "cellix" | "shell" | "compass" | "split" | "focus" | "dock" => {
+        "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus" | "dock" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -120,6 +120,11 @@ if __name__ == "__main__":
                 client.send(
                     b"PS1='orchard $ '; clear\rcat harvest.py\rpython3 harvest.py\r".to_vec(),
                 );
+            }
+            if matches!(scene, "agents" | "pair") {
+                for _ in 0..if scene == "agents" { 2 } else { 1 } {
+                    client.send(b"\x1b[108;7u".to_vec());
+                }
             }
             if scene == "shell" {
                 settle(ctx, &mut client);

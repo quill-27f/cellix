@@ -242,22 +242,19 @@ impl Desktop {
     }
 
     pub(super) fn focus_exit(&mut self, ui: &mut Ui) {
-        let corner = ui.ctx().content_rect().right_top();
-        let hot = Rect::from_min_max(corner - vec2(134., 0.), corner + vec2(0., 54.));
-        if !ui.input(|i| i.pointer.hover_pos().is_some_and(|p| hot.contains(p))) {
-            return;
-        }
-        egui::Area::new(egui::Id::unique("focus-exit"))
-            .order(egui::Order::Foreground)
-            .anchor(Align2::RIGHT_TOP, vec2(-8., 8.))
-            .movable(false)
-            .show(ui.ctx(), |ui| {
+        egui::Panel::top("focus-navigation")
+            .resizable(false)
+            .exact_size(36.)
+            .frame(
                 egui::Frame::NONE
-                    .fill(ui.visuals().window_fill())
-                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                    .corner_radius(8.)
-                    .inner_margin(2)
-                    .show(ui, |ui| {
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(6, 3)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    window::background(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        window::controls(ui);
                         if action(
                             ui,
                             Icon::Focus,
@@ -273,6 +270,7 @@ impl Desktop {
                             }
                         }
                     });
+                })
             });
     }
 
@@ -283,21 +281,6 @@ impl Desktop {
             egui::Popup::close_id(ui.ctx(), drawer_id());
         }
         let sidebar = !empty && wide && !self.library.sidebar_hidden;
-        if sidebar {
-            let frame = egui::Frame::NONE
-                .fill(if ui.visuals().dark_mode {
-                    Color32::from_rgb(34, 36, 43)
-                } else {
-                    ui.visuals().panel_fill
-                })
-                .inner_margin(10);
-            egui::Panel::left("machines")
-                .default_size(253.)
-                .min_size(210.)
-                .max_size((ui.available_width() * 0.32).min(360.))
-                .frame(frame)
-                .show(ui, |ui| self.sidebar(ui));
-        }
         let home = empty && self.page == Page::Home;
         let fill = if home {
             ui.visuals().window_fill()
@@ -308,12 +291,17 @@ impl Desktop {
         };
         egui::Panel::top("navigation")
             .resizable(false)
-            .exact_size(46.)
+            .exact_size(36.)
             .show_separator_line(!home)
-            .frame(egui::Frame::NONE.fill(fill).inner_margin(8))
+            .frame(
+                egui::Frame::NONE
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(6, 3)),
+            )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 ui.horizontal_centered(|ui| {
+                    window::background(ui);
                     if !empty {
                         let toggle = action(
                             ui,
@@ -357,6 +345,7 @@ impl Desktop {
                         self.add_current();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        window::controls(ui);
                         if action(
                             ui,
                             Icon::Settings,
@@ -401,6 +390,21 @@ impl Desktop {
                     });
                 });
             });
+        if sidebar {
+            let frame = egui::Frame::NONE
+                .fill(if ui.visuals().dark_mode {
+                    Color32::from_rgb(34, 36, 43)
+                } else {
+                    ui.visuals().panel_fill
+                })
+                .inner_margin(10);
+            egui::Panel::left("machines")
+                .default_size(253.)
+                .min_size(210.)
+                .max_size((ui.available_width() * 0.32).min(360.))
+                .frame(frame)
+                .show(ui, |ui| self.sidebar(ui));
+        }
     }
 
     fn search_workspaces(&mut self) {
@@ -484,7 +488,19 @@ impl Desktop {
             } else {
                 (Icon::Terminal, "Terminal")
             };
-            if action(ui, icon, label, label, false).clicked() {
+            if action(
+                ui,
+                icon,
+                if ui.available_width() > 255. {
+                    label
+                } else {
+                    ""
+                },
+                label,
+                false,
+            )
+            .clicked()
+            {
                 tab.toggle_shell();
             }
         }
@@ -781,7 +797,7 @@ fn narrow_drawer_shortcut_and_focus_exit() {
     frame(&mut app, toggle());
     assert!(!frame(&mut app, vec![]).contains("Quick search"));
     app.focus = true;
-    let pos = pos2(630., 25.);
+    let pos = pos2(if ctx.os().is_mac() { 630. } else { 505. }, 18.);
     frame(&mut app, vec![Event::PointerMoved(pos)]);
     assert!(frame(&mut app, vec![]).contains("Exit focus"));
     for pressed in [true, false] {
