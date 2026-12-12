@@ -210,10 +210,14 @@ jobs:
           fi
           [ -f cellix.rb ] || gh release download "v$VERSION" --pattern cellix.rb
           git clone "https://x-access-token:$TAP_TOKEN@github.com/quill-27f/homebrew-tap" tap
-          mkdir -p tap/Formula
+          mkdir -p tap/Formula tap/Casks
+          if [ ! -f archives/cellix-desktop-aarch64-apple-darwin.zip ]; then
+            gh release download "v$VERSION" --pattern 'cellix-desktop-*-apple-darwin.zip' --dir archives
+          fi
+          python3 -I harness/cask.py "$VERSION" archives tap/Casks/cellix-desktop.rb
           cp cellix.rb tap/Formula/cellix.rb
           cd tap
-          git add Formula/cellix.rb
+          git add Formula/cellix.rb Casks/cellix-desktop.rb
           if git diff --cached --quiet; then
             echo "The tap already has $VERSION."
             exit 0

@@ -6,6 +6,12 @@
 
 Try the [Rust desktop preview](desktop/README.md) for Windows, Linux and macOS from [Releases](https://github.com/quill-27f/cellix/releases). Keep the bundled CLI alongside the app.
 
+Install Desktop on macOS with Homebrew. The app includes its own matching CLI.
+
+```sh
+brew install --cask quill-27f/tap/cellix-desktop
+```
+
 **An agentic development terminal.** Cellix is where you build software with coding agents: a
 code editor, Claude Code, Codex and Gemini CLI running beside your files, and the project's way of
 working (its roles, its harness, where it stands) in one terminal window, on your machine or over

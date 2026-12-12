@@ -5,6 +5,12 @@ Open **Cellix.app** on macOS, **cellix-desktop.exe** on Windows or
 For SSH, install the same Cellix version on the remote host. The remote shell
 must be able to find it on PATH. Use a configured SSH alias for jump hosts or MFA.
 
+Install Desktop on macOS with Homebrew. The app includes its own matching CLI.
+
+```sh
+brew install --cask quill-27f/tap/cellix-desktop
+```
+
 ### Build from source
 
 Use Rust 1.95 or newer. The desktop has a separate Cargo workspace.

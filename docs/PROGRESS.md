@@ -7744,3 +7744,8 @@ Desktop owns workspace navigation, appearance and notifications in every embedde
 The desktop suite passed 28 checks on macOS and loopback SSH retained the same broker
 through 100 reconnects. Cross-machine and sleep recovery, OS alert delivery and hands-on
 Windows and Linux GUI checks remain for preview testing.
+
+## 2026-12-12 · Homebrew Desktop
+
+Generate a macOS cask from the Intel and Apple Silicon archives alongside the CLI
+formula. Desktop installs as Cellix.app and leaves the standalone CLI intact.
