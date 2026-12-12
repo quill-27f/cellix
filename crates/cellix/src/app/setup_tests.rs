@@ -1049,3 +1049,63 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
             .is_none()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn manage_changes_the_agents_role_marks_and_next_launch_only() {
+    use super::start::tests::{heard, stand_in};
+    let _home = Home::new();
+    let (dir, root) = project();
+    approved_with_roles(&root);
+    let path = root.join(".cellix/roles/reviewer.md");
+    // A personal edit to the generated role. Gemini also avoids installing Claude's plugin.
+    let original = fs::read_to_string(&path)
+        .unwrap()
+        .replace("agent: claude", "agent: gemini");
+    fs::write(&path, &original).unwrap();
+    let mut app = App::new(root, (200, 60));
+    app.agents.pretend_installed(&["claude", "codex", "gemini"]);
+    let file = stand_in(&mut app, dir.path(), "first");
+    app.run(Command::ListAgents);
+    let pane = |app: &App, words: &str| {
+        let grid = screen(app);
+        let x = app.dock_area().unwrap().x;
+        (0..grid.height())
+            .find_map(|y| {
+                let row: String = grid.row_text(y).chars().skip(x.into()).collect();
+                let at = row.find(words)?;
+                Some((x + row[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("missing {words} in Agents:\n{}", grid.text()))
+    };
+    let first = pane(&app, "✦ Reviewer");
+    click(&mut app, (first.0 + 2, first.1));
+    assert!(heard(&mut app, &file).contains("the reviewer role"));
+    let serial = app.dock.sessions[0].serial();
+    app.run(Command::ListAgents);
+    app.run(Command::ManageProjectHarness);
+    let (x, y) = on_row(&screen(&app), "☑ Reviewer", "Codex");
+    click(&mut app, (x + 1, y));
+    pane(&app, "⬡ Reviewer");
+    press(&mut app, "[Move to Codex…]");
+    typed(&mut app, "Claude Code is over its limit");
+    key(&mut app, Key::Enter);
+    pane(&app, "⬡ Project lead");
+    pane(&app, "Lead Codex · revision");
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert_eq!(app.dock.sessions.len(), 1);
+    let live = &app.dock.sessions[0];
+    assert_eq!(live.serial(), serial);
+    assert_eq!(live.name, "Gemini CLI");
+    assert!(!live.exited);
+
+    // Rebuilding the list must keep the selection and launch what the mark promises.
+    press(&mut app, "[Close]");
+    app.run(Command::ListAgents); // hide
+    app.run(Command::ListAgents); // reopen
+    let file = stand_in(&mut app, dir.path(), "next");
+    let (x, y) = pane(&app, "⬡ Reviewer");
+    click(&mut app, (x + 2, y));
+    assert_eq!(app.dock.sessions[1].name, "Codex");
+    assert!(heard(&mut app, &file).contains("the reviewer role"));
+}

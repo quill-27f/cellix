@@ -163,8 +163,8 @@ pub fn side_pane_name(setting: Option<&str>) -> &'static str {
 }
 
 /// The sizes Settings' Interface size offers, in per cent of the terminal's: steps a browser
-/// and VS Code also take, from a little smaller to half as large again.
-pub const INTERFACE_SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
+/// and VS Code also take, from a little smaller to twice as large.
+pub const INTERFACE_SIZES: [u16; 7] = [80, 90, 100, 110, 125, 150, 200];
 
 /// The size an `interface_size` setting asks for, as the nearest of `INTERFACE_SIZES`:
 /// 100 unless set.

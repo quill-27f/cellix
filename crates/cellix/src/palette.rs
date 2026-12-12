@@ -70,6 +70,7 @@ const THUMB_WIDE: f32 = 0.25;
 pub enum Item {
     File(PathBuf, String),
     Command(&'static str, Command),
+    SavedLayout(String, usize),
     /// A branch to switch to, and when it last moved.
     Branch(String, String),
     NewBranch,
@@ -201,6 +202,7 @@ impl Item {
             | Self::Folder(_, label, _)
             | Self::Recent(_, label, _)
             | Self::NewFolder(_, label, _) => label,
+            Self::SavedLayout(label, _) => label,
             Self::Command(label, _) => label,
             Self::Task(task) => &task.label,
             Self::Header(name) => name,
@@ -242,6 +244,7 @@ impl Item {
             | Self::Gap
             | Self::Line(..)
             | Self::Recent(..) => None,
+            Self::SavedLayout(..) => None,
             Self::Command(_, command) => keys_of(*command),
             Self::Branch(_, when) | Self::Citation(_, when) | Self::Git(_, when, _) => Some(when),
             Self::Todo(_, _, owner) => Some(owner),
@@ -268,6 +271,8 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
         Command::SelectAll => "Ctrl+A",
         Command::CloseTab => "Ctrl+W",
         Command::FindInFile => "Ctrl+F",
+        Command::NextLayout => "Ctrl+Alt+L",
+        Command::PreviousLayout => "Ctrl+Alt+Shift+L",
         Command::GoBack => "Ctrl+Alt+-",
         Command::ZoomIn => "Ctrl+=",
         Command::ZoomOut => "Ctrl+-",
@@ -334,7 +339,7 @@ fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 163] = [
+pub const COMMANDS: [(&str, Command); 173] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -492,6 +497,16 @@ pub const COMMANDS: [(&str, Command); 163] = [
     ("Agent: Open Agent Transcript", Command::OpenTranscript),
     ("Transcript: Show All Turns", Command::ShowAllTurns),
     ("Transcript: Find in All Turns…", Command::FindAllTurns),
+    ("View: Split Side Pane Right", Command::SplitSideRight),
+    ("View: Split Side Pane Down", Command::SplitSideDown),
+    ("Layout: Code and agent", Command::Layout(0)),
+    ("Layout: Code and agents", Command::Layout(1)),
+    ("Layout: Agents", Command::Layout(2)),
+    ("Layout: Save Current Layout…", Command::SaveLayout),
+    ("Layout: Manage Layouts…", Command::ManageLayouts),
+    ("Layout: Next", Command::NextLayout),
+    ("Layout: Previous", Command::PreviousLayout),
+    ("View: Zoom Split", Command::ZoomSplit),
     ("Agent: Rename Pane Tab", Command::RenamePaneTab),
     ("Navigate: Go to Definition", Command::GoToDefinition),
     ("Navigate: Go to Symbol in Editor", Command::GoToSymbol),

@@ -66,6 +66,8 @@ fn inside_claude_codes_pane_a_spinner_stands_still() {
 #[test]
 fn motion_is_a_switch_in_settings() {
     let (_dir, mut app) = project();
+    // Appearance now lists the layouts between Side pane and the switches.
+    app.handle(Event::Resize(120, 42));
     app.run(Command::OpenSettings);
     let text = screen(&app).text();
     assert!(text.contains("Motion"), "{text}");

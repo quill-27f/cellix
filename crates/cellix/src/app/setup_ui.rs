@@ -160,8 +160,10 @@ impl App {
             Err(why) => {
                 page.note = Some((why, true));
                 page.focus = Some(SetupHit::Field(Field::Reason));
+                return;
             }
         }
+        self.refresh_roles();
     }
 
     /// Asks in the foot about giving `task` out, to the sessions here that would take it: the
@@ -500,6 +502,7 @@ impl App {
             role.agent = Some(agent);
         }
         self.settings.team_agents.insert(stem, agent.to_string());
+        self.refresh_roles();
         if let Some(file) = &self.settings_file {
             let picks = serde_json::json!(self.settings.team_agents);
             let _ = crate::settings::Settings::store_in(file, "team_agents", picks);
@@ -1387,6 +1390,7 @@ impl App {
                 }
             }
             page.note = Some((said, false));
+            self.refresh_roles();
         }
         #[cfg(not(unix))]
         if let Some(page) = &mut self.setup_page {
@@ -1448,6 +1452,8 @@ impl App {
         }
         #[cfg(unix)]
         if self.reread_manage() {
+            self.read_team();
+            self.refresh_roles();
             changed = true;
         }
         let Some(page) = &mut self.setup_page else {

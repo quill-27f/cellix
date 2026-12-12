@@ -151,7 +151,8 @@ impl App {
             C::OpenTranscript => self.dock.sessions.iter().any(|s| !s.shell && !s.browser),
             C::ShowAllTurns => self.all_turns.is_none() && self.all_turns_page().is_some(),
             C::FindAllTurns => self.source_search.is_none() && self.all_turns_page().is_some(),
-            C::RenamePaneTab => self.dock.active.is_some(),
+            C::ZoomSplit => !self.group_rects().is_empty(),
+            C::SplitSideDown | C::SplitSideRight | C::RenamePaneTab => self.dock.active.is_some(),
 
             // Git.
             C::SwitchBranch

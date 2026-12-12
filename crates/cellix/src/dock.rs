@@ -370,6 +370,7 @@ pub struct Session {
     pub shell: bool,
     /// A browser, which is neither something to send comments to nor work to lose.
     pub browser: bool,
+    pub local_id: usize,
     term: Term<Events>,
     parser: Processor,
     events: Events,
@@ -833,6 +834,11 @@ impl Session {
             shell: name == crate::agents::SHELL.0,
             browser: name == BROWSER,
             name: name.to_string(),
+            local_id: {
+                static NEXT: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             term: Term::new(term_config(), &dimensions, events.clone()),
             parser: Processor::new(),
             events,
@@ -2646,6 +2652,7 @@ pub struct Polled {
 /// The side pane: its tabs, and whether it's open and has the keyboard.
 #[derive(Default)]
 pub struct Dock {
+    pub splits: crate::app::layouts::Splits,
     pub open: bool,
     pub focused: bool,
     pub sessions: Vec<Session>,
@@ -2831,18 +2838,18 @@ impl Dock {
     /// What a session behind another prints is parsed as it comes, but draws nothing until
     /// the tick, which brings what's drawn from it (its tab, the workspaces' tiles) up to
     /// date; its ending closes its tab, which is seen at once.
-    pub fn poll(&mut self, theme: &Theme, shown: Option<usize>) -> Polled {
+    pub fn poll(&mut self, theme: &Theme, shown: &[Option<usize>]) -> Polled {
         let mut changed = self.pdf.as_mut().is_some_and(PdfView::poll);
         let mut behind = false;
         for (index, session) in self.sessions.iter_mut().enumerate() {
             // What's on screen wakes the loop as it prints; what isn't waits for it.
-            session
-                .output
-                .shown
-                .store(Some(index) == shown, std::sync::atomic::Ordering::Relaxed);
+            session.output.shown.store(
+                shown.contains(&Some(index)),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             let ended = session.exited;
             let printed = session.poll(theme);
-            if Some(index) == shown {
+            if shown.contains(&Some(index)) {
                 changed |= printed;
             } else {
                 behind |= printed;
@@ -2894,6 +2901,7 @@ impl Dock {
             return;
         }
         let mut session = self.sessions.remove(index);
+        self.splits.remove(&session);
         // Other agents may still ask what it said, and its children end with it.
         if let Some(member) = session.member.clone() {
             let mut lines = session.lines();
@@ -4436,7 +4444,7 @@ impl Dock {
 /// The pane's tab in front, in the shape a file's has: the colour of the pane under it, the
 /// accent's line along its top, and its top corners rounded into the strip. In cells the
 /// colour alone says it.
-fn front_tab(grid: &mut Grid, tab: Rect, theme: &Theme, in_cells: bool) {
+pub(crate) fn front_tab(grid: &mut Grid, tab: Rect, theme: &Theme, in_cells: bool) {
     // Tabs stand on their sheet, so it's a line under the one in front that says which it
     // is: the accent's, or where there's no paint for that, an underline on its cells.
     let style = Style {

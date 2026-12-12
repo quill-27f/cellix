@@ -368,6 +368,15 @@ pub enum Command {
     FindAllTurns,
     /// Names the side pane's tab in front, over what its program calls it.
     RenamePaneTab,
+    SplitSideRight,
+    SplitSideDown,
+    ZoomSplit,
+    LayoutMenu,
+    Layout(usize),
+    SaveLayout,
+    ManageLayouts,
+    NextLayout,
+    PreviousLayout,
     OpenSettings,
     SwitchBranch,
     /// Folders and files opened lately, to open again.

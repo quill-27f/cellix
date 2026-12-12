@@ -1,0 +1,1038 @@
+//! Side pane partitions. Each cut divides an existing rectangle and appends its new half.
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Cut {
+    parent: usize,
+    right: bool,
+    percent: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Splits {
+    pub(super) layout: usize,
+    #[serde(skip)]
+    pub(super) initial: Option<usize>,
+    pub(super) agents_view: bool,
+    cuts: Vec<Cut>,
+    tabs: BTreeMap<String, usize>,
+    front: BTreeMap<usize, String>,
+    zoom: bool,
+    #[serde(skip)]
+    target: Option<usize>,
+}
+pub(super) fn key(s: &Session) -> String {
+    s.kept_as()
+        .unwrap_or_else(|| format!("local-{}", s.local_id))
+}
+pub(super) fn drop_label(side: Option<bool>) -> &'static str {
+    match side {
+        Some(true) => "Split Right",
+        Some(false) => "Split Down",
+        None => "Move to Split",
+    }
+}
+impl Splits {
+    pub(crate) fn group(&self, s: &Session) -> usize {
+        self.tabs.get(&key(s)).copied().unwrap_or(0)
+    }
+    pub(super) fn replace(&mut self, old: String, s: &Session) {
+        if let Some(g) = self.tabs.remove(&old) {
+            self.tabs.insert(key(s), g);
+            if self.front.get(&g) == Some(&old) {
+                self.front.insert(g, key(s));
+            }
+        }
+    }
+    pub(crate) fn remove(&mut self, s: &Session) {
+        if let Some(g) = self.tabs.remove(&key(s)) {
+            self.collapse(g);
+        }
+    }
+    fn collapse(&mut self, g: usize) {
+        if self.cuts.is_empty() || self.tabs.values().any(|v| *v == g) {
+            return;
+        }
+        // Promote the sibling, retaining any cuts made within it.
+        let child = self
+            .cuts
+            .iter()
+            .rposition(|c| c.parent == g)
+            .map_or(g, |i| i + 1);
+        if child == 0 || child > self.cuts.len() {
+            return;
+        }
+        let parent = self.cuts.remove(child - 1).parent;
+        let map = |i: usize| {
+            if i == child {
+                parent
+            } else {
+                i - usize::from(i > child)
+            }
+        };
+        for cut in &mut self.cuts {
+            cut.parent = map(cut.parent)
+        }
+        for v in self.tabs.values_mut() {
+            *v = map(*v)
+        }
+        self.front.remove(&g);
+        self.front = std::mem::take(&mut self.front)
+            .into_iter()
+            .map(|(i, k)| (map(i), k))
+            .collect();
+        self.target = None;
+        self.zoom = false;
+    }
+    fn rectangles(&self, area: Rect) -> (Vec<Rect>, Vec<Rect>) {
+        let mut cells = vec![area];
+        let mut lines = vec![];
+        for c in self.cuts.iter().take(3) {
+            let Some(a) = cells.get_mut(c.parent) else {
+                break;
+            };
+            let whole = *a;
+            let span = if c.right { a.w } else { a.h };
+            let min = if c.right { 12 } else { 4 };
+            if span < 2 * min + 1 {
+                return (vec![area], vec![]);
+            }
+            let n = ((span as u32 * c.percent as u32 / 100) as u16).clamp(min, span - min - 1);
+            let mut b = whole;
+            if c.right {
+                a.w = n;
+                b.x += n + 1;
+                b.w -= n + 1;
+            } else {
+                a.h = n;
+                b.y += n + 1;
+                b.h -= n + 1;
+            }
+            lines.push(whole);
+            cells.push(b);
+        }
+        (cells, lines)
+    }
+}
+impl App {
+    pub(super) fn current_splits(&self) -> Splits {
+        let mut s = self.dock.splits.clone();
+        if s.cuts.is_empty() {
+            s.tabs.clear();
+            s.front.clear();
+            return s;
+        }
+        let live: std::collections::BTreeSet<_> = self
+            .dock
+            .sessions
+            .iter()
+            .filter(|s| s.tabbed)
+            .map(key)
+            .collect();
+        s.tabs.retain(|k, _| live.contains(k));
+        s.front.retain(|_, k| live.contains(k));
+        {
+            for session in self.dock.sessions.iter().filter(|s| s.tabbed) {
+                s.tabs.entry(key(session)).or_default();
+            }
+            if let Some(active) = self.dock.session() {
+                s.front.insert(s.group(active), key(active));
+            }
+        }
+        s
+    }
+    pub(super) fn assign_started(&mut self, index: usize) {
+        let g = self
+            .dock
+            .splits
+            .target
+            .take()
+            .unwrap_or_else(|| self.focus_group());
+        if !self.dock.splits.cuts.is_empty() {
+            let k = key(&self.dock.sessions[index]);
+            self.dock.splits.tabs.insert(k.clone(), g);
+            self.dock.splits.front.insert(g, k);
+        }
+    }
+    fn focus_group(&self) -> usize {
+        self.dock.session().map_or(0, |s| self.dock.splits.group(s))
+    }
+    pub(super) fn group_rects(&self) -> Vec<(usize, Rect)> {
+        let Some(a) = self.dock_area() else {
+            return vec![];
+        };
+        let s = &self.dock.splits;
+        if s.cuts.is_empty()
+            || (s.agents_view && !self.agents_layout())
+            || self.size.0 < CROWDED_WIDTH
+            || self.in_pane
+            || self.docked()
+            || self.dock_under()
+            || self.pane_on_left()
+            || self.dock.front != Front::Session
+        {
+            return vec![];
+        }
+        if a.w < 12 || a.h < 4 {
+            return vec![];
+        }
+        if s.zoom {
+            return vec![(self.focus_group(), a)];
+        }
+        let (cells, _) = s.rectangles(a);
+        if cells.len() != s.cuts.len() + 1 {
+            return vec![];
+        }
+        cells.into_iter().enumerate().collect()
+    }
+    pub(super) fn active_group_area(&self) -> Option<Rect> {
+        self.group_rects()
+            .into_iter()
+            .find(|(g, _)| *g == self.focus_group())
+            .map(|(_, a)| a)
+            .or_else(|| self.dock_area())
+    }
+    pub(super) fn split_active(&mut self, right: bool) {
+        if let Some(i) = self.dock.active {
+            self.place_session(i, self.focus_group(), Some(right))
+        }
+    }
+    pub(super) fn place_session(&mut self, i: usize, g: usize, side: Option<bool>) {
+        let mut s = self.current_splits();
+        if g > s.cuts.len() || i >= self.dock.sessions.len() {
+            return;
+        }
+        let k = key(&self.dock.sessions[i]);
+        let old = s.group(&self.dock.sessions[i]);
+        for tab in self.dock.sessions.iter().filter(|v| v.tabbed) {
+            s.tabs.entry(key(tab)).or_default();
+        }
+        let dest = if let Some(right) = side {
+            if s.cuts.len() >= 3 {
+                return;
+            }
+            s.cuts.push(Cut {
+                parent: g,
+                right,
+                percent: 50,
+            });
+            s.cuts.len()
+        } else {
+            g
+        };
+        if old == g && side.is_some() && s.tabs.values().filter(|v| **v == old).count() == 1 {
+            // Keep a sole session running in place and offer the empty half for a new tab.
+            s.target = Some(dest);
+        } else {
+            s.tabs.insert(k.clone(), dest);
+            s.front.insert(dest, k);
+            s.collapse(old);
+        }
+        s.zoom = false;
+        self.dock.splits = s;
+        self.dock.active = Some(i);
+        self.dock.front = Front::Session;
+        self.dock.focused = true;
+        self.fit_dock();
+    }
+    pub(super) fn zoom_split(&mut self) {
+        if !self.dock.splits.cuts.is_empty() {
+            self.dock.splits.zoom = !self.dock.splits.zoom;
+            self.fit_dock()
+        }
+    }
+    pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
+        let g = self.dock.splits.group(&self.dock.sessions[i]);
+        let mut items = vec![
+            MenuItem::new("Open Transcript", MenuAction::Transcript(i))
+                .when(self.agent_word(i).is_some()),
+            MenuItem::new("Rename…", MenuAction::RenameSession(i)),
+        ];
+        for right in [true, false] {
+            items.push(
+                MenuItem::new(
+                    drop_label(Some(right)),
+                    MenuAction::PlaceSession(i, g, Some(right)),
+                )
+                .when(self.dock.splits.cuts.len() < 3),
+            );
+        }
+        if !self.dock.splits.cuts.is_empty() {
+            items.push(MenuItem::submenu(
+                "Move to Split",
+                (0..=self.dock.splits.cuts.len())
+                    .filter(|n| *n != g)
+                    .map(|n| {
+                        MenuItem::new(
+                            format!("Split {}", n + 1),
+                            MenuAction::PlaceSession(i, n, None),
+                        )
+                    })
+                    .collect(),
+            ));
+            items.push(MenuItem::new(
+                "Zoom Split",
+                MenuAction::Run(Command::ZoomSplit),
+            ));
+        }
+        items.push(MenuItem::new("Close Tab", MenuAction::CloseSession(i)));
+        self.show_menu((x, y + 2), items);
+    }
+    fn members(&self, g: usize) -> Vec<usize> {
+        self.dock
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.tabbed && self.dock.splits.group(s) == g)
+            .map(|(i, _)| i)
+            .collect()
+    }
+    pub(super) fn visible_tab(&self, g: usize) -> Option<usize> {
+        let tabs = self.members(g);
+        self.dock
+            .active
+            .filter(|i| tabs.contains(i))
+            .or_else(|| {
+                tabs.iter()
+                    .find(|i| {
+                        self.dock.splits.front.get(&g) == Some(&key(&self.dock.sessions[**i]))
+                    })
+                    .copied()
+            })
+            .or_else(|| tabs.first().copied())
+    }
+    pub(super) fn split_zoom_at(&self, x: u16, y: u16) -> bool {
+        self.group_rects().iter().any(|(g, r)| {
+            let end = self.strip_end(*r);
+            y == r.y && x >= end - 6 && x < end - 2 && self.visible_tab(*g).is_some()
+        })
+    }
+    fn strip_end(&self, r: Rect) -> u16 {
+        self.pane_actions()
+            .into_iter()
+            .map(|(cell, ..)| cell)
+            .find(|cell| cell.y == r.y && cell.x >= r.x + 12 && cell.x < r.right())
+            .map_or(r.right(), |cell| cell.x)
+    }
+    fn group_tabs(&self, g: usize, r: Rect) -> Vec<(usize, Rect)> {
+        let mut tabs = self.members(g);
+        let mut room = (self.strip_end(r) - r.x).saturating_sub(9);
+        if tabs.len() > 1 && room / (tabs.len() as u16) < 8 {
+            tabs = self.visible_tab(g).into_iter().collect();
+            room = room.saturating_sub(2);
+        }
+        let width = (room / tabs.len().max(1) as u16).min(22);
+        tabs.into_iter()
+            .enumerate()
+            .map(|(n, i)| (i, Rect::new(r.x + 1 + n as u16 * width, r.y, width, 1)))
+            .collect()
+    }
+    pub(super) fn draw_groups(&self, grid: &mut Grid) -> bool {
+        let groups = self.group_rects();
+        if groups.is_empty() {
+            return false;
+        }
+        let theme = &self.theme;
+        grid.fill(self.dock_area().unwrap(), theme.activity);
+        for (g, r) in groups {
+            grid.fill(r, theme.sidebar);
+            let shown = self.visible_tab(g);
+            let focused = g == self.focus_group() && self.dock.focused;
+            let mut style = theme.sidebar;
+            style.fg = if focused { theme.accent } else { theme.text.fg };
+            let tabs = self.group_tabs(g, r);
+            if tabs.len() < self.members(g).len() {
+                let x = self.strip_end(r) - 11;
+                grid.put_str(x, r.y, "⌄", style, x + 1);
+            }
+            for (i, t) in tabs {
+                let look = if Some(i) == shown {
+                    style
+                } else {
+                    theme.sidebar
+                };
+                if focused && Some(i) == shown && t.w > 0 {
+                    crate::dock::front_tab(grid, t, theme, self.measure.in_cells());
+                }
+                let icon = self.dock.sessions[i].icon();
+                let label = self.dock.session_label(i);
+                let lead = if t.w >= 12 {
+                    grid.glyph(
+                        (t.x + 1) as f32,
+                        t.y,
+                        icon,
+                        crate::dock::icon_colour(icon, theme),
+                        crate::toolbar::fallback(icon),
+                        look,
+                    );
+                    4
+                } else {
+                    1
+                };
+                let look = Style {
+                    underline: focused && self.measure.in_cells() && Some(i) == shown,
+                    ..look
+                };
+                grid.put_str(t.x + lead, t.y, &label, look, t.right().saturating_sub(1));
+            }
+            let end = self.strip_end(r);
+            grid.put_str(end - 8, r.y, "+", style, end - 7);
+            if shown.is_some() {
+                grid.glyph(
+                    (end - 5) as f32,
+                    r.y,
+                    if self.dock.splits.zoom {
+                        Icon::Minimize
+                    } else {
+                        Icon::Maximize
+                    },
+                    style.fg,
+                    "↗",
+                    style,
+                );
+            }
+            if r.x > self.dock_area().unwrap().x {
+                grid.hairline(
+                    Bounds::cells(r.x as f32 - 0.5, r.y as f32, 0., r.h as f32),
+                    theme.border,
+                );
+            }
+            if r.y > self.dock_area().unwrap().y {
+                grid.hairline(
+                    Bounds::cells(r.x as f32, r.y as f32 - 0.5, r.w as f32, 0.),
+                    theme.border,
+                );
+            }
+            grid.hairline(self.pane_rule(r), theme.border);
+            if focused {
+                grid.panel(
+                    Bounds::cells(r.x as f32 + 1., r.y as f32, (r.w - 1) as f32, 0.07),
+                    0,
+                    Some(theme.accent),
+                    None,
+                );
+                if self.measure.in_cells() {
+                    grid.put_str(r.x + 1, r.y, "▸", style, r.x + 2);
+                }
+            }
+            let screen = Rect::new(r.x + 1, r.y + 1, r.w - 1, r.h - 1);
+            if let Some(i) = shown {
+                if self.dock.active == Some(i) {
+                    self.draw_pane_view(grid, (r, screen, screen));
+                } else {
+                    let from = grid.painted_so_far();
+                    self.dock.sessions[i].draw(grid, screen, theme, false);
+                    self.inset_program(grid, screen, from);
+                }
+            } else {
+                grid.put_str(r.x + 2, r.y, "New session", theme.sidebar, end - 8);
+            }
+        }
+        true
+    }
+    pub(super) fn group_mouse(&mut self, m: MouseEvent) -> bool {
+        let (x, y) = (m.x, m.y);
+        let Some(a) = self.dock_area() else {
+            return false;
+        };
+        if let Drag::Divider(i) = self.drag {
+            if m.kind == MouseKind::Up {
+                self.drag = Drag::None;
+            } else if m.kind == MouseKind::Drag
+                && let Some(r) = self.dock.splits.rectangles(a).1.get(i)
+            {
+                let c = &mut self.dock.splits.cuts[i];
+                let (d, w) = if c.right {
+                    (x.saturating_sub(r.x), r.w)
+                } else {
+                    (y.saturating_sub(r.y), r.h)
+                };
+                c.percent = (100 * d as u32 / w as u32).clamp(5, 95) as u16;
+                self.fit_dock();
+            }
+            return true;
+        }
+        let groups = self.group_rects();
+        if groups.is_empty() || !a.contains(x, y) {
+            return false;
+        }
+        let Some((g, r)) = groups.iter().copied().find(|(_, r)| r.contains(x, y)) else {
+            if m.kind == MouseKind::Left {
+                for (i, r) in self.dock.splits.rectangles(a).1.iter().enumerate().rev() {
+                    if r.contains(x, y) {
+                        self.drag = Drag::Divider(i);
+                        break;
+                    }
+                }
+            }
+            return true;
+        };
+        if !matches!(
+            m.kind,
+            MouseKind::Left | MouseKind::Right | MouseKind::Middle
+        ) {
+            return false;
+        }
+        let end = self.strip_end(r);
+        if y == r.y
+            && x >= end - 11
+            && x < end - 9
+            && self.group_tabs(g, r).len() < self.members(g).len()
+        {
+            let items = self
+                .members(g)
+                .into_iter()
+                .map(|i| {
+                    MenuItem::new(
+                        self.dock.session_label(i),
+                        MenuAction::PaneTab(crate::dock::PaneTab::Session(i)),
+                    )
+                })
+                .collect();
+            self.show_menu((x, y + 1), items);
+            return true;
+        }
+        let tab = self
+            .group_tabs(g, r)
+            .into_iter()
+            .find(|(_, t)| t.contains(x, y))
+            .map(|(i, _)| i);
+        if let Some(i) = tab.or_else(|| self.visible_tab(g)) {
+            self.dock.splits = self.current_splits();
+            self.dock.active = Some(i);
+            self.dock.focused = true;
+        }
+        if y != r.y {
+            if self.visible_tab(g).is_none() {
+                if m.kind == MouseKind::Left {
+                    self.dock.splits.target = Some(g);
+                    self.show_start_menu((x, y));
+                }
+                return true;
+            }
+            return false;
+        }
+        if let Some(i) = tab {
+            match m.kind {
+                MouseKind::Right => self.session_menu(i, x, y),
+                MouseKind::Middle => self.close_session_tab(i),
+                _ => self.press_tab(Dragged::Session(i), x, y),
+            }
+        } else if self.visible_tab(g).is_some() && self.split_zoom_at(x, y) {
+            self.zoom_split()
+        } else {
+            self.dock.splits.target = Some(g);
+            self.show_start_menu((x, y + 1));
+        }
+        true
+    }
+    pub(super) fn group_drop(&self, i: usize, x: u16, y: u16) -> Option<Landing> {
+        let mut groups = self.group_rects();
+        if groups.is_empty() {
+            groups.push((0, self.dock_area()?));
+        }
+        let (g, r) = groups.into_iter().find(|(_, r)| r.contains(x, y))?;
+        if self.size.0 < CROWDED_WIDTH || self.in_pane || self.pane_on_left() || self.dock_under() {
+            return None;
+        }
+        let other = g != self.dock.splits.group(self.dock.sessions.get(i)?);
+        if y > r.y && self.dock.splits.cuts.len() < 3 {
+            if y >= r.bottom() - r.h / 4 {
+                return Some(Landing::Group(g, Some(false)));
+            }
+            if x >= r.right() - r.w / 4 {
+                return Some(Landing::Group(g, Some(true)));
+            }
+        }
+        other.then_some(Landing::Group(g, None))
+    }
+    pub(super) fn draw_group_drop(&self, grid: &mut Grid, g: usize, side: Option<bool>) {
+        if let Some(mut r) = self
+            .group_rects()
+            .into_iter()
+            .find(|(i, _)| *i == g)
+            .map(|(_, r)| r)
+            .or_else(|| self.dock_area())
+        {
+            match side {
+                Some(true) => {
+                    r.x += r.w / 2;
+                    r.w /= 2
+                }
+                Some(false) => {
+                    r.y += r.h / 2;
+                    r.h /= 2
+                }
+                _ => {}
+            }
+            grid.wash(
+                Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
+                28,
+                (self.theme.accent, DROP_WASH),
+                Some(self.theme.accent),
+            );
+            let label = drop_label(side);
+            let width = self.measure.width(label, Font::default());
+            let x = r.x as f32 + ((r.w as f32 - width) / 2.).max(0.);
+            let cell = r.x + r.w.saturating_sub(label.len() as u16) / 2;
+            grid.label_at(
+                x,
+                cell,
+                r.y + r.h / 2,
+                label,
+                self.theme.text,
+                r.right(),
+                100,
+            );
+        }
+    }
+}
+
+/// Rectangles in hundredths of the layout, including the file where present.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Miniature(Vec<Rect>);
+impl Miniature {
+    fn new(cuts: Vec<Cut>, agents: bool) -> Self {
+        let pane = if agents {
+            Rect::new(0, 0, 100, 100)
+        } else {
+            Rect::new(52, 0, 48, 100)
+        };
+        let (mut cells, _) = Splits {
+            cuts,
+            ..Default::default()
+        }
+        .rectangles(pane);
+        if !agents {
+            cells.push(Rect::new(0, 0, 49, 100));
+        }
+        Self(cells)
+    }
+    pub(crate) fn draw(&self, grid: &mut Grid, x: f32, y: f32, style: Style) {
+        let fallback = match self.0.len() {
+            2 => "▉▏",
+            3 => "▉▤",
+            _ => "⊞⊞",
+        };
+        grid.put_str(
+            x as u16,
+            (y + 0.499).floor() as u16,
+            fallback,
+            Style {
+                painted: true,
+                ..style
+            },
+            x as u16 + 2,
+        );
+        for r in &self.0 {
+            let b = Bounds::cells(
+                x + r.x as f32 * 0.026,
+                y + 0.21 + r.y as f32 * 0.0058,
+                (r.w as f32 * 0.026 - 0.18).max(0.10),
+                (r.h as f32 * 0.0058 - 0.06).max(0.04),
+            );
+            grid.panel(b, 3, Some(style.fg), None);
+        }
+    }
+}
+fn builtin_cuts(i: usize) -> Vec<Cut> {
+    let cut = |parent, right| Cut {
+        parent,
+        right,
+        percent: 50,
+    };
+    match i {
+        1 => vec![cut(0, false)],
+        2 => vec![cut(0, false), cut(0, true), cut(1, true)],
+        _ => vec![],
+    }
+}
+const BUILTINS: [&str; 3] = ["Code and agent", "Code and agents", "Agents"];
+impl App {
+    pub(super) fn layout_names(&self) -> Vec<String> {
+        BUILTINS
+            .iter()
+            .map(|s| s.to_string())
+            .chain(self.library().saved.into_iter().map(|s| s.name))
+            .collect()
+    }
+    fn miniatures(&self) -> Vec<Miniature> {
+        (0..BUILTINS.len())
+            .map(|i| Miniature::new(builtin_cuts(i), i == 2))
+            .chain(
+                self.library()
+                    .saved
+                    .into_iter()
+                    .map(|s| Miniature::new(s.cuts, s.agents_view)),
+            )
+            .collect()
+    }
+    pub(super) fn layout_menu(&mut self) {
+        let mut items = vec![MenuItem::heading("LAYOUTS")];
+        for (i, (name, mini)) in self
+            .layout_names()
+            .iter()
+            .zip(self.miniatures())
+            .enumerate()
+        {
+            if i == 3 {
+                items.push(MenuItem::heading("YOURS"))
+            }
+            let mut item = MenuItem::new(name.clone(), MenuAction::Run(Command::Layout(i)));
+            item.layout_preview = Some((mini, self.dock.splits.layout == i));
+            items.push(item);
+        }
+        items.push(MenuItem::new(
+            "Save Current Layout…",
+            MenuAction::Run(Command::SaveLayout),
+        ));
+        items.push(MenuItem::new(
+            "Manage Layouts…",
+            MenuAction::Run(Command::ManageLayouts),
+        ));
+        self.show_menu((self.size.0.saturating_sub(35), 1), items);
+    }
+    pub(super) fn cycle_layout(&mut self, back: bool) {
+        let count = self.layout_names().len();
+        let i = self.dock.splits.layout.min(count - 1);
+        self.select_layout((i + if back { count - 1 } else { 1 }) % count);
+    }
+    pub(super) fn select_layout(&mut self, i: usize) {
+        let mut s = Splits {
+            layout: i,
+            ..Default::default()
+        };
+        let mut launches = vec![];
+        s.agents_view = i == 2;
+        s.cuts = match i {
+            0..=2 => builtin_cuts(i),
+            _ => {
+                let Some(saved) = self.library().saved.into_iter().nth(i - 3) else {
+                    return;
+                };
+                if saved.cuts.len() > 3 || saved.cuts.iter().enumerate().any(|(i, c)| c.parent > i)
+                {
+                    self.say("Invalid saved layout");
+                    return;
+                }
+                self.dock.under = saved.under;
+                self.dock.width = saved.width;
+                self.dock.height = saved.height;
+                launches = saved.launches;
+                s.agents_view = saved.agents_view;
+                saved.cuts
+            }
+        };
+        for (n, session) in self.dock.sessions.iter().filter(|s| s.tabbed).enumerate() {
+            let g = if s.agents_view && s.cuts.len() == 3 {
+                [0, 2, 1, 3][n.min(3)]
+            } else {
+                n.min(s.cuts.len())
+            };
+            s.tabs.insert(key(session), g);
+            s.front.entry(g).or_insert_with(|| key(session));
+        }
+        self.dock.splits = s;
+        self.settings_page = None;
+        self.dock.open = true;
+        self.dock.front = Front::Session;
+        self.dock.agents_tab = false;
+        if self.dock.splits.agents_view {
+            self.dock.focused = self.dock.active.is_some();
+            self.source.refresh(self.workspace.root());
+        }
+        self.drawer = false;
+        self.maximized = self.dock.splits.agents_view.then_some(Maximized::Pane);
+        let empty: Vec<_> = (0..=self.dock.splits.cuts.len())
+            .filter(|g| self.members(*g).is_empty())
+            .collect();
+        for (g, program) in launches {
+            if empty.contains(&g)
+                && (program == crate::agents::SHELL.1
+                    || crate::agents::AGENTS.iter().any(|a| a.1 == program)
+                    || self
+                        .agents
+                        .installed_agents()
+                        .iter()
+                        .any(|o| o.program == program))
+            {
+                self.dock.splits.target = Some(g);
+                self.open_agent(&program);
+                self.dock.splits.target = None;
+            }
+        }
+        self.fit_dock();
+    }
+}
+
+pub(crate) const RAIL: u16 = 38;
+impl App {
+    pub(crate) fn agents_layout(&self) -> bool {
+        self.dock.splits.agents_view
+            && self.maximized == Some(Maximized::Pane)
+            && self.dock.open
+            && !self.crowded()
+            && !self.docked()
+            && !self.pane_side_left()
+            && !self.dock.under
+            && !self.in_pane
+            && self.size.0 >= CROWDED_WIDTH
+            && self.size.1 >= 12
+    }
+    pub(crate) fn layout_branch(&self) -> String {
+        let dirty = !self.source.entries.is_empty();
+        format!(
+            "{}{}",
+            self.branch.as_deref().unwrap_or_default(),
+            if dirty { " •" } else { "" }
+        )
+    }
+    fn layout_file(&self) -> Option<String> {
+        self.editors
+            .get(self.active())?
+            .buffer
+            .path()
+            .map(file_name_of)
+    }
+    fn header_buttons(&self) -> Vec<(u16, String)> {
+        let end = self.size.0;
+        let count = self.source.entries.len();
+        let mut items = vec![
+            (end - 48, "Files".into()),
+            (end - 40, format!("Changes {count}")),
+        ];
+        if let Some(name) = self.layout_file() {
+            items.push((end - 25, name))
+        }
+        items.push((end - 5, "⊞".into()));
+        items
+    }
+    pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
+        let mut style = self.theme.activity;
+        style.fg = self.theme.accent;
+        let name = file_name_of(self.workspace.root());
+        let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
+        grid.put_str(
+            RAIL + 2,
+            0,
+            &format!("Agents  layout · {name} · {count} sessions"),
+            self.theme.activity,
+            self.size.0 - 50,
+        );
+        let buttons = self.header_buttons();
+        for (i, (x, label)) in buttons.iter().enumerate() {
+            if *x == self.size.0 - 5 {
+                grid.glyph(*x as f32, 0, Icon::Table, style.fg, label, style);
+                continue;
+            }
+            let end = buttons.get(i + 1).map_or(self.size.0 - 1, |b| b.0 - 2);
+            if *x == self.size.0 - 25 {
+                let width = self
+                    .measure
+                    .width(label, Font::default())
+                    .min((end - *x) as f32);
+                measures::bar_chip(
+                    grid,
+                    (*x as f32 - 1., 0, width + 2.),
+                    (PILL_RADIUS, self.theme.tint),
+                    self.measure.as_ref(),
+                );
+                grid.label(
+                    *x,
+                    0,
+                    label,
+                    Style {
+                        fg: self.theme.text.fg,
+                        ..style
+                    },
+                    end,
+                );
+            } else {
+                grid.put_str(*x, 0, label, style, end);
+            }
+        }
+    }
+    pub(super) fn press_agents_header(&mut self, x: u16) {
+        let Some((at, _)) = self
+            .header_buttons()
+            .into_iter()
+            .rev()
+            .find(|(at, label)| x + 1 >= *at && x <= *at + label.chars().count() as u16)
+        else {
+            return;
+        };
+        let offset = self.size.0 - at;
+        if offset == 5 {
+            self.layout_menu();
+            return;
+        }
+        self.select_layout(1);
+        self.dock.focused = false;
+        self.review = None;
+        if offset == 48 {
+            self.show_explorer();
+            self.show_sidebar = true;
+        }
+        if offset == 40 {
+            self.show_explorer();
+            self.run(Command::ShowSourceControl)
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Library {
+    pub(super) default: usize,
+    pub(super) saved: Vec<Saved>,
+}
+#[derive(Serialize, Deserialize)]
+pub(super) struct Saved {
+    pub(super) name: String,
+    cuts: Vec<Cut>,
+    width: Option<u16>,
+    height: Option<u16>,
+    #[serde(default)]
+    under: bool,
+    agents_view: bool,
+    launches: Vec<(usize, String)>,
+}
+impl App {
+    pub(super) fn library_file(&self) -> Option<PathBuf> {
+        if cfg!(test) {
+            return Some(self.workspace.root().join("layouts.json"));
+        }
+        Some(Settings::user_file()?.with_file_name("layouts.json"))
+    }
+    pub(super) fn library(&self) -> Library {
+        self.library_file()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+    pub(super) fn write_library(&mut self, lib: &Library) -> bool {
+        let write = || -> std::io::Result<()> {
+            let path = self.library_file().ok_or(std::io::ErrorKind::NotFound)?;
+            // Preserve a damaged or newer file for recovery instead of replacing it with defaults.
+            if path.exists() {
+                let _: Library = serde_json::from_slice(&std::fs::read(&path)?)?;
+            }
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+            std::fs::write(&tmp, serde_json::to_vec_pretty(lib)?)?;
+            std::fs::rename(tmp, path)
+        };
+        if let Err(e) = write() {
+            self.say(format!("Could not save layouts: {e}"));
+            false
+        } else {
+            true
+        }
+    }
+    pub(super) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
+        if name.is_empty()
+            || self
+                .layout_names()
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case(name))
+        {
+            self.say("Choose a new layout name");
+            return;
+        }
+        let mut lib = self.library();
+        let index = 3 + lib.saved.len();
+        let s = &self.dock.splits;
+        let launches = self
+            .dock
+            .sessions
+            .iter()
+            .filter(|v| start && v.tabbed && !v.browser)
+            .filter_map(|v| {
+                let program = if v.shell {
+                    crate::agents::SHELL.1
+                } else if let Some(p) = crate::agents::program_of(&v.name) {
+                    p
+                } else {
+                    &self
+                        .agents
+                        .installed_agents()
+                        .iter()
+                        .find(|o| o.name == v.name)?
+                        .program
+                };
+                Some((s.group(v), program.to_string()))
+            })
+            .collect();
+        lib.saved.push(Saved {
+            name: name.into(),
+            cuts: s.cuts.clone(),
+            width: self.dock.width,
+            height: self.dock.height,
+            under: self.dock.under,
+            agents_view: s.agents_view,
+            launches,
+        });
+        if default {
+            lib.default = index
+        }
+        if self.write_library(&lib) {
+            self.dock.splits.layout = index;
+            self.refresh_layouts();
+        }
+    }
+}
+
+impl App {
+    pub(super) fn refresh_layouts(&mut self) {
+        let names = self.layout_names();
+        let index = self.library().default;
+        let previews = self.miniatures();
+        if let Some(page) = &mut self.settings_page {
+            page.previews = previews;
+            page.layouts = names;
+            page.layout_default = index;
+        }
+    }
+    pub(super) fn manage_layout(&mut self, i: usize, delete: bool) {
+        let mut lib = self.library();
+        if i >= lib.saved.len() + 3 {
+            return;
+        }
+        if delete {
+            if i < 3 {
+                return;
+            }
+            lib.saved.remove(i - 3);
+            let after = |n: usize| if n == i { 0 } else { n - usize::from(n > i) };
+            lib.default = after(lib.default);
+            if self.write_library(&lib) {
+                self.dock.splits.layout = after(self.dock.splits.layout);
+            }
+        } else {
+            lib.default = i;
+            self.write_library(&lib);
+        }
+        self.refresh_layouts();
+    }
+    pub(super) fn rename_layout(&mut self, i: usize, name: &str) {
+        if i < 3
+            || name.is_empty()
+            || self
+                .layout_names()
+                .iter()
+                .enumerate()
+                .any(|(n, v)| n != i && v.eq_ignore_ascii_case(name))
+        {
+            self.say("Choose a new layout name");
+            return;
+        }
+        let mut lib = self.library();
+        if let Some(saved) = lib.saved.get_mut(i - 3) {
+            saved.name = name.into();
+            self.write_library(&lib);
+            self.refresh_layouts();
+        }
+    }
+}

@@ -408,6 +408,8 @@ pub struct Summary {
     pub workflow: Option<String>,
     /// Whether new delivery is paused.
     pub paused: bool,
+    /// The role file that follows the logical lead.
+    pub lead_stem: Option<String>,
     /// The logical lead's provider: the one recorded, or the one proposed.
     pub lead: Option<String>,
     /// The approved revision's id.
@@ -424,6 +426,14 @@ pub fn summary(root: &Path) -> Option<Summary> {
     Some(Summary {
         workflow: strategy.workflow.as_ref().map(|w| w.id.clone()),
         paused: history.ensure_running().is_err(),
+        lead_stem: match &strategy.workflow {
+            None => Some(roles::LEAD.to_string()),
+            Some(workflow) => workflow
+                .roles
+                .iter()
+                .find(|r| r.execution == crate::harness::workflow::Execution::Lead)
+                .map(|r| r.id.clone()),
+        },
         lead: recorded
             .map(str::to_owned)
             .or_else(|| strategy.preferred_lead.clone()),

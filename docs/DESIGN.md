@@ -1731,9 +1731,11 @@ is on.
 draws larger or smaller than the terminal's own size, as the terminal's zoom does, but for
 Cellix alone (asked for on 10 December 2026: "a size option in settings where I can increase
 and decrease the whole, text, icons, etc. of Cellix, something like zoom in from the terminal
-but Cellix specific"). Its choices are 80, 90, 100, 110, 125 and 150 per cent, a row of them
-at the page's right as Row height's are, with what it does on the row under them running the
-page's width: beside six choices it had a third of the page and was cut short. The palette has
+but Cellix specific"). Its choices are 80, 90, 100, 110, 125, 150 and 200 per cent.
+On a wide page they sit beside the title with the explanation underneath. Where space is
+short, the categories wrap above the filter, a theme selector replaces the preview cards,
+and choices use the full line under their title. The sizes can split across two lines.
+Search results use the same controls. The palette has
 **View: Larger Interface**, **Smaller Interface** and **Reset Interface Size**, which step
 through the same sizes and say where they stop. It's the machine's, `interface_size` in
 `~/.config/cellix/settings.json` (a workspace's own settings can set it too), and 100 unless
@@ -1741,12 +1743,11 @@ set; a number between the steps is read as the nearest of them.
 
 It's a cell of Cellix's own, the terminal's times the size (`Display::own_cell`): columns
 that many pixels wide and lines that many tall, which Row height's rows are then 1.4 or 1.2
-of. Everything takes its size from that cell already, as it does from the terminal's: code's
-letters fit a column, words, icons and controls take theirs from the line (`with_type_row`),
-and the grid holds as many columns and rows as the window has room for (`grid_size`), so a
-larger size shows less and a smaller one more, as a terminal's zoom does. Nothing in the
-interface knows the size. A choice lays the window out again at once, as a new row height
-does. What's at 100% is as it was.
+of. Code, agent terminal text and interface labels share the same base font size from
+the scaled line. Monospaced letters also have to fit a column. Box drawing keeps its full
+advance so lines join. Icons, including the bell, Settings and power, scale with the line.
+Row height gives the icons and letters extra space. The grid holds as many columns and
+rows as the window has room for (`grid_size`). Choosing a size lays the window out again.
 
 Rows already stood between the terminal's lines (see Row height). Columns now stand between
 its columns the same way: a band of a row starts so many pixels across, in the terminal's
@@ -5233,7 +5234,9 @@ approved workflow's roles, the lead first, then the project's, the person's and 
 ones but the Harness Architect; a stage the lead's own helpers run isn't a tab and isn't
 listed. Each row is a checkbox (the workflow's roles ticked), what the role does, and the agent
 it opens in: Claude Code or Codex, as installed, picked beside it and kept machine-wide in
-`team_agents`, first from the role file's `agent:`. The lead's row shows the agent that leads:
+`team_agents`, first from the role file's `agent:`. The Agents pane and its + menu use the same installed
+pick for the role's mark and next launch. Changing the pick leaves role files and running
+sessions alone. The lead's row in both places follows the approved harness's lead:
 moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
 the lead through the broker as Approve starts it (`lead_start::request`, again after one that
 ended), the others with `start_role` and their files' words. A role already open says it's
@@ -5358,3 +5361,41 @@ bounded OSC report. It omits command details and comment bodies. The desktop kee
 read and dismissed state locally, labels stale sources and coalesces background
 system notifications without putting project content in a system banner. Returning
 to a workspace still requires a separate action to answer a prompt.
+
+## Side pane layouts
+
+A session belongs to one of at most four groups. Each group has a tab strip and a
+front tab. Only the focused session receives typing. Drag a tab to the right or
+bottom edge to divide a group, or to the middle of another group to join it.
+Dragging a divider changes its percentage of the available space. Zoom shows
+one group until toggled again. Splitting a sole tab leaves room to start another
+session. Moving or closing the last tab removes its group.
+
+Workspace state records the cuts, sizes and front tabs by session host. Resume
+replaces a stopped host's identity in place. Compact windows, the pane below
+the file, a left-hand pane and the pane inside Claude Code show one strip of
+tabs until the regular geometry returns. A group too small for its controls
+also falls back to one strip. All geometry is in Grid cells.
+
+**Code and agent** has a single strip. **Code and agents** puts two groups
+beside the file. **Agents** has a two-by-two grid. Switching fills groups in
+reading order and extra tabs share the last group. Ctrl+Alt+L goes forward
+and Ctrl+Alt+Shift+L goes back. Without the Kitty keyboard protocol, the
+crossterm Unix parser reads ESC followed by form feed (0x1b 0x0c) as Alt
+plus Ctrl+L. Those bytes carry no Shift bit. If the terminal sends them for
+both chords, use the layout menu or command palette to choose by name.
+
+Agents replaces the file area with the session grid. Workspaces and agents
+share the left column. Agents are grouped by project and ordered by urgency,
+with working ahead of finished. Files, Changes and the file name return to
+code. The workspace chips and their plus leave the foot while the list is
+visible. Under 120 columns, on the left, below the file or inside Claude Code,
+Agents shows a single group with tabs.
+
+Save Current Layout keeps the pane dimensions, partitions and optional starter
+programs in `~/.config/cellix/layouts.json`. It starts programs only for groups
+empty after existing tabs have been placed. Built-in layouts stay in the binary.
+
+Settings under Appearance lists the layouts after Side pane. Filtering for
+layout finds the same choices. Rename and Delete apply to saved layouts only.
+The radio choice applies on first opening a workspace without saved state.

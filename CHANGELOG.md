@@ -2,6 +2,21 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.0] - 2026-12-12
+
+### Added
+- **[Cellix Desktop preview](https://github.com/quill-27f/cellix/blob/v0.34.0/desktop/README.md)** for macOS, Linux and Windows. Keep the included CLI with the app and install this version on SSH hosts. Desktop manages workspaces, theme and agent notifications across open local and remote sessions. Select an alert to return to its workspace.
+- Open a shell alongside Cellix, search scrollback and copy or paste text locally or over SSH. Desktop asks before accepting clipboard writes from terminal applications.
+- Save and restore layouts, switch between built-in arrangements and move panes by dragging or using the keyboard.
+- Interface size now goes up to 200%.
+
+### Fixed
+- Settings adapt to narrow panes at large sizes. Editor and terminal text use consistent sizing and small interface icons scale with them.
+- Changing an agent type in harness management updates the Agents pane and future launches. Existing processes keep running.
+
+### Preview limits
+- Desktop uses the cell renderer. Reconnecting to an existing session requires a persistent broker. Windows local sessions do not survive closing the process. macOS bundles are ad hoc signed.
+
 ## [0.33.4] - 2026-12-11
 
 ### Fixed

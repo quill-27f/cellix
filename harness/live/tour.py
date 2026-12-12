@@ -267,7 +267,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 486
+SCENES_IN_ALL = 494
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2166,7 +2166,13 @@ def agents_by_urgency(scratch):
                     "n=$(cat \"$count\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$count\"\n"
                     f"case $n in\n{cases}esac\n"
                     "printf '\\033]0;%s\\007' \"$title\"\n"
-                    f"printf '{said}' \"$sid\" | '{binary}' hook {named}session-start\n"
+                    f"printf '{said}' \"$sid\" | '{binary}' hook {named}session-start >/dev/null\n"
+                    "if [ -n \"$CELLIX_LAYOUT_TOUR\" ]; then case $sid in\n"
+                    "s-work) printf 'Claude Code    ~/queue\\n\\n  Running cargo test…\\n';;\n"
+                    "s-idle) printf 'Claude Code    ~/queue\\n\\n  Release notes are ready.\\n';;\n"
+                    "s-done) printf 'Gemini CLI\\n\\n  The navigation links to every page.\\n';;\n"
+                    "s-ask) printf 'Codex\\n\\n  Allow command?\\n  cargo publish --dry-run\\n\\n  1. Yes   2. No\\n';;\n"
+                    "esac; fi\n"
                     "exec sleep 300\n")
         os.chmod(f"{tools}/{program}", 0o755)
 
@@ -2199,6 +2205,8 @@ def agents_by_urgency(scratch):
     ]
     # Gemini CLI's row, the last place its tab's name is said.
     scenes = [
+        ("250-layout-agents", [*told, *command("Layout: Agents", F1),
+                               ["until", "WORKSPACES"], ["until", "needs you"]], {"CELLIX_LAYOUT_TOUR":"1"}),
         ("m2-agents-urgency", told, {}),
         ("m2-agents-urgency-hover", [*told, ["move", *ON("docs nav", 1, 0, -1)], ["wait", 0.4]], {}),
         ("m2-agents-urgency-light", told, {"background": "eff1f5"}),
@@ -3513,6 +3521,37 @@ with tempfile.TemporaryDirectory() as made:
             json.dump({"interface_size": size}, f)
         light = {"background": "eff1f5"} if "light" in name else {}
         shoot(name, steps, file, cellix=True, expect=expect, **light)
+    for width, window in [("narrow", "108x72"), ("wide", "260x80")]:
+        for percent in (80, 90, 100, 110, 125, 150, 200):
+            os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+            with open(sized, "w") as f:
+                json.dump({"interface_size": percent}, f)
+            shoot(f"scale-{width}-{percent}", settings, CODE_FILE, size=window,
+                  cellix=True, expect="200%")
+    # Keep Explorer, the sheet and a real PTY visible together. Repeat the
+    # file's opening lines at the same indentation for a direct type comparison.
+    scale_bin = f"{scratch}/scale-bin"
+    os.makedirs(scale_bin, exist_ok=True)
+    with open(f"{scale_bin}/claude", "w") as f:
+        f.write("#!/bin/sh\ncat <<'SAMPLE'\n" + "\n".join(CODE.splitlines()[:8])
+                + "\n\nClaude Code (stand-in)\nSAMPLE\nexec sleep 300\n")
+    os.chmod(f"{scale_bin}/claude", 0o755)
+    for percent, window in [(150, "195x68"), (200, "254x76")]:
+        for sheet in ("editor", "settings"):
+            os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+            with open(sized, "w") as f:
+                json.dump({"interface_size": percent}, f)
+            steps = [*command("Open Claude Code", F1), ["until", "stand-in"]]
+            if sheet == "settings":
+                steps.extend(command("Preferences: Open Settings"))
+                steps.append(["until", "200%"])
+            with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+                env = {"XDG_CACHE_HOME": cache, "PATH": f"{scale_bin}:{os.environ['PATH']}"}
+                try:
+                    shoot(f"scale-three-{sheet}-{percent}", steps, CODE_FILE, size=window,
+                          env=env, cellix=True, expect="stand-in")
+                finally:
+                    subprocess.run(["pkill", "-TERM", "-f", cache])
     # Settings' pages, by their names in the list at its left.
     EDITOR_PAGE = ["click", *ON("Editor")]
     shoot("16-settings-editor", [*settings, EDITOR_PAGE], CODE_FILE)
@@ -4421,6 +4460,23 @@ with tempfile.TemporaryDirectory() as made:
     # Each scene has a cache of its own, or the second rejoins the first one's shell.
     in_shell = lambda cache: {"XDG_CACHE_HOME": cache, "SHELL": "/bin/sh", "PS1": "$ ", "ENV": ""}
     caches = [tempfile.mkdtemp(prefix="cx", dir="/tmp") for _ in range(3)]
+    def layout_scene(name, steps, **kwargs):
+        with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+            env=in_shell(cache)
+            if name in ("247-layout-menu","252-layout-settings"):
+                env["HOME"]=cache
+                steps=[*command("Save Current Layout"), ["until","Save layout"],
+                       ["keys","Review day\r"], ["gone","Save layout"], *steps]
+            shoot(name, steps, CODE_FILE, env=env, **kwargs)
+    two_shells = [*command("New Terminal"), ["wait", 0.6], *command("New Terminal"), ["wait", 0.6]]
+    layout_scene("245-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35], ["until","Split Down"], ["wait", 0.4]], size="160x44")
+    pair = [*two_shells, *command("Layout: Code and agents"), ["wait", 0.4]]
+    layout_scene("246-layout-code", pair, size="180x48")
+    layout_scene("247-layout-menu", [*pair, ["click", ["▦", 0]], ["until","LAYOUTS"]], size="160x44")
+    layout_scene("248-layout-light", pair, size="180x48",background="eff1f5")
+    layout_scene("249-layout-narrow", pair, size="88x34")
+    layout_scene("251-layout-save", [*pair, *command("Save Current Layout"), ["keys","Review day"],["until","Start the same agents"]],size="180x48")
+    layout_scene("252-layout-settings", [*command("Manage Layouts"), ["until","New workspaces start in"], ["until","Rename"], ["until","Delete"]],size="180x48")
     failing = ("printf 'test refuses_once_full ... FAILED\\n\\nthread panicked at src/queue.rs:16:9:\\n"
                "assertion failed: queue.push(4).is_err()\\n  left: Ok(())\\n right: Err(Full)\\n'\r")
     selected = [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0],

@@ -92,6 +92,8 @@ pub fn simple_keymap(event: KeyEvent) -> Option<Command> {
         Key::Char('f' | 'F') if mods.ctrl && mods.shift => FindInProject,
         Key::Char('o' | 'O') if mods.ctrl && mods.shift => GoToSymbol,
         Key::Char('k' | 'K') if mods.ctrl && mods.shift => DeleteLine,
+        Key::Char('l' | 'L') if mods.ctrl && mods.alt && mods.shift => PreviousLayout,
+        Key::Char('l' | 'L') if mods.ctrl && mods.alt => NextLayout,
         Key::Char('l' | 'L') if mods.ctrl && mods.shift => SelectAllMatches,
         Key::Char(c) if mods.ctrl => match c.to_ascii_lowercase() {
             // Ghostty sends these for Cmd+Backspace and Cmd+Right, and they're the

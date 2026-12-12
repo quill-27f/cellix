@@ -161,6 +161,7 @@ struct Span {
 pub struct Workspaces {
     pub list: Vec<Workspace>,
     pub active: usize,
+    layout_top: usize,
     size: (u16, u16),
     hover: Option<(u16, u16)>,
     /// Quitting goes through each workspace in turn, so each asks about its own work. It
@@ -200,11 +201,13 @@ const MACHINE_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
 /// Rows a notch of the wheel moves the layer.
 const LAYER_WHEEL: isize = 3;
 
+type LayoutRow = (String, Option<(usize, Option<String>)>, Rgb);
 impl Workspaces {
     pub fn new(size: (u16, u16), machine: String, start: Starter) -> Self {
         Self {
             list: Vec::new(),
             active: 0,
+            layout_top: 0,
             size,
             hover: None,
             quitting: None,
@@ -245,7 +248,7 @@ impl Workspaces {
     /// Whether the bar shows: always, so there's somewhere to open another folder, except over
     /// the first screen.
     pub fn shows_bar(&self) -> bool {
-        self.bar && !self.list.is_empty() && !self.choosing
+        self.bar && !self.list.is_empty() && !self.choosing && !self.app().agents_layout()
     }
 
     /// How wide the button that opens a workspace is: with its words where the bar has a
@@ -307,7 +310,11 @@ impl Workspaces {
 
     /// Tells each app what of its status bar's row the bar has.
     fn share_row(&self) {
-        let room = self.shared();
+        let room = if self.shows_bar() {
+            self.shared()
+        } else {
+            (0, 0)
+        };
         for workspace in &self.list {
             workspace.app.status_room.set(room);
         }
@@ -404,6 +411,45 @@ impl Workspaces {
         if self.list.is_empty() {
             return;
         }
+        if !self.choosing
+            && self.layer.is_none()
+            && self.app().agents_layout()
+            && !self.app().overlay_is_open()
+            && let Event::Mouse(m) = &event
+            && m.x < crate::app::layouts::RAIL
+            && matches!(
+                m.kind,
+                MouseKind::Left | MouseKind::ScrollUp | MouseKind::ScrollDown
+            )
+        {
+            if m.kind != MouseKind::Left {
+                let max = self
+                    .layout_rows()
+                    .len()
+                    .saturating_sub(self.size.1.saturating_sub(1) as usize);
+                self.layout_top = self
+                    .layout_top
+                    .saturating_add_signed(if m.kind == MouseKind::ScrollDown {
+                        3
+                    } else {
+                        -3
+                    })
+                    .min(max);
+                return;
+            }
+            if !self.app().desktop && m.y == 0 && m.x >= crate::app::layouts::RAIL - 5 {
+                self.app_mut().run(Command::OpenWorkspace);
+                self.settle();
+            } else if let Some((_, Some((index, agent)), _)) =
+                self.visible_layout_rows().get(m.y as usize).cloned()
+            {
+                self.switch(index);
+                if let Some(id) = agent {
+                    self.app_mut().look_at_agent(&id)
+                }
+            }
+            return;
+        }
         // An app can't see the others. It's told how many there are, for the commands that
         // move between them.
         let count = self.list.len();
@@ -450,6 +496,9 @@ impl Workspaces {
             event => self.app_mut().handle(event),
         }
         self.settle();
+        if !self.list.is_empty() {
+            self.fit();
+        }
     }
 
     /// What the tick can change on screen in every workspace, as one number: the bar shows
@@ -1012,6 +1061,77 @@ impl Workspaces {
         }
     }
 
+    fn visible_layout_rows(&self) -> Vec<LayoutRow> {
+        let mut rows = self.layout_rows();
+        let max = rows
+            .len()
+            .saturating_sub(self.size.1.saturating_sub(1) as usize);
+        rows.drain(1..1 + self.layout_top.min(max));
+        rows
+    }
+    fn layout_rows(&self) -> Vec<LayoutRow> {
+        use crate::agents::Urgency;
+        let theme = self.theme();
+        let mut rows = Vec::new();
+        if !self.app().desktop {
+            rows.push(("WORKSPACES".into(), None, theme.text.fg));
+            for (i, w) in self.list.iter().enumerate() {
+                let name = name_of(&w.app);
+                let initial = name.chars().next().unwrap_or(' ').to_ascii_uppercase();
+                let mark = match w.app.tile_state() {
+                    TileState::NeedsYou => "!",
+                    TileState::Working => "●",
+                    TileState::Done(_) => "✓",
+                    _ => " ",
+                };
+                rows.push((
+                    format!("{initial}  {name}  {} {mark}", w.app.layout_branch()),
+                    Some((i, None)),
+                    self.state_word(w.app.tile_state()).2,
+                ));
+            }
+            rows.push((String::new(), None, theme.activity.fg));
+        }
+        rows.push(("AGENTS".into(), None, theme.text.fg));
+        for (i, w) in self.list.iter().enumerate() {
+            let mut agents = w.app.agent_rows();
+            if agents.is_empty() {
+                continue;
+            }
+            rows.push((name_of(&w.app), None, theme.gutter.fg));
+            agents.sort_by_key(|r| match r.urgency {
+                Urgency::NeedsYou => 0,
+                Urgency::Working => 1,
+                Urgency::Done => 2,
+                Urgency::Idle => 3,
+            });
+            for a in agents {
+                let (state, color) = match a.urgency {
+                    Urgency::NeedsYou => ("! needs you", theme.attention),
+                    Urgency::Working => ("● working", theme.accent),
+                    Urgency::Done => ("✓ finished", theme.git_added),
+                    Urgency::Idle => ("○ idle", theme.gutter.fg),
+                };
+                let time = a
+                    .since
+                    .map(|at| match at.elapsed().as_secs() {
+                        0..60 => "<1m".into(),
+                        n @ 60..3600 => format!("{}m", n / 60),
+                        n => format!("{}h", n / 3600),
+                    })
+                    .unwrap_or_default();
+                rows.push((
+                    format!(
+                        "  {} {time} {state}",
+                        a.name.chars().take(13).collect::<String>()
+                    ),
+                    Some((i, Some(a.session))),
+                    color,
+                ));
+            }
+        }
+        rows
+    }
     pub fn draw(&self, grid: &mut Grid) {
         if self.choosing {
             self.draw_choice(grid);
@@ -1029,6 +1149,63 @@ impl Workspaces {
             self.draw_layer(grid);
         } else {
             self.app().draw(grid);
+            if self.app().agents_layout() {
+                let end = crate::app::layouts::RAIL;
+                for (y, (label, action, color)) in self
+                    .visible_layout_rows()
+                    .into_iter()
+                    .take(self.size.1.saturating_sub(1) as usize)
+                    .enumerate()
+                {
+                    let mut style = self.theme().activity;
+                    style.fg = color;
+                    if let Some((index, None)) = action {
+                        if index == self.active {
+                            style.bg = self.theme().tint;
+                            grid.fill(Rect::new(1, y as u16, end - 2, 1), style);
+                            grid.put_str(
+                                end - 3,
+                                y as u16,
+                                "✓",
+                                Style {
+                                    fg: self.theme().accent,
+                                    ..style
+                                },
+                                end - 1,
+                            );
+                        }
+                        style.fg = self.theme().text.fg;
+                        let tint = [
+                            self.theme().accent,
+                            self.theme().git_added,
+                            self.theme().attention,
+                        ];
+                        let letter = Style {
+                            fg: tint[index % tint.len()],
+                            ..style
+                        };
+                        grid.put_str(
+                            2,
+                            y as u16,
+                            &label.chars().take(1).collect::<String>(),
+                            letter,
+                            4,
+                        );
+                        grid.put_str(
+                            5,
+                            y as u16,
+                            &label.chars().skip(3).collect::<String>(),
+                            style,
+                            end - 4,
+                        );
+                    } else {
+                        grid.put_str(2, y as u16, &label, style, end - 1);
+                    }
+                }
+                if !self.app().desktop {
+                    grid.put_str(end - 4, 0, "+", self.theme().activity, end);
+                }
+            }
         }
         if self.shows_bar() {
             // With a row of its own under the status bar, the foot is those two rows, and
@@ -2752,6 +2929,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn agents_layout_lists_projects_and_moves_the_foot() {
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first.clone());
+        spaces.app_mut().open(&first.join("notes.txt")).unwrap();
+        spaces.handle(Event::Resize(184, 44));
+        spaces.open(second);
+        spaces.app_mut().tab_for("Codex", "s2");
+        let Request::Agent(mut working) = event(AgentState::Working, "Working") else {
+            unreachable!()
+        };
+        working.session = "s2".into();
+        working.agent = "Codex".into();
+        spaces.app_mut().serve(Request::Agent(working));
+        spaces.app_mut().tab_for("Claude Code", "s1");
+        spaces
+            .app_mut()
+            .serve(event(AgentState::NeedsYou, "Allow?"));
+        spaces.app_mut().run(Command::Layout(2));
+        let text = screen(&spaces).text();
+        for word in [
+            "WORKSPACES",
+            "api-server",
+            "infra",
+            "AGENTS",
+            "needs you",
+            "notes.txt",
+            "Files",
+            "Changes",
+        ] {
+            assert!(text.contains(word), "{text}")
+        }
+        assert!(
+            text.find("needs you").unwrap() < text.find("working").unwrap(),
+            "{text}"
+        );
+        assert!(!bar(&spaces).contains("api-server"));
+        assert!(screen(&spaces).row_text(1).contains("✓"));
+        assert!(!text.contains("hidden while"));
+        click(&mut spaces, MouseKind::Left, (137, 0));
+        assert!(!spaces.app().agents_layout());
+    }
     #[test]
     fn the_bar_shows_every_workspace_and_a_click_switches() {
         let (_dir, first, second) = projects();

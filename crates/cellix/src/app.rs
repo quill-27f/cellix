@@ -78,6 +78,7 @@ mod focus;
 mod gitops;
 mod glance;
 mod layer;
+pub(crate) mod layouts;
 mod links;
 mod peek;
 mod remote;
@@ -184,17 +185,25 @@ const ACTIVITY_STEP: f32 = 2.0;
 /// What's in reach at the top right, as in a desktop app, whatever the pane is showing.
 /// Each opens the side pane. Review Changes isn't here: it opens beside Source Control, on
 /// the left, as VS Code's does.
-const PANE_ACTIONS: [(Icon, Command, &str); 4] = [
+const PANE_ACTIONS: [(Icon, Command, &str); 5] = [
     (Icon::Comment, Command::ShowComments, "Comments"),
     (Icon::Terminal, Command::ToggleTerminal, "Terminal (Ctrl+J)"),
     (Icon::Globe, Command::ShowBrowser, "Browser"),
     (Icon::Agents, Command::ListAgents, "Agents"),
+    (
+        Icon::Table,
+        Command::LayoutMenu,
+        "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)",
+    ),
 ];
 /// What the top right keeps when docked: one icon that shows or hides the pane.
 const PANEL_TOGGLE: (Icon, Command, &str) = (Icon::Panel, Command::TogglePanel, "Toggle Panel");
 /// Columns each of those takes. Three, so a narrow pane's tabs keep room beside them; still
 /// more air between them than VS Code leaves. Their size is `ACTION_ICON`.
 const ACTION_WIDTH: u16 = 3;
+/// Five controls share the twelve columns used by the original four.
+/// Alternating two and three keeps adjacent centres two and a half cells apart.
+const ACTION_SPANS: [u16; PANE_ACTIONS.len()] = [2, 3, 2, 3, 2];
 /// Columns kept clear on each side of the whole bar.
 const ACTION_MARGIN: u16 = 1;
 /// Columns the top row keeps clear at the window's right edge, so the last icon in it has
@@ -304,21 +313,11 @@ const STATUS_PAD: f32 = 0.6;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
-/// Rows tall the bell is on the terminal's own line, where its chip is short: about as tall
-/// as the status words' capitals.
-const BELL_ICON: f32 = 0.50;
-/// And on a row with room: the size the design gives an icon in the bar, half a row of its
-/// 28, which is near the branch's beside it. At the line's size the bell and the power mark
-/// looked like footnotes to the branch.
-const STATUS_ICON: f32 = 0.70;
-
-/// How tall the bell and the power mark are on rows of this measure, in rows of its words.
+/// Keep the same scaled line as other small icons. In a short status chip
+/// leave each edge a sixteenth of that line clear, including on fitted rows.
 fn status_icon(measure: &dyn Measure) -> f32 {
-    if crate::measures::roomy(measure) {
-        STATUS_ICON
-    } else {
-        BELL_ICON
-    }
+    let (top, bottom) = status_chip(measure);
+    cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
 }
 /// Columns the bell has in the bar before its count, which its chip fills.
 const BELL_WIDTH: u16 = 3;
@@ -485,6 +484,7 @@ const EXPLORER_REFRESH_TICKS: u32 = 4;
 /// Which part of the screen a press started in, so a drag stays with it.
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
+    Divider(usize),
     None,
     Text,
     Scrollbar,
@@ -607,6 +607,8 @@ const PAN_HINT_TEXT: &str = "Drag to move around · Shift+scroll goes sideways";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PromptAction {
+    RenameLayout(usize),
+    SaveLayout(bool, bool),
     NewFile(PathBuf),
     NewFolder(PathBuf),
     Rename(PathBuf),
@@ -730,6 +732,7 @@ enum Landing {
     Show(usize),
     /// Among the side pane's tabs.
     PaneTabs(usize),
+    Group(usize, Option<bool>),
     /// The side pane under the file, or back beside it, on the side Settings has it.
     Under,
     Beside,
@@ -3744,7 +3747,7 @@ impl App {
             self.source.refresh(self.workspace.root());
             changed = true;
         }
-        if self.sidebar_view == SidebarView::Source && self.show_sidebar {
+        if self.agents_layout() || (self.sidebar_view == SidebarView::Source && self.show_sidebar) {
             self.source_age += 1;
             if self.source_age >= EVERY_TICKS {
                 self.source_age = 0;
@@ -4210,7 +4213,13 @@ impl App {
         self.keep_in_view(shown);
         self.bring_back_maximized(was_open);
         self.tell_selection();
-        let polled = self.dock.poll(&self.theme, self.shown_session());
+        let mut visible = [self.shown_session(), None, None, None];
+        if visible[0].is_some() && self.peek.is_none() {
+            for (slot, (g, _)) in visible.iter_mut().zip(self.group_rects()) {
+                *slot = self.visible_tab(g);
+            }
+        }
+        let polled = self.dock.poll(&self.theme, &visible);
         self.printed |= polled.shown;
         self.behind |= polled.behind;
         // A comment whose words were read and are gone says so once the page's text is in.
@@ -5668,12 +5677,14 @@ impl App {
     /// The icons at the top right, each with where it stands. Docked, the panels' icons
     /// lead the pane's header instead.
     fn pane_actions(&self) -> Vec<(Rect, Icon, Command, &'static str)> {
+        if self.agents_layout() {
+            return vec![];
+        }
         if self.docked() {
             return self.docked_actions();
         }
         // The same place whatever's open, so a second click finds the same icon.
-        let wide =
-            ACTION_WIDTH * PANE_ACTIONS.len() as u16 + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
+        let wide = ACTION_SPANS.iter().sum::<u16>() + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
         // With the pane at the left, the icons stand over the file's tabs.
         let pane = self
             .dock_area()
@@ -5684,7 +5695,14 @@ impl App {
         let Some(start) = self.size.0.checked_sub(wide).filter(|x| *x >= least) else {
             return Vec::new();
         };
-        let cell = |i: usize| Rect::new(start + ACTION_WIDTH * i as u16, 0, ACTION_WIDTH, 1);
+        let cell = |i: usize| {
+            Rect::new(
+                start + ACTION_SPANS[..i].iter().sum::<u16>(),
+                0,
+                ACTION_SPANS[i],
+                1,
+            )
+        };
         let actions = PANE_ACTIONS.iter().enumerate();
         actions
             .map(|(i, (icon, command, name))| (cell(i), *icon, *command, *name))
@@ -8761,6 +8779,13 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        if matches!(self.overlay, Overlay::None)
+            && let Some(cmd @ (Command::NextLayout | Command::PreviousLayout)) =
+                self.workflow.keys.command(key)
+        {
+            self.run(cmd);
+            return;
+        }
         // Esc stops a file transfer under way, before it means anything else.
         if self.transfer.active() && key.key == Key::Esc && !key.mods.ctrl && !key.mods.alt {
             self.transfer.cancel();
@@ -10633,6 +10658,7 @@ impl App {
                     self.say(format!("Could not open: {e}"));
                 }
             }
+            Some(Item::SavedLayout(_, i)) => self.select_layout(i),
             Some(Item::Command(_, command)) => {
                 self.commands_used.retain(|used| *used != command);
                 self.commands_used.insert(0, command);
@@ -10739,6 +10765,13 @@ impl App {
             items.push(Item::Header(OTHER_COMMANDS.into()));
         }
         items.extend(rest);
+        items.extend(
+            self.layout_names()
+                .into_iter()
+                .enumerate()
+                .skip(3)
+                .map(|(i, name)| Item::SavedLayout(format!("Layout: {name}"), i)),
+        );
         let keys = crate::keys::shortcuts(&self.settings.keybindings);
         self.overlay = Overlay::Palette(Palette::new(items).with_keys(&keys));
     }
@@ -11250,6 +11283,14 @@ impl App {
             PromptAction::RenameTask => {
                 self.rename_task(name);
                 Ok(())
+            }
+            PromptAction::RenameLayout(i) => {
+                self.rename_layout(*i, name);
+                return;
+            }
+            PromptAction::SaveLayout(start, default) => {
+                self.save_layout(name, *start, *default);
+                return;
             }
             PromptAction::RenameSession(index) => {
                 if let Some(session) = self.dock.sessions.get_mut(*index) {
@@ -11790,6 +11831,24 @@ impl App {
             Command::OpenTranscript => self.open_transcript(None),
             Command::ShowAllTurns => self.show_all_turns(),
             Command::FindAllTurns => self.ask("Find in every turn", PromptAction::FindInTurns),
+            Command::SplitSideDown | Command::SplitSideRight => {
+                self.split_active(command == Command::SplitSideRight)
+            }
+            Command::SaveLayout => self.ask("Save layout", PromptAction::SaveLayout(true, false)),
+            Command::ManageLayouts => {
+                self.maximized = None;
+                self.settings_page = None;
+                self.run(Command::OpenSettings);
+                if let Some(page) = &mut self.settings_page {
+                    page.filter = TextBox::new("layout");
+                }
+            }
+            Command::LayoutMenu => self.layout_menu(),
+            Command::Layout(i) => self.select_layout(i),
+            Command::NextLayout | Command::PreviousLayout => {
+                self.cycle_layout(command == Command::PreviousLayout)
+            }
+            Command::ZoomSplit => self.zoom_split(),
             Command::RenamePaneTab => match self.dock.active {
                 Some(index) => self.rename_session(index),
                 None => self.say("Start an agent or a terminal in the side pane first"),
@@ -11806,6 +11865,7 @@ impl App {
                     page.desktop = self.desktop;
                     page
                 });
+                self.refresh_layouts();
                 // The Default agent row's and the Your agents card's runners, kept in step
                 // with what's offered and what's on the PATH.
                 self.refresh_settings_agents();
@@ -12245,6 +12305,14 @@ impl App {
 
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
+        if self.agents_layout() {
+            return Some(Rect::new(
+                layouts::RAIL,
+                1,
+                self.size.0 - layouts::RAIL,
+                self.size.1 - 2,
+            ));
+        }
         let left = self.main_left();
         let height = self.size.1.saturating_sub(1);
         match self.maximized {
@@ -12281,7 +12349,7 @@ impl App {
 
     /// Where a session's screen goes.
     fn dock_screen(&self) -> Option<Rect> {
-        self.dock_area().map(|a| {
+        self.active_group_area().map(|a| {
             Rect::new(
                 a.x + 1,
                 a.y + 1,
@@ -12350,10 +12418,14 @@ impl App {
     }
 
     fn show_started_session(&mut self, name: &str, index: usize) {
+        self.assign_started(index);
         self.dock.active = Some(index);
         self.dock.focused = true;
         self.dock.front = Front::Session;
         self.dock.agents_tab = false;
+        if !self.group_rects().is_empty() {
+            self.fit_dock();
+        }
         if name != BROWSER {
             self.explain_pane(name);
         }
@@ -13126,6 +13198,10 @@ impl App {
         if let Some(index) = front.filter(|_| self.dock.open) {
             self.dock.active = Some(index);
         }
+        // Rejoin before applying a starter layout, so a held session fills its slot first.
+        if let Some(i) = self.dock.splits.initial.take() {
+            self.select_layout(i);
+        }
         // Left with the window, the pane takes it again, once there's something in it.
         if std::mem::take(&mut self.kept_maximized) && self.dock.open {
             self.maximized = Some(Maximized::Pane);
@@ -13700,7 +13776,7 @@ impl App {
         let screen = self.dock_screen()?;
         // A column in from each side of the pane, as every card over it stands (`card_lead`):
         // a column into its screen, it stood 24 px from the pane's left and 33 from its right.
-        let pane = self.dock_area()?;
+        let pane = self.active_group_area()?;
         let (x, width) = (pane.x + 1, pane.w.saturating_sub(2));
         let (_, detail, buttons) = self.stopped_offer()?;
         let lines = self.stopped_detail(&detail, width).len() as u16;
@@ -13950,6 +14026,8 @@ impl App {
         else {
             return;
         };
+        let previous = self.current_splits();
+        let key = layouts::key(&self.dock.sessions[index]);
         stopped.forget();
         self.dock.close(index);
         if choice == Revive::Close {
@@ -13986,6 +14064,9 @@ impl App {
             let at = index.min(count);
             self.dock.sessions.insert(at, started);
             self.dock.active = Some(at);
+            self.dock.splits = previous;
+            self.dock.splits.replace(key, &self.dock.sessions[at]);
+            self.fit_dock();
         }
     }
 
@@ -14133,8 +14214,21 @@ impl App {
         if let (Some(screen), Some(size)) = (self.dock_screen(), self.session_size()) {
             let cell = self.cell_size();
             // A helper with no tab has the size peek gives it, not the pane's.
+            let groups = self.group_rects();
+            let air = !self.measure.in_cells();
             for session in self.dock.sessions.iter_mut().filter(|s| s.tabbed) {
-                session.resize(size, cell);
+                let g = self.dock.splits.group(session);
+                let actual = groups
+                    .iter()
+                    .find(|(id, _)| *id == g)
+                    .map_or(size, |(_, r)| {
+                        (
+                            r.w.saturating_sub(1 + u16::from(air && r.right() >= self.size.0))
+                                .max(1),
+                            r.h.saturating_sub(1),
+                        )
+                    });
+                session.resize(actual, cell);
             }
             if let (Some(view), Some(cell)) = (&mut self.dock.pdf, self.measure.cell_pixels()) {
                 view.fit((screen.w, screen.h), cell);
@@ -14246,7 +14340,6 @@ impl App {
             &self.side_path(),
         );
         self.refresh_roles();
-        self.refresh_harness();
         self.agents.scan(self.workspace.root());
     }
 
@@ -14302,6 +14395,9 @@ impl App {
 
     /// Everything the pane does with the pointer. Returns true if it took the event.
     fn dock_mouse(&mut self, mouse: MouseEvent) -> bool {
+        if self.group_mouse(mouse) {
+            return true;
+        }
         let Some(area) = self.dock_area() else {
             return false;
         };
@@ -14421,14 +14517,8 @@ impl App {
                 && let Some(TabHit::Tab(index) | TabHit::Close(index)) =
                     self.dock.hit(self.title_of(area), x)
             {
-                let agent = self.agent_word(index).is_some();
-                let items = vec![
-                    MenuItem::new("Open Transcript", MenuAction::Transcript(index)).when(agent),
-                    MenuItem::new("Rename…", MenuAction::RenameSession(index)),
-                    MenuItem::new("Close", MenuAction::CloseSession(index)),
-                ];
+                self.session_menu(index, x, y);
                 // Under the row of tabs, clear of the one it's about.
-                self.show_menu((x, y + 2), items);
                 return true;
             }
             // The Comments tab's own menu: what's done with the review once it's written.
@@ -15342,6 +15432,9 @@ impl App {
     }
 
     fn draw_dock(&self, grid: &mut Grid) {
+        if self.draw_groups(grid) {
+            return;
+        }
         let (Some(area), Some(screen)) = (self.dock_area(), self.dock_screen()) else {
             return;
         };
@@ -18177,7 +18270,7 @@ impl App {
     }
 
     /// A press on an agent in the list: its tab comes to the front, or a helper's peek opens.
-    fn look_at_agent(&mut self, id: &str) {
+    pub(crate) fn look_at_agent(&mut self, id: &str) {
         // A helper that hasn't said anything yet goes by its name, and a part of what a
         // program said by its program's tab.
         let tab = self.agent_tab(id);
@@ -18661,6 +18754,7 @@ impl App {
 
     fn kept_pane(&self) -> KeptPane {
         KeptPane {
+            splits: self.current_splits(),
             width: self.dock.width,
             height: self.dock.height,
             under: self.dock.under,
@@ -18728,10 +18822,19 @@ impl App {
             .ok()
             .and_then(|text| serde_json::from_str::<Kept>(&text).ok());
         let Some(state) = kept else {
+            let default = self.library().default;
+            if default > 0 {
+                self.dock.splits.initial = Some(default);
+            }
             // Nothing kept of the last run: no tabs are opened, remote docs' included. Their
             // cached reviews stay, to be opened on purpose.
             return 0;
         };
+        self.dock.splits = state.pane.splits;
+        if self.dock.splits.layout > 0 {
+            self.dock.open = true;
+            self.dock.front = Front::Session;
+        }
         self.dock.width = state.pane.width;
         self.dock.height = state.pane.height;
         self.dock.under = state.pane.under;
@@ -19575,6 +19678,15 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        if self.agents_layout()
+            && !self.overlay_is_open()
+            && mouse.kind == MouseKind::Left
+            && mouse.y == 0
+        {
+            self.press_agents_header(mouse.x);
+            return;
+        }
+
         // Inside Claude Code the wheel comes with no position. Over the side pane it scrolls
         // the pane, which only the pointer's last move can tell; elsewhere it means the file.
         let mouse = match self.hover {
@@ -20354,7 +20466,23 @@ impl App {
             Overlay::TodoForm(form) => self.todo_form_click(form, mouse),
             // A press in its box puts the caret at the letter pressed, as in any text box.
             Overlay::Prompt(mut prompt) => {
-                let (_, line) = self.prompt_area();
+                let (area, line) = self.prompt_area();
+                if let PromptAction::SaveLayout(start, default) = &mut prompt.action
+                    && mouse.kind == MouseKind::Left
+                    && mouse.x >= area.x
+                    && mouse.x < area.right()
+                {
+                    match mouse.y.checked_sub(area.y) {
+                        Some(3) => *start = !*start,
+                        Some(4) => *default = !*default,
+                        Some(6) if mouse.x >= area.right().saturating_sub(9) => {
+                            self.finish_prompt(prompt);
+                            return;
+                        }
+                        Some(6) if mouse.x >= area.right().saturating_sub(19) => return,
+                        _ => {}
+                    }
+                }
                 if line.contains(mouse.x, mouse.y) {
                     let field = self.prompt_field(&prompt);
                     let at = input_press(line, &field, mouse.fine_x, &*self.measure);
@@ -21191,6 +21319,7 @@ impl App {
             MenuAction::EditReply(id, n) => self.thread_hit(ThreadHit::EditReply(id, n)),
             MenuAction::DeleteReply(id, n) => self.thread_hit(ThreadHit::DeleteReply(id, n)),
             MenuAction::CloseSession(index) => self.close_session_tab(index),
+            MenuAction::PlaceSession(i, g, side) => self.place_session(i, g, side),
             MenuAction::RenameSession(index) => self.rename_session(index),
             MenuAction::CloseAllTabs => {
                 self.close_task_page();
@@ -21344,6 +21473,9 @@ impl App {
             Control::InterfaceSize(size) => {
                 note = self.set_interface_size(size);
             }
+            Control::LayoutDefault(i) => self.manage_layout(i, false),
+            Control::LayoutDelete(i) => self.manage_layout(i, true),
+            Control::LayoutRename(i) => self.ask("Rename layout", PromptAction::RenameLayout(i)),
             Control::SidePane(side) => {
                 self.settings.side_pane = Some(side.to_string());
                 // The pane has other columns now, and a program in it another width.
@@ -22580,6 +22712,16 @@ impl App {
         // The frame, which the views, the sidebar and the bar are and the sheets stand on.
         grid.fill(grid.area(), theme.activity);
         grid.edge = Some(theme.activity.bg);
+        if self.agents_layout() {
+            self.draw_agents_header(grid);
+            self.draw_dock(grid);
+            self.draw_status(grid);
+            self.draw_consent(grid);
+            self.draw_tab_drag(grid);
+            self.draw_overlay(grid);
+            self.draw_tooltip(grid);
+            return;
+        }
         let sheet = self.sheet_area();
         grid.fill(sheet, theme.text);
         self.draw_activity(grid);
@@ -22977,7 +23119,19 @@ impl App {
                     (name, start, area.bottom() as f32 + 0.3)
                 })
             }
-            Overlay::None if self.on_maximize_button(x, y) => {
+            Overlay::None if self.agents_layout() && y == 0 && x + 6 >= self.size.0 => {
+                let name = "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)";
+                Some((name, self.size.0 as f32 - wide(name) - 1., 1.2))
+            }
+            Overlay::None if self.split_zoom_at(x, y) => {
+                let name = "Zoom Split";
+                Some((
+                    name,
+                    (x as f32 - wide(name) / 2.).min(self.size.0 as f32 - wide(name) - 1.),
+                    y as f32 + 1.2,
+                ))
+            }
+            Overlay::None if self.group_rects().is_empty() && self.on_maximize_button(x, y) => {
                 let name = if self.maximized == Some(Maximized::Pane) {
                     RESTORE_TIP
                 } else {
@@ -23491,6 +23645,11 @@ impl App {
                 Landing::Split(pane, x >= area.x + area.w / 2)
             }
             Dragged::View(_) | Dragged::Session(_) => {
+                if let Dragged::Session(i) = drag.what
+                    && let Some(place) = self.group_drop(i, x, y)
+                {
+                    return place;
+                }
                 let views = matches!(drag.what, Dragged::View(_));
                 if let Some(area) = self.dock_area().filter(|a| y == a.y && a.contains(x, y)) {
                     return Landing::PaneTabs(self.dock.slot(self.title_of(area), x, views).0);
@@ -23525,6 +23684,7 @@ impl App {
     fn landing_said(&self, drag: &TabDrag) -> String {
         let other = " · on the tab bar to move it there";
         match self.landing(drag) {
+            Landing::Group(_, side) => layouts::drop_label(side).into(),
             Landing::Tabs(_) | Landing::PaneTabs(_) => "Drop to move the tab here".to_string(),
             Landing::Split(_, true) => format!("Drop to split right{other}"),
             Landing::Split(_, false) => format!("Drop to split left{other}"),
@@ -23561,6 +23721,7 @@ impl App {
                 self.panes[pane] = editor;
                 self.focus = pane;
             }
+            (Dragged::Session(i), Landing::Group(g, side)) => self.place_session(i, g, side),
             (Dragged::View(view), Landing::PaneTabs(to)) => self.dock.move_view(view, to),
             (Dragged::Session(from), Landing::PaneTabs(to)) => self.dock.move_session(from, to),
             (_, Landing::Under) => self.dock.under = true,
@@ -23656,6 +23817,7 @@ impl App {
                 };
                 self.insertion_bar(grid, x, area.y);
             }
+            Landing::Group(g, side) => self.draw_group_drop(grid, g, side),
             Landing::PaneTabs(_) => {
                 if let Some(area) = self.dock_area() {
                     let views = matches!(drag.what, Dragged::View(_));
@@ -23940,7 +24102,10 @@ impl App {
 
     /// Asks in a floating box at the top, as VS Code's quick input does.
     fn draw_prompt(&self, grid: &mut Grid, prompt: &Prompt) {
-        let (area, line) = self.prompt_area();
+        let (mut area, line) = self.prompt_area();
+        if matches!(prompt.action, PromptAction::SaveLayout(..)) {
+            area.h = 7;
+        }
         crate::palette::raised_bar(grid, area, &self.theme);
         let parts = grid.painted_so_far();
         let base = Style {
@@ -23962,6 +24127,61 @@ impl App {
             area.right(),
             90,
         );
+        if let PromptAction::SaveLayout(start, default) = prompt.action {
+            for (row, on, label) in [
+                (3, start, "Start the same agents in it"),
+                (4, default, "Use for new workspaces"),
+            ] {
+                let check = Style {
+                    fg: if on {
+                        self.theme.accent
+                    } else {
+                        self.theme.popup_dim
+                    },
+                    ..base
+                };
+                grid.label(
+                    area.x + 2,
+                    area.y + row,
+                    if on { "☑" } else { "☐" },
+                    check,
+                    area.right(),
+                );
+                grid.label(
+                    area.x + 5,
+                    area.y + row,
+                    label,
+                    base,
+                    area.right().saturating_sub(2),
+                );
+            }
+            grid.label(
+                area.x + 2,
+                area.y + 2,
+                "Saves split sizes and the file’s share of the window.",
+                dim,
+                area.right().saturating_sub(2),
+            );
+            grid.button(
+                area.right().saturating_sub(19),
+                area.y + 6,
+                " Cancel ",
+                "Cancel",
+                self.theme.tint,
+                base,
+            );
+            grid.button(
+                area.right().saturating_sub(9),
+                area.y + 6,
+                " Save  ",
+                "Save",
+                self.theme.accent,
+                Style {
+                    fg: self.theme.button_text,
+                    ..base
+                },
+            );
+        }
         let field = self.prompt_field(prompt);
         input(grid, line, &field, &*self.measure, &self.theme);
         // Raised so its box's foot is as far from the bar's as the question's capitals are
@@ -26308,7 +26528,7 @@ impl App {
         let waiting = self.needing_you();
         let attention = format!("An agent needs you ({waiting})");
         let typed = format!(":{}", self.neovim_line);
-        let hidden = match self.maximized {
+        let hidden = match self.maximized {Some(Maximized::Pane) if self.dock.splits.agents_view=>None,
             Some(Maximized::Pane) => self
                 .editors
                 .get(self.active())
@@ -27367,6 +27587,8 @@ struct Kept {
 /// The side pane's size and place as they were left, so it comes back the same.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct KeptPane {
+    #[serde(default)]
+    splits: layouts::Splits,
     /// Columns it was dragged to beside the file, and rows under it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     width: Option<u16>,
@@ -33063,6 +33285,176 @@ mod tests {
         // Once in front, it's what's shown.
         app.dock.active = Some(0);
         assert!(screen(&app).text().contains("printed behind"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn side_splits_drag_focus_zoom_and_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 44));
+        session(&mut a, "echo ready-one; cat");
+        session(&mut a, "echo ready-two; cat");
+        shows(&mut a, "ready-two");
+        let area = a.dock_area().unwrap();
+        let title = a.title_of(area);
+        let x = (area.x..area.right())
+            .find(|x| a.dock.hit(title, *x) == Some(TabHit::Tab(1)))
+            .unwrap();
+        a.handle(mouse(MouseKind::Left, x, area.y));
+        a.handle(mouse(MouseKind::Drag, area.x + 5, area.bottom() - 2));
+        let zone = screen(&a);
+        let label = zone.row_text(area.y + area.h / 2 + area.h / 4);
+        let at = label
+            .split_once("Split Down")
+            .expect("visible drop target")
+            .0
+            .chars()
+            .count() as u16;
+        assert!((at + 5).abs_diff(area.x + area.w / 2) <= 1, "{label}");
+        a.handle(mouse(MouseKind::Up, area.x + 5, area.bottom() - 2));
+        let text = screen(&a).text();
+        assert!(
+            text.contains("ready-one") && text.contains("ready-two"),
+            "{text}"
+        );
+        let line = a.group_rects()[0].1.bottom();
+        drag(&mut a, (area.x + 5, line), (area.x + 5, line + 4), false);
+        assert!(a.group_rects()[0].1.bottom() > line);
+        click(&mut a, area.x + 3, area.y);
+        assert_eq!(a.dock.active, Some(0));
+        a.run(Command::ZoomSplit);
+        assert!(!screen(&a).text().contains("ready-two"));
+        a.run(Command::ZoomSplit);
+        a.dock.close(0);
+        assert!(a.group_rects().is_empty());
+        assert!(screen(&a).text().contains("ready-two"));
+        session(&mut a, "echo ready-three; cat");
+        shows(&mut a, "ready-three");
+        a.run(Command::SplitSideRight);
+        let cells = a.group_rects();
+        assert_eq!(cells.len(), 2);
+        let row = screen(&a).row_text(cells[0].1.y + 1);
+        assert!(
+            row.contains("ready-two") && row.contains("ready-three"),
+            "{row}"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn layout_menu_and_keys_repartition_the_live_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 44));
+        session(&mut a, "echo ready-left; cat");
+        session(&mut a, "echo ready-right; cat");
+        shows(&mut a, "ready-right");
+        press_action(&mut a, Command::LayoutMenu);
+        let text = screen(&a).text();
+        assert!(
+            text.contains("LAYOUTS") && text.contains("Code and agents"),
+            "{text}"
+        );
+        key(&mut a, Key::Esc);
+        for (shift, count) in [(false, 2), (false, 4), (true, 2), (true, 0)] {
+            a.handle(Event::Key(KeyEvent {
+                key: Key::Char('l'),
+                mods: Mods {
+                    ctrl: true,
+                    alt: true,
+                    shift,
+                },
+            }));
+            assert_eq!(a.group_rects().len(), count);
+            if count > 0 {
+                let t = screen(&a).text();
+                assert!(t.contains("ready-left") && t.contains("ready-right"), "{t}");
+            }
+            assert_eq!(a.dock.sessions.len(), 2);
+        }
+    }
+
+    #[test]
+    fn saved_layout_restores_size_and_appears_in_both_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (180, 46));
+        a.run(Command::Layout(1));
+        a.dock.width = Some(74);
+        a.run(Command::SaveLayout);
+        let text = screen(&a).text();
+        assert!(
+            text.contains("Start the same agents") && text.contains("Use for new workspaces"),
+            "{text}"
+        );
+        typed(&mut a, "Review day");
+        key(&mut a, Key::Enter);
+        a.run(Command::Layout(0));
+        a.dock.width = None;
+        a.run(Command::LayoutMenu);
+        let text = screen(&a).text();
+        assert!(
+            text.contains("YOURS") && text.contains("Review day"),
+            "{text}"
+        );
+        key(&mut a, Key::Esc);
+        a.run(Command::CommandPalette);
+        typed(&mut a, "Review day");
+        assert!(screen(&a).text().contains("Layout: Review day"));
+        key(&mut a, Key::Enter);
+        assert_eq!(a.group_rects().len(), 2);
+        assert_eq!(a.dock.width, Some(74));
+    }
+
+    #[test]
+    fn layout_settings_rename_delete_and_start_new_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 55));
+        a.run(Command::Layout(1));
+        a.save_layout("Review day", false, false);
+        a.run(Command::ManageLayouts);
+        let press = |a: &mut App, c| {
+            let r = settings_spot(a, c).unwrap();
+            click(a, r.x + 1, r.y);
+        };
+        let text = screen(&a).text();
+        assert!(
+            text.contains("Layouts") && text.contains("Review day"),
+            "{text}"
+        );
+        press(&mut a, Control::LayoutRename(3));
+        typed(&mut a, "Pairing");
+        key(&mut a, Key::Enter);
+        assert!(screen(&a).text().contains("Pairing"));
+        press(&mut a, Control::LayoutDefault(3));
+        let mut b = App::new(dir.path().into(), (190, 55));
+        b.restore_state();
+        b.rejoin_sessions();
+        assert_eq!(b.group_rects().len(), 2);
+        press(&mut a, Control::LayoutDelete(3));
+        assert!(!screen(&a).text().contains("Pairing"));
+        assert_eq!(a.library().default, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_layout_starts_only_empty_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 44));
+        a.start_stand_in("Terminal", "echo ready; cat");
+        a.start_stand_in("Terminal", "echo here; cat");
+        a.run(Command::Layout(1));
+        a.save_layout("Shells", true, false);
+        a.dock.close(1);
+        let id = a.dock.sessions[0].local_id;
+        a.run(Command::Layout(3));
+        assert_eq!(a.dock.sessions.len(), 2);
+        assert_eq!(a.dock.sessions[0].local_id, id);
+        assert_eq!(a.dock.splits.group(&a.dock.sessions[1]), 1);
+        a.run(Command::Layout(3));
+        assert_eq!(a.dock.sessions.len(), 2);
+        a.save_layout("Empty", false, false);
+        a.dock.close(1);
+        a.run(Command::Layout(4));
+        assert_eq!(a.dock.sessions.len(), 1);
     }
 
     fn session(app: &mut App, script: &str) {
@@ -44865,8 +45257,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = reviewed();
         app.run(Command::OpenDiff);
         let _ = screen(&app);
-        let strip =
-            ACTION_WIDTH * PANE_ACTIONS.len() as u16 + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
+        let strip = ACTION_SPANS.iter().sum::<u16>() + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
         assert_eq!(app.actions_over_main(), strip);
     }
 

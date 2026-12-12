@@ -134,10 +134,20 @@ impl Screen {
         env: &[(&str, &Path)],
         (colour, answers): (Colour, Answers),
     ) -> Self {
+        Self::start_at(dir, args, env, (colour, answers), (100, 30))
+    }
+
+    fn start_at(
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &Path)],
+        (colour, answers): (Colour, Answers),
+        (cols, rows): (u16, u16),
+    ) -> Self {
         let pty = native_pty_system()
             .openpty(PtySize {
-                rows: 30,
-                cols: 100,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -164,7 +174,7 @@ impl Screen {
         let child = pty.slave.spawn_command(command).unwrap();
         let reader = pty.master.try_clone_reader().unwrap();
         let input: Input = Arc::new(Mutex::new(pty.master.take_writer().unwrap()));
-        let parser = Arc::new(Mutex::new(vt100::Parser::new(30, 100, 0)));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new(rows, cols, 0)));
         let raw = Raw::default();
         let all = Raw::default();
         pump(
@@ -2725,6 +2735,17 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
 #[test]
 #[cfg(unix)]
 fn agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations() {
+    stopped_pair(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn split_sessions_survive_stop_restart_and_resume() {
+    stopped_pair(true);
+}
+
+#[cfg(unix)]
+fn stopped_pair(split: bool) {
     use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let home = tempfile::tempdir().unwrap();
@@ -2775,12 +2796,30 @@ fn agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations
         std::thread::sleep(Duration::from_millis(200));
         screen.send(b"\r");
     };
-    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    let start = || {
+        Screen::start_at(
+            dir.path(),
+            &["hello.txt"],
+            &env,
+            (Colour::default(), Answers::default()),
+            if split { (172, 48) } else { (100, 30) },
+        )
+    };
+    let mut screen = start();
     screen.wait_for("hello from a file");
     open(&mut screen, "Open Claude Code");
     screen.wait_for("stand-in claude hooked");
     open(&mut screen, "Open Codex");
     screen.wait_for("stand-in codex hooked");
+    if split {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(b"Split Side Pane Down");
+        screen.wait_for("View: Split Side Pane Down");
+        screen.send(b"\r");
+        screen.wait_for("stand-in claude hooked");
+        screen.wait_for("stand-in codex hooked");
+    }
     // Each one's session is left beside its host.
     let left = |kind: &str| -> Vec<std::path::PathBuf> {
         walk(cache.path())
@@ -2840,7 +2879,7 @@ fn agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations
     }
 
     // Started again in the folder, each tab is back, stopped by quitting, to resume.
-    let mut again = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    let mut again = start();
     again.wait_for("Stopped when you quit");
     again.wait_for("The conversation is saved");
     again.wait_for("Resume All");
@@ -2862,6 +2901,14 @@ fn agents_stopped_by_quitting_are_offered_back_to_resume_their_own_conversations
         std::thread::sleep(Duration::from_millis(50));
     }
     again.wait_gone("Stopped when you quit");
+    if split {
+        again.wait_for("stand-in claude hooked");
+        again.wait_for("stand-in codex hooked");
+        assert_ne!(
+            cell_of(&again, "stand-in claude hooked").unwrap().1,
+            cell_of(&again, "stand-in codex hooked").unwrap().1
+        );
+    }
     again.send(b"\x11");
     again.wait_for("Stop and Quit");
     press(&mut again, "Stop and Quit");

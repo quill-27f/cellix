@@ -7696,3 +7696,51 @@ mismatched and missing brokers. An early series of Retina captures reached the
 GPU guard limit. Individual captures passed with the original limit. Live WAN,
 native Windows and Linux GUI behaviour, OS notification delivery and Kitty graphics
 remain unverified. Next integrate the CLI changes and check release archives.
+
+## 2026-12-12: Manage harness changes the next role launch in Agents
+
+Team saved its pick, but Agents and the + menu kept reading the original role file.
+Both now use the installed pick and follow the approved workflow's lead when it moves.
+The rendered App test changes Reviewer with a live session, checks the marks and lead
+summary, reopens Agents and checks the new program and prompt. The first test draft
+toggled Agents closed before its final click, so it now closes and reopens the pane.
+Seven headless scenes captured. The cell PNG was blank, so I checked its text.
+Next, check the change with live providers in a real terminal.
+
+## 2026-12-12: Interface size through 200% in a narrow Settings sheet
+
+Settings wraps its categories and puts choices below their titles when space runs short.
+Compact theme choices replace previews there. The same layout drives search, clicks and
+keyboard scrolling. Code and agent terminals use the UI's base font size within a column.
+Rail and footer icons follow the scaled line. The palette and saved-size tests now use the
+new 200% limit. The tour covers seven sizes at two widths, plus three panes at
+150% and 200% with the editor's code repeated in a stand-in terminal. Still unverified in
+Ismet's own terminal. Next, check the layout there with his agent running.
+
+## 2026-12-12: Layouts for side pane sessions
+
+Added draggable splits, zoom, built-in layouts and keyboard switching. Agents
+puts workspaces and agents beside a grid. Named layouts keep the sizes and
+optional starters. Appearance manages layouts and the default for new workspaces.
+README and DESIGN cover the choices and compact fallbacks.
+
+The original 100-column PTY case exercises the narrow window. A separate
+172-column run proved that both stand-ins returned in their splits after
+Stop and Quit and Resume. The Motion test needs a taller window to show the
+switch below Layouts. The Review test now measures the five toolbar buttons
+by their actual spans. Both keep their original interaction and fit assertions.
+
+The seven layout ledger tests passed. Reviewed scenes 245–252 in
+`target/tour-layouts`. The retakes show the centered drop label, keyboard
+focus in one split, workspace selection, urgency and saved layout controls.
+
+The lead owns integrated verification. Real mouse interaction over SSH and
+physical keyboard encodings remain unverified. No push or release.
+
+## 2026-12-12 · 0.34.0 integration
+
+Combined layouts, adaptive scaling, harness agent changes and the Rust desktop preview.
+Desktop owns workspace navigation, appearance and notifications in every embedded layout.
+The desktop suite passed 28 checks on macOS and loopback SSH retained the same broker
+through 100 reconnects. Cross-machine and sleep recovery, OS alert delivery and hands-on
+Windows and Linux GUI checks remain for preview testing.

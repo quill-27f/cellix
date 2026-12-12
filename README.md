@@ -4,6 +4,8 @@
 [![release](https://img.shields.io/github/v/release/quill-27f/cellix)](https://github.com/quill-27f/cellix/releases)
 [![license](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
 
+Try the [Rust desktop preview](desktop/README.md) for Windows, Linux and macOS from [Releases](https://github.com/quill-27f/cellix/releases). Keep the bundled CLI alongside the app.
+
 **An agentic development terminal.** Cellix is where you build software with coding agents: a
 code editor, Claude Code, Codex and Gemini CLI running beside your files, and the project's way of
 working (its roles, its harness, where it stands) in one terminal window, on your machine or over
@@ -28,6 +30,8 @@ a GUI IDE to see what happened in the terminal.
   for you. After a reboot, or quitting with Stop and Quit, Resume picks up each agent's own
   conversation. New Workspace can make
   the folder for a new project, with a git repository if you like.
+- **Layouts.** Keep two agents beside your file or watch four at once. Save a layout
+  for reuse across projects and choose how new workspaces open.
 - **A real editor.** Highlighting and suggestions in every file type, language servers, a minimap,
   Vim and Neovim modes, Find across the project, Source Control with its graph and stashes, a
   terminal and a browser in a pane, zoom per tab for code and pages, and an Interface size that
@@ -187,6 +191,28 @@ only Claude Code offers.
 Codex asks you to trust a plugin's hooks before running them, so run `/hooks` in Codex once
 after installing. Restart Gemini CLI to load its extension. Google now points people to
 Antigravity CLI in place of Gemini CLI, and that isn't covered here yet.
+
+## Layouts
+
+Use the layout button at the top right or press **Ctrl+Alt+L** to cycle forward.
+Add Shift to go back. In a terminal that sends both keys alike, choose the layout
+by name in the command palette.
+
+- **Code and agent** keeps one group of tabs beside the file.
+- **Code and agents** puts two groups beside it, one above the other.
+- **Agents** gives the sessions a two-by-two grid. Choose a workspace or agent
+  on the left. Files, Changes and the file name bring you back to the project.
+
+Drag a session tab to the right or bottom edge to split a group. Drop it in the
+middle of another group to move it there. Drag the divider to resize. Right-click
+a tab to rename, move, split, zoom or close it. Zoom again to see the other groups.
+Narrow windows keep the sessions together as tabs.
+
+**Save Current Layout…** remembers the split sizes and the file's share. Leave
+**Start the same agents in it** checked to start the same kinds of programs in
+empty groups. Switching layouts keeps running sessions alive. Extra sessions
+share the last group. Under **Settings → Appearance → Layouts**, rename or delete
+your layouts and choose a default for new workspaces.
 
 ## Agents among themselves
 

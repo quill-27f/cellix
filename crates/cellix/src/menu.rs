@@ -140,6 +140,7 @@ pub enum Action {
     CloseSession(usize),
     /// Asks for a name for a tab of the side pane.
     RenameSession(usize),
+    PlaceSession(usize, usize, Option<bool>),
     /// Brings a tab of the side pane to the front, from the list of every tab.
     PaneTab(crate::dock::PaneTab),
     /// Lists what can be started in the side pane, as its + does.
@@ -209,6 +210,7 @@ pub struct Item {
     pub accel: Option<char>,
     /// A heading over the rows after it, in small capitals: nothing to pick.
     pub heading: bool,
+    pub(crate) layout_preview: Option<(crate::app::layouts::Miniature, bool)>,
     /// What its end says is a note, quiet but readable whether the row can be picked or
     /// not, rather than keys that go grey with it.
     pub noted: bool,
@@ -230,6 +232,7 @@ impl Item {
             detail: None,
             accel: None,
             heading: false,
+            layout_preview: None,
             noted: false,
         }
     }
@@ -729,7 +732,12 @@ impl Menu {
                 .detail
                 .as_deref()
                 .map_or(0.0, |d| DETAIL_GAP + measure.width(d, quiet));
-            lead + measure.width(&item.label, plain) + detail + keys
+            let preview = if item.layout_preview.is_some() {
+                6.0
+            } else {
+                0.0
+            };
+            lead + preview + measure.width(&item.label, plain) + detail + keys
         };
         let widest = items.iter().map(row).fold(0.0, f32::max);
         ((widest + INSET * 2.0).ceil() as u16 + 1).max(MIN_WIDTH)
@@ -962,7 +970,14 @@ impl Menu {
                 let color = if usable { color } else { theme.disabled };
                 mark(grid, (x, top), icon, color, style);
             }
-            let x = x + self.lead;
+            let mut x = x + self.lead;
+            if let Some((preview, selected)) = &item.layout_preview {
+                if *selected {
+                    words(grid, (x, top), "✓", style, (area.right(), 100, false));
+                }
+                preview.draw(grid, x + 2.0, top, style);
+                x += 6.0;
+            }
             let (end, row_at) = words(
                 grid,
                 (x, top),
