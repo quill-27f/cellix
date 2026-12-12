@@ -7914,3 +7914,11 @@ Linux and Windows CI exposed a Mac-only position assumption in the Desktop
 dismissal test. Find the gear by its shape in the right half of the title bar
 and run the full click and Escape sequence for all three window layouts.
 The 85 Desktop checks including the revised test pass locally.
+
+### 2026-12-12 · Command+Backspace in Desktop
+
+Forward the Mac shortcut as Ctrl+U to embedded Cellix and terminal programs.
+The 79 Desktop checks passed, including clearing a pending command in Bash
+and zsh and preserving the suffix in a Desktop text field. The shortcut
+follows the receiving program's Ctrl+U binding. Physical keyboard input and
+remote shell customizations remain unverified. Include in the next release.

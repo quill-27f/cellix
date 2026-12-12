@@ -134,7 +134,10 @@ shells close with their tabs.
 
 At a Bash or zsh prompt use **Option+Left** and **Option+Right** to move
 by word and **Option+Backspace** to delete the previous word. Your shell
-determines word boundaries.
+determines word boundaries. On macOS, **Command+Backspace** clears the
+line when the cursor is at the end. In the middle, Cellix text fields
+keep the text after the cursor. Terminals send Ctrl+U, which deletes back
+to the start in Bash and clears the whole line in default zsh.
 
 Choose **Open normal terminal** to launch the system shell in a folder. From an open
 Cellix workspace, **Terminal** toggles an independent shell on the same host.

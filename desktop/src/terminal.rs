@@ -1050,6 +1050,11 @@ fn terminal_key(key: Key, m: Modifiers, mode: TermMode, client: bool) -> Option<
     if client && m.alt && m.shift && m.ctrl && matches!(key, Key::Q | Key::K | Key::G | Key::U) {
         return None;
     }
+    // Cellix already handles Ctrl+U in editors and prompts. Shells and
+    // agents receive their own line-kill binding through the same PTY.
+    if key == Key::Backspace && m.mac_cmd && !m.ctrl && !m.alt && !m.shift {
+        return Some(vec![0x15]);
+    }
     // Let Cellix route the physical chord to its editor or inner terminal. In
     // particular, ESC b/f here would look like an editor shortcut instead.
     if client && !m.mac_cmd && key == Key::Backspace && (m.alt || m.ctrl) {
@@ -1392,6 +1397,20 @@ fn option_word_keys_preserve_modifiers_for_client_and_full_screen_apps() {
     );
 }
 
+#[test]
+fn command_backspace_sends_line_kill_to_shells_and_embedded_cellix() {
+    let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    for client in [false, true] {
+        for mode in [TermMode::empty(), TermMode::ALT_SCREEN] {
+            assert_eq!(
+                terminal_key(Key::Backspace, cmd, mode, client).unwrap(),
+                b"\x15"
+            );
+            assert!(terminal_key(Key::Backspace, cmd | Modifiers::ALT, mode, client).is_none());
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn option_word_keys_edit_a_real_interactive_shell_command() {
@@ -1447,6 +1466,8 @@ fn option_word_keys_edit_a_real_interactive_shell_command() {
         // Insert a middle word, move over the last word, then replace it.
         // Only command output can contain the final marker, never input echo.
         for event in [
+            Event::Text("discard this entire line".into()),
+            key(Key::Backspace, Modifiers::MAC_CMD | Modifiers::COMMAND),
             Event::Text("printf 'EDIT<%s>|<%s>|<%s>\\n' red wrong".into()),
             key(Key::ArrowLeft, Modifiers::ALT),
             Event::Text("green ".into()),
@@ -1479,6 +1500,7 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
             }
         });
         output.textures_delta.clear();
+        value.clone()
     };
     let key = |key, modifiers| Event::Key {
         key,
@@ -1488,14 +1510,22 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
         repeat: false,
     };
     frame(vec![]);
-    frame(vec![
+    let edited = frame(vec![
         key(Key::Home, Modifiers::NONE),
         key(Key::ArrowRight, Modifiers::ALT),
         key(Key::ArrowRight, Modifiers::ALT),
         key(Key::Backspace, Modifiers::ALT),
         Event::Text("green".to_owned()),
     ]);
-    assert_eq!(value, "red green blue");
+    assert_eq!(edited, "red green blue");
+    // Command+Backspace leaves text to the right of the caret intact.
+    assert_eq!(
+        frame(vec![key(
+            Key::Backspace,
+            Modifiers::MAC_CMD | Modifiers::COMMAND
+        )]),
+        " blue"
+    );
 }
 
 #[test]
