@@ -809,7 +809,9 @@ impl SettingsPage {
             let rows = row.rows();
             let after_layouts = matches!(placed.last(), Some((Row::Layout(_), _)))
                 && !matches!(row, Row::Layout(_));
-            if after_layouts || short && rows > 1 {
+            if after_layouts {
+                y += 2; // The layout caption, then space for the next separator.
+            } else if short && rows > 1 {
                 y += 1;
             }
             let needed = if matches!(row, Row::Size) && page.w < SIZE_TRACK_MIN {
@@ -978,7 +980,8 @@ impl SettingsPage {
         if self.layouts.is_empty() {
             0
         } else {
-            self.layouts.len() as u16 + 2
+            // Heading, caption and an empty row for the next section's divider.
+            self.layouts.len() as u16 + 3
         }
     }
     // The actions take precedence over the row: clicking the miniature, name or radio
@@ -3759,6 +3762,25 @@ mod tests {
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
+        }
+    }
+
+    #[test]
+    fn layout_caption_has_a_row_clear_of_the_first_switch_divider() {
+        for w in [48, 120] {
+            let mut settings = page(Section::Appearance);
+            settings.layouts = vec!["Code".into(), "Pair".into(), "Agents".into()];
+            let spots = settings.controls(Rect { w, h: 64, ..AREA });
+            let row = |target: Control| {
+                spots
+                    .iter()
+                    .find(|(r, c)| *c == target && r.h > 0)
+                    .unwrap()
+                    .0
+                    .y
+            };
+            let caption = row(Control::LayoutDefault(2)) + 1;
+            assert_eq!(row(Control::SmoothScroll), caption + 2);
         }
     }
 

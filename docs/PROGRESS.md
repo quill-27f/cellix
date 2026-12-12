@@ -7812,3 +7812,52 @@ after switching from the editor. An initial capture hit the shared GPU guard.
 Removing redundant intermediate waits let both complete within the budget.
 Fixed a race in the custom runner test fixture. It published started.args before
 writing started.agent. It now publishes the marker after both values are ready.
+
+## 2026-12-12 · Shell editing and desktop actions
+
+Verified Option word navigation and deletion against real Bash and zsh
+prompts. The embedded shell and full-screen programs have separate key
+routing tests. Desktop owns the bell, settings and close controls. Verified
+the editor settings shortcut against the live CLI, including cell fallback,
+and reviewed the Mac editor and dock captures. Custom key bindings and
+other shell line editors remain unverified.
+
+## 2026-12-12 · Desktop controls, Vitrine and shared appearance
+
+The window gear owns Desktop settings. Each machine has a Cellix gear,
+a folder button and a close action. Desktop asks about jobs across the
+selected scope and waits for each verified editor to finish its save
+questions. Real PTYs confirmed both quit choices, cancellation, separate
+and docked shell exit, and a live graphical dark/light/dark transition.
+The original reported whole-app crash did not reproduce. The macOS
+captures in the desktop guide show the actual editor and dialogs.
+
+Vitrine prefers the interactive console. This Mac's 0.4.3 connected to
+the running Linux console, with no SSH server available. Command execution
+still needs a capable connector or SSH. Tested the optional keychain
+helper with a synthetic one-use request. Real vault prompts and live SSH
+password sign-in remain unverified. Only local external sessions are
+discovered. New machine settings and close actions operate on open clients.
+
+Updated exact palette expectations for the shared violet and slate colors
+and retained the contrast checks. Corrected the resize PTY fixture to use
+an isolated home and exercise both 100% and 110%. The user's 110% setting
+changed the fitted row boundary at its fixed click. Three repetitions passed.
+The tour now clicks the intended stopped workspace, isolates helper sockets,
+opens the seeded remote file directly, locates Ask by surrounding text,
+and checks visible agent actions in the short stacked pane. The Worktrees
+group is below its fold. Review caught a collision between New and Resume,
+a clipped long worktree preview and a separator through the layouts caption.
+
+The tour selects the formatting grid and emoji actions by context and
+scrolls to the addressed comment in the narrow dock. Retakes passed.
+Added a pixel-mode gap between problem icons and line numbers and checked both
+the task and TeX captures. Live multi-editor close and shell exit tests
+passed. The original crash remains unconfirmed. Verify live credential
+prompts and remote provisioning on a command-capable guest next.
+Updated the graphical spacing test's two exact row expectations to reflect
+the new gap after warning and error icons. The cell test still requires a
+single space and the cell renderer keeps its original column positions.
+All 563 tour scenes captured. The Compass review heading is fully painted,
+but its text grid shares columns with the evidence label. The fixture now
+checks the heading prefix, provenance and separate-task count together.

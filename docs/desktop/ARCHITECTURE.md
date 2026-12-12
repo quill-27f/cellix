@@ -46,7 +46,13 @@ Missing or mismatched identities must never silently start new work.
 Persist bookmarks and layout by atomic replacement in the user config
 directory. Keep shell output, input and authentication outside this file.
 
-Local shells inherit the user's shell choice and folder. Remote shells use
+Vitrine prefers the interactive console for terminals. A managed workspace
+needs a command channel. Prefer a command-capable Vitrine connection, with
+SSH as fallback. Never inject credentials or scripts into a serial console.
+Optional SSH passwords live in the OS vault. An askpass helper can redeem
+one short-lived request for a verified host. Bookmarks contain no password.
+
+Local shells inherit the user's shell choice and folder. SSH shells use
 system SSH with a validated alias and a shell-quoted remote folder. They
 are independent interactive commands without broker recovery. Custom
 profiles point to explicit executables. Use a user-owned wrapper for
@@ -55,7 +61,7 @@ belong to the selected terminal and the local desktop, including over SSH.
 
 ## Review gates
 
-Use the graphite and Latte frame colors from crates/cellix/src/theme.rs.
+Use the shared dark and light frame colors from crates/cellix/src/theme.rs.
 Appearance follows eframe system events or an explicit Light or Dark choice.
 Terminal ticks report the new background to verified Cellix clients. Shells,
 custom commands and authentication prompts receive no unsolicited theme bytes.
@@ -68,7 +74,7 @@ Keep this decision provisional until those gaps are measured.
 
 ## Installing a matching client
 
-For SSH, Vitrine SSH and Linux connectors, launch a single quoted remote command.
+For SSH, command-capable Vitrine connections and Linux connectors, launch a single quoted remote command.
 Reuse a compatible executable on PATH or install the exact desktop version
 into a per-user, per-architecture cache after checking the release digest.
 An interactive terminal is never a channel for unattended shell input.

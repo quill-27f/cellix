@@ -2,6 +2,16 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.4] - 2026-12-12
+
+### Changed
+- Vitrine terminals prefer the console. Use Open workspace for remote commands or Open console to sign in. SSH accounts can save a password in the system keychain.
+- Select a machine to browse its workspaces. Close confirmation and connection details open over the current workspace.
+- Cellix and Desktop share typography, icon sizes and colors. Agent panes refresh when switching themes.
+- Exiting a docked shell returns focus to the editor. Copy and paste are available from the keyboard and right-click menu.
+- Option+Left and Option+Right move by word in local shells. Option+Backspace deletes the previous word.
+- Embedded Cellix leaves Settings, notifications and workspace closing to Desktop. Use the gear beside a machine for Cellix preferences. The window gear opens Desktop settings. Close a single workspace, one machine’s workspaces or the entire window with confirmation.
+
 ## [0.34.3] - 2026-12-12
 
 ### Changed

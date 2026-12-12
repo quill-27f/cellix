@@ -90,10 +90,15 @@ fn remote_shell_never_interpolates_folder_as_code() {
         directory: "~/O'Neil $(false)".into(),
     };
     b.validate().unwrap();
-    let Some(Profile::Custom { executable, args }) = workspace_shell(&b) else {
+    let mut shell = recovery::Recovery::new(workspace_shell(&b).unwrap(), None);
+    let Some(recovery::Action::Launch { command, .. }) = shell.connect() else {
         panic!()
     };
-    assert_eq!(executable, PathBuf::from("ssh"));
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_str().unwrap())
+        .collect();
+    assert_eq!(command.get_program(), "ssh");
     assert_eq!(args[1], "lab");
     assert!(args[2].contains(r#""$HOME"/'O'\''Neil $(false)'"#));
     assert!(matches!(profile(&b,Theme::Light),Profile::Ssh{theme,..} if theme=="light"));
@@ -348,7 +353,34 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
             term.diagnostics()
         );
         assert!(!text.contains("OpenFolder"));
+        assert!(!text.contains("Ctrl+Qquit"));
     }
+    term.send(b"\x1b[44;5u".to_vec());
+    let mut settings = String::new();
+    for _ in 0..150 {
+        term.tick(&ctx);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1100., 610.))),
+            ..Default::default()
+        };
+        let output = headless(&ctx, input, |ui| term.show(ui, 14.));
+        settings = output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        if settings.contains("Appearance") && settings.contains("Rowheight") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        settings.contains("Appearance") && settings.contains("Rowheight"),
+        "{settings}"
+    );
     term.disconnect();
     assert!(!term.live());
 }
@@ -387,13 +419,23 @@ fn linux_connectors_pass_one_command_and_never_type_into_an_interactive_prompt()
         panic!()
     };
     let args: Vec<_> = command.get_args().collect();
-    assert_eq!(args[0], "ssh");
-    assert_eq!(args[1], "Fedora Dev");
-    assert_eq!(args[2], "-tt");
+    assert_eq!(command.get_program(), "/bin/sh");
+    assert_eq!(args[4], "Fedora Dev");
+    assert_eq!(args[6], "workspace");
+    assert_eq!(args[7], "-tt");
     let script = args.last().unwrap().to_str().unwrap();
     assert!(script.contains("checksums.txt"));
     assert!(script.ends_with(r#"'--desktop' 'auto' "$HOME"/'Program files'"#));
     assert!(session.allows_authentication() && !session.input_enabled());
+    let mut console = guest.clone();
+    console.directory.clear();
+    console.validate().unwrap();
+    assert!(matches!(
+        profile(&console, Theme::Auto),
+        Profile::RemoteShell { guest: true, .. }
+    ));
+    assert!(workspace_shell(&console).is_none());
+    assert!(!console.same_target(&guest));
     guest.host = "--mac-keys".into();
     assert!(guest.validate().is_err());
 
@@ -445,10 +487,15 @@ fn desktop_ssh_keepalive_survives_reload_and_reaches_the_transport() {
                 .any(|arg| arg.to_str() == Some(option.as_str()))
         );
         if selected.is_some() {
-            let Some(Profile::Custom { args, .. }) = workspace_shell(&reloaded) else {
+            let mut shell = recovery::Recovery::new(workspace_shell(&reloaded).unwrap(), None);
+            let Some(recovery::Action::Launch { command, .. }) = shell.connect() else {
                 panic!()
             };
-            assert!(args.contains(&option));
+            assert!(
+                command
+                    .get_args()
+                    .any(|arg| arg.to_str() == Some(option.as_str()))
+            );
         }
     }
 }
@@ -459,4 +506,110 @@ fn application_mark_has_a_transparent_surround_and_opaque_center() {
     assert_eq!((icon.width, icon.height), (256, 256));
     assert_eq!(icon.rgba[3], 0);
     assert_eq!(icon.rgba[4 * (128 * 256 + 128) + 3], 255);
+}
+
+#[test]
+fn machine_scope_includes_open_saved_and_recent_without_mixing_hosts() {
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Desktop::load(dir.path().join("library.json"), &ctx).unwrap();
+    let remote = |name: &str, host: &str| Bookmark {
+        kind: Kind::Ssh,
+        host: host.into(),
+        name: name.into(),
+        directory: format!("/src/{name}"),
+        space: "old".into(),
+        ..Default::default()
+    };
+    app.library.bookmarks = vec![remote("Orchard", "lab"), remote("Elsewhere", "other")];
+    app.open(remote("Development", "lab"), Some("invalid".into()));
+    app.browse_machine(remote("Orchard", "lab"), &ctx);
+    app.recents.push(remote("Testing", "lab"));
+    let text = frame(&mut app, &ctx, None);
+    for label in [
+        "All workspaces",
+        "/src/Orchard",
+        "/src/Testing",
+        "/src/Development",
+        "Add workspace",
+    ] {
+        assert!(text.contains(label), "{label}: {text}");
+    }
+    assert!(!text.contains("/src/Elsewhere"));
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn exiting_the_dock_twice_keeps_the_same_live_editor_and_workspace() {
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut app = Desktop::load(root.join("settings.json"), &ctx).unwrap();
+    let client = Terminal::new(
+        Profile::Local {
+            executable: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap(),
+            directory: root.clone(),
+            theme: "dark".into(),
+        },
+        None,
+    );
+    app.tabs.push(Tab {
+        entry: Bookmark {
+            name: "Exit test".into(),
+            space: "Work".into(),
+            directory: root.display().to_string(),
+            ..Default::default()
+        },
+        client,
+        shell: None,
+        in_shell: false,
+        shell_focus: false,
+        disconnected: false,
+    });
+    app.select(0);
+    let pump = |app: &mut Desktop| {
+        app.tabs[0].tick(&ctx);
+        frame(app, &ctx, None);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    };
+    for _ in 0..250 {
+        pump(&mut app);
+        if app.tabs[0].client.live() {
+            break;
+        }
+    }
+    let identity = app.tabs[0].client.identity().unwrap().to_owned();
+    for n in 0..2 {
+        let tab = &mut app.tabs[0];
+        tab.shell = Some(Terminal::new(
+            Profile::Shell {
+                executable: "/bin/sh".into(),
+                directory: root.clone(),
+            },
+            None,
+        ));
+        tab.toggle_shell();
+        pump(&mut app);
+        app.tabs[0]
+            .shell
+            .as_mut()
+            .unwrap()
+            .send(format!("echo ok > proof{n}\rexit\r").into_bytes());
+        for _ in 0..180 {
+            pump(&mut app);
+            if app.tabs[0].shell.is_none() {
+                break;
+            }
+        }
+        assert!(root.join(format!("proof{n}")).is_file());
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.page == Page::Session);
+        let tab = &app.tabs[0];
+        assert!(tab.shell.is_none() && !tab.in_shell && !tab.shell_focus);
+        assert!(tab.client.live());
+        assert_eq!(tab.client.identity(), Some(identity.as_str()));
+    }
 }

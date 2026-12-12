@@ -498,10 +498,25 @@ impl Desktop {
     }
 
     fn switcher(&mut self, ui: &mut Ui, colors: &Ink) {
-        ui.heading("Switch workspace");
+        let scope = self.machine.clone();
+        if let Some(machine) = &scope {
+            ui.heading("All workspaces");
+            ui.add_space(6.);
+            ui.weak(machine.destination());
+        } else {
+            ui.heading("Switch workspace");
+        }
+        let included = |b: &Bookmark| {
+            scope
+                .as_ref()
+                .is_none_or(|m| b.machine_key() == m.machine_key())
+        };
         ui.add_space(14.);
         let width = ui.available_width();
-        let id = ui.scope_id().with("switcher-selection");
+        let id = ui.scope_id().with((
+            "switcher-selection",
+            scope.as_ref().map(Bookmark::machine_key),
+        ));
         let mut cursor = ui
             .ctx()
             .data_mut(|data| data.get_temp::<usize>(id).unwrap_or_default());
@@ -559,12 +574,12 @@ impl Desktop {
                 );
                 let mut list = Vec::new();
                 for tab in &self.tabs {
-                    if tab.entry.matches(&self.query) {
+                    if included(&tab.entry) && tab.entry.matches(&self.query) {
                         list.push((&tab.entry, Some(tab.client.label()), None));
                     }
                 }
                 for (i, b) in self.library.bookmarks.iter().enumerate() {
-                    if !b.matches(&self.query) {
+                    if !included(b) || !b.matches(&self.query) {
                         continue;
                     }
                     if let Some(open) = list.iter_mut().find(|(entry, _, _)| entry.same_target(b)) {
@@ -575,7 +590,7 @@ impl Desktop {
                 }
                 let running = self.running.entries(&self.space);
                 for b in &running {
-                    if !b.matches(&self.query) {
+                    if !included(b) || !b.matches(&self.query) {
                         continue;
                     }
                     if let Some((_, status, _)) =
@@ -584,6 +599,20 @@ impl Desktop {
                         status.get_or_insert_with(|| "Running".to_string());
                     } else {
                         list.push((b, Some("Running".to_string()), None));
+                    }
+                }
+                if scope.is_some() {
+                    for b in self
+                        .recents
+                        .iter()
+                        .chain(self.previous.iter().map(|(entry, _)| entry))
+                    {
+                        if included(b)
+                            && b.matches(&self.query)
+                            && !list.iter().any(|(e, _, _)| e.same_target(b))
+                        {
+                            list.push((b, Some("Recent".into()), None));
+                        }
                     }
                 }
                 let count = list.len();
@@ -630,6 +659,16 @@ impl Desktop {
             return;
         }
         ui.add_space(20.);
+        if let Some(machine) = scope {
+            if machine.kind != Kind::Custom
+                && ui
+                    .add(egui::Button::new("+  Add workspace").min_size(vec2(158., 34.)))
+                    .clicked()
+            {
+                self.add_workspace(Some(machine));
+            }
+            return;
+        }
         if let Some(kind) = card_grid(ui, colors) {
             if kind == Kind::Local {
                 self.add_workspace(None);

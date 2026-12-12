@@ -47,19 +47,21 @@ Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 ## Cellix Desktop
 
 Open a folder or save an SSH connection as a bookmark. Use **New machine** to connect
-another host and **+** beside a machine to choose a project folder. Choose **System**, **Dark** or **Light** in desktop Settings.
+another host. Select a machine to see its workspaces or **+** to choose a folder. Choose **System**, **Dark** or **Light** in desktop Settings.
 
 | Start or restore a workspace | Connect to a host |
 | --- | --- |
 | [![Launcher with bookmarks and session restore](docs/images/desktop-launcher.png)](docs/images/desktop-launcher.png) | [![SSH profile and connection health](docs/images/desktop-profile.png)](docs/images/desktop-profile.png) |
 
+The gear beside a machine opens its Cellix preferences. The window gear controls Desktop.
 Select **Terminal** to dock a shell below the editor. Use **Split** to work in two projects
 at once, or **Focus** to give the current workspace the whole window.
 
 ![Running the Orchard project in the workspace terminal](docs/images/desktop-shell.png)
 
-**Copy** and **Paste** use your local text clipboard in both local and SSH sessions.
-Desktop installs the matching CLI on supported Linux hosts over SSH, Vitrine or a Linux connector.
+Use the right-click menu or keyboard shortcuts to copy and paste between your computer and a session.
+For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
+Desktop installs the matching CLI on supported Linux hosts over a command-capable connection.
 **Notifications** brings agent requests and results from open workspaces into one inbox.
 Desktop checks for updates on launch. Manage updates in **Settings**.
 

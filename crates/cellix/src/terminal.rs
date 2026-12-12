@@ -1310,6 +1310,99 @@ fn window_cell() -> Option<(usize, usize)> {
     (cell.0 > 0 && cell.1 > 0).then_some(cell)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum QuitResult {
+    #[default]
+    Idle,
+    Pending,
+    Cancelled,
+    Stopped,
+    Kept,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+struct DesktopState {
+    can_keep: bool,
+    has_jobs: bool,
+    dirty: bool,
+    quit_result: QuitResult,
+}
+
+#[derive(Default)]
+struct DesktopQuit {
+    previous: Option<DesktopState>,
+    pending_keep: Option<bool>,
+    result: QuitResult,
+}
+
+impl DesktopQuit {
+    /// Desktop alone reserves CSI 113;8u and 107;8u. Never pass either to the
+    /// active PTY, even if a dialog prevents us from acting on the request.
+    fn intercept(&mut self, spaces: &mut Workspaces, event: &ct::Event, ready: bool) -> bool {
+        let ct::Event::Key(key) = event else {
+            return false;
+        };
+        if key.modifiers != (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT) {
+            return false;
+        }
+        let keep = match key.code {
+            KeyCode::Char('q' | 'Q') => false,
+            KeyCode::Char('k' | 'K') => true,
+            _ => return false,
+        };
+        if ready && key.kind == KeyEventKind::Press && self.pending_keep.is_none() && !spaces.quit {
+            // Even two consecutive refusals each need an acknowledgement.
+            self.previous = None;
+            self.result = if spaces.request_desktop_quit(keep) {
+                self.pending_keep = Some(keep);
+                QuitResult::Pending
+            } else {
+                QuitResult::Cancelled
+            };
+        }
+        true
+    }
+
+    fn sync(&mut self, out: &mut impl Write, spaces: &mut Workspaces) -> io::Result<()> {
+        if let Some(keep) = self.pending_keep {
+            if spaces.quit {
+                self.result = if keep {
+                    QuitResult::Kept
+                } else {
+                    QuitResult::Stopped
+                };
+                self.pending_keep = None;
+            } else if !spaces.list.is_empty() && !spaces.app().asking() {
+                spaces.app_mut().cancel_desktop_quit();
+                self.pending_keep = None;
+                self.result = QuitResult::Cancelled;
+            }
+        }
+        let (can_keep, has_jobs, dirty) = if spaces.list.len() == 1 {
+            spaces.app().desktop_work()
+        } else {
+            (false, false, false)
+        };
+        let state = DesktopState {
+            can_keep,
+            has_jobs,
+            dirty,
+            quit_result: self.result,
+        };
+        if self.previous != Some(state) {
+            write!(
+                out,
+                "\x1b]777;cellix;1;state;{}\x1b\\",
+                serde_json::to_string(&state)?
+            )?;
+            out.flush()?;
+            self.previous = Some(state);
+        }
+        Ok(())
+    }
+}
+
 /// Mirror the client's inbox even when its PTY is hidden. Send only changes
 /// and never include the underlying prompt, command line, or comment body.
 #[derive(Default)]
@@ -1494,6 +1587,7 @@ pub fn run(options: Options) -> io::Result<()> {
     );
     spaces.bar = !wait && !desktop;
     let mut desktop_inbox = DesktopInbox::default();
+    let mut desktop_quit = DesktopQuit::default();
     let mut desktop_ready = embedded.map(|(workspace, id)| {
         spaces.list.push(workspace);
         id
@@ -1780,6 +1874,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
                         out.flush()?;
+                        desktop_quit.sync(&mut out, &mut spaces)?;
                     }
 
                     if let Some(prof) = &mut prof {
@@ -2034,6 +2129,15 @@ pub fn run(options: Options) -> io::Result<()> {
                     batch = pasted_keys(batch, &mut pasting, Instant::now());
                 }
                 for event in batch {
+                    if desktop
+                        && desktop_quit.intercept(&mut spaces, &event, desktop_ready.is_none())
+                    {
+                        if desktop_ready.is_none() {
+                            desktop_quit.sync(&mut out, &mut spaces)?;
+                        }
+                        // A queued key is not an answer to a new save prompt.
+                        break;
+                    }
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
                         // The size check above handles it, and compares against the old size.
                         Some(Event::Resize(..)) | None => {}
@@ -2044,6 +2148,12 @@ pub fn run(options: Options) -> io::Result<()> {
                                 None => event,
                             };
                             spaces.handle(on_the_grid(event, (cols, rows)));
+                            if desktop_quit.pending_keep.is_some() {
+                                desktop_quit.sync(&mut out, &mut spaces)?;
+                                if spaces.quit {
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
@@ -2068,8 +2178,15 @@ pub fn run(options: Options) -> io::Result<()> {
                 let asked = came_back
                     .then(|| cellix_term::background(display.multiplexer, display.passthrough))
                     .flatten();
-                if let Some((light, background)) = asked.or(late)
-                    && (display.light != Some(light) || display.background != Some(background))
+                let answer = if desktop {
+                    late.or(asked)
+                } else {
+                    asked.or(late)
+                };
+                if let Some((light, background)) = answer
+                    && (desktop
+                        || display.light != Some(light)
+                        || display.background != Some(background))
                 {
                     display.light = Some(light);
                     display.background = Some(background);
@@ -2136,8 +2253,11 @@ pub fn run(options: Options) -> io::Result<()> {
             if let Some(prof) = &mut prof {
                 prof.took(Phase::Poll, started.elapsed());
             }
-            if desktop && desktop_ready.is_none() && !spaces.list.is_empty() {
-                desktop_inbox.sync(&mut out, &spaces.app().inbox.items)?;
+            if desktop && desktop_ready.is_none() {
+                desktop_quit.sync(&mut out, &mut spaces)?;
+                if !spaces.list.is_empty() {
+                    desktop_inbox.sync(&mut out, &spaces.app().inbox.items)?;
+                }
             }
             if !spaces.notifications.is_empty() {
                 for (title, body) in spaces.notifications.drain(..) {
@@ -2154,6 +2274,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     causes.add(Cause::Scroll);
                 }
             }
+        }
+        if spaces.quit && desktop_quit.pending_keep.is_some() {
+            desktop_quit.sync(&mut out, &mut spaces)?;
         }
         Ok(())
     })();
@@ -2189,6 +2312,103 @@ pub fn run(options: Options) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyEvent as CtKey, KeyEventState};
+
+    fn embedded_spaces() -> (tempfile::TempDir, Workspaces) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spaces = Workspaces::new(
+            (100, 30),
+            "test".into(),
+            Box::new(|root, size| {
+                let mut app = App::new(root, size);
+                app.use_desktop("dark".into());
+                Workspace { app, server: None }
+            }),
+        );
+        spaces.bar = false;
+        spaces.open(dir.path().to_owned());
+        (dir, spaces)
+    }
+
+    fn desktop_request(key: char) -> ct::Event {
+        ct::Event::Key(CtKey::new(
+            KeyCode::Char(key),
+            KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+        ))
+    }
+
+    #[test]
+    fn desktop_quit_reports_cancel_then_save_before_exit() {
+        let (dir, mut spaces) = embedded_spaces();
+        let mut quit = DesktopQuit::default();
+        let mut out = Vec::new();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "notes").unwrap();
+        spaces.app_mut().open(&path).unwrap();
+        spaces.app_mut().keep_keys_in_file();
+        spaces.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+        assert!(quit.intercept(&mut spaces, &desktop_request('k'), true));
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert!(spaces.app().asking());
+        assert!(
+            std::str::from_utf8(&out)
+                .unwrap()
+                .ends_with("\"dirty\":true,\"quit_result\":\"pending\"}\x1b\\")
+        );
+        spaces.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert!(!spaces.quit);
+        assert!(
+            std::str::from_utf8(&out)
+                .unwrap()
+                .contains("\"quit_result\":\"cancelled\"")
+        );
+        assert!(quit.intercept(&mut spaces, &desktop_request('q'), true));
+        spaces.handle(Event::Key(KeyEvent::plain(Key::Char('y'))));
+        spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert!(spaces.quit);
+        assert!(std::fs::read_to_string(path).unwrap().contains('x'));
+        assert!(
+            std::str::from_utf8(&out)
+                .unwrap()
+                .ends_with("\"quit_result\":\"stopped\"}\x1b\\")
+        );
+    }
+
+    #[test]
+    fn desktop_quit_requires_ready_and_one_workspace() {
+        let (_dir, mut spaces) = embedded_spaces();
+        let mut quit = DesktopQuit::default();
+        let mut out = Vec::new();
+        let request = desktop_request('k');
+        assert!(quit.intercept(&mut spaces, &request, false));
+        assert!(!quit.intercept(&mut spaces, &desktop_request('a'), true));
+        assert!(!spaces.quit);
+        quit.sync(&mut out, &mut spaces).unwrap();
+        let initial = out.clone();
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert_eq!(out, initial);
+        assert!(quit.intercept(&mut spaces, &request, true));
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert!(spaces.quit);
+        assert!(
+            std::str::from_utf8(&out)
+                .unwrap()
+                .ends_with("\"quit_result\":\"kept\"}\x1b\\")
+        );
+
+        let (_dir, mut spaces) = embedded_spaces();
+        let second = tempfile::tempdir().unwrap();
+        spaces.open(second.path().to_owned());
+        assert!(quit.intercept(&mut spaces, &request, true));
+        quit.sync(&mut out, &mut spaces).unwrap();
+        assert_eq!(spaces.list.len(), 2);
+        assert!(
+            std::str::from_utf8(&out)
+                .unwrap()
+                .ends_with("\"quit_result\":\"cancelled\"}\x1b\\")
+        );
+    }
 
     /// A row's height is fitted to the window, a twentieth either side of what Settings
     /// asks, so little is left over under the last row: all of what was left stood under the

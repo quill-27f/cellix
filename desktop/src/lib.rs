@@ -120,8 +120,10 @@ impl Bookmark {
                 if self.host.is_empty() || self.host.starts_with('-') {
                     return Err("Enter a Vitrine machine name or .utm path.".into());
                 }
+                // An empty Vitrine folder selects a login terminal on this
+                // machine. A folder selects a managed Cellix workspace.
                 if self.directory.trim().is_empty() {
-                    return Err("Enter a folder in the Linux guest.".into());
+                    self.directory.clear();
                 }
             }
             Kind::Custom | Kind::RemoteCommand => {

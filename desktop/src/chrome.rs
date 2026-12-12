@@ -14,8 +14,6 @@ enum Icon {
     Code,
     Laptop,
     Server,
-    Copy,
-    Paste,
     Focus,
     Close,
     Info,
@@ -104,21 +102,6 @@ fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
                 frame(-7., y, 14., 5.);
                 p.circle_filled(at(-4., y + 2.5), 0.9, ink);
             }
-        }
-        Icon::Copy => {
-            frame(-3., -3., 10., 10.);
-            line(&[(-6., 3.), (-6., -6.), (3., -6.)]);
-        }
-        Icon::Paste => {
-            frame(-3., -7., 6., 4.);
-            line(&[
-                (-3., -5.),
-                (-6., -5.),
-                (-6., 7.),
-                (6., 7.),
-                (6., -5.),
-                (3., -5.),
-            ]);
         }
         Icon::Focus => {
             for x in [-1., 1.] {
@@ -408,6 +391,7 @@ impl Desktop {
     }
 
     fn search_workspaces(&mut self) {
+        self.machine = None;
         self.query.clear();
         self.page = Page::Search;
     }
@@ -436,10 +420,8 @@ impl Desktop {
     }
 
     fn session_toolbar(&mut self, ui: &mut Ui) {
-        let roomy = ui.available_width() > 610.;
-
         if action(ui, Icon::Close, "", "Close workspace", false).clicked() {
-            self.page = Page::Close;
+            self.ask_close(closing::Scope::Workspace);
         }
         if action(
             ui,
@@ -457,28 +439,6 @@ impl Desktop {
         }
         let tab = &mut self.tabs[self.current];
         ui.separator();
-        if action(
-            ui,
-            Icon::Paste,
-            if roomy { "Paste" } else { "" },
-            "Paste from local clipboard",
-            false,
-        )
-        .clicked()
-        {
-            tab.active().paste(ui.ctx());
-        }
-        if action(
-            ui,
-            Icon::Copy,
-            if roomy { "Copy" } else { "" },
-            "Copy selection to local clipboard",
-            false,
-        )
-        .clicked()
-        {
-            tab.active().copy(ui.ctx());
-        }
         if matches!(
             tab.entry.kind,
             Kind::Local | Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand
@@ -543,6 +503,55 @@ impl Desktop {
             13.5,
             ui.visuals().text_color(),
         );
+    }
+
+    fn machine_editor(&self, machine: &Bookmark) -> Option<usize> {
+        let key = machine.machine_key();
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                !t.disconnected
+                    && !matches!(t.entry.kind, Kind::Shell | Kind::Custom)
+                    && t.entry.machine_key() == key
+                    && t.client.live()
+            })
+            .min_by_key(|(i, _)| *i != self.current)
+            .map(|(i, _)| i)
+    }
+
+    fn machine_settings(&mut self, machine: &Bookmark, ctx: &Context) {
+        self.focus = false;
+        self.error.clear();
+        if let Some(i) = self.machine_editor(machine) {
+            let tab = &mut self.tabs[i];
+            tab.shell_focus = false;
+            if let Some(shell) = &mut tab.shell {
+                shell.focus_on_entry(false);
+            }
+            self.select(i);
+            self.tabs[i].client.send(b"\x1b[44;5u".to_vec());
+            return;
+        }
+        // A saved connection is still editable while its editor is unreachable.
+        // Never send the shortcut to an SSH login prompt or a standalone shell.
+        let key = machine.machine_key();
+        let current = self.tabs.get(self.current).map(|t| &t.entry);
+        let saved = self
+            .library
+            .bookmarks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.machine_key() == key)
+            .min_by_key(|(_, b)| !current.is_some_and(|entry| entry.same_target(b)));
+        if let Some((i, b)) = saved {
+            self.edit(b.kind, Some(i));
+        } else if matches!(machine.kind, Kind::Local | Kind::Shell) {
+            self.browse_machine(machine.clone(), ctx);
+        } else {
+            self.edit(machine.kind, None);
+            self.draft = machine.clone();
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -647,7 +656,10 @@ impl Desktop {
                         host.clone()
                     };
                     let mut header = r;
-                    let default_machine = Bookmark::default();
+                    let default_machine = Bookmark {
+                        space: self.space.clone(),
+                        ..Default::default()
+                    };
                     let machine = entries.first().map_or(&default_machine, |(b, _)| b);
                     if machine.kind != Kind::Custom {
                         header.max.x -= 30.;
@@ -667,6 +679,88 @@ impl Desktop {
                         if response.clicked() {
                             self.add_workspace(entries.first().map(|(b, _)| b.clone()));
                         }
+                    }
+                    let right = header.max;
+                    header.max.x -= 30.;
+                    let settings = Rect::from_min_max(egui::pos2(header.max.x, r.top()), right);
+                    let tip = if self.machine_editor(machine).is_some() {
+                        format!("Cellix settings on {host}")
+                    } else if local
+                        && !self
+                            .library
+                            .bookmarks
+                            .iter()
+                            .any(|b| b.machine_key() == machine.machine_key())
+                    {
+                        "Open a local workspace to access Cellix settings".to_owned()
+                    } else {
+                        format!("Edit connection settings for {host}")
+                    };
+                    let gear = ui
+                        .interact(
+                            settings,
+                            ui.scope_id()
+                                .with(("machine-settings", machine.machine_key())),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    gear.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip)
+                    });
+                    let gear = gear.on_hover_text(tip);
+                    if gear.hovered() || gear.has_focus() {
+                        ui.painter()
+                            .rect_filled(settings, 6., accent(ui).gamma_multiply(0.12));
+                    }
+                    draw(ui, settings.center(), Icon::Settings, heading);
+                    if gear.clicked() {
+                        self.machine_settings(machine, ui.ctx());
+                    }
+                    if let Some(first) = entries.iter().find_map(|(_, index)| *index) {
+                        let right = header.max;
+                        header.max.x -= 28.;
+                        let close = Rect::from_min_max(egui::pos2(header.max.x, r.top()), right);
+                        let response = ui
+                            .interact(
+                                close,
+                                ui.scope_id().with(("close-machine", machine.machine_key())),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!("Close workspaces on {host}"));
+                        if response.hovered() {
+                            ui.painter()
+                                .rect_filled(close, 6., accent(ui).gamma_multiply(0.12));
+                        }
+                        draw(ui, close.center(), Icon::Close, heading);
+                        if response.clicked() {
+                            if self.tabs[self.current].entry.machine_key() != machine.machine_key()
+                            {
+                                self.select(first);
+                            }
+                            self.ask_close(closing::Scope::Machine);
+                        }
+                    }
+                    let open = ui
+                        .interact(
+                            header,
+                            ui.scope_id().with(("machine", machine.machine_key())),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(format!("All workspaces on {host}"));
+                    if open.hovered()
+                        || (self.page == Page::Search
+                            && self
+                                .machine
+                                .as_ref()
+                                .is_some_and(|b| b.machine_key() == machine.machine_key()))
+                    {
+                        ui.painter()
+                            .rect_filled(header, 6., accent(ui).gamma_multiply(0.10));
+                    }
+                    if open.clicked() {
+                        self.browse_machine(machine.clone(), ui.ctx());
                     }
                     caption(
                         ui,
@@ -718,7 +812,18 @@ impl Desktop {
                         let mut text = r;
                         text.max.x -= 23.;
                         caption(ui, text, vec2(34., -9.), &b.name, 13.5, ink);
-                        caption(ui, text, vec2(34., 9.), &status, 11.5, muted);
+                        caption(
+                            ui,
+                            text,
+                            vec2(34., 9.),
+                            if status.starts_with("Check connection") {
+                                "Connection failed"
+                            } else {
+                                &status
+                            },
+                            11.5,
+                            muted,
+                        );
                         ui.painter()
                             .circle_filled(r.right_center() - vec2(13., 0.), 3.5, color);
                         if response.clicked() {
@@ -812,4 +917,107 @@ fn narrow_drawer_shortcut_and_focus_exit() {
         );
     }
     assert!(!app.focus);
+}
+
+#[test]
+fn offline_machine_settings_edit_only_the_selected_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let guest = Bookmark {
+        name: "Remote".into(),
+        space: app.space.clone(),
+        kind: Kind::Ssh,
+        host: "lab".into(),
+        directory: "~/work".into(),
+        ..Default::default()
+    };
+    app.library.bookmarks.push(Bookmark {
+        kind: Kind::Vitrine,
+        ..guest.clone()
+    });
+    app.library.bookmarks.push(guest.clone());
+    app.machine_settings(&guest, &ctx);
+    assert!(app.page == Page::Edit && app.tabs.is_empty());
+    assert_eq!(app.editing, Some(1));
+    assert_eq!(app.draft, guest);
+}
+
+#[cfg(unix)]
+#[test]
+fn machine_settings_target_the_active_live_editor_not_its_shell() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    bootstrap::tests::executable(
+        dir.path(),
+        "editor",
+        r#"
+stty raw -echo
+printf '\033]777;cellix;1;ready;0123456789abcdef0123456789abcdef\033\\'
+printf '\033]777;cellix;1;inbox;[]\033\\'
+exec cat > "$3/input"
+"#,
+    );
+    for name in ["first", "second"] {
+        let directory = dir.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        let client = Terminal::new(
+            Profile::Local {
+                executable: dir.path().join("editor"),
+                directory: directory.clone(),
+                theme: "auto".into(),
+            },
+            None,
+        );
+        app.tabs.push(Tab {
+            entry: Bookmark {
+                name: name.into(),
+                space: app.space.clone(),
+                directory: directory.display().to_string(),
+                ..Default::default()
+            },
+            client,
+            shell: None,
+            in_shell: false,
+            shell_focus: false,
+            disconnected: false,
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.tabs.iter().all(|tab| tab.client.live()) {
+        for tab in &mut app.tabs {
+            tab.client.tick(&ctx);
+        }
+        assert!(Instant::now() < deadline, "editor handshake timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let machine = app.tabs[0].entry.clone();
+    app.current = 1;
+    app.tabs[1].in_shell = true;
+    app.tabs[1].shell_focus = true;
+    app.tabs[1].shell = Some(Terminal::new(
+        Profile::Shell {
+            executable: "/bin/cat".into(),
+            directory: dir.path().to_owned(),
+        },
+        None,
+    ));
+    app.machine_settings(&machine, &ctx);
+    assert!(app.page == Page::Session && app.current == 1);
+    assert!(!app.tabs[1].shell_focus);
+    let received = |name: &str| {
+        std::fs::read(dir.path().join(name).join("input"))
+            .unwrap_or_default()
+            .ends_with(b"\x1b[44;5u")
+    };
+    while !received("second") {
+        assert!(Instant::now() < deadline, "missing settings shortcut");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!received("first"));
+    app.tabs[1].client.disconnect();
+    app.machine_settings(&machine, &ctx);
+    assert_eq!(app.current, 0);
 }

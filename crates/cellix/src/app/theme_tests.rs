@@ -1,5 +1,4 @@
-//! The dark theme as the app draws it: herdr's graphite on the frame, the sheet, a menu and an
-//! agent's marks, read off the drawn grid.
+//! The desktop palette as rendered in the terminal grid.
 
 use std::fs;
 use std::path::Path;
@@ -12,10 +11,10 @@ use tempfile::TempDir;
 
 use super::App;
 
-/// herdr's chrome, graphite's background and herdr's popover.
-const FRAME: Rgb = Rgb(0x10, 0x11, 0x14);
-const SHEET: Rgb = Rgb(0x17, 0x19, 0x1d);
-const MENU: Rgb = Rgb(0x25, 0x27, 0x2b);
+/// Shared desktop surface colours.
+const FRAME: Rgb = Rgb(0x17, 0x19, 0x1e);
+const SHEET: Rgb = Rgb(0x22, 0x24, 0x2b);
+const MENU: Rgb = Rgb(0x2d, 0x30, 0x3a);
 
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
@@ -39,7 +38,7 @@ fn place_of(grid: &Grid, words: &str) -> Option<(u16, u16)> {
     })
 }
 
-/// How many cells stand on herdr's popover.
+/// How many cells stand on the desktop popover.
 fn menu_cells(grid: &Grid) -> usize {
     (0..grid.height())
         .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
@@ -78,9 +77,7 @@ fn said(state: AgentState) -> Request {
     })
 }
 
-/// The window is herdr's: the foot on herdr's chrome, the file on graphite's background, a
-/// menu on herdr's popover, and an agent's spinner and its asking in the colours herdr.dev
-/// gives them.
+/// Check the desktop frame, sheet, menu and agent marks on the actual grid.
 #[test]
 #[cfg(unix)]
 fn a_dark_window_wears_herdrs_graphite() {
@@ -104,8 +101,8 @@ fn a_dark_window_wears_herdrs_graphite() {
     );
     assert_eq!(
         grid.cell(x, y).style.fg,
-        Rgb(0xee, 0xee, 0xef),
-        "herdr's words"
+        Rgb(0xe5, 0xe5, 0xed),
+        "the desktop text"
     );
 
     let before = menu_cells(&grid);
@@ -113,7 +110,7 @@ fn a_dark_window_wears_herdrs_graphite() {
     let menu = menu_cells(&screen(&app));
     assert!(
         menu > before + 200,
-        "the palette stands on herdr's popover: {menu} cells, {before} before it"
+        "the palette stands on the desktop popover: {menu} cells, {before} before it"
     );
     app.handle(cellix_input::Event::Key(cellix_input::KeyEvent {
         key: cellix_input::Key::Esc,
@@ -141,7 +138,7 @@ fn a_dark_window_wears_herdrs_graphite() {
     let braille = |c: char| ('\u{2801}'..='\u{28ff}').contains(&c);
     let spinner = mark(&grid, braille);
     let spinner = spinner.unwrap_or_else(|| panic!("no spinner on {:?}", grid.row_text(row)));
-    assert_eq!(spinner, Rgb(0x76, 0xa8, 0xff), "herdr.dev's blue");
+    assert_eq!(spinner, Rgb(0xb9, 0xa2, 0xf1), "the desktop accent");
     app.serve(said(AgentState::NeedsYou));
     let grid = screen(&app);
     let asking = mark(&grid, |c| c == '●');
@@ -159,8 +156,8 @@ fn a_dark_window_wears_herdrs_graphite() {
     let (x, y) = place_of(&grid, "Ln 1").expect("the caret's place at the foot");
     assert_eq!(
         grid.cell(x, y).style.fg,
-        Rgb(0x98, 0x99, 0x9b),
-        "herdr's muted, not the attention colour"
+        Rgb(0xa3, 0xa8, 0xb5),
+        "muted text, not the attention colour"
     );
 }
 

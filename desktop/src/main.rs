@@ -1,10 +1,13 @@
 mod alerts;
 mod bootstrap;
 mod chrome;
+mod closing;
+mod credentials;
 mod discovery;
 mod folders;
 mod graphics;
 mod launcher;
+mod machines;
 mod preferences;
 pub mod recovery;
 mod style;
@@ -26,6 +29,7 @@ fn app_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result {
+    credentials::askpass();
     if std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--version" || s == "-V")
@@ -99,6 +103,12 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
             directory,
             theme,
         },
+        Kind::Vitrine if directory.is_empty() => Profile::RemoteShell {
+            alias: b.host.clone(),
+            guest: true,
+            keepalive: Some(b.keepalive_seconds()),
+            remote: r#"exec "${SHELL:-/bin/sh}" -l"#.into(),
+        },
         Kind::Vitrine => Profile::Vitrine {
             machine: b.host.clone(),
             keepalive: b.keepalive_seconds(),
@@ -123,6 +133,7 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
 
 fn workspace_shell(b: &Bookmark) -> Option<Profile> {
     match b.kind {
+        Kind::Vitrine if b.directory.is_empty() => None,
         Kind::Local => Some(Profile::Shell {
             executable: shell(),
             directory: b.directory.clone().into(),
@@ -130,32 +141,19 @@ fn workspace_shell(b: &Bookmark) -> Option<Profile> {
         Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand => {
             let path = bootstrap::remote_path(&b.directory);
             let command = format!(r#"cd -- {path} && exec "${{SHELL:-/bin/sh}}" -l"#);
-            let (executable, args) = match b.kind {
-                Kind::Ssh | Kind::Vitrine => {
-                    let vitrine = b.kind == Kind::Vitrine;
-                    let mut args = Vec::new();
-                    let executable = if vitrine {
-                        args.extend(["ssh".into(), b.host.clone()]);
-                        bootstrap::vitrine()
-                    } else {
-                        "ssh".into()
-                    };
-                    args.push("-tt".into());
-                    if b.keepalive.is_some() {
-                        args.extend([
-                            "-o".into(),
-                            format!("ServerAliveInterval={}", b.keepalive_seconds()),
-                        ]);
-                    }
-                    if !vitrine {
-                        args.push(b.host.clone());
-                    }
-                    args.push(command);
-                    (executable, args)
-                }
-                _ => (b.host.clone().into(), vec![command]),
-            };
-            Some(Profile::Custom { executable, args })
+            if b.kind == Kind::RemoteCommand {
+                Some(Profile::Custom {
+                    executable: b.host.clone().into(),
+                    args: vec![command],
+                })
+            } else {
+                Some(Profile::RemoteShell {
+                    alias: b.host.clone(),
+                    guest: b.kind == Kind::Vitrine,
+                    keepalive: b.keepalive.map(|_| b.keepalive_seconds()),
+                    remote: command,
+                })
+            }
         }
         _ => None,
     }
@@ -171,6 +169,22 @@ struct Tab {
 }
 
 impl Tab {
+    fn tick(&mut self, ctx: &Context) {
+        self.client.tick(ctx);
+        if let Some(term) = &mut self.shell {
+            term.tick(ctx);
+            // A clean child exit finishes only the dock. The next toggle must
+            // spawn a fresh PTY rather than focus an unwritable session.
+            if term.exited_cleanly {
+                self.in_shell = false;
+                self.shell_focus = false;
+                self.shell = None;
+                self.client.focus_on_entry(true);
+                ctx.request_repaint();
+            }
+        }
+    }
+
     fn active(&mut self) -> &mut Terminal {
         if self.in_shell && self.shell_focus {
             self.shell.as_mut().unwrap_or(&mut self.client)
@@ -218,6 +232,10 @@ struct Desktop {
     current: usize,
     space: String,
     page: Page,
+    closing: closing::Closing,
+    login: credentials::Form,
+    machine: Option<Bookmark>,
+    recents: Vec<Bookmark>,
     draft: Bookmark,
     editing: Option<usize>,
     query: String,
@@ -254,6 +272,10 @@ impl Desktop {
             tabs: vec![],
             current: 0,
             page: Page::Home,
+            closing: Default::default(),
+            login: Default::default(),
+            machine: None,
+            recents: Vec::new(),
             draft: Bookmark::default(),
             editing: None,
             query: String::new(),
@@ -414,6 +436,7 @@ impl Desktop {
     }
 
     fn edit(&mut self, kind: Kind, index: Option<usize>) {
+        self.login = Default::default();
         self.editing = index;
         self.draft = index
             .map(|i| self.library.bookmarks[i].clone())
@@ -456,6 +479,7 @@ impl Desktop {
             return;
         }
         if key(desktop, Key::K) {
+            self.machine = None;
             self.query.clear();
             self.page = Page::Search;
         }
@@ -493,14 +517,19 @@ impl Desktop {
             if key(Modifiers::CTRL, Key::Backtick) {
                 self.tabs[self.current].toggle_shell();
             }
-            if key(desktop, Key::W) {
-                self.page = Page::Close;
+            if key(desktop, Key::W)
+                || (!self.tabs[self.current].shell_focus
+                    && self.tabs[self.current].client.live()
+                    && key(Modifiers::CTRL, Key::Q))
+            {
+                self.ask_close(closing::Scope::Workspace);
             }
         }
     }
 
     fn draw(&mut self, ui: &mut Ui) {
         self.running.poll();
+        self.advance_close(ui.ctx());
         let previous = (
             self.page,
             self.current,
@@ -519,6 +548,30 @@ impl Desktop {
             }
             ui.disable();
             ui.ctx().input_mut(|i| i.events.clear());
+        }
+        let modal = matches!(self.page, Page::Close | Page::Diagnostics);
+        if modal {
+            self.session_dialog(ui.ctx());
+        }
+        let dialog = matches!(self.page, Page::Close | Page::Diagnostics).then_some(self.page);
+        if dialog.is_some() {
+            self.page = Page::Session;
+        }
+        // Split panes also read raw pointer presses to transfer terminal focus.
+        // They must not receive the click that confirms or dismisses a modal.
+        let pointer = modal.then(|| {
+            ui.disable();
+            ui.set_opacity(1.);
+            ui.ctx().input_mut(|input| {
+                input.events.clear();
+                std::mem::take(&mut input.pointer)
+            })
+        });
+        if matches!(previous.0, Page::Close | Page::Diagnostics)
+            && !modal
+            && let Some(tab) = self.tabs.get_mut(self.current)
+        {
+            tab.active().focus_on_entry(true);
         }
         if self.page != Page::Session || !self.focus {
             self.chrome(ui);
@@ -581,6 +634,15 @@ impl Desktop {
                     });
             }
         });
+        if let Some(page) = dialog {
+            self.page = page;
+        }
+        if let Some(pointer) = pointer {
+            ui.ctx().input_mut(|input| input.pointer = pointer);
+        }
+        if self.page != Page::Edit {
+            self.login = Default::default();
+        }
         self.save_changes();
     }
 }
@@ -597,13 +659,17 @@ fn route_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
         else {
             continue;
         };
-        if !modifiers.ctrl || modifiers.alt || modifiers.shift != terminal {
+        if modifiers.alt || modifiers.mac_cmd {
             continue;
         }
         match key {
-            Key::C => *event = egui::Event::Copy,
-            Key::X if !terminal => *event = egui::Event::Cut,
-            Key::V => {
+            Key::C if modifiers.ctrl && modifiers.shift == terminal => *event = egui::Event::Copy,
+            Key::Insert if modifiers.ctrl && !modifiers.shift => *event = egui::Event::Copy,
+            Key::X if !terminal && modifiers.ctrl && !modifiers.shift => *event = egui::Event::Cut,
+            Key::V | Key::Insert
+                if (*key == Key::V && modifiers.ctrl)
+                    || (*key == Key::Insert && modifiers.shift && !modifiers.ctrl) =>
+            {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 *event = egui::Event::Key {
                     key: Key::V,
@@ -621,7 +687,13 @@ fn route_clipboard(ctx: &Context, raw: &mut egui::RawInput, terminal: bool) {
 impl eframe::App for Desktop {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut egui::RawInput) {
         if !cfg!(target_os = "macos") {
-            route_clipboard(ctx, raw, self.page == Page::Session);
+            let terminal = self.page == Page::Session
+                && self.picker.is_none()
+                && self
+                    .tabs
+                    .get_mut(self.current)
+                    .is_some_and(|t| !t.active().finding());
+            route_clipboard(ctx, raw, terminal);
         }
         if self.library.theme == Theme::Auto
             && raw.system_theme.is_some()
@@ -632,12 +704,15 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        for tab in &mut self.tabs {
-            tab.client.tick(ctx);
-            if let Some(term) = &mut tab.shell {
-                term.tick(ctx);
-            }
+        if !self.tabs.is_empty() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.picker = None;
+            self.ask_close(closing::Scope::Window);
         }
+        for tab in &mut self.tabs {
+            tab.tick(ctx);
+        }
+        self.dismiss_finished_shells();
         self.notify(ctx);
         self.updates.poll();
         if self.updates.busy() {

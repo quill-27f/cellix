@@ -12,6 +12,182 @@ pub fn vitrine() -> PathBuf {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Purpose {
+    Workspace {
+        keepalive: u8,
+        automatic: bool,
+        attach: bool,
+    },
+    Shell {
+        keepalive: Option<u8>,
+    },
+    Folders,
+}
+
+// All dynamic values are positional parameters. Detect the installed Vitrine's
+// capabilities in the child, outside the UI thread. A login-only transport can
+// never receive the workspace command, even when it prints a shell prompt.
+const VITRINE: &str = r#"
+set -eu
+v=$1
+machine=$2
+user=$3
+purpose=$4
+shift 4
+for remote do :; done
+clear_askpass() {
+    unset CELLIX_ASKPASS_ADDR CELLIX_ASKPASS_TOKEN SSH_ASKPASS SSH_ASKPASS_REQUIRE
+}
+probe() (
+    clear_askpass
+    "$v" "$@" </dev/null 2>/dev/null
+)
+native() {
+    clear_askpass
+    exec "$v" connect "$machine" "$@"
+}
+reach=$(probe __reach "$machine") || reach=
+case "$reach" in
+    *console=1*) console=yes ;;
+    *console=0*) console=no ;;
+    *) console=unknown ;;
+esac
+console_login() {
+    clear_askpass
+    if [ "$purpose" = workspace ]; then
+        printf '\033]777;cellix;1;console\033\\'
+        echo 'Interactive login only. Running Cellix needs remote command support.'
+    fi
+    exec "$v" console "$machine"
+}
+# The serial console is already a terminal. Never type a command (or a
+# password) at a guest login prompt. Other operations require an exec channel.
+if [ "$console" = yes ] && [ "$purpose" = shell ]; then console_login; fi
+help=$(probe connect --help) || help=
+if [ -z "$user" ]; then
+    case "$help" in
+        *--command*) native --command "$remote" ;;
+        *'[COMMAND]'*|*'<COMMAND>'*) native "$remote" ;;
+    esac
+fi
+case "$reach" in
+    *ssh=0*) ssh=no ;;
+    *ssh=1*) ssh=yes ;;
+    *) if [ -n "$help" ] && ! probe ssh --help >/dev/null; then ssh=no; else ssh=yes; fi ;;
+esac
+if [ "$purpose" = shell ] && [ "$console" = unknown ] && [ -n "$help" ]; then native; fi
+if [ "$ssh" = no ]; then
+    case "$purpose" in
+        folders|attach) echo 'This guest needs an SSH server or a command-capable Vitrine connection.' >&2; exit 69 ;;
+    esac
+    if [ "$console" = yes ]; then console_login; fi
+    if [ -n "$help" ]; then
+        clear_askpass
+        if [ "$purpose" = workspace ]; then printf '\033]777;cellix;1;console\033\\'; fi
+        native
+    fi
+    echo 'No SSH server or console is available in this guest.' >&2
+    exit 69
+fi
+if [ -n "${CELLIX_ASKPASS_TOKEN:-}" ]; then
+    # Vitrine 0.4.3 sets accept-new before our options, which OpenSSH
+    # reads first. Do not send a saved password on first contact.
+    id=$(probe inspect --json "$machine" |
+        /usr/bin/plutil -extract id raw -o - - 2>/dev/null |
+        tr '[:upper:]' '[:lower:]') || id=
+    case "$id" in ''|*[!a-z0-9._-]*) id= ;; esac
+    if [ -z "$id" ] || ! /usr/bin/ssh-keygen -F "vitrine-$id" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
+        clear_askpass
+        case "$purpose" in folders|attach) set -- -o BatchMode=yes "$@" ;; esac
+    fi
+fi
+if [ -n "$user" ]; then exec "$v" ssh -l "$user" "$machine" "$@"; fi
+exec "$v" ssh "$machine" "$@"
+"#;
+
+pub fn transport(
+    alias: &str,
+    guest: bool,
+    purpose: Purpose,
+    remote: &str,
+) -> Option<std::process::Command> {
+    transport_via(alias, guest, purpose, remote, &vitrine())
+}
+
+fn transport_via(
+    alias: &str,
+    guest: bool,
+    purpose: Purpose,
+    remote: &str,
+    program: &std::path::Path,
+) -> Option<std::process::Command> {
+    use std::process::Command;
+    let valid = |s: &str| !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control);
+    if !valid(alias) {
+        return None;
+    }
+    let (mode, keepalive, batch) = match purpose {
+        Purpose::Workspace {
+            keepalive,
+            automatic,
+            attach,
+        } => (
+            if attach { "attach" } else { "workspace" },
+            Some(keepalive),
+            automatic,
+        ),
+        Purpose::Shell { keepalive } => ("shell", keepalive, false),
+        Purpose::Folders => ("folders", None, true),
+    };
+    let mut cmd = if guest {
+        let (machine, user) = crate::credentials::vitrine_target(alias);
+        if !valid(machine) || user.is_some_and(|s| !valid(s)) {
+            return None;
+        }
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", VITRINE, "cellix-vitrine"])
+            .arg(program)
+            .args([machine, user.unwrap_or(""), mode]);
+        cmd
+    } else {
+        if !alias
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:@%+[]".contains(&c))
+        {
+            return None;
+        }
+        Command::new("ssh")
+    };
+    if matches!(purpose, Purpose::Folders) {
+        cmd.args(["-T", "-o", "ConnectTimeout=8"]);
+    } else {
+        cmd.arg("-tt");
+        if let Some(seconds) = keepalive {
+            cmd.args([
+                "-o",
+                &format!("ServerAliveInterval={seconds}"),
+                "-o",
+                "ServerAliveCountMax=3",
+                "-o",
+                "ConnectTimeout=10",
+            ]);
+        }
+    }
+    let saved = crate::credentials::ssh(&mut cmd, alias, guest);
+    if batch && !saved {
+        cmd.args(["-o", "BatchMode=yes"]);
+    }
+    if batch || saved {
+        cmd.args(["-o", "StrictHostKeyChecking=yes"]);
+    }
+    if !guest {
+        cmd.arg(alias);
+    }
+    cmd.arg(remote);
+    Some(cmd)
+}
+
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -110,6 +286,109 @@ pub(crate) mod tests {
         let path = root.join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn vitrine_routes_remote_commands_and_never_types_into_a_console() {
+        let root = tempfile::tempdir().unwrap();
+        let executable_path = root.path().join("vitrine");
+        executable(
+            root.path(),
+            "vitrine",
+            r#"
+case "$1 $2" in
+    "connect --help")
+        [ -z "$CELLIX_ASKPASS_TOKEN" ] || exit 92
+        case "$TEST_ROUTE" in
+            native) echo 'connect MACHINE --command COMMAND' ;;
+            login) echo 'connect MACHINE' ;;
+            *) exit 2 ;;
+        esac
+        exit ;;
+    "__reach "*) case "$TEST_ROUTE" in
+        login) echo 'ssh=0 console=0' ;;
+        console) echo 'ssh=0 console=1' ;;
+        old|native) echo 'ssh=1 console=0' ;;
+        *) echo 'ssh=1 console=1' ;;
+        esac
+        exit ;;
+    "inspect --json") exit 2 ;;
+esac
+[ -z "$CELLIX_ASKPASS_TOKEN" ] || exit 93
+printf '<%s>' "$@"
+"#,
+        );
+        let machine = "Fedora Dev $(false)";
+        let remote = r#"exec sh -c 'printf %s "$1"' sh 'quoted path'"#;
+        let run = |route: &str, alias: &str, purpose: Purpose| {
+            let output = transport_via(alias, true, purpose, remote, &executable_path)
+                .unwrap()
+                .env("TEST_ROUTE", route)
+                .env("CELLIX_ASKPASS_TOKEN", "test-token")
+                .output()
+                .unwrap();
+            (
+                output.status.code(),
+                String::from_utf8(output.stdout).unwrap(),
+            )
+        };
+        let open = Purpose::Workspace {
+            keepalive: 15,
+            automatic: false,
+            attach: false,
+        };
+        let shell = Purpose::Shell { keepalive: None };
+        for purpose in [open, shell, Purpose::Folders] {
+            let (status, words) = run("native", machine, purpose);
+            assert_eq!(status, Some(0));
+            assert_eq!(words, format!("<connect><{machine}><--command><{remote}>"));
+            let (status, words) = run("old", &format!("dev@{machine}"), purpose);
+            assert_eq!(status, Some(0));
+            assert!(
+                words.starts_with("<ssh><-l><dev><Fedora Dev $(false)>"),
+                "{words}"
+            );
+            assert!(words.ends_with(&format!("<{remote}>")));
+            if matches!(purpose, Purpose::Folders) {
+                assert!(words.contains("<-T>") && words.contains("<BatchMode=yes>"));
+            } else {
+                assert!(words.contains("<-tt>"));
+            }
+        }
+        // Both channels are reachable. A saved SSH username must not override
+        // console preference, or leak a command/token into the interactive PTY.
+        for alias in [machine, &format!("dev@{machine}")] {
+            let (status, words) = run("both", alias, shell);
+            assert_eq!(status, Some(0));
+            assert_eq!(words, format!("<console><{machine}>"));
+            for purpose in [open, Purpose::Folders] {
+                let (status, words) = run("both", alias, purpose);
+                assert_eq!(status, Some(0));
+                assert!(words.starts_with("<ssh>") && words.ends_with(&format!("<{remote}>")));
+            }
+        }
+        for (route, verb) in [("console", "console"), ("login", "connect")] {
+            for purpose in [open, shell] {
+                let (status, words) = run(route, machine, purpose);
+                assert_eq!(status, Some(0));
+                assert!(words.ends_with(&format!("<{verb}><{machine}>")));
+                assert!(!words.contains(remote));
+            }
+            assert_eq!(run(route, machine, Purpose::Folders).0, Some(69));
+            assert_eq!(
+                run(
+                    route,
+                    machine,
+                    Purpose::Workspace {
+                        keepalive: 15,
+                        automatic: true,
+                        attach: true
+                    }
+                )
+                .0,
+                Some(69)
+            );
+        }
     }
 
     const VERSION: &str = env!("CARGO_PKG_VERSION");

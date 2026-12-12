@@ -224,7 +224,7 @@ fn a_problems_row_names_its_line() {
         .expect("the problem's row");
     let text = grid.row_text(row);
     assert!(
-        text.contains("⚠ Ln 2  unused parameter"),
+        text.contains("⚠  Ln 2  unused parameter"),
         "its line, named, and a warning by shape: {text}"
     );
     let row = (0..grid.height())
@@ -232,7 +232,7 @@ fn a_problems_row_names_its_line() {
         .expect("the error's row");
     let text = grid.row_text(row);
     assert!(
-        text.contains("⊗ Ln 4  undeclared count"),
+        text.contains("⊗  Ln 4  undeclared count"),
         "an error by shape: {text}"
     );
 }

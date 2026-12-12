@@ -45,7 +45,7 @@ pub fn install(ctx: &Context) {
             ] {
                 s.text_styles.insert(style, FontId::proportional(size));
             }
-            s.spacing.button_padding = egui::vec2(11., 6.);
+            s.spacing.button_padding = egui::vec2(12., 6.);
             s.spacing.item_spacing = egui::vec2(8., 7.);
             s.spacing.text_edit_width = 360.;
             let v = &mut s.visuals;

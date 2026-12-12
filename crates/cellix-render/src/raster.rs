@@ -263,8 +263,9 @@ pub(crate) fn emoji_font() -> Option<&'static (String, fontdb::Source)> {
 /// How dark a floating panel's shadow is at its edge, out of 255.
 const DARK_SHADOW: f32 = 110.0;
 const LIGHT_SHADOW: f32 = 38.0;
-/// Interface text is drawn at this size relative to the row height: 13 pt in a terminal set
-/// to 14 pt, whose row is 18.5 pt, which is the size VS Code sets its own words at.
+/// A 13 pt Inter body on an 18.5 pt reference line. The same ratio governs
+/// text shaping, painting and the size cap for JetBrains Mono in PTYs and files.
+/// A taller row adds vertical padding without enlarging its type.
 pub const INTERFACE_SIZE: f32 = 0.70;
 /// Cached text lines before the cache is dropped, so a long session can't grow it forever.
 const MAX_TEXT_MASKS: usize = 4096;

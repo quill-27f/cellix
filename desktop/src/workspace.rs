@@ -1,6 +1,97 @@
 use super::*;
 use egui::{Frame, RichText, Sense, Stroke, UiBuilder, vec2};
 
+// Only the close affordance hides the dock. Its background focuses the shell.
+fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> bool {
+    use egui::{Align2, FontId, Rect};
+    let painter = ui.painter_at(bar);
+    let muted = ui.visuals().weak_text_color();
+    let ink = if active {
+        ui.visuals().hyperlink_color
+    } else {
+        muted
+    };
+    painter.rect_filled(bar, 0., ui.visuals().window_fill);
+    painter.hline(
+        bar.x_range(),
+        bar.top(),
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
+    let icon = bar.left_center() + vec2(12., 0.);
+    painter.line(
+        vec![
+            icon + vec2(0., -5.),
+            icon + vec2(5., 0.),
+            icon + vec2(0., 5.),
+        ],
+        Stroke::new(1.6, ink),
+    );
+    painter.line_segment(
+        [icon + vec2(6., 5.), icon + vec2(13., 5.)],
+        Stroke::new(1.6, ink),
+    );
+    let close = Rect::from_center_size(bar.right_center() - vec2(18., 0.), vec2(26., 26.));
+    let button = ui
+        .interact(close, ui.scope_id().with("hide-dock"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Hide terminal · Ctrl + `");
+    button.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Hide terminal")
+    });
+    if button.hovered() {
+        painter.rect_filled(close, 5., ui.visuals().widgets.hovered.bg_fill);
+    }
+    for direction in [-1., 1.] {
+        let d = vec2(4.5, 4.5 * direction);
+        painter.line_segment(
+            [close.center() - d, close.center() + d],
+            Stroke::new(
+                1.5,
+                if button.hovered() {
+                    ui.visuals().text_color()
+                } else {
+                    muted
+                },
+            ),
+        );
+    }
+    let mut label = bar;
+    label.max.x = close.left() - 8.;
+    if bar.width() > 320. {
+        let hint = painter.text(
+            label.right_center(),
+            Align2::RIGHT_CENTER,
+            "Ctrl + `",
+            FontId::proportional(11.5),
+            muted,
+        );
+        label.max.x = hint.left() - 12.;
+    }
+    let p = painter.with_clip_rect(label);
+    let title = p.text(
+        icon + vec2(22., 0.),
+        Align2::LEFT_CENTER,
+        "Terminal",
+        FontId::proportional(13.),
+        ui.visuals().text_color(),
+    );
+    if active {
+        p.hline(
+            bar.left() + 10. ..=title.right() + 8.,
+            bar.bottom() - 1.,
+            Stroke::new(2., ink),
+        );
+    }
+    p.text(
+        title.right_center() + vec2(13., 0.),
+        Align2::LEFT_CENTER,
+        entry.destination(),
+        FontId::proportional(12.),
+        muted,
+    );
+    button.clicked()
+}
+
 impl Desktop {
     pub(super) fn toggle_split(&mut self) {
         self.tabs[self.current].active().focus_on_entry(true);
@@ -17,57 +108,45 @@ impl Desktop {
 
     fn pane(&mut self, ui: &mut Ui, i: usize, size: f32) {
         let tab = &mut self.tabs[i];
-        if tab.in_shell && tab.shell.is_some() && ui.available_height() > 265. {
+        let active = self.current == i && ui.is_enabled();
+        if tab.in_shell && tab.shell.is_some() && ui.available_height() > 200. {
             let outer = ui.available_rect_before_wrap();
-            let top = outer.bottom() - (outer.height() * 0.32).max(130.);
+            let top = outer.bottom() - (outer.height() * 0.32).max(108.);
             let mut editor = outer;
             editor.max.y = top;
             let mut shell = outer;
-            shell.min.y = top + 28.;
+            shell.min.y = top + 32.;
             let mut bar = outer;
             bar.min.y = top;
             bar.max.y = shell.top();
-            let response = ui.interact(bar, ui.scope_id().with("terminal-dock"), Sense::click());
-            if ui.input(|k| {
-                k.pointer.any_pressed()
-                    && k.pointer.interact_pos().is_some_and(|p| outer.contains(p))
-            }) {
-                tab.shell_focus =
-                    ui.input(|k| k.pointer.interact_pos().is_some_and(|p| p.y >= top));
+            if active
+                && let Some(pos) = ui.input(|k| {
+                    k.pointer
+                        .any_pressed()
+                        .then(|| k.pointer.interact_pos())
+                        .flatten()
+                })
+                && outer.contains(pos)
+            {
+                tab.shell_focus = pos.y >= top;
             }
-            ui.painter().rect_filled(bar, 0., ui.visuals().window_fill);
-            ui.painter().text(
-                bar.left_center() + vec2(12., 0.),
-                egui::Align2::LEFT_CENTER,
-                format!("{} terminal", tab.entry.destination()),
-                egui::FontId::proportional(12.),
-                ui.visuals().text_color(),
-            );
-            ui.painter().text(
-                bar.right_center() - vec2(12., 0.),
-                egui::Align2::RIGHT_CENTER,
-                "Ctrl + `     ×",
-                egui::FontId::proportional(12.),
-                ui.visuals().weak_text_color(),
-            );
-            if response.clicked() {
+            if dock_header(ui, bar, &tab.entry, active && tab.shell_focus) {
                 tab.toggle_shell();
+            } else {
+                for (r, terminal, is_shell) in [
+                    (editor, &mut tab.client, false),
+                    (shell, tab.shell.as_mut().unwrap(), true),
+                ] {
+                    let mut child = ui.new_child(UiBuilder::new().id_salt(is_shell).max_rect(r));
+                    child.set_clip_rect(r);
+                    terminal.focus_on_entry(active && tab.shell_focus == is_shell);
+                    terminal.show(&mut child, size);
+                }
                 return;
             }
-            for (r, terminal, is_shell) in [
-                (editor, &mut tab.client, false),
-                (shell, tab.shell.as_mut().unwrap(), true),
-            ] {
-                let mut child = ui.new_child(UiBuilder::new().id_salt(is_shell).max_rect(r));
-                child.set_clip_rect(r);
-                if self.current != i || tab.shell_focus != is_shell {
-                    terminal.focus_on_entry(false);
-                }
-                terminal.show(&mut child, size);
-            }
-            return;
         }
         let terminal = tab.active();
+        terminal.focus_on_entry(active);
         let state = terminal.label();
         if !terminal.live() && state != "Connected" {
             let warning = if ui.visuals().dark_mode {
@@ -148,18 +227,13 @@ impl Desktop {
         let mut right = rect;
         right.min[axis] = pos + 3.;
         for (i, pane) in [(a, left), (b, right)] {
-            if ui.input(|k| {
-                k.pointer.any_pressed()
-                    && k.pointer.interact_pos().is_some_and(|p| pane.contains(p))
-            }) {
+            if ui.is_enabled()
+                && ui.input(|k| {
+                    k.pointer.any_pressed()
+                        && k.pointer.interact_pos().is_some_and(|p| pane.contains(p))
+                })
+            {
                 self.current = i;
-            }
-        }
-        for i in [a, b] {
-            if self.current != i {
-                self.tabs[i].active().focus_on_entry(false);
-            } else if ui.input(|k| k.pointer.any_pressed()) {
-                self.tabs[i].active().focus_on_entry(true);
                 self.space = self.tabs[i].entry.space.clone();
             }
         }
@@ -375,4 +449,108 @@ fn typing_in_a_split_only_reaches_the_selected_shell() {
     }
     app.toggle_split();
     assert!(app.split.is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn dock_focus_survives_widget_changes_and_only_the_close_icon_hides_it() {
+    use egui::{Event, PointerButton, RawInput, Rect, pos2};
+    let root = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(root.path().join("settings.json"), &ctx).unwrap();
+    let shell = |name: &str| {
+        let directory = root.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        Terminal::new(
+            Profile::Shell {
+                executable: "/bin/sh".into(),
+                directory,
+            },
+            None,
+        )
+    };
+    app.tabs.push(Tab {
+        entry: Bookmark {
+            name: "Editor".into(),
+            space: "Work".into(),
+            directory: root.path().display().to_string(),
+            ..Default::default()
+        },
+        client: shell("editor"),
+        shell: Some(shell("dock")),
+        in_shell: true,
+        shell_focus: true,
+        disconnected: false,
+    });
+    let frame = |app: &mut Desktop, events| {
+        app.tabs[0].client.tick(&ctx);
+        app.tabs[0].shell.as_mut().unwrap().tick(&ctx);
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280., 720.))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.workspace(ui, 15.),
+        );
+        out.textures_delta.clear();
+    };
+    let click = |app: &mut Desktop, pos| {
+        for pressed in [true, false] {
+            frame(
+                app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    };
+    let paste = |app: &mut Desktop, value: &str| {
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("previous-dialog")));
+        frame(
+            app,
+            vec![
+                Event::Paste(format!("echo {value} >> input")),
+                Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    };
+    frame(&mut app, vec![]);
+    click(&mut app, pos2(115., 140.));
+    paste(&mut app, "first");
+    click(&mut app, pos2(85., 506.));
+    assert!(app.tabs[0].in_shell && app.tabs[0].shell_focus);
+    paste(&mut app, "second");
+    click(&mut app, pos2(1262., 506.));
+    assert!(!app.tabs[0].in_shell);
+    paste(&mut app, "third");
+    for _ in 0..150 {
+        if std::fs::read_to_string(root.path().join("editor/input"))
+            .is_ok_and(|s| s.contains("third"))
+            && root.path().join("dock/input").is_file()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("editor/input")).unwrap(),
+        "first\nthird\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("dock/input")).unwrap(),
+        "second\n"
+    );
 }

@@ -69,33 +69,21 @@ printf "\000""#;
         bootstrap::remote_path(&machine.directory)
     );
     let mut cmd = match machine.kind {
-        Kind::Ssh | Kind::Vitrine => {
-            let mut ssh = if machine.kind == Kind::Vitrine {
-                let mut cmd = Command::new(bootstrap::vitrine());
-                cmd.args(["ssh", &machine.host]);
-                cmd
-            } else {
-                Command::new("ssh")
-            };
-            ssh.args([
-                "-T",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "ConnectTimeout=8",
-            ]);
-            if machine.kind == Kind::Ssh {
-                ssh.arg(&machine.host);
-            }
-            ssh
+        Kind::Ssh | Kind::Vitrine => bootstrap::transport(
+            &machine.host,
+            machine.kind == Kind::Vitrine,
+            bootstrap::Purpose::Folders,
+            &script,
+        )
+        .ok_or(LOGIN)?,
+        Kind::RemoteCommand => {
+            let mut command = Command::new(&machine.host);
+            command.arg(script);
+            command
         }
-        Kind::RemoteCommand => Command::new(&machine.host),
         _ => return Err("This command does not support workspace folders.".into()),
     };
-    cmd.arg(script)
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     Ok(cmd)
@@ -164,6 +152,9 @@ fn remote_listing(machine: &Bookmark, cancel: &AtomicBool) -> ResultList {
             result = rx.try_recv().ok();
         }
         match child.try_wait() {
+            Ok(Some(status)) if machine.kind == Kind::Vitrine && status.code() == Some(69) => {
+                return Err("Enable SSH in this guest to browse folders. Open the machine for interactive sign-in.".into());
+            }
             Ok(Some(status)) if status.code() == Some(44) => {
                 return Err("Folder not found or permission denied.".into());
             }

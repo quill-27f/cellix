@@ -392,11 +392,10 @@ pub fn row_button_foot_lift(measure: &dyn Measure) -> f32 {
 /// which holds an icon of 16 pt and a letter's tail. A menu's and a palette's are this.
 pub const BAND_HEIGHT: f32 = 0.92;
 
-/// Columns of air either side of a button's words inside its chip, where text is drawn in
-/// pixels: a cell and a half, about 13 px.
-pub const BUTTON_ROOM: f32 = 1.5;
-/// The size a button's words are set at, of the interface font's.
-pub const BUTTON_TEXT: u8 = 90;
+/// Desktop gives buttons 12 pt of horizontal padding on its 8 pt column.
+/// Retain that proportion as the interface scales, including fractional widths.
+pub const BUTTON_ROOM: f32 = 12.0 / 8.0;
+pub use cellix_render::BUTTON_TEXT;
 
 /// The cells a button takes. Where every letter is a cell that's its words between
 /// brackets, which say it's a button where no chip can be drawn. In pixels it's as many
@@ -428,6 +427,29 @@ pub fn button_width(label: &str, measure: &dyn Measure) -> u16 {
 mod tests {
     use super::*;
     use cellix_render::{CellMeasure, FontMeasure};
+
+    #[test]
+    fn desktop_type_icons_and_button_padding_follow_the_same_zoom() {
+        for zoom in [0.8_f32, 1.0, 1.5, 2.0] {
+            let line = 18.5 * zoom;
+            let col = 8.0 * zoom;
+            for (actual, expected) in [
+                (cellix_render::INTERFACE_SIZE * line, 13.0),
+                (cellix_render::SMALL_GLYPH * line, 13.0),
+                (cellix_render::GLYPH * line, 16.0),
+                (BUTTON_ROOM * col, 12.0),
+            ] {
+                assert!((actual - expected * zoom).abs() < 0.1 * zoom);
+            }
+            let m = FontMeasure::new((col * 2.0).round() as usize, (line * 2.0).round() as usize);
+            let font = Font {
+                size: BUTTON_TEXT,
+                ..Font::default()
+            };
+            let room = f32::from(button_width("Open", &m)) - m.width("Open", font);
+            assert!((2.0 * BUTTON_ROOM..2.0 * BUTTON_ROOM + 1.0).contains(&room));
+        }
+    }
 
     #[test]
     fn a_button_keeps_the_same_room_whatever_its_words() {

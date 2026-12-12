@@ -103,7 +103,7 @@ fn shifted(color: Rgb, by: (i16, i16, i16)) -> Rgb {
 }
 
 /// VS Code's Modern themes, since that's the look people already know. Surfaces are quiet
-/// and the blue is kept for what's active.
+/// and the accent is kept for what's active.
 impl Theme {
     /// Text a tracked change adds: dark, the green of what's added.
     pub fn inserted(&self) -> Rgb {
@@ -219,7 +219,11 @@ impl Theme {
         let mut side = *self;
         side.sidebar.bg = now;
         side.row_hover = shifted(self.row_hover, by);
-        side.row_active = shifted(self.row_active, by);
+        side.row_active = if self.is_light() {
+            shifted(self.row_active, by)
+        } else {
+            mix(now, self.accent, 0.27)
+        };
         side
     }
 
@@ -273,13 +277,8 @@ impl Theme {
         u16::from(r) + u16::from(g) + u16::from(b) > 3 * 128
     }
 
-    /// Moves every surface by the same amount, so the panels keep their distance from the
-    /// terminal's background. The frame sits exactly on it, light or dark, so the window's
-    /// padding, which is the terminal's background, can't show as a seam around the rail and
-    /// the status bar. Light, that puts the rest a step or two paler than Latte on a Latte
-    /// terminal; the seam was the worse of the two (decided with the user on 2026-11-09).
-    /// Text colours stay, but in the dark theme the quiet ones on a ground that came up toward
-    /// them are brought toward the words' own colour until they read as well as they did.
+    /// Match the host frame so its window padding meets the rail without a seam.
+    /// Dark surfaces shift together. Light sheets and menus stay white.
     pub fn on_background(mut self, background: Rgb) -> Self {
         let base = self.activity.bg;
         let by = (
@@ -287,7 +286,13 @@ impl Theme {
             i16::from(background.1) - i16::from(base.1),
             i16::from(background.2) - i16::from(base.2),
         );
-        let dark = !self.is_light();
+        if self.is_light() {
+            // Light sheets and menus stay white against the host frame.
+            self.activity.bg = background;
+            self.status.bg = background;
+            self.workspaces.bg = background;
+            return self;
+        }
         // The rail and the status bar are the terminal's own colour, so its window padding
         // can't show as a seam around them.
         let (text_was, sidebar_was, popup_was) = (self.text.bg, self.sidebar.bg, self.popup);
@@ -343,13 +348,8 @@ impl Theme {
         ] {
             *color = shifted(*color, on_popup);
         }
-        // Dark, herdr's frame is darker than most terminals, so the sheets come well up from
-        // where they were: the washes on them come with them, or an added line would be
-        // darker than the sheet it's on, and quiet words keep the contrast they had on their
-        // own ground. The light theme's stay where Latte has them.
-        if !dark {
-            return self;
-        }
+        // A brighter host frame also raises the sheets. Move the washes by
+        // the same amount, then restore the contrast of muted text.
         for color in [
             &mut self.selection,
             &mut self.found,
@@ -432,7 +432,7 @@ impl Theme {
     }
 
     /// Words that are read but are the least of what's there, as a card's Edit and Delete.
-    /// Dark, the quiet words' colour, herdr's muted. Light, Latte's subtext0, #6c6f85, 4.9 to
+    /// Dark, the quiet words' colour, muted text. Light, Latte's subtext0, #6c6f85, 4.9 to
     /// 1 on white: the light theme's quiet words are all but its text's colour (1.1 to 1), and
     /// Edit and Delete in them (#53566f) read as body text where dark's read as quiet.
     pub fn secondary_words(&self) -> Rgb {
@@ -485,21 +485,19 @@ impl Theme {
         }
     }
 
-    /// Catppuccin Latte's surfaces: the editor on base, the sidebars on mantle, the frame on
-    /// crust, and menus white. Its text and code colours are deepened until each reads at
-    /// 4.5 to 1 on those surfaces, which Latte's own green, yellow and blue don't.
+    /// Desktop light palette with darkened Latte syntax colours for contrast.
     fn light() -> Self {
-        let text = Rgb(0x4C, 0x4F, 0x69);
-        let second = Rgb(0x53, 0x56, 0x6F);
-        let third = Rgb(0x5C, 0x5F, 0x77);
-        let base = Rgb(0xEF, 0xF1, 0xF5);
-        let mantle = Rgb(0xE6, 0xE9, 0xEF);
-        let crust = Rgb(0xDC, 0xE0, 0xE8);
-        let surface0 = Rgb(0xCC, 0xD0, 0xDA);
+        let text = Rgb(0x22, 0x25, 0x36);
+        let second = Rgb(0x59, 0x60, 0x74);
+        let third = Rgb(0x59, 0x60, 0x74);
+        let base = Rgb(0xff, 0xff, 0xff);
+        let mantle = Rgb(0xeb, 0xea, 0xf8);
+        let crust = Rgb(0xf6, 0xf7, 0xfb);
+        let surface0 = Rgb(0xc9, 0xcc, 0xd8);
         let surface1 = Rgb(0xBC, 0xC0, 0xCC);
         let overlay0 = Rgb(0x9C, 0xA0, 0xB0);
         let overlay2 = Rgb(0x7C, 0x7F, 0x93);
-        let blue = Rgb(0x1A, 0x5A, 0xE0);
+        let accent = Rgb(0x68, 0x44, 0xaf);
         let mauve = Rgb(0x7C, 0x3A, 0xED);
         let green = Rgb(0x1F, 0x7A, 0x1A);
         // Washes keep Latte's own green, yellow and red: they sit behind text, not as it.
@@ -511,7 +509,7 @@ impl Theme {
         let red = Rgb(0xC2, 0x0E, 0x35);
         let lavender = Rgb(0x72, 0x87, 0xFD);
         let white = Rgb(0xFF, 0xFF, 0xFF);
-        let chosen = Rgb(0xC8, 0xD6, 0xF8);
+        let chosen = Rgb(0xe3, 0xda, 0xf8);
         Self {
             text: style(text, base),
             // The side pane is a sheet as the file is, and so is the ground of every tab.
@@ -520,21 +518,21 @@ impl Theme {
             bar: style(text, mantle),
             tab: style(second, base),
             tab_active: style(text, base),
-            gutter: style(third, base),
+            gutter: style(Rgb(0x62, 0x68, 0x7b), base),
             selection: chosen,
             found: mix(base, wash_yellow, 0.3),
             row_hover: mantle,
             page_hover: mantle,
             popup_hover: mantle,
             row_active: chosen,
-            accent: blue,
-            tint: mix(base, blue, 0.13),
+            accent,
+            tint: mix(base, accent, 0.13),
             accept_tint: mix(base, wash_green, 0.15),
             attention: peach,
             keyword: mauve,
             string: green,
             comment: third,
-            function: blue,
+            function: accent,
             kind: amber,
             number: peach,
             added: mix(base, wash_green, 0.15),
@@ -562,7 +560,7 @@ impl Theme {
             // The page's edge on the light sheet: 2.6 to 1 on white, where the border was
             // 1.35 and the page had no clear edge.
             page_edge: overlay0,
-            focus: blue,
+            focus: accent,
             popup: white,
             popup_dim: second,
             disabled: overlay0,
@@ -572,8 +570,8 @@ impl Theme {
             // Raised cards and chips stand at 3.6 to 1 on white, where the line's 2.2 made
             // them depend on their words to read as layers.
             popup_border: overlay2,
-            pick: mix(white, blue, 0.16),
-            button: blue,
+            pick: mix(white, accent, 0.16),
+            button: accent,
             button_text: white,
         }
     }
@@ -632,7 +630,7 @@ impl Theme {
     /// A button that isn't the main one, as a wash over whatever's behind it.
     pub fn quiet_button(&self, behind: Rgb) -> Rgb {
         // Dark, about herdr's raised, white at 9% over graphite's sheet (#2c2e31): the 14 of
-        // the blue-grey theme before it left a button on the sheet dimmer than a picked row
+        // the accent-grey theme before it left a button on the sheet dimmer than a picked row
         // beside it, and its hover hard to see. Light grounds need a deeper wash to read as a
         // button at all: Latte's base and a 14 step apart are 1.14:1, under the 1.3:1 a quiet
         // button needs.
@@ -659,30 +657,19 @@ impl Theme {
 }
 
 impl Default for Theme {
-    /// The dark theme: herdr's graphite, the default dark look of herdr's desktop app, from
-    /// herdr-app's `settings.rs` and checked against herdr.dev. Two surfaces, the frame and the
-    /// sheet, with what's raised over them; three weights of text; one blue; herdr's colours for
-    /// meaning and Catppuccin Mocha's for code.
+    /// Desktop dark palette with Mocha syntax colours.
     fn default() -> Self {
-        // herdr's chrome (its sidebar, tab strip and status bar): the sheet 32% toward black.
-        let frame = Rgb(0x10, 0x11, 0x14);
-        // herdr's canvas, between its panes: 16% toward black.
-        let panel = Rgb(0x13, 0x15, 0x18);
-        // Graphite's background, what herdr's panes stand on.
-        let sheet = Rgb(0x17, 0x19, 0x1d);
-        // herdr's popover, a menu's ground: 6% toward white.
-        let raised = Rgb(0x25, 0x27, 0x2b);
-        // A text box is sunk a step under the frame, as it was before herdr's colours.
-        let sunk = Rgb(0x0d, 0x0e, 0x11);
-        let text = Rgb(0xee, 0xee, 0xef);
-        // herdr's muted. Its dim, 0.38 of the way, is 3.3 to 1 on the sheet, so what has to be
-        // read is a little brighter, and dim is for what can't be done.
-        let second = mix(sheet, text, 0.6);
-        let third = mix(sheet, text, 0.55);
+        let frame = Rgb(0x17, 0x19, 0x1e);
+        let panel = Rgb(0x28, 0x2a, 0x32);
+        let sheet = Rgb(0x22, 0x24, 0x2b);
+        let raised = Rgb(0x2d, 0x30, 0x3a);
+        let sunk = Rgb(0x13, 0x15, 0x1a);
+        let text = Rgb(0xe5, 0xe5, 0xed);
+        let second = Rgb(0xa3, 0xa8, 0xb5);
+        let third = second;
         let dim = mix(sheet, text, 0.38);
-        // The site's blue for what's active; the code's accent rings what has focus.
-        let blue = Rgb(0x76, 0xa8, 0xff);
-        let ring = Rgb(0x96, 0xb2, 0xd7);
+        let accent = Rgb(0xb9, 0xa2, 0xf1);
+        let ring = accent;
         // Meaning: done and added, herdr's blocked for what needs you, graphite's yellow and
         // red for what changed and what's removed or failed.
         let green = Rgb(0x4c, 0xc4, 0x8c);
@@ -694,13 +681,10 @@ impl Default for Theme {
         let leaf = Rgb(166, 227, 161);
         let straw = Rgb(249, 226, 175);
         let peach = Rgb(250, 179, 135);
-        // herdr lays white over whatever is under it, at these strengths of 255.
         let white = Rgb(255, 255, 255);
         let hover = |ground: Rgb| mix(ground, white, 14.0 / 255.0);
-        // What's picked is the blue over its ground, as herdr.dev's picked rows are: one kind
-        // of picked, in every list, palette and menu and behind a commented span. herdr's
-        // white at 9% was 1.10 to 1 from a hover and read as one beside it.
-        let picked = |ground: Rgb| mix(ground, blue, 0.16);
+        // Keep the lavender selection distinguishable from the white hover wash.
+        let picked = |ground: Rgb| mix(ground, accent, 0.27);
         let hairline = |ground: Rgb| mix(ground, white, 24.0 / 255.0);
         let strong = |ground: Rgb| mix(ground, white, 36.0 / 255.0);
         Self {
@@ -711,23 +695,23 @@ impl Default for Theme {
             bar: style(text, panel),
             tab: style(second, sheet),
             tab_active: style(text, sheet),
-            gutter: style(third, sheet),
-            selection: Rgb(0x39, 0x44, 0x54),
+            gutter: style(Rgb(0x98, 0x9e, 0xae), sheet),
+            selection: Rgb(0x54, 0x48, 0x6b),
             // The yellow at 28%, 1.9 to 1 on the sheet: at 18% it was 1.48, too faint to find.
-            // The match Find is on is the blue, with a ring round it (`current_match`).
+            // The match Find is on is the accent, with a ring round it (`current_match`).
             found: mix(sheet, yellow, 0.28),
             row_hover: hover(sheet),
             page_hover: hover(sheet),
             popup_hover: hover(raised),
             row_active: picked(sheet),
-            accent: blue,
+            accent,
             tint: picked(sheet),
             accept_tint: mix(sheet, green, 0.15),
             attention: blocked,
             keyword: mauve,
             string: leaf,
             comment: third,
-            function: blue,
+            function: accent,
             kind: straw,
             number: peach,
             // Stronger than herdr's 9% washes, which read as grey: a line added has to read
@@ -736,7 +720,7 @@ impl Default for Theme {
             removed: mix(sheet, blocked, 0.2),
             added_word: mix(sheet, green, 0.36),
             removed_word: mix(sheet, blocked, 0.36),
-            moved: mix(sheet, blue, 0.1),
+            moved: mix(sheet, accent, 0.1),
             activity: style(third, frame),
             status: style(second, frame),
             workspaces: style(second, frame),
@@ -751,22 +735,19 @@ impl Default for Theme {
             git_added: green,
             input: sunk,
             find_match: mix(sheet, yellow, 0.45),
-            // A page's code block is sunk to the frame's depth.
-            code_bg: frame,
+            // Keep inline code between the sheet and the frame, including on cards.
+            code_bg: mix(frame, sheet, 0.4),
             minimap_view: strong(sheet),
-            border: hairline(sheet),
+            border: Rgb(0x34, 0x37, 0x41),
             page_edge: strong(sheet),
             focus: ring,
             popup: raised,
             popup_dim: second,
             disabled: dim,
-            // herdr's dim is 3.49 to 1 on the frame, which the sidebar stands on: there, but
-            // not so quiet that a gitignored name can't be read.
             ignored: readable(dim, frame, 4.5),
             popup_border: hairline(raised),
             pick: picked(raised),
-            button: blue,
-            // herdr writes on its blue in the sheet's colour.
+            button: accent,
             button_text: sheet,
         }
     }
@@ -821,13 +802,11 @@ pub(crate) fn contrast(a: Rgb, b: Rgb) -> f32 {
 mod tests {
     use super::*;
 
-    /// Light is Catppuccin Latte's surfaces: base, mantle and crust for the editor, the
-    /// sidebars and the frame, and menus white. Its code colours are Latte's hues deepened,
-    /// since Latte's own green is 3 to 1 on base and its yellow less.
+    /// Desktop light surfaces retain the contrast of the original syntax palette.
     #[test]
     fn the_light_theme_is_catppuccin_latte() {
         let latte = Theme::named(Some("light"));
-        assert_eq!(latte.text.bg, Rgb(0xEF, 0xF1, 0xF5), "base");
+        assert_eq!(latte.text.bg, Rgb(0xff, 0xff, 0xff), "base");
         assert_eq!(
             latte.sidebar.bg, latte.text.bg,
             "the side pane is a sheet too"
@@ -837,9 +816,9 @@ mod tests {
             latte.activity.bg,
             "the sidebar is the frame"
         );
-        assert_eq!(latte.activity.bg, Rgb(0xDC, 0xE0, 0xE8), "crust");
+        assert_eq!(latte.activity.bg, Rgb(0xf6, 0xf7, 0xfb), "crust");
         assert_eq!(latte.popup, Rgb(0xFF, 0xFF, 0xFF), "menus");
-        assert_eq!(latte.text.fg, Rgb(0x4C, 0x4F, 0x69), "Latte's text");
+        assert_eq!(latte.text.fg, Rgb(0x22, 0x25, 0x36), "desktop text");
         for (name, color) in [
             ("comment", latte.comment),
             ("keyword", latte.keyword),
@@ -939,8 +918,8 @@ mod tests {
     #[test]
     fn the_dark_theme_is_three_surfaces_and_text_that_reads_on_them() {
         let dark = Theme::default();
-        assert_eq!(dark.activity.bg, Rgb(0x10, 0x11, 0x14), "the frame");
-        assert_eq!(dark.text.bg, Rgb(0x17, 0x19, 0x1d), "the sheet");
+        assert_eq!(dark.activity.bg, Rgb(0x17, 0x19, 0x1e), "the frame");
+        assert_eq!(dark.text.bg, Rgb(0x22, 0x24, 0x2b), "the sheet");
         assert!(
             brightness(dark.popup) > brightness(dark.text.bg),
             "a menu is raised"
@@ -973,7 +952,7 @@ mod tests {
             ("number", dark.number),
             ("quiet text", dark.gutter.fg),
             ("a failure", dark.error),
-            ("the blue", dark.accent),
+            ("the accent", dark.accent),
             ("what needs you", dark.attention),
             ("what's added", dark.git_added),
             ("what changed", dark.git_modified),
@@ -1073,32 +1052,27 @@ mod tests {
         }
     }
 
-    /// The dark theme is herdr's graphite, as herdr-app's `settings.rs` works it out from the
-    /// preset's palette and as herdr.dev shows it.
+    /// Lock down the desktop surfaces and accents as rendered in the terminal.
     #[test]
     fn the_dark_theme_is_herdrs_graphite() {
         let dark = Theme::default();
         let side = dark.on_frame();
-        assert_eq!(dark.activity.bg, Rgb(0x10, 0x11, 0x14), "herdr's chrome");
+        assert_eq!(dark.activity.bg, Rgb(0x17, 0x19, 0x1e), "the desktop frame");
         assert_eq!(side.sidebar.bg, dark.activity.bg, "under the sidebar too");
-        assert_eq!(dark.text.bg, Rgb(0x17, 0x19, 0x1d), "graphite's background");
-        assert_eq!(dark.popup, Rgb(0x25, 0x27, 0x2b), "herdr's popover");
-        assert_eq!(dark.text.fg, Rgb(0xee, 0xee, 0xef), "herdr's words");
-        assert_eq!(dark.status.fg, Rgb(0x98, 0x99, 0x9b), "herdr's muted");
-        assert_eq!(dark.disabled, Rgb(0x69, 0x6a, 0x6d), "herdr's dim");
+        assert_eq!(dark.text.bg, Rgb(0x22, 0x24, 0x2b), "the desktop sheet");
+        assert_eq!(dark.popup, Rgb(0x2d, 0x30, 0x3a), "the desktop popover");
+        assert_eq!(dark.text.fg, Rgb(0xe5, 0xe5, 0xed), "the desktop text");
+        assert_eq!(dark.status.fg, Rgb(0xa3, 0xa8, 0xb5), "muted text");
+        assert_eq!(dark.disabled, Rgb(0x6c, 0x6d, 0x75), "disabled text");
         assert_eq!(
             dark.selection,
-            Rgb(0x39, 0x44, 0x54),
-            "graphite's selection"
+            Rgb(0x54, 0x48, 0x6b),
+            "the desktop selection"
         );
-        assert_eq!(
-            dark.accent,
-            Rgb(0x76, 0xa8, 0xff),
-            "the blue herdr.dev turns in"
-        );
+        assert_eq!(dark.accent, Rgb(0xb9, 0xa2, 0xf1), "the desktop accent");
         assert_eq!(
             dark.focus,
-            Rgb(0x96, 0xb2, 0xd7),
+            Rgb(0xb9, 0xa2, 0xf1),
             "the ring round a focused pane"
         );
         assert_eq!(
@@ -1109,16 +1083,14 @@ mod tests {
         assert_eq!(dark.git_added, Rgb(0x4c, 0xc4, 0x8c), "done, and added");
         assert_eq!(dark.git_modified, Rgb(0xd8, 0xbe, 0x87), "changed");
         assert_eq!(dark.error, Rgb(0xdc, 0x8c, 0x95), "removed or failed");
-        // herdr lays white over its ground: 9.4% for a hairline, measured on herdr.dev, and
-        // 5.5% under the pointer in herdr's code. What's picked is the blue at 16% over its
-        // ground, as herdr.dev's picked rows are blue: herdr's white at 9% read as a hover.
+        // Check the wash strengths independently of the theme constructor.
         let over = |ground: Rgb, share: f32| mix(ground, Rgb(255, 255, 255), share);
-        let blue = |ground: Rgb| mix(ground, dark.accent, 0.16);
+        let blue = |ground: Rgb| mix(ground, dark.accent, 0.27);
         let near = |a: Rgb, b: Rgb| {
             a.0.abs_diff(b.0) <= 1 && a.1.abs_diff(b.1) <= 1 && a.2.abs_diff(b.2) <= 1
         };
         // On the frame, a picked row is the sheet's moved as far as the ground did: within a
-        // step or two of the blue laid over the frame itself.
+        // step or two of the accent laid over the frame itself.
         let (now, wanted) = (side.row_active, blue(side.sidebar.bg));
         assert!(
             now.0.abs_diff(wanted.0) <= 2
@@ -1132,7 +1104,7 @@ mod tests {
                 side.row_hover,
                 over(side.sidebar.bg, 0.055),
             ),
-            ("a hairline", dark.border, over(dark.text.bg, 0.094)),
+            ("a hairline", dark.border, Rgb(0x34, 0x37, 0x41)),
             ("a menu's line", dark.popup_border, over(dark.popup, 0.094)),
             ("a menu's pick", dark.pick, blue(dark.popup)),
             (
@@ -1146,8 +1118,7 @@ mod tests {
         }
     }
 
-    /// On a terminal whose background isn't herdr's, the frame is that background and every
-    /// surface keeps its step from herdr's frame.
+    /// Preserve dark surface spacing when the terminal supplies the frame colour.
     #[test]
     fn on_another_terminal_the_surfaces_keep_herdrs_steps() {
         let dark = Theme::default();
@@ -1164,10 +1135,10 @@ mod tests {
         assert_eq!(moved.activity.bg, other, "the frame is the terminal's");
         assert_eq!(
             moved.text.bg,
-            Rgb(0x2f, 0x34, 0x3d),
+            Rgb(0x33, 0x37, 0x41),
             "the sheet 7, 8 and 9 over it"
         );
-        assert_eq!(moved.popup, Rgb(0x3d, 0x42, 0x4b), "a menu 21 to 23");
+        assert_eq!(moved.popup, Rgb(0x3e, 0x43, 0x50), "a menu 21 to 23");
         for (name, now, then) in [
             ("the sheet", moved.text.bg, dark.text.bg),
             ("a menu", moved.popup, dark.popup),
@@ -1184,7 +1155,7 @@ mod tests {
         assert_eq!(moved.text.fg, dark.text.fg, "words keep their colours");
         assert_eq!(moved.accent, dark.accent);
         // Quiet words on a ground that came up toward them are lifted until they read as well
-        // as they did on herdr's.
+        // as they did on the default frame.
         for (name, (now, ground), (then, was)) in [
             (
                 "a line's number",
@@ -1295,11 +1266,7 @@ mod tests {
         }
     }
 
-    /// One kind of picked: in a list on the frame or a sheet, in a palette or a menu, it's the
-    /// blue over its ground, and what's under the pointer stays the white herdr lays, so the
-    /// two can't be taken for each other (they were 1.10 to 1 apart, both white). Find's other
-    /// matches are the yellow and plain to see, and the one it's on is the blue, set apart
-    /// from them by its colour and from the sheet as plainly.
+    /// Selection, hover and search matches must remain distinguishable.
     #[test]
     fn picked_pointed_and_found_each_look_their_own() {
         let dark = Theme::default();
@@ -1317,7 +1284,7 @@ mod tests {
             ("in a menu", dark.pick, dark.popup_hover, dark.popup),
             ("a commented span", dark.tint, dark.page_hover, dark.text.bg),
         ] {
-            assert!(blue(picked), "{name}: picked {picked:?} is the blue");
+            assert!(blue(picked), "{name}: picked {picked:?} is the accent");
             assert!(!blue(pointed), "{name}: pointed {pointed:?} isn't");
             assert!(
                 contrast(picked, ground) > contrast(pointed, ground),
@@ -1329,7 +1296,7 @@ mod tests {
         let sheet = dark.text.bg;
         let (found, on) = (dark.found, dark.current_match());
         assert!(yellow(found), "other matches {found:?} are the yellow");
-        assert!(blue(on), "the one Find is on {on:?} is the blue");
+        assert!(blue(on), "the one Find is on {on:?} is the accent");
         assert_ne!(on, dark.selection, "and not a selection's colour");
         for (name, color) in [("another match", found), ("the match it's on", on)] {
             let ratio = contrast(color, sheet);
@@ -1337,10 +1304,10 @@ mod tests {
             let ratio = contrast(dark.text.fg, color);
             assert!(ratio >= 4.5, "words on {name} are {ratio:.2} to 1");
         }
-        // Light keeps its own: the blue it picks in, and the selection's for the match.
+        // Light keeps its own: the accent it picks in, and the selection's for the match.
         let light = Theme::named(Some("light"));
         assert_eq!(light.current_match(), light.selection);
-        assert_eq!(light.row_active, Rgb(0xC8, 0xD6, 0xF8));
+        assert_eq!(light.row_active, Rgb(0xe3, 0xda, 0xf8));
     }
 
     /// A text box without the keyboard shows where it is on any ground: its line reads at 1.8 to

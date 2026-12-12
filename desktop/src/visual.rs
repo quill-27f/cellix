@@ -10,7 +10,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .join("orchard");
     std::fs::create_dir(&dir)?;
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
-    app.library.theme = if scene == "settings" {
+    app.library.theme = if matches!(scene, "settings" | "details" | "machine" | "close" | "exit") {
         Theme::Light
     } else {
         Theme::Dark
@@ -72,7 +72,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus" | "dock" => {
+        "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus" | "dock"
+        | "details" | "close" | "machine" | "exit" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -97,7 +98,7 @@ if __name__ == "__main__":
                 Profile::Local {
                     executable: std::env::current_dir()?.join("target/debug/cellix"),
                     directory: dir.clone(),
-                    theme: "dark".into(),
+                    theme: app.library.theme.argument(),
                 }
             } else {
                 Profile::Shell {
@@ -142,7 +143,10 @@ if __name__ == "__main__":
             match scene {
                 "compass" => app.page = Page::Compass,
                 "focus" => app.focus = true,
-                "dock" | "split" => {
+                "close" => app.page = Page::Close,
+                "details" => app.page = Page::Diagnostics,
+                "machine" => app.browse_machine(app.tabs[0].entry.clone(), ctx),
+                "dock" | "split" | "exit" => {
                     let mut shell = Terminal::new(
                         Profile::Shell {
                             executable: "/bin/sh".into(),
@@ -156,10 +160,28 @@ if __name__ == "__main__":
                     }
                     shell.send(b"PS1='orchard $ '; clear\rpython3 harvest.py\r".to_vec());
                     settle(ctx, &mut shell);
-                    if scene == "dock" {
+                    if scene != "split" {
                         app.tabs[0].in_shell = true;
                         app.tabs[0].shell_focus = true;
                         app.tabs[0].shell = Some(shell);
+                        if scene == "exit" {
+                            let tab = &mut app.tabs[0];
+                            tab.tick(ctx);
+                            let identity = tab.client.identity().unwrap().to_owned();
+                            tab.shell.as_mut().unwrap().send(b"exit\r".to_vec());
+                            for _ in 0..150 {
+                                tab.tick(ctx);
+                                if tab.shell.is_none() {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                            }
+                            assert!(tab.shell.is_none() && !tab.in_shell && !tab.shell_focus);
+                            assert!(
+                                tab.client.live()
+                                    && tab.client.identity() == Some(identity.as_str())
+                            );
+                        }
                     } else {
                         let entry = Bookmark {
                             name: "Terminal".into(),
@@ -182,6 +204,26 @@ if __name__ == "__main__":
             }
         }
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+    }
+    if matches!(scene, "close" | "details") {
+        // Glow reads the first presented frame. Measure the floating area
+        // in a scratch context so that frame already contains the dialog.
+        let scratch = Context::default();
+        style::install(&scratch);
+        app.appearance(&scratch);
+        let mut output = scratch.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024., 640.),
+                )),
+                ..Default::default()
+            },
+            |_| app.session_dialog(&scratch),
+        );
+        output.textures_delta.clear();
+        let areas = scratch.memory(|m| m.areas().clone());
+        ctx.memory_mut(|m| *m.areas_mut() = areas);
     }
     Ok(app)
 }

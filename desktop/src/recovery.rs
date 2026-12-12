@@ -26,6 +26,12 @@ pub enum Profile {
         directory: String,
         theme: String,
     },
+    RemoteShell {
+        alias: String,
+        guest: bool,
+        keepalive: Option<u8>,
+        remote: String,
+    },
     RemoteCommand {
         executable: PathBuf,
         directory: String,
@@ -69,6 +75,7 @@ pub enum State {
     Connecting,
     Reattaching,
     Manual,
+    Console,
     Connected,
     Restored,
     WaitingForNetwork,
@@ -83,6 +90,7 @@ impl State {
             Self::Connecting => "Connecting",
             Self::Reattaching => "Reattaching workspace",
             Self::Manual => "Manual connection · confirm when ready",
+            Self::Console => "Interactive Vitrine login · enable SSH for workspaces",
             Self::Connected => "Connected",
             Self::Restored => "Session restored",
             Self::WaitingForNetwork => "Waiting for network",
@@ -151,6 +159,19 @@ impl Profile {
                 cmd.arg(bootstrap::command(&mode, theme, directory)?);
                 Some(cmd)
             }
+            Self::RemoteShell {
+                alias,
+                guest,
+                keepalive,
+                remote,
+            } if identity.is_none() => bootstrap::transport(
+                alias,
+                *guest,
+                bootstrap::Purpose::Shell {
+                    keepalive: *keepalive,
+                },
+                remote,
+            ),
             Self::Ssh {
                 keepalive,
                 alias,
@@ -163,42 +184,17 @@ impl Profile {
                 directory,
                 theme,
             } if theme_ok(theme) => {
-                if alias.is_empty() || alias.starts_with('-') || alias.chars().any(char::is_control)
-                {
-                    return None;
-                }
                 let remote = bootstrap::command(&mode, theme, directory)?;
-                let vitrine = matches!(self, Self::Vitrine { .. });
-                let mut cmd = if vitrine {
-                    let mut cmd = Command::new(bootstrap::vitrine());
-                    cmd.arg("ssh").arg(alias);
-                    cmd
-                } else {
-                    if !alias
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-_.:@%+[]".contains(&c))
-                    {
-                        return None;
-                    }
-                    Command::new("ssh")
-                };
-                cmd.args([
-                    "-tt",
-                    "-o",
-                    &format!("ServerAliveInterval={keepalive}"),
-                    "-o",
-                    "ServerAliveCountMax=3",
-                    "-o",
-                    "ConnectTimeout=10",
-                ]);
-                if automatic {
-                    cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]);
-                }
-                if !vitrine {
-                    cmd.arg(alias);
-                }
-                cmd.arg(remote);
-                Some(cmd)
+                bootstrap::transport(
+                    alias,
+                    matches!(self, Self::Vitrine { .. }),
+                    bootstrap::Purpose::Workspace {
+                        keepalive: *keepalive,
+                        automatic,
+                        attach: identity.is_some(),
+                    },
+                    &remote,
+                )
             }
             _ => None,
         }
@@ -217,6 +213,12 @@ fn valid(token: &str) -> bool {
 
 /// Only parse the first complete well-formed handshake of a fresh generation.
 /// A banner, arbitrary prompt, or process name cannot establish readiness.
+#[derive(Debug, PartialEq)]
+enum Greeting {
+    Ready(String),
+    Console,
+}
+
 #[derive(Default)]
 struct Handshake {
     matched: usize,
@@ -224,7 +226,7 @@ struct Handshake {
 }
 
 impl Handshake {
-    fn receive(&mut self, data: &[u8]) -> Option<Result<String, Failure>> {
+    fn receive(&mut self, data: &[u8]) -> Option<Result<Greeting, Failure>> {
         for &byte in data {
             if self.matched < PREFIX.len() {
                 if byte == PREFIX[self.matched] {
@@ -241,6 +243,7 @@ impl Handshake {
                 };
                 if byte == b'\\' {
                     match self.payload.as_slice() {
+                        b"console" => return Some(Ok(Greeting::Console)),
                         b"unsupported" => return Some(Err(Failure::Unsupported)),
                         b"install" => return Some(Err(Failure::Install)),
                         b"integrity" => return Some(Err(Failure::Integrity)),
@@ -251,7 +254,7 @@ impl Handshake {
                                 && let Ok(token) = std::str::from_utf8(bytes)
                                 && valid(token)
                             {
-                                return Some(Ok(token.to_owned()));
+                                return Some(Ok(Greeting::Ready(token.to_owned())));
                             }
                         }
                     }
@@ -389,7 +392,7 @@ impl Recovery {
     /// The new login surface may accept interactive input. The prior
     /// workspace stays frozen and receives no paste or queued keystrokes.
     pub fn allows_authentication(&self) -> bool {
-        self.state == State::Manual
+        matches!(self.state, State::Manual | State::Console)
             || (self.slot.is_none()
                 && (self.profile.ssh() || matches!(self.profile, Profile::RemoteCommand { .. }))
                 && matches!(self.state, State::Connecting | State::Reattaching))
@@ -429,6 +432,7 @@ impl Recovery {
             State::Connecting
                 | State::Reattaching
                 | State::Manual
+                | State::Console
                 | State::Connected
                 | State::Restored
         )
@@ -486,7 +490,7 @@ impl Recovery {
         self.handshake = Handshake::default();
         self.batch_error = automatic.then(Vec::new);
         self.transition(match self.profile {
-            Profile::Shell { .. } => State::Connected,
+            Profile::Shell { .. } | Profile::RemoteShell { .. } => State::Connected,
             Profile::Custom { .. } => State::Manual,
             _ if self.identity.is_some() => State::Reattaching,
             _ => State::Connecting,
@@ -530,7 +534,16 @@ impl Recovery {
             }
         }
         let token = match self.handshake.receive(bytes)? {
-            Ok(token) => token,
+            Ok(Greeting::Ready(token)) => token,
+            Ok(Greeting::Console)
+                if matches!(self.profile, Profile::Vitrine { .. })
+                    && self.identity.is_none()
+                    && self.slot.is_none() =>
+            {
+                self.transition(State::Console);
+                return None;
+            }
+            Ok(Greeting::Console) => return self.fail(Failure::Unverified, true),
             Err(reason) => return self.fail(reason, true),
         };
         if self.identity().is_some_and(|expected| expected != token) {
@@ -692,7 +705,7 @@ mod tests {
             let got = parser
                 .receive(&data[..split])
                 .or_else(|| parser.receive(&data[split..]));
-            assert_eq!(got, Some(Ok(TOKEN.to_owned())));
+            assert_eq!(got, Some(Ok(Greeting::Ready(TOKEN.to_owned()))));
         }
         let mut parser = Handshake::default();
         for invalid in [
@@ -702,11 +715,37 @@ mod tests {
         ] {
             assert!(parser.receive(&osc(&format!("ready;{invalid}"))).is_none());
         }
-        assert_eq!(parser.receive(&data), Some(Ok(TOKEN.to_owned())));
+        assert_eq!(
+            parser.receive(&data),
+            Some(Ok(Greeting::Ready(TOKEN.to_owned())))
+        );
         assert_eq!(
             Handshake::default().receive(&osc("unsupported")),
             Some(Err(Failure::Unsupported))
         );
+    }
+
+    #[test]
+    fn vitrine_console_cannot_claim_a_workspace_or_replace_a_reconnect() {
+        let profile = Profile::Vitrine {
+            machine: "Fedora Dev".into(),
+            keepalive: 15,
+            directory: "~".into(),
+            theme: "auto".into(),
+        };
+        let mut r = Recovery::new(profile.clone(), None);
+        let (g, _) = launch(r.connect());
+        r.received(g, &osc("console"));
+        assert_eq!(r.state(), State::Console);
+        r.received(g, &ready());
+        assert!(r.allows_authentication() && !r.input_enabled() && r.identity().is_none());
+        let mut r = Recovery::new(profile, Some(TOKEN.into()));
+        let (g, _) = launch(r.connect());
+        assert!(matches!(
+            r.received(g, &osc("console")),
+            Some(Action::Cancel { .. })
+        ));
+        assert!(!r.allows_authentication() && !r.input_enabled());
     }
 
     #[test]

@@ -23,12 +23,25 @@ has not been notarized by Apple.
 ## Connect a Linux workspace
 
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
-reachable through `vitrine ssh`, or **Linux connector** for your own executable.
+running on this Mac, or **Linux connector** for your own executable.
 The connector receives a single shell command as its first argument. Run it on
 the remote host with a PTY and forward input and output unchanged. For example,
 a connector for a configured SSH alias can use `exec ssh -tt staging "$1"`.
 Use **Custom command** for interactive programs that do not accept a command.
 Desktop never types installation scripts into an interactive login prompt.
+
+For Vitrine, choose **Open console** to sign in directly. A terminal prefers the
+guest console, even when SSH is available. **Open workspace** needs a command
+channel. Desktop checks for a command-capable Vitrine connection before using
+SSH. Vitrine 0.4.3 only offers interactive console login without SSH. You can
+still use the terminal there. Folder discovery and managed workspaces need SSH
+on that version.
+
+Use `user@host` or `user@machine` for a specific SSH account. After verifying
+the host, expand **SSH password** to save an optional password in the system
+keychain or forget it. The bookmark stores the username and destination.
+Saved passwords are only for SSH, including Vitrine's SSH fallback.
+Sign in to a console manually.
 
 On x86-64 and ARM64 Linux, Desktop reuses an exact match on PATH or installs
 the matching CLI in `~/.local/share/cellix/desktop/v<VERSION>/<TARGET>/`.
@@ -81,7 +94,8 @@ harness/guard.sh --gpu -- target/desktop-package/cellix-desktop
 
 Choose **Local folder** to open a project on this computer. Use **New machine**
 for a remote connection. Click **+** beside the machine to add another folder.
-The sidebar includes all your previous bookmarks. macOS and Linux display the
+Select a machine heading to see its open and saved workspaces. This computer
+also lists existing recent project folders and discoverable local sessions. macOS and Linux display the
 graphical Cellix interface. Windows ConPTY and ordinary shells use terminal cells.
 
 ## Window controls
@@ -93,9 +107,28 @@ The × beside Focus closes the current workspace after confirmation.
 
 ## Using the shell
 
+The window gear opens global Desktop settings. Use the gear beside a machine
+for its Cellix editor, agent and layout preferences. An offline saved
+connection opens its connection settings.
+
+The × beside Focus closes one workspace. The × beside a machine closes its
+open workspaces. Closing the window covers all machines. The dialog offers
+**Keep Running** for jobs that can continue in the background, **Stop and Quit**
+to end jobs, and **Cancel**. Cellix still asks about unsaved files. Ordinary
+shells close with their tabs.
+
+| Connection details | Close a workspace |
+| --- | --- |
+| [![Connection status with expandable diagnostics](../docs/images/desktop-connection.png)](../docs/images/desktop-connection.png) | [![Confirmation over the active editor](../docs/images/desktop-close.png)](../docs/images/desktop-close.png) |
+
+At a Bash or zsh prompt use **Option+Left** and **Option+Right** to move
+by word and **Option+Backspace** to delete the previous word. Your shell
+determines word boundaries.
+
 Choose **Open normal terminal** to launch the system shell in a folder. From an open
 Cellix workspace, **Terminal** toggles an independent shell on the same host.
-A remote shell requires a separate SSH connection. A custom executable has
+Type `exit` to dismiss the shell and return to the editor. Vitrine uses
+the guest console when available. SSH shells use a separate connection. A custom executable has
 no inferred workspace shell. Point custom profiles at trusted executables or
 wrapper scripts and keep credentials out of names, aliases and paths.
 
@@ -103,8 +136,9 @@ Use Command on macOS and Ctrl+Shift on Windows and Linux with K for search,
 B for the sidebar, N for a folder, comma for settings, W for close and
 1–9 for open workspaces. Use Command/Ctrl+Shift+F for focus mode and Ctrl+backtick
 for the workspace shell. Click the information icon for diagnostics,
-retry or disconnect. Copy and Paste use the local text clipboard, including
-in SSH sessions. Image transfer is unverified.
+retry or disconnect. Right-click for Copy and Paste or use Command+C/V on macOS
+and Ctrl+Shift+C/V on Windows and Linux. Both use the local text clipboard,
+including in SSH sessions. Image transfer is unverified.
 
 Use **Split** to see two workspaces. When only one is open, select a second
 from the launcher. Drag the divider to resize or double-click it to center.

@@ -121,7 +121,7 @@ const TAB_LINE: f32 = 0.06;
 const CLOSE_CHIP: (f32, f32) = (1.75, 0.78);
 /// How far before the place it's drawn at a glyph's box starts, in columns, as
 /// `Grid::glyph_in` draws it.
-const GLYPH_LEAD: f32 = 0.15;
+const GLYPH_LEAD: f32 = cellix_render::GLYPH_LEAD;
 /// The dot an unsaved file's tab has where its × is: how far after the ×'s place it starts,
 /// and how wide it is, in columns.
 const DIRTY_DOT: (f32, f32) = (0.45, 0.56);
@@ -281,7 +281,7 @@ const TASK_TAB_ICON: u16 = 2;
 /// How tall a file's icon on its tab is, where there are pictures, in rows: 13 pt, smaller
 /// than the tree's, as a tab's × is quieter than a row's. Where it stands is the anatomy
 /// every tab has (`measures::TAB_MARK`).
-const TAB_ICON_SIZE: f32 = 0.70;
+const TAB_ICON_SIZE: f32 = cellix_render::SMALL_GLYPH;
 const TASK_TAB_MARK: f32 = 0.6;
 /// The most of a task's name its tab shows, in cells.
 const TASK_TAB_NAME: f32 = 18.0;
@@ -2607,6 +2607,10 @@ impl App {
     /// Lines the theme up with the terminal, so no seam shows around the app.
     pub fn match_terminal_background(&mut self, background: Option<(u8, u8, u8)>) {
         self.terminal_look.1 = background;
+        if self.desktop {
+            // The desktop paints its own frame in the unshifted palette.
+            return;
+        }
         let chosen = self.settings.theme.as_deref();
         // A chosen theme that agrees with the terminal can sit on it too.
         let light = self.terminal_look.0 == Some(true);
@@ -5792,6 +5796,9 @@ impl App {
 
     /// The button that quits Cellix, at the far end of the status bar.
     fn quit_button(&self) -> Option<Rect> {
+        if self.desktop {
+            return None;
+        }
         quit_cell(self.size)
     }
 
@@ -8779,6 +8786,19 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) {
+        // The desktop settings link targets this workspace even when a session
+        // has keyboard focus. Never send its shortcut to the running program.
+        if self.desktop
+            && key.mods.ctrl
+            && !key.mods.alt
+            && !key.mods.shift
+            && key.key == Key::Char(',')
+        {
+            if self.settings_page.is_none() && matches!(self.overlay, Overlay::None) {
+                self.run(Command::OpenSettings);
+            }
+            return;
+        }
         // Desktop's Copy button must never interrupt a foreground process.
         if self.desktop
             && key.mods.ctrl
@@ -9463,10 +9483,10 @@ impl App {
                 self.run(Command::Quit);
             }
             Choice::CloseSession(index) => self.dock.close(index),
-            Choice::Save(leaving) => {
-                self.save_dirty(leaving == Leaving::CloseTab);
-                self.leave(leaving);
-            }
+            Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
+                Ok(()) => self.leave(leaving),
+                Err(error) => self.say(format!("Could not save: {error}")),
+            },
             Choice::Discard(leaving) => {
                 self.discarded |= leaving == Leaving::Quit;
                 self.leave(leaving);
@@ -11877,6 +11897,13 @@ impl App {
             Command::OpenSettings => {
                 let closing = self.settings_page.is_some();
                 if !closing {
+                    if self.desktop {
+                        if self.maximized == Some(Maximized::Pane) {
+                            self.maximized = None;
+                            self.fit_dock();
+                        }
+                        self.dock.focused = false;
+                    }
                     self.refresh_agents();
                 }
                 self.settings_page = (!closing).then(|| {
@@ -13074,6 +13101,47 @@ impl App {
             area.w,
             area.h.saturating_sub(1),
         ))
+    }
+
+    /// One unhosted job would be lost if Desktop offered Keep Running.
+    pub(crate) fn desktop_work(&self) -> (bool, bool, bool) {
+        let mut hosted = false;
+        let mut busy = false;
+        let mut unhosted_job = false;
+        for session in &self.dock.sessions {
+            let held = session.can_outlive();
+            hosted |= held;
+            if session.busy() {
+                busy = true;
+                unhosted_job |= !held;
+            }
+        }
+        let dirty = self.editors.iter().any(|e| e.buffer.is_dirty());
+        (hosted && !unhosted_job, busy, dirty)
+    }
+
+    pub(crate) fn request_desktop_quit(&mut self, keep: bool) -> bool {
+        let (can_keep, has_jobs, _) = self.desktop_work();
+        if !self.desktop
+            || self.quit
+            || (keep && has_jobs && !can_keep)
+            || !matches!(
+                self.overlay,
+                Overlay::None | Overlay::Palette(_) | Overlay::Menu(_) | Overlay::Find(_)
+            )
+        {
+            return false;
+        }
+        // Desktop confirmed the fate of jobs only. Leave the save question to Cellix.
+        self.keep_running = keep;
+        self.stop_confirmed = true;
+        self.run(Command::Quit);
+        true
+    }
+
+    pub(crate) fn cancel_desktop_quit(&mut self) {
+        self.stop_confirmed = false;
+        self.keep_running = false;
     }
 
     /// Quits. What's in the side pane stops with it unless it was asked to stay.
@@ -16149,13 +16217,17 @@ impl App {
         self.overlay = Overlay::Prompt(Prompt::new(label, String::new(), action));
     }
 
-    fn save_dirty(&mut self, only_active: bool) {
+    fn save_dirty(&mut self, only_active: bool) -> io::Result<()> {
         let active = self.active();
         for (i, editor) in self.editors.iter_mut().enumerate() {
             if editor.buffer.is_dirty() && (!only_active || i == active) {
-                let _ = editor.buffer.save();
+                if editor.conflict {
+                    return Err(io::Error::other("Resolve the change on disk first"));
+                }
+                editor.buffer.save()?;
             }
         }
+        Ok(())
     }
 
     /// How comments name a file: from the project's root, or by its name alone when it's
@@ -26050,7 +26122,9 @@ impl App {
                     // The line named as the status bar names it: a bare number read as a
                     // count beside the dot (the ui-expert, 28 November).
                     let at = format!("Ln {}  ", problem.line + 1);
-                    let text = grid.label(screen.x + 4, y, &at, quiet, end);
+                    // In pixel mode the painted severity icon fills both columns.
+                    let inset = if self.measure.in_cells() { 4 } else { 5 };
+                    let text = grid.label(screen.x + inset, y, &at, quiet, end);
                     // Cut with an ellipsis where it doesn't fit: cut at a letter, a column
                     // from the button, what was left read as a word of its own.
                     let room = f32::from(end.saturating_sub(text));
@@ -26633,6 +26707,8 @@ impl App {
             // Hints only help a window with nothing in it yet.
             if self.compact() {
                 "Ctrl+P open"
+            } else if self.desktop {
+                "Ctrl+P open  Ctrl+G review"
             } else {
                 "Ctrl+P open  Ctrl+G review  Ctrl+Q quit"
             }
@@ -26755,7 +26831,9 @@ impl App {
         let quit = self.quit_button();
         // Short of Compass and the bell, or of the button that quits where there's neither,
         // and of the machine's name, where the bar of workspaces has put it before them.
-        let last = quit.map_or(width, |cell| cell.x.saturating_sub(QUIT_LEAD));
+        let last = quit.map_or(width.saturating_sub(u16::from(self.desktop)), |cell| {
+            cell.x.saturating_sub(QUIT_LEAD)
+        });
         let end = self
             .status_tail()
             .map_or(last, |at| at.saturating_sub(1))
@@ -27116,7 +27194,7 @@ impl App {
     /// Where the bell sits in the status bar, as (start, end) columns: at the far right,
     /// before the button that quits, wide enough for its count.
     pub(crate) fn status_bell(&self) -> Option<(u16, u16)> {
-        if self.in_pane {
+        if self.desktop || self.in_pane {
             return None;
         }
         let count = self.inbox_listed().len();
@@ -27357,7 +27435,7 @@ impl App {
     /// Where the status bar's own words start: a column in, or after the workspaces where
     /// they lead its row.
     fn status_start(&self) -> u16 {
-        1 + self.status_room.get().0
+        1 + u16::from(self.desktop) + self.status_room.get().0
     }
 
     /// The soonest a program's synchronized update runs out of time here.
@@ -30761,6 +30839,26 @@ mod tests {
         app.open(&dir.path().join("beta.rs")).unwrap();
         app.run(Command::BlameLine);
         assert!(screen(&app).text().contains("Tester: base"));
+    }
+
+    #[test]
+    fn desktop_quit_keeps_unsaved_edits_on_write_failure() {
+        let (dir, mut app) = project();
+        app.use_desktop("dark".into());
+        dirty(&dir, &mut app);
+        fs::create_dir(dir.path().join("alpha.cellix-tmp")).unwrap();
+        assert!(app.request_desktop_quit(false));
+        assert!(app.asking());
+        assert!(!app.request_desktop_quit(true));
+        typed(&mut app, "y");
+        enter(&mut app);
+        assert!(!app.quit && !app.asking());
+        assert!(app.desktop_work().2);
+        assert!(
+            fs::read_to_string(dir.path().join("alpha.txt"))
+                .unwrap()
+                .starts_with("first")
+        );
     }
 
     #[test]
@@ -36034,6 +36132,20 @@ mod tests {
         assert!(screen(&app).text().contains("Spaces: 2"));
         key(&mut app, Key::Tab);
         assert_eq!(app.active_text().unwrap(), "  fn main() {}\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn desktop_quit_refuses_to_leave_an_unhosted_job() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        app.host_program = None;
+        session(&mut app, "echo ready; sleep 9");
+        assert_eq!(app.desktop_work(), (false, true, false));
+        assert!(!app.request_desktop_quit(true));
+        assert!(!app.quit && !app.stop_confirmed);
+        assert!(app.request_desktop_quit(false));
+        assert!(app.quit);
     }
 
     #[test]
@@ -50065,7 +50177,25 @@ while True:
         assert_eq!(app.theme.text.bg, Theme::named(Some("light")).text.bg);
         assert!(!app.can_run(Command::ShowWorkspaces));
         assert!(app.status_workspaces().is_none());
-        assert!(!screen(&app).text().contains("Open Folder"));
+        assert!(app.status_settings().is_none());
+        assert!(app.status_bell().is_none());
+        assert!(app.quit_button().is_none());
+        let welcome = screen(&app).text();
+        assert!(!welcome.contains("Open Folder"));
+        assert!(!welcome.contains("Ctrl+Q quit"));
+        app.run(Command::Layout(2));
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Char(','),
+            mods: Mods {
+                ctrl: true,
+                shift: false,
+                alt: false,
+            },
+        }));
+        assert!(!app.agents_layout());
+        assert!(app.settings_page.is_some());
+        app.run(Command::CloseTab);
+        app.run(Command::Layout(0));
         app.run(Command::OpenSettings);
         let text = screen(&app).text();
         assert!(text.contains("Row height"), "{text}");

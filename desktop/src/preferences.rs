@@ -45,7 +45,7 @@ fn connection_name(kind: Kind) -> &'static str {
         Kind::Local => "Local workspace",
         Kind::Shell => "Local terminal",
         Kind::Ssh => "Standard SSH",
-        Kind::Vitrine => "Vitrine SSH",
+        Kind::Vitrine => "Vitrine",
         Kind::Custom => "Custom command",
         Kind::RemoteCommand => "Linux connector",
     }
@@ -191,7 +191,7 @@ impl Desktop {
                     input(ui, &mut draft.host, "user@host or SSH config alias", 0.);
                     caption(
                         ui,
-                        "Uses your OpenSSH config and keys. Enter credentials only at the SSH prompt.",
+                        "Use user@host or an SSH config alias. Verify the host before saving a password.",
                     );
                 }
                 Kind::Vitrine => {
@@ -199,7 +199,7 @@ impl Desktop {
                     input(ui, &mut draft.host, "Machine name", 0.);
                     caption(
                         ui,
-                        "Uses Vitrine SSH and its guest account. The Linux guest needs an SSH server.",
+                        "Terminals prefer the console. Workspaces need remote commands and can fall back to SSH. Use user@machine for an SSH account.",
                     );
                 }
                 Kind::Custom | Kind::RemoteCommand => {
@@ -222,6 +222,9 @@ impl Desktop {
                     );
                 }
                 _ => {}
+            }
+            if matches!(draft.kind, Kind::Ssh | Kind::Vitrine) {
+                self.login.show(ui, draft);
             }
             if draft.kind != Kind::Custom {
                 field(ui, if local { "Folder" } else { "Remote folder" });
@@ -249,7 +252,22 @@ impl Desktop {
             }
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui| {
-                if primary(ui, "Open") {
+                let guest = self.draft.kind == Kind::Vitrine;
+                if guest && primary(ui, "Open console") {
+                    let mut console = self.draft.clone();
+                    console.directory.clear();
+                    self.open(console, None);
+                }
+                let open_workspace = if guest {
+                    ui.add_enabled(
+                        !self.draft.directory.trim().is_empty(),
+                        Button::new("Open workspace"),
+                    )
+                    .clicked()
+                } else {
+                    primary(ui, "Open")
+                };
+                if open_workspace {
                     self.open(self.draft.clone(), None);
                 }
                 if ui.button("Save bookmark").clicked() {

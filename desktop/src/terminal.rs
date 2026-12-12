@@ -58,6 +58,13 @@ impl Session {
     ) -> Result<Self, String> {
         let mut cmd = CommandBuilder::new(command.get_program());
         cmd.args(command.get_args());
+        for (key, value) in command.get_envs() {
+            if let Some(value) = value {
+                cmd.env(key, value);
+            } else {
+                cmd.env_remove(key);
+            }
+        }
         if let Some(dir) = command.get_current_dir() {
             cmd.cwd(dir);
             #[cfg(any(test, feature = "visual"))]
@@ -150,8 +157,27 @@ fn screen(size: PtySize) -> (Term<Events>, Receiver<Signal>) {
     )
 }
 
+#[derive(serde::Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum QuitResult {
+    Idle,
+    Pending,
+    Cancelled,
+    Stopped,
+    Kept,
+}
+
+#[derive(serde::Deserialize, Clone, Copy, Debug)]
+pub(super) struct ClientState {
+    pub can_keep: bool,
+    pub has_jobs: bool,
+    pub dirty: bool,
+    pub quit_result: QuitResult,
+}
+
 #[derive(Default)]
 struct Snapshot {
+    state: Option<ClientState>,
     partial: Vec<u8>,
     items: Vec<crate::alerts::Item>,
     at: Option<std::time::Instant>,
@@ -161,7 +187,7 @@ impl Snapshot {
     // Limit both the number of items and the wire size. Preserve partial
     // reports across PTY reads, but never across a reconnect.
     fn receive(&mut self, data: &[u8]) {
-        const PREFIX: &[u8] = b"\x1b]777;cellix;1;inbox;";
+        const PREFIX: &[u8] = b"\x1b]777;cellix;1;";
         for &byte in data {
             if self.partial.len() < PREFIX.len() {
                 if byte == PREFIX[self.partial.len()] {
@@ -175,9 +201,13 @@ impl Snapshot {
             } else if self.partial.last() == Some(&27) {
                 self.partial.pop();
                 if byte == b'\\'
-                    && let Ok(items) = serde_json::from_slice::<Vec<crate::alerts::Item>>(
-                        &self.partial[PREFIX.len()..],
-                    )
+                    && let Some(data) = self.partial[PREFIX.len()..].strip_prefix(b"state;")
+                    && let Ok(state) = serde_json::from_slice(data)
+                {
+                    self.state = Some(state);
+                } else if byte == b'\\'
+                    && let Some(data) = self.partial[PREFIX.len()..].strip_prefix(b"inbox;")
+                    && let Ok(items) = serde_json::from_slice::<Vec<crate::alerts::Item>>(data)
                     && items.len() <= 100
                     && items.iter().all(|i| {
                         i.id.len() == 16
@@ -218,11 +248,13 @@ pub struct Terminal {
     light: bool,
     warning: Option<String>,
     offered: Option<String>,
+    requested_copy: Option<std::time::Instant>,
     wheel: f32,
     find: Option<String>,
     found: bool,
     client: bool,
     sent_theme: Option<bool>,
+    pub(super) exited_cleanly: bool,
 }
 
 impl Terminal {
@@ -266,11 +298,13 @@ impl Terminal {
             light: false,
             warning: None,
             offered: None,
+            requested_copy: None,
             wheel: 0.,
             find: None,
             found: true,
             client,
             sent_theme: None,
+            exited_cleanly: false,
         };
         this.act(action);
         this
@@ -283,10 +317,13 @@ impl Terminal {
                 command,
             }) => {
                 self.session = None;
+                self.exited_cleanly = false;
                 self.sent_theme = None;
                 self.fresh = false;
                 self.inbox.partial.clear();
+                self.inbox.state = None;
                 self.offered = None;
+                self.requested_copy = None;
                 self.warning = None;
                 match Session::start(command, generation, self.size, self.pixels) {
                     Ok(session) => {
@@ -310,6 +347,7 @@ impl Terminal {
                     self.session = None;
                 }
                 self.offered = None;
+                self.requested_copy = None;
             }
             None => {}
         }
@@ -321,6 +359,24 @@ impl Terminal {
     pub fn alerts_at(&self) -> Option<std::time::Instant> {
         self.inbox.at
     }
+    pub(super) fn client_state(&self) -> Option<ClientState> {
+        self.inbox.state
+    }
+    pub(super) fn request_quit(&mut self, keep: bool) -> bool {
+        if !self.live() || self.inbox.state.is_none() {
+            return false;
+        }
+        let chord = if keep { b"\x1b[107;8u" } else { b"\x1b[113;8u" };
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.input.try_send(chord.to_vec()).is_ok())
+        {
+            self.inbox.state.as_mut().unwrap().quit_result = QuitResult::Idle;
+            return true;
+        }
+        false
+    }
     pub fn live(&self) -> bool {
         self.fresh && self.recovery.input_enabled()
     }
@@ -331,6 +387,9 @@ impl Terminal {
     pub fn disconnect(&mut self) {
         let a = self.recovery.disconnect();
         self.act(a);
+    }
+    pub(super) fn connection_state(&self) -> State {
+        self.recovery.state()
     }
     pub fn label(&self) -> String {
         self.recovery.label()
@@ -360,13 +419,28 @@ impl Terminal {
             self.send(data);
         }
     }
-    pub fn copy(&mut self, ctx: &Context) {
-        if self.graphics.visible() && self.recovery.input_enabled() {
-            self.send(b"\x1b[99;6u".to_vec());
-            return;
+    fn request_copy(&mut self, bytes: &[u8]) {
+        self.requested_copy = None;
+        if self.client
+            && self.recovery.input_enabled()
+            && let Some(p) = &self.session
+        {
+            if p.input.try_send(bytes.to_vec()).is_ok() {
+                self.requested_copy = Some(std::time::Instant::now());
+            } else {
+                self.warning = Some("Terminal busy · input was not sent".into());
+            }
         }
-        if let Some(s) = self.screen.selection_to_string() {
+    }
+
+    pub fn copy(&mut self, ctx: &Context) {
+        if !self.graphics.visible()
+            && let Some(s) = self.screen.selection_to_string()
+            && !s.is_empty()
+        {
             ctx.copy_text(s);
+        } else if self.client && self.recovery.input_enabled() {
+            self.request_copy(b"\x1b[99;6u");
         } else {
             self.warning =
                 Some("Select text to copy · hold Shift while dragging inside an app".into());
@@ -413,12 +487,13 @@ impl Terminal {
                         self.inbox.receive(&data);
                         self.fresh |= self.inbox.at != before;
                     }
-                    self.respond();
+                    self.respond(ctx);
                     if index == 31 {
                         ctx.request_repaint();
                     }
                 }
                 Ok(Output::Exit(status)) => {
+                    self.exited_cleanly = status == 0;
                     p.ended = true;
                     self.session = None;
                     let a = self.recovery.terminated(generation, status);
@@ -451,7 +526,7 @@ impl Terminal {
         }
     }
 
-    fn respond(&mut self) {
+    fn respond(&mut self, ctx: &Context) {
         while let Ok(event) = self.events.try_recv() {
             let reply = match event {
                 Signal::PtyWrite(s) => s,
@@ -469,9 +544,23 @@ impl Terminal {
                         b: color.b(),
                     })
                 }
-                // Clipboard writes require a click. Never answer unsolicited clipboard reads.
-                Signal::ClipboardStore(_, text) if self.recovery.input_enabled() => {
-                    self.offered = Some(text);
+                // Accept one timely reply to Copy in this Cellix session. Shell writes
+                // and late replies need a click. Never serve clipboard reads.
+                Signal::ClipboardStore(kind, text) if self.recovery.input_enabled() => {
+                    if matches!(kind, alacritty_terminal::term::ClipboardType::Clipboard)
+                        && self.client
+                        && self
+                            .requested_copy
+                            .take()
+                            .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                        && !text.is_empty()
+                        && text.len() <= 1024 * 1024
+                    {
+                        ctx.copy_text(text);
+                        self.offered = None;
+                    } else {
+                        self.offered = Some(text);
+                    }
                     continue;
                 }
                 _ => continue,
@@ -531,15 +620,22 @@ impl Terminal {
         }
     }
 
+    pub(super) fn finding(&self) -> bool {
+        self.find.is_some()
+    }
+
     pub(super) fn focus_on_entry(&mut self, active: bool) {
         self.focus = active;
     }
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
         let finding = self.find.is_some();
-        if finding {
+        if finding && self.focus {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Find in terminal");
                 let field = ui.text_edit_singleline(self.find.as_mut().unwrap());
+                if ui.is_enabled() && !field.has_focus() {
+                    field.request_focus();
+                }
                 if field.changed() {
                     self.screen.selection = None;
                     self.search(false);
@@ -590,7 +686,14 @@ impl Terminal {
         }
         let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let rect = if self.client || size.x < 80. || size.y < 48. {
+            outer
+        } else {
+            ui.painter()
+                .rect_filled(outer, 0., palette(257, self.light));
+            outer.shrink2(vec2(10., 6.))
+        };
         let cols = (rect.width() / cell.x).clamp(2., 1000.) as u16;
         let rows = (rect.height() / cell.y).clamp(1., 500.) as u16;
         let next = PtySize {
@@ -617,10 +720,14 @@ impl Terminal {
                 }
             }
         }
-        if response.clicked() || response.drag_started() || self.focus {
+        // The active pane owns input even after its widget ID changes (resize,
+        // dock, split, returning from settings). Never steal a modal or find field.
+        let active =
+            self.focus && ui.is_enabled() && !finding && !egui::Popup::is_any_open(ui.ctx());
+        if active && !response.has_focus() && ui.input(|i| i.focused) {
             response.request_focus();
-            self.focus = false;
         }
+        let keyboard = active && response.has_focus();
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 response.id,
@@ -635,14 +742,7 @@ impl Terminal {
         if ui.is_enabled() && !finding {
             let events = ui.input(|i| i.events.clone());
             for e in events {
-                self.event(
-                    ui.ctx(),
-                    e,
-                    rect,
-                    cell,
-                    response.has_focus(),
-                    response.hovered(),
-                );
+                self.event(ui.ctx(), e, rect, cell, keyboard, response.hovered());
             }
         }
         let painter = ui.painter_at(rect);
@@ -709,7 +809,7 @@ impl Terminal {
                 painter.line_segment([pos2(bounds.left(), y), pos2(bounds.right(), y)], (1., fg));
             }
             if p == content.cursor.point
-                && response.has_focus()
+                && keyboard
                 && content.mode.contains(TermMode::SHOW_CURSOR)
                 && self.writable()
             {
@@ -786,6 +886,7 @@ impl Terminal {
         };
         match event {
             Event::Copy if focused => self.copy(ctx),
+            Event::Cut if focused && self.client => self.request_copy(b"\x18"),
             Event::Paste(text) if focused => self.paste_text(&text),
             Event::Ime(egui::ImeEvent::Commit(s)) | Event::Text(s) if focused => {
                 self.input(s.into_bytes())
@@ -799,7 +900,7 @@ impl Terminal {
                 if let Some(data) = terminal_key(
                     key,
                     modifiers,
-                    mode.contains(TermMode::APP_CURSOR),
+                    mode,
                     self.client && self.recovery.input_enabled(),
                 ) {
                     self.input(data);
@@ -920,7 +1021,31 @@ fn paste_bytes(s: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
-fn terminal_key(key: Key, m: Modifiers, application: bool, client: bool) -> Option<Vec<u8>> {
+fn terminal_key(key: Key, m: Modifiers, mode: TermMode, client: bool) -> Option<Vec<u8>> {
+    // Only the confirmed desktop dialog can issue a quit request.
+    if client && m.alt && m.shift && m.ctrl && matches!(key, Key::Q | Key::K) {
+        return None;
+    }
+    // Let Cellix route the physical chord to its editor or inner terminal. In
+    // particular, ESC b/f here would look like an editor shortcut instead.
+    if client && !m.mac_cmd && key == Key::Backspace && (m.alt || m.ctrl) {
+        return Some(format!("\x1b[127;{}u", modifier_number(m)).into_bytes());
+    }
+    // Readline and ZLE use Meta-b/f and Meta-DEL. Full-screen applications
+    // need the original modified arrow keys; APP_CURSOR alone is also set by ZLE.
+    if !client && m.alt && !m.ctrl && !m.shift && !m.mac_cmd {
+        match key {
+            Key::ArrowLeft if !mode.contains(TermMode::ALT_SCREEN) => {
+                return Some(b"\x1bb".to_vec());
+            }
+            Key::ArrowRight if !mode.contains(TermMode::ALT_SCREEN) => {
+                return Some(b"\x1bf".to_vec());
+            }
+            Key::Backspace => return Some(b"\x1b\x7f".to_vec()),
+            _ => {}
+        }
+    }
+
     // Preserve Shift on client commands such as Ctrl+Shift+P. Interactive
     // shells retain their traditional Ctrl-letter encoding.
     if client && m.ctrl && m.shift && !m.alt && !m.mac_cmd && key.name().len() == 1 {
@@ -928,7 +1053,11 @@ fn terminal_key(key: Key, m: Modifiers, application: bool, client: bool) -> Opti
             format!("\x1b[{};6u", key.name().as_bytes()[0].to_ascii_lowercase()).into_bytes(),
         );
     }
-    key_bytes(key, m, application)
+    key_bytes(key, m, mode.contains(TermMode::APP_CURSOR))
+}
+
+fn modifier_number(m: Modifiers) -> u8 {
+    1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.ctrl)
 }
 
 fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
@@ -978,7 +1107,7 @@ fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
         _ => return None,
     };
     if code.as_bytes()[0].is_ascii_uppercase() {
-        let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.ctrl);
+        let modifier = modifier_number(m);
         return Some(
             if modifier > 1 {
                 format!("\x1b[1;{modifier}{code}")
@@ -1015,10 +1144,10 @@ fn palette(i: usize, light: bool) -> Color32 {
             Color32::from_rgb(tone(n / 36), tone(n / 6), tone(n))
         }
         232..=255 => Color32::from_gray(8 + (i - 232) as u8 * 10),
-        257 if light => Color32::from_rgb(247, 248, 251),
-        257 => Color32::from_rgb(25, 27, 32),
-        _ if light => Color32::from_gray(30),
-        _ => Color32::from_gray(230),
+        257 if light => Color32::from_rgb(255, 255, 255),
+        257 => Color32::from_rgb(34, 36, 43),
+        _ if light => Color32::from_rgb(34, 37, 54),
+        _ => Color32::from_rgb(229, 229, 237),
     }
 }
 
@@ -1145,14 +1274,22 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
     }
     term.send(vec![1]);
     term.copy(&ctx);
+    let mut copied = None;
     for _ in 0..100 {
         term.tick(&ctx);
-        if term.offered.is_some() {
+        copied = ctx.output(|o| {
+            o.commands.iter().find_map(|cmd| match cmd {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        if copied.is_some() {
             break;
         }
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(term.offered.as_deref(), Some("desktop selection proof"));
+    assert_eq!(copied.as_deref(), Some("desktop selection proof"));
+    assert!(term.offered.is_none());
     term.disconnect();
 }
 
@@ -1160,12 +1297,243 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
 fn desktop_palette_and_layout_shortcuts_preserve_modifiers() {
     let chord = Modifiers::CTRL | Modifiers::SHIFT;
     assert_eq!(
-        terminal_key(Key::P, chord, false, true).unwrap(),
+        terminal_key(Key::P, chord, TermMode::empty(), true).unwrap(),
         b"\x1b[112;6u"
     );
-    assert_eq!(terminal_key(Key::P, chord, false, false).unwrap(), vec![16]);
     assert_eq!(
-        terminal_key(Key::L, Modifiers::CTRL | Modifiers::ALT, false, true).unwrap(),
+        terminal_key(Key::P, chord, TermMode::empty(), false).unwrap(),
+        vec![16]
+    );
+    assert_eq!(
+        terminal_key(
+            Key::L,
+            Modifiers::CTRL | Modifiers::ALT,
+            TermMode::empty(),
+            true
+        )
+        .unwrap(),
         b"\x1b[108;7u"
     );
+}
+
+#[test]
+fn option_word_keys_preserve_modifiers_for_client_and_full_screen_apps() {
+    let mode = TermMode::APP_CURSOR;
+    for (key, shell, client) in [
+        (Key::ArrowLeft, b"\x1bb", b"\x1b[1;3D".as_slice()),
+        (Key::ArrowRight, b"\x1bf", b"\x1b[1;3C".as_slice()),
+        (Key::Backspace, b"\x1b\x7f", b"\x1b[127;3u".as_slice()),
+    ] {
+        assert_eq!(
+            terminal_key(key, Modifiers::ALT, mode, false).unwrap(),
+            shell
+        );
+        assert_eq!(
+            terminal_key(key, Modifiers::ALT, mode, true).unwrap(),
+            client
+        );
+        let full = if key == Key::Backspace {
+            shell.as_slice()
+        } else {
+            client
+        };
+        assert_eq!(
+            terminal_key(key, Modifiers::ALT, mode | TermMode::ALT_SCREEN, false).unwrap(),
+            full
+        );
+    }
+    assert_eq!(
+        terminal_key(
+            Key::ArrowLeft,
+            Modifiers::ALT | Modifiers::SHIFT,
+            mode,
+            true
+        )
+        .unwrap(),
+        b"\x1b[1;4D"
+    );
+    assert_eq!(
+        terminal_key(
+            Key::Backspace,
+            Modifiers::ALT | Modifiers::SHIFT,
+            mode,
+            true
+        )
+        .unwrap(),
+        b"\x1b[127;4u"
+    );
+    assert_eq!(
+        terminal_key(Key::Backspace, Modifiers::NONE, mode, true).unwrap(),
+        b"\x7f"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn option_word_keys_edit_a_real_interactive_shell_command() {
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut shells = vec![("/bin/bash", vec!["--noprofile", "--norc", "-i"])];
+    if std::path::Path::new("/bin/zsh").is_file() {
+        shells.push(("/bin/zsh", vec!["-f", "-i"]));
+    }
+    for (shell, flags) in shells {
+        let mut args = vec![
+            "-i".into(),
+            format!("HOME={}", dir.path().display()),
+            "TERM=xterm-256color".into(),
+            "INPUTRC=/dev/null".into(),
+            "PS1=READY> ".into(),
+            shell.into(),
+        ];
+        args.extend(flags.into_iter().map(String::from));
+        let mut term = Terminal::new(
+            Profile::Custom {
+                executable: "/usr/bin/env".into(),
+                args,
+            },
+            None,
+        );
+        term.recovery.confirm_custom();
+        let wait = |term: &mut Terminal, needle: &str| {
+            let mut last = String::new();
+            for _ in 0..250 {
+                term.tick(&ctx);
+                last = term
+                    .screen
+                    .renderable_content()
+                    .display_iter
+                    .map(|c| c.cell.c)
+                    .collect();
+                if last.contains(needle) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("{shell} did not produce {needle:?}: {}", last.trim());
+        };
+        wait(&mut term, "READY>");
+        let key = |key, modifiers| Event::Key {
+            key,
+            modifiers,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+        };
+        // Insert a middle word, move over the last word, then replace it.
+        // Only command output can contain the final marker, never input echo.
+        for event in [
+            Event::Text("printf 'EDIT<%s>|<%s>|<%s>\\n' red wrong".into()),
+            key(Key::ArrowLeft, Modifiers::ALT),
+            Event::Text("green ".into()),
+            key(Key::ArrowRight, Modifiers::ALT),
+            key(Key::Backspace, Modifiers::ALT),
+            Event::Text("blue".into()),
+            key(Key::Enter, Modifiers::NONE),
+        ] {
+            term.event(&ctx, event, Rect::EVERYTHING, vec2(8., 18.), true, false);
+        }
+        wait(&mut term, "EDIT<red>|<green>|<blue>");
+        term.disconnect();
+    }
+}
+
+#[test]
+fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
+    let ctx = Context::default();
+    let mut value = String::from("red wrong blue");
+    let mut frame = |events| {
+        let mut raw = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        crate::route_clipboard(&ctx, &mut raw, false);
+        let mut output = ctx.run_ui(raw, |ui| {
+            let field = crate::style::single_line(&mut value).show(ui);
+            if !field.response.has_focus() {
+                field.response.request_focus();
+            }
+        });
+        output.textures_delta.clear();
+    };
+    let key = |key, modifiers| Event::Key {
+        key,
+        modifiers,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+    };
+    frame(vec![]);
+    frame(vec![
+        key(Key::Home, Modifiers::NONE),
+        key(Key::ArrowRight, Modifiers::ALT),
+        key(Key::ArrowRight, Modifiers::ALT),
+        key(Key::Backspace, Modifiers::ALT),
+        Event::Text("green".to_owned()),
+    ]);
+    assert_eq!(value, "red green blue");
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn desktop_repaints_the_same_graphical_session_in_both_directions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Terminal::new(
+        Profile::Local {
+            executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap(),
+            directory: dir.path().to_owned(),
+            theme: "dark".into(),
+        },
+        None,
+    );
+    let ctx = Context::default();
+    let mut broker = None;
+    for light in [false, true, false] {
+        ctx.set_theme(if light {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
+        let mut repainted = false;
+        for _ in 0..250 {
+            term.tick(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900., 640.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+            if term.live()
+                && term.graphics.visible()
+                && out
+                    .textures_delta
+                    .set
+                    .iter()
+                    .flat_map(|(_, deltas)| deltas.iter())
+                    .any(|delta| {
+                        let egui::ImageData::Color(image) = &delta.image;
+                        image
+                            .pixels
+                            .iter()
+                            .filter(|&&c| c == palette(257, light))
+                            .take(4000)
+                            .count()
+                            == 4000
+                    })
+            {
+                repainted = true;
+            }
+            out.textures_delta.clear();
+            if repainted {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(repainted, "light={light}: {}", term.diagnostics());
+        let id = term.identity().unwrap();
+        assert_eq!(broker.get_or_insert_with(|| id.to_owned()).as_str(), id);
+    }
+    term.disconnect();
 }

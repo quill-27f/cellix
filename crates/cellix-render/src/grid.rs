@@ -24,11 +24,13 @@ const EXACT_FILL: u64 = u64::MAX - 1;
 /// button in a row of words goes down this far with its words (`Grid::beside_words`), so they
 /// stand on the row's baseline: "Reject" rode 3 px over the hunk's heading beside it.
 pub const WORDS_BASELINE: f32 = 0.026;
-/// Rows tall an icon beside a name is: 16 pt where a row is 18.5 pt, VS Code's size.
+/// Standard icon beside a name or in a toolbar, 16 pt on an 18.5 pt reference line.
 pub const GLYPH: f32 = 0.86;
 /// Rows tall an icon inside a text box or a chip is, where one of `GLYPH` would stand against
 /// the box's edges: 13 pt.
-pub const SMALL_GLYPH: f32 = 0.70;
+pub const SMALL_GLYPH: f32 = crate::raster::INTERFACE_SIZE;
+/// Compact action text, also used to measure button hit targets before painting.
+pub const BUTTON_TEXT: u8 = 90;
 /// How far a text box stands inside its row, above and below: the box is seven eighths of
 /// its row, which holds words of 13 pt raised in it with their tails off its lower edge, and
 /// leaves 4 px between two boxes in rows one under the other.
@@ -876,13 +878,13 @@ impl Grid {
         let bounds = Bounds::cells(left, top, right - left, bottom - top);
         self.panel(bounds, 22, Some(fill), None);
         let middle = x as f32 + width as f32 / 2.0;
-        self.button_label(middle, y as f32 + drop, label, style.fg, 90);
+        self.button_label(middle, y as f32 + drop, label, style.fg, BUTTON_TEXT);
     }
 
     /// A button's words by themselves, centred on `middle` in row `y` and standing in it as a
     /// button's do, for a control that paints its own chip.
     pub fn button_words(&mut self, middle: f32, y: u16, label: &str, color: Rgb) {
-        self.button_label(middle, y as f32, label, color, 90);
+        self.button_label(middle, y as f32, label, color, BUTTON_TEXT);
     }
 
     /// Words centred on `x` that stand in the middle of the row starting at `y` as a button's

@@ -310,6 +310,11 @@ impl App {
         grid.label_at(after, end + 1, area.y + TITLE_ROW, &from, dim, right, 90);
         let (line, field) = self.worktree_field(form);
         input(grid, line, &field, &*self.measure, theme);
+        let room = f32::from(right.saturating_sub(left));
+        let note_font = Font {
+            size: 90,
+            ..Font::default()
+        };
         let note = match &form.error {
             Some(error) => (
                 error.clone(),
@@ -322,13 +327,23 @@ impl App {
                 "A new branch from here, in a folder beside the project".to_string(),
                 dim,
             ),
-            None => (format!("Beside the project, in {}", form.place()), dim),
+            None => {
+                let place = form.place();
+                let full = format!("Beside the project, in {place}");
+                if self.measure.width(&full, note_font) > room {
+                    (format!("..{}{place}", std::path::MAIN_SEPARATOR), dim)
+                } else {
+                    (full, dim)
+                }
+            }
         };
+        let preview =
+            crate::source::clip_middle_as(&note.0, room, note_font, self.measure.as_ref());
         grid.label_at(
             left as f32,
             left,
             area.y + NOTE_ROW,
-            &note.0,
+            &preview,
             note.1,
             right,
             90,
@@ -514,6 +529,11 @@ mod tests {
         app.run(Command::NewWorktree);
         let long = "fix/the-pop-order-of-the-bounded-queue-when-a-fast-producer-outruns-it";
         typed(&mut app, long);
+        let preview = screen(&app).row_text(app.new_worktree_area().y + NOTE_ROW);
+        assert!(
+            preview.contains('…') && preview.contains("outruns-it"),
+            "{preview}"
+        );
         let line = match &app.overlay {
             Overlay::NewWorktree(form) => app.worktree_field(form).0,
             _ => panic!("the dialog"),

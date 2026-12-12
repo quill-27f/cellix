@@ -1,4 +1,7 @@
 use super::*;
+use egui::{Button, Frame, Label, Modal, RichText, ScrollArea, vec2};
+use recovery::State;
+
 impl Desktop {
     pub(super) fn page_content(&mut self, ui: &mut Ui) {
         match self.page {
@@ -7,54 +10,7 @@ impl Desktop {
             Page::Settings => self.settings(ui),
             Page::Notifications => self.notifications(ui),
             Page::Compass => self.compass(ui),
-            Page::Diagnostics => {
-                ui.heading("Connection details");
-                let tab = &mut self.tabs[self.current];
-                ui.label(format!(
-                    "{}  /  {}",
-                    tab.entry.name,
-                    tab.entry.destination()
-                ));
-                ui.monospace(tab.active().diagnostics());
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Retry").clicked() {
-                        if !tab.in_shell {
-                            tab.disconnected = false;
-                        }
-                        tab.active().retry();
-                        self.page = Page::Session;
-                    }
-                    if ui.button("Disconnect").clicked() {
-                        if !tab.in_shell {
-                            tab.disconnected = true;
-                        }
-                        tab.active().disconnect();
-                    }
-                    if ui.button("Back").clicked() {
-                        self.page = Page::Session;
-                    }
-                });
-            }
-            Page::Close => {
-                ui.heading(format!("Close {}?", self.tabs[self.current].entry.name));
-                ui.label("The attached terminals will close. Ordinary shell jobs may stop.");
-                if ui.button("Close tab").clicked() {
-                    self.split = None;
-                    let mut tab = self.tabs.remove(self.current);
-                    tab.client.disconnect();
-                    if let Some(mut shell) = tab.shell.take() {
-                        shell.disconnect();
-                    }
-                    self.current = self.current.min(self.tabs.len().saturating_sub(1));
-                    if !self.tabs.is_empty() {
-                        self.select(self.current);
-                    }
-                    self.back();
-                }
-                if ui.button("Cancel").clicked() {
-                    self.back();
-                }
-            }
+            Page::Close | Page::Diagnostics => {} // Drawn over the active session.
             Page::Delete => {
                 ui.heading("Remove this bookmark?");
                 ui.label(&self.draft.name);
@@ -69,4 +25,324 @@ impl Desktop {
             Page::Session => {}
         }
     }
+}
+
+impl Desktop {
+    pub(super) fn session_dialog(&mut self, ctx: &Context) {
+        if self.tabs.get(self.current).is_none() {
+            self.back();
+            return;
+        }
+        let close = self.page == Page::Close;
+        let size = ctx.content_rect().size();
+        let frame = Frame::popup(&ctx.global_style())
+            .corner_radius(14)
+            .inner_margin(22);
+        let id = egui::Id::unique(("session-dialog", self.current, close, self.closing.scope));
+        let answer = Modal::new(id)
+            .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+            .frame(frame)
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                if close {
+                    self.close_controls(ui, size)
+                } else {
+                    session_controls(ui, &mut self.tabs[self.current], size, id)
+                }
+            });
+        let action = if answer.should_close() {
+            DialogAction::Back
+        } else {
+            answer.inner
+        };
+        match action {
+            DialogAction::None => return,
+            DialogAction::Close | DialogAction::Keep => {
+                self.confirm_close(ctx, matches!(action, DialogAction::Keep));
+                return;
+            }
+            DialogAction::Retry | DialogAction::Disconnect => {
+                let tab = &mut self.tabs[self.current];
+                let disconnect = matches!(action, DialogAction::Disconnect);
+                if !(tab.in_shell && tab.shell_focus) {
+                    tab.disconnected = disconnect;
+                }
+                if disconnect {
+                    tab.active().disconnect();
+                    return;
+                }
+                tab.active().retry();
+            }
+            DialogAction::Back => self.closing.scope = Default::default(),
+        }
+        self.select(self.current);
+    }
+}
+
+impl Desktop {
+    fn close_controls(&self, ui: &mut Ui, size: egui::Vec2) -> DialogAction {
+        use closing::Scope;
+        ui.set_width((size.x - 76.).clamp(200., 420.));
+        ui.spacing_mut().interact_size.y = 32.;
+        ui.spacing_mut().item_spacing = vec2(9., 10.);
+        let tabs: Vec<_> = self.closing_tabs().collect();
+        let states: Vec<_> = tabs
+            .iter()
+            .filter(|t| t.client.live())
+            .filter_map(|t| t.client.client_state())
+            .collect();
+        let jobs = states.iter().any(|s| s.has_jobs);
+        let keep = jobs && states.iter().all(|s| !s.has_jobs || s.can_keep);
+        let current = &self.tabs[self.current].entry;
+        let (title, label) = match self.closing.scope {
+            Scope::Workspace => ("Close workspace?", "Close workspace"),
+            Scope::Machine => ("Close machine workspaces?", "Close workspaces"),
+            Scope::Window => ("Quit Cellix Desktop?", "Quit Cellix"),
+        };
+        ui.heading(title);
+        let detail = match self.closing.scope {
+            Scope::Workspace => format!("{}   ·   {}", current.name, current.destination()),
+            Scope::Machine => format!("{}   ·   {} open", current.machine_key().1, tabs.len()),
+            Scope::Window => format!("{} open across all machines", tabs.len()),
+        };
+        ui.add(Label::new(RichText::new(&detail).weak()).truncate())
+            .on_hover_text(detail);
+        if tabs.len() > 1 {
+            ScrollArea::vertical()
+                .max_height((size.y * 0.18).min(118.))
+                .show(ui, |ui| {
+                    for t in &tabs {
+                        ui.add(
+                            Label::new(format!("{}   ·   {}", t.entry.name, t.entry.destination()))
+                                .truncate(),
+                        );
+                    }
+                });
+        }
+        if keep {
+            ui.label("Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs.");
+        } else if jobs {
+            ui.label(
+                "Some jobs cannot continue after Cellix closes. Stop and Quit ends running jobs.",
+            );
+        }
+        if tabs.iter().any(|t| t.shell.is_some() || !t.client.live()) {
+            ui.label("Attached terminals will close. Ordinary shell jobs may stop.");
+        }
+        if states.iter().any(|s| s.dirty) {
+            ui.label("Cellix will ask about unsaved files before closing.");
+        }
+        ui.add_space(4.);
+        ui.separator();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let red = if ui.visuals().dark_mode {
+                Color32::from_rgb(255, 154, 146)
+            } else {
+                Color32::from_rgb(166, 44, 47)
+            };
+            let label = if jobs { "Stop and Quit" } else { label };
+            if ui
+                .add(Button::new(RichText::new(label).color(ui.visuals().window_fill)).fill(red))
+                .clicked()
+            {
+                DialogAction::Close
+            } else if keep && ui.button("Keep Running").clicked() {
+                DialogAction::Keep
+            } else if ui.button("Cancel").clicked() {
+                DialogAction::Back
+            } else {
+                DialogAction::None
+            }
+        })
+        .inner
+    }
+}
+
+fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) -> DialogAction {
+    ui.set_width((size.x - 76.).clamp(200., 450.));
+    ui.spacing_mut().interact_size.y = 32.;
+    ui.spacing_mut().item_spacing = vec2(9., 10.);
+    ui.heading("Connection details");
+    let name = format!("{}   ·   {}", tab.entry.name, tab.entry.destination());
+    ui.add(Label::new(RichText::new(&name).weak()).truncate())
+        .on_hover_text(&name);
+    ui.add_space(3.);
+    {
+        let shell = tab.in_shell && tab.shell_focus;
+        let terminal = tab.active();
+        let state = terminal.connection_state();
+        let healthy = matches!(state, State::Connected | State::Restored);
+        let color = match (healthy, ui.visuals().dark_mode) {
+            (true, true) => Color32::from_rgb(140, 196, 164),
+            (true, false) => Color32::from_rgb(32, 112, 79),
+            (false, true) => Color32::from_rgb(223, 183, 120),
+            (false, false) => Color32::from_rgb(123, 77, 14),
+        };
+        Frame::NONE
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(14)
+            .corner_radius(9)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(vec2(10., 12.), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4., color);
+                    ui.add(
+                        Label::new(RichText::new(terminal.label()).color(color).strong()).wrap(),
+                    );
+                });
+                let message = match state {
+                    State::Connected | State::Restored if shell => {
+                        "The workspace terminal is ready for input."
+                    }
+                    State::Connected | State::Restored => "The session is ready for input.",
+                    State::Connecting | State::Reattaching => {
+                        "Waiting for the host to confirm the connection."
+                    }
+                    State::WaitingForNetwork | State::Retrying => {
+                        "Input is paused while Cellix tries to reconnect."
+                    }
+                    State::Disconnected => "Reconnect to continue in this tab.",
+                    State::Manual => "Complete sign-in in the terminal.",
+                    State::Console => {
+                        "Sign in through the guest console. Workspace features need an SSH server."
+                    }
+                    State::Blocked(_) => "Check the connection before trying again.",
+                };
+                ui.weak(message);
+            });
+        let log = terminal.diagnostics();
+        egui::CollapsingHeader::new("Technical details")
+            .id_salt(id)
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .max_height((size.y - 325.).clamp(54., 195.))
+                    .show(ui, |ui| {
+                        ui.add(
+                            Label::new(RichText::new(&log).monospace().small())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    });
+            });
+        ui.separator();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(
+                    Button::new(RichText::new("Done").color(ui.visuals().panel_fill))
+                        .fill(ui.visuals().hyperlink_color),
+                )
+                .clicked()
+            {
+                return DialogAction::Back;
+            }
+            if !healthy && ui.button("Reconnect").clicked() {
+                return DialogAction::Retry;
+            }
+            if state != State::Disconnected && ui.button("Disconnect").clicked() {
+                return DialogAction::Disconnect;
+            }
+            DialogAction::None
+        })
+        .inner
+    }
+}
+
+enum DialogAction {
+    None,
+    Close,
+    Keep,
+    Retry,
+    Disconnect,
+    Back,
+}
+
+#[test]
+#[cfg(unix)]
+fn modal_keeps_workspace_visible_and_requires_confirmation() {
+    use egui::{Event, Pos2, RawInput, Rect};
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            space: app.space.clone(),
+            kind: Kind::Shell,
+            directory: dir.path().display().to_string(),
+            ..Default::default()
+        },
+        None,
+    );
+    let frame = |app: &mut Desktop, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 720.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let click = |app: &mut Desktop, label: &str| {
+        frame(app, vec![]);
+        let labels = frame(app, vec![]);
+        let pos = labels
+            .iter()
+            .find(|(s, _)| s == label)
+            .unwrap_or_else(|| panic!("{label} missing in {labels:?}"))
+            .1;
+        frame(app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                app,
+                vec![Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    frame(&mut app, vec![]);
+    app.page = Page::Diagnostics;
+    frame(&mut app, vec![]);
+    let labels = frame(&mut app, vec![]);
+    assert!(labels.iter().any(|(s, _)| s == "Quick search"));
+    assert!(labels.iter().any(|(s, _)| s == "Connection details"));
+    assert!(!labels.iter().any(|(s, _)| s.contains("disconnects=")));
+    click(&mut app, "Technical details");
+    assert!(
+        frame(&mut app, vec![])
+            .iter()
+            .any(|(s, _)| s.contains("disconnects="))
+    );
+    frame(
+        &mut app,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(app.page == Page::Session);
+    app.page = Page::Close;
+    click(&mut app, "Cancel");
+    assert!(app.page == Page::Session && app.tabs.len() == 1);
+    app.page = Page::Close;
+    click(&mut app, "Close workspace");
+    assert!(app.tabs.is_empty() && app.page == Page::Home);
 }

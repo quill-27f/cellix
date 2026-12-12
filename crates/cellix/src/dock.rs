@@ -117,7 +117,7 @@ const HUG_CLOSE: f32 = crate::measures::TAB_CLOSE_END;
 /// Columns a program's mark takes before its name on its tab, as a file's icon does on its
 /// own, and how tall it is in rows: 13 pt. On cells it's one letter and a space.
 const ICON_ROOM: u16 = 2;
-const ICON_SIZE: f32 = 0.70;
+const ICON_SIZE: f32 = cellix_render::SMALL_GLYPH;
 /// How far the mark's middle stands past where a tab's name would start without it, and how
 /// far the name moves for it, in cells: where a file's tab has them.
 const ICON_MIDDLE: f32 = 0.5;
@@ -167,7 +167,7 @@ const HIDE_WIDTH: u16 = 3;
 /// Rows tall each icon at the top right is: the pane's buttons and the icons beside them.
 /// 13 pt where a row is 18.5 pt. VS Code's are 16 pt in a bar 35 pt tall; this bar is a row,
 /// and more than this would stand against its chip.
-pub const ACTION_ICON: f32 = 0.70;
+pub const ACTION_ICON: f32 = cellix_render::SMALL_GLYPH;
 /// The chip behind one of them that's showing or hovered, in columns and rows: as tall as a
 /// button, with the icon's box 8 px inside it at the sides.
 pub const ACTION_PILL: (f32, f32) = (2.5, 0.89);
@@ -1699,7 +1699,22 @@ impl Session {
         self.pressed = Some(std::time::Instant::now());
         self.typed.key(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
-        let bytes = key_bytes(key, application);
+        // A shell's line editor understands Meta-b/f even when it has no binding
+        // for modified cursor keys. Leave those keys intact in agents and TUIs.
+        let mut sent = key;
+        if self.shell
+            && !self.keeps_own_screen()
+            && key.mods.alt
+            && !key.mods.ctrl
+            && !key.mods.shift
+        {
+            sent.key = match key.key {
+                Key::Left => Key::Char('b'),
+                Key::Right => Key::Char('f'),
+                other => other,
+            };
+        }
+        let bytes = key_bytes(sent, application);
         self.term.scroll_display(Scroll::Bottom);
         self.selection = None;
         match key.key {
@@ -2260,6 +2275,8 @@ impl Session {
             && content.mode.contains(TermMode::SHOW_CURSOR)
             && cursor.shape != CursorShape::Hidden
             && offset == 0;
+        let agent = self.agent() || self.agent_session.is_some();
+        let mut shades = std::collections::HashMap::new();
         for indexed in content.display_iter {
             let (point, cell) = (indexed.point, indexed.cell);
             let (x, y) = (point.column.0 as u16, (point.line.0 + offset) as u16);
@@ -2271,6 +2288,22 @@ impl Session {
             }
             let mut fg = self.color(cell.fg, theme, theme.text.fg);
             let mut bg = self.color(cell.bg, theme, ground);
+            // Agents can keep old truecolour text across a live theme change.
+            // Preserve explicit colour pairs, graphics, and ordinary shell output.
+            if agent
+                && cell.c != ' '
+                && matches!(cell.bg, Color::Named(NamedColor::Background))
+                && matches!(cell.fg, Color::Spec(_) | Color::Indexed(16..))
+                && !cell.flags.intersects(Flags::HIDDEN | Flags::INVERSE)
+            {
+                fg = *shades.entry(fg).or_insert_with(|| {
+                    if crate::theme::contrast(fg, ground) < 3.0 {
+                        crate::theme::readable(fg, ground, 4.5)
+                    } else {
+                        fg
+                    }
+                });
+            }
             if cell.flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
@@ -5189,6 +5222,46 @@ mod tests {
     }
 
     #[test]
+    fn option_word_keys_follow_the_shell_and_leave_full_screen_apps_alone() {
+        #[derive(Clone, Default)]
+        struct Written(Arc<Mutex<Vec<u8>>>);
+        impl Write for Written {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (program, mut session) = fed();
+        let written = Written::default();
+        session.writer = Box::new(written.clone());
+        let keys = |session: &mut Session| {
+            for key in [Key::Left, Key::Right, Key::Backspace] {
+                session.key(KeyEvent {
+                    key,
+                    mods: Mods {
+                        alt: true,
+                        ..Mods::default()
+                    },
+                });
+            }
+            std::mem::take(&mut *written.0.lock().unwrap())
+        };
+        let arrows = b"\x1b[1;3D\x1b[1;3C\x1b\x7f";
+        let words = b"\x1bb\x1bf\x1b\x7f";
+        assert_eq!(keys(&mut session), arrows, "agent");
+        session.shell = true;
+        assert_eq!(keys(&mut session), words);
+        for (sequence, expected) in [(b"\x1b[?1049h", &arrows[..]), (b"\x1b[?1049l", &words[..])] {
+            assert!(program.send(sequence.to_vec()));
+            session.poll(&Theme::default());
+            assert_eq!(keys(&mut session), expected);
+        }
+    }
+
+    #[test]
     fn keys_become_what_a_terminal_sends() {
         let ctrl = Mods {
             ctrl: true,
@@ -5240,6 +5313,40 @@ mod tests {
         assert_eq!(indexed(16, &DARK), Rgb(0, 0, 0));
         assert_eq!(indexed(231, &DARK), Rgb(255, 255, 255));
         assert_eq!(indexed(232, &DARK), Rgb(8, 8, 8));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn changing_theme_keeps_agent_truecolour_text_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "printf '\\033[38;2;240;240;240mX\\033[48;2;5;5;5mY'; sleep 5";
+        let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
+        let mut session =
+            Session::start("Test", &argv, &[], dir.path(), (80, 24), (10, 20)).unwrap();
+        session.agent_session = Some("example".to_string());
+        let dark = Theme::default();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut grid = Grid::new(80, 24, dark.text);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            session.poll(&dark);
+            session.draw(&mut grid, area, &dark, false);
+            if grid.row_text(0).contains("XY") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let original = Rgb(240, 240, 240);
+        assert_eq!(grid.cell(0, 0).style.fg, original);
+        let light = Theme::named(Some("light"));
+        session.draw(&mut grid, area, &light, false);
+        let text = grid.cell(0, 0).style;
+        assert!(crate::theme::contrast(text.fg, text.bg) >= 4.5);
+        assert_eq!(grid.cell(1, 0).style.fg, original);
+        session.draw(&mut grid, area, &dark, false);
+        assert_eq!(grid.cell(0, 0).style.fg, original);
+        session.stop();
     }
 
     /// A dark terminal has graphite's sixteen colours, as herdr's panes do: what a program

@@ -1047,6 +1047,28 @@ fn pty_pixel_tier_uses_the_reported_cell_size_without_window_pixels() {
 #[test]
 #[cfg(unix)]
 fn pty_a_press_in_pixels_lands_on_its_line_after_a_resize() {
+    // Keep host preferences out of the geometry fixture. At 110% the
+    // fitted rows grow from 30 to 31 px, so 430 px legitimately crosses a
+    // line. Exercise both sizes at points inside the same row before and
+    // after resizing, still well below where padding would skew the click.
+    for (zoom, press) in [
+        (100, &b"\x1b[<0;701;431M\x1b[<0;701;431m"[..]),
+        (110, &b"\x1b[<0;701;446M\x1b[<0;701;446m"[..]),
+    ] {
+        check_pixel_press_after_resize(zoom, press);
+    }
+}
+
+#[cfg(unix)]
+fn check_pixel_press_after_resize(zoom: u16, press: &[u8]) {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/cellix");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("settings.json"),
+        format!(r#"{{"interface_size":{zoom}}}"#),
+    )
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let text: String = (1..=40).map(|n| format!("line {n}\n")).collect();
     let file = dir.path().join("lines.txt");
@@ -1060,6 +1082,7 @@ fn pty_a_press_in_pixels_lands_on_its_line_after_a_resize() {
     };
     let pty = native_pty_system().openpty(size(30)).unwrap();
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
+    command.env("HOME", home.path());
     command.env("SHELL", "/bin/sh");
     command.env("XDG_CACHE_HOME", test_cache(dir.path()));
     command.cwd(dir.path());
@@ -1127,7 +1150,6 @@ fn pty_a_press_in_pixels_lands_on_its_line_after_a_resize() {
     wait("no pictures were sent", &|| sent(b"a=t,f=24"));
     // A press past the end of a line low in the window, a letter, and a save: the line the
     // letter is on is the line the press landed on.
-    let press = b"\x1b[<0;701;431M\x1b[<0;701;431m";
     let marked = |letter: char| {
         let saved = std::fs::read_to_string(&file).unwrap_or_default();
         saved
@@ -8907,4 +8929,20 @@ fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {
         &mut restored,
         format!("777;cellix;1;ready;{token}").as_bytes(),
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_quit_flushes_the_result_before_the_pty_closes() {
+    for (key, result) in [("\x1b[113;8u", "stopped"), ("\x1b[107;8u", "kept")] {
+        let dir = project();
+        let mut screen = Screen::start(dir.path(), &["--desktop", "dark", "."]);
+        wait_written(&mut screen, b"\x1b]777;cellix;1;state;");
+        screen.send(key.as_bytes());
+        wait_written(
+            &mut screen,
+            format!("\"quit_result\":\"{result}\"}}\x1b\\").as_bytes(),
+        );
+        screen.wait_exit();
+    }
 }

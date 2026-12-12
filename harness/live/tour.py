@@ -40,16 +40,18 @@ ON = lambda words, right=1, down=0, which=0: [[words, right, down, which]]
 FOOT = lambda words, right=1: ON(words, right, 0, -1)
 # Settings' button on the bar at the foot, which the screen's text has as a gear.
 SETTINGS_MARK = "⚙"
-# The face under a comment being written in a 150-column window, after the eight emoji. By
-# its column: an emoji is one letter of the screen's text and two cells of the screen, so
-# words after one aren't where the text has them.
-EMOJI_BUTTON = (123, 5)
+# Anchor before the wide emoji, where text offsets still equal screen columns.
+# Eight three-column reactions and a gap precede the face button.
+EMOJI_BUTTON = ON("👍", 8 * 3 + 2)
 # The button that shows the resolved comments, when none is open: under the two lines that
 # say so, in that window. And where it stands under the review's two cards, and the order's
 # button over them.
 SHOW_RESOLVED = ON("Show 2")
 # Not Now, on the card that offers a language's server.
 INSTALL_NOT_NOW = ON("Not Now")
+# The grid's text for the word softmax changes with the font. Measure
+# from the last “The weights” line, which starts the same at both sizes.
+SOFTMAX = ON("he weg", 20, 0, -1)
 REVIEW_RESOLVED, REVIEW_ORDER = ON("Show 1"), ON("Document", 2)
 def command(words, opened="\x1b[112;6u"):
     return [["keys", opened], ["until", PALETTE_UP], ["keys", words], ["until", words], ["keys", "\r"],
@@ -117,7 +119,9 @@ EXPECT = {
     "136-settings-filter-select": " setting",
     "08-open-file-select": "src/queue",
     "13-source-staged": "STAGED CHANGES",
-    "13-stacked-pane": "WORKTREES",
+    # In the short pane under the editor, WORKTREES is below the fold.
+    # Require the visible agent actions and the source above them together.
+    "13-stacked-pane": "START",
     "130-run-task": "Select the project command",
     # What the task printed as it stopped: "make build" is in the task picker too, so a scene
     # whose Enter never ran it passed with the picker open.
@@ -957,8 +961,10 @@ def workspaces(scratch):
     shoot("147-settings-foot-workspaces", gear, CODE_FILE, size="170x44", **space)
     shoot("147-settings-foot-two-rows", gear, CODE_FILE, size="100x40", **space)
     # Its tile brings back what stopped, with what it last showed.
-    shoot("102-stopped-card", [["wait", 1.0], ["keys", "\x1b[6;7~"], ["keys", "\x1b[6;7~"],
-                                ["keys", "\x1b[6;7~"], ["wait", 1.0]], CODE_FILE, size="150x44", **space)
+    # Click the stopped tile directly. Repeated PageDown lands in a live
+    # shell when focus follows the first switch.
+    shoot("102-stopped-card", [["until", "stopped"], ["click", *FOOT("notes")],
+                                ["wait", 1.0]], CODE_FILE, size="150x44", **space)
     # Started at home, nothing is open yet: what's running comes first.
     shoot("103-running-here", [["wait", 1.0]], cwd=HOME, size="150x44", **space)
     lingering = {"env": {**space["env"], "CELLIX_LOGOUT_STOPS": "1"}}
@@ -1764,19 +1770,20 @@ def team_scenes(scratch):
     os.makedirs(tools)
     task = "Review the changes in src/queue.rs. Leave each finding with cellix suggest."
     # Each runs its hook through a shell, as an agent does, so the hook's report is the
-    # stand-in's own and Cellix takes it for its session.
+    # stand-in's own and Cellix takes it for its session. Keep the shell alive
+    # with a trailing command so it cannot exec the hook in place of itself.
     def hook(kind, said, agent=""):
         named = f" --agent {agent}" if agent else ""
         said_file = f"{tools}/{kind}-{agent or 'claude'}.json"
         with open(said_file, "w") as f:
             f.write(json.dumps(said))
-        return f"sh -c \"'{binary}' hook{named} {kind} < '{said_file}'\"\n"
+        return f"sh -c \"'{binary}' hook{named} {kind} < '{said_file}' >/dev/null; true\"\n"
     lead = {"session_id": "lead-1", "cwd": ROOT}
     with open(f"{tools}/claude", "w") as f:
         f.write("#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\n"
                 "printf 'I will hand the review to a helper.\\n'\n"
                 + hook("prompt", {**lead, "prompt": "Review the queue"}) +
-                f"'{binary}' agent run --name reviewer codex '{task}' >/dev/null 2>&1\n"
+                f"'{binary}' agent run --name reviewer codex '{task}' >/dev/null &&\n"
                 "printf 'Asked reviewer to look over the queue.\\n'\n"
                 "exec sleep 300\n")
     with open(f"{tools}/codex", "w") as f:
@@ -1809,13 +1816,15 @@ def team_scenes(scratch):
         # Ctrl+click on the helper's name in the lead's own words opens it the same way.
         ("174-name-peek", [*allowed, ["until", "Asked reviewer"], ["ctrl", *ON("Asked reviewer", 7)], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
     ]
-    # Each with a cache of its own, which a retake makes again: what's kept there, the
-    # folder's consent among it, is never a later try's.
+    # The broker socket is keyed by workspace path under TMPDIR. Separate
+    # caches alone cannot keep a previous scene's helper out of this one.
     for name, steps, extra in scenes:
         env = {"PATH": f"{tools}:{os.environ['PATH']}"}
         if "CELLIX_TIER" in extra:
             env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
-        shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
+        with tempfile.TemporaryDirectory(prefix="cxt", dir="/tmp") as sockets:
+            env["TMPDIR"] = sockets
+            shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
 
 
 def reviewer_scenes(scratch):
@@ -1905,7 +1914,7 @@ def ask_scenes(scratch):
         os.chmod(f"{folder}/claude", 0o755)
     # Only the stand-in and the system's own tools: never a real agent's command line.
     system = "/usr/bin:/bin:/usr/sbin:/sbin"
-    field = [["wait", 1.5], ["double", *ON("roma sfm", 6)], ["wait", 0.5], ["click", *ON("Ask (Alt")],
+    field = [["wait", 1.5], ["double", *SOFTMAX], ["wait", 0.5], ["click", *ON("Ask (Alt")],
              ["until", "Simplify"], ["wait", 0.4]]
     asked = [*field, ["keys", "What does it do here?\r"]]
     done = [*asked, ["until", "Make a Comment"], ["wait", 0.6]]
@@ -2044,10 +2053,11 @@ def remote_scenes(scratch):
     with open(config, "w") as f:
         json.dump({"mcpServers": {"team-docs": {"command": "docs-mcp"}, "tracker": {"command": "tracker-mcp"}}}, f)
     system = "/usr/bin:/bin:/usr/sbin:/sbin"
+    doc_file = ".cellix/remote/queue-launch/doc.md"
     # The doc as a read leaves it, with three comments: Priya's with Sam's reply, the
     # reviewer's draft and the reviewer's posted one.
     def seed(state, extra=None, more=()):
-        folder = f"{ROOT}/.cellix/remote/queue-launch"
+        folder = os.path.dirname(f"{ROOT}/{doc_file}")
         os.makedirs(folder, exist_ok=True)
         with open(f"{folder}/doc.md", "w") as f:
             f.write(REMOTE_DOC)
@@ -2056,21 +2066,20 @@ def remote_scenes(scratch):
                        "server": "team-docs", "synced": now - 120, "others": 1}, f)
         with open(f"{ROOT}/.cellix/remote/.gitignore", "w") as f:
             f.write("*\n")
-        doc = ".cellix/remote/queue-launch/doc.md"
         posted = {"is": "posted", "at": now - 300}
         threads = [
-            {"id": 3, "file": doc, "line": 5, "quote": "three times last year's peak",
+            {"id": 3, "file": doc_file, "line": 5, "quote": "three times last year's peak",
              "text": "Where does 3x come from?", "author": "Priya", "at": now - 7200,
              "told": 1, "placed": True, "remote": {"id": "c3", "state": {"is": "posted", "at": now - 7200}},
              "replies": [{"author": "Sam", "text": "Last year's growth on the same week, rounded up.",
                           "at": now - 3600, "remote": {"id": "r1", "state": {"is": "posted", "at": now - 3600}}}]},
-            {"id": 4, "file": doc, "line": 7, "kind": "Correctness", "placed": True, "at": now - 600,
+            {"id": 4, "file": doc_file, "line": 7, "kind": "Correctness", "placed": True, "at": now - 600,
              "quote": "Each partition is drained by one consumer, so a slow consumer holds back every event behind it.",
              "text": "I think this is a problem because if one consumer gets slow for whatever reason "
                      "then all of the events behind it are going to wait, and the doc doesn't say what "
                      "happens then or how we'd notice.",
              "remote": {"state": state}, **(extra or {})},
-            {"id": 5, "file": doc, "line": 5, "kind": "Clarity", "placed": True, "at": now - 900,
+            {"id": 5, "file": doc_file, "line": 5, "kind": "Clarity", "placed": True, "at": now - 900,
              "quote": "with a third to spare",
              "text": "A third over 42k, or over the 3x estimate?",
              "remote": {"id": "c7", "state": posted}},
@@ -2105,7 +2114,6 @@ def remote_scenes(scratch):
         ("r8-remote-post-all-light", [*comments, ["click", *ON("Post All")],
                                       ["until", "comments to the doc?"], ["wait", 0.6]], "ok", {"is": "draft"}),
     ]
-    doc_file = ".cellix/remote/queue-launch/doc.md"
     more_drafts = [
         {"id": 6 + n, "file": doc_file, "line": 5, "placed": True, "at": now - 400 + n,
          "quote": quote, "text": text, "remote": {"state": {"is": "draft"}}}
@@ -2133,7 +2141,9 @@ def remote_scenes(scratch):
         cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools[kind]}:{system}"}
         extra = {"background": "eff1f5"} if name.endswith("-light") else {}
-        shoot(name, steps, size="170x46", env=env, cellix=state is not None, **extra)
+        # A fresh cache has no restored tabs. Open the seeded doc explicitly.
+        files = [doc_file] if state is not None else []
+        shoot(name, steps, *files, size="170x46", env=env, cellix=state is not None, **extra)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
         # The server picked is kept machine-wide, in the throwaway home: each scene asks anew.
@@ -2964,7 +2974,9 @@ def review_pattern_scene(root, env, revision, brief):
             "verdict": "changes_requested", "finding": "The invoice total differs from the ledger.",
             "evidence_sha256": claim["evidence"]["sha256"]})
         assert result["status"] == "reported"
-    shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review findings"]],
+    # The source label shares the heading row in the grid. Match the title up to
+    # that label and the full count in the explanation underneath.
+    shoot("257-compass-review-pattern", [*brief, ["until", "Repeated review"], ["until", "review receipts"]],
           cwd=root, size="160x52", expect="2 separate tasks")
 
 
@@ -3443,7 +3455,8 @@ with tempfile.TemporaryDirectory() as made:
     shoot("13-source-diff", [*git_tab, ["click", *ON("PLAN.md")], ["wait", 1.2]], CODE_FILE)
     shoot("13-source-staged", [*git_tab, ["move", *ON("PLAN.md")], ["wait", 0.4], ["click", *ON("+", 0)],
                                ["wait", 0.8], ["move", *ON("STAGED CHANGES", 2, 1)]], CODE_FILE)
-    shoot("13-stacked-pane", [*LIST_AGENTS, ["wait", 0.6]], CODE_FILE, size="72x44")
+    shoot("13-stacked-pane", [*LIST_AGENTS, ["until", "VecDeque"], ["wait", 0.6]],
+          CODE_FILE, size="72x44")
     shoot("13-source-control", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE)
     shoot("13-source-message", [["click", *REVIEW], ["wait", 0.8], ["click", *ON("Message")],
                                 ["keys", "Say what changed and why"], ["move", *ON("Commit")], ["wait", 0.3]], CODE_FILE)
@@ -3676,7 +3689,7 @@ with tempfile.TemporaryDirectory() as made:
     shoot("29-hover-tab", [["move", *ON("queue.rs", 3)]], CODE_FILE)
     shoot("30-hover-menu", [["right", 60, 12], ["move", 64, 13]], CODE_FILE)
     shoot("31-hover-palette", [["keys", CTRL("p")], ["move", 60, 7]], CODE_FILE)
-    shoot("32-hover-toolbar", [["move", *ON("▦", 0)]], PAGE_FILE)
+    shoot("32-hover-toolbar", [["move", *ON("▦", 0, 0, -1)]], PAGE_FILE)
     shoot("33-hover-branch", [["move", *FOOT("⎇", 2)]], CODE_FILE)
     # The branch beside the folder's name, in the row under the views.
     # Once git has answered (its dots in the tree), so the chip isn't pictured half loaded;
@@ -3706,7 +3719,8 @@ with tempfile.TemporaryDirectory() as made:
     shoot("40-hover-find", [["keys", CTRL("f")], ["keys", "item"], ["until", "1 of"], ["move", *ON("↑", 0)],
                             ["wait", 0.4]], CODE_FILE)
 
-    FORMULA, TABLE = ON("Σ", 0), ON("▦", 0)
+    # The window bar also has a grid icon. Use the one on the formatting bar below.
+    FORMULA, TABLE = ON("Σ", 0), ON("▦", 0, 0, -1)
     shoot("44-note", [], NOTE_FILE, size="150x44", background="eff1f5")
     shoot("45-note-dark", [], NOTE_FILE, size="150x44")
     # Each waits for what it opens: a click before the page is drawn lands on nothing.
@@ -3715,7 +3729,7 @@ with tempfile.TemporaryDirectory() as made:
     shoot("47-math-panel", [["click", *FORMULA]], NOTE_FILE, size="150x44", background="eff1f5",
           expect="Fraction")
     # A size in the picker under it: twenty columns right of the button and six rows down.
-    shoot("48-table-picker", [["click", *TABLE], ["move", *ON("▦", 20, 6)]], NOTE_FILE, size="150x44",
+    shoot("48-table-picker", [["click", *TABLE], ["move", *ON("▦", 20, 6, -1)]], NOTE_FILE, size="150x44",
           expect="columns")
     # In a window this wide the page stands eight columns in from where its pane's margin is.
     shoot("49-table-menu", [["until", "92 words"], ["right", 49, 29]], NOTE_FILE, size="150x44",
@@ -3737,7 +3751,7 @@ with tempfile.TemporaryDirectory() as made:
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/settings.json", "w") as f:
         json.dump({"keymap": "vim"}, f)
-    normal = [["wait", 3.0], ["double", *ON("roma sfm", 6)], ["wait", 0.5],
+    normal = [["wait", 3.0], ["double", *SOFTMAX], ["wait", 0.5],
               ["click", *ON("Comment (Alt")], ["until", "Enter sends"],
               ["keys", "Is this true for multi-head attention"], ["keys", "\\e"], ["until", "NORMAL"],
               ["keys", "b"], ["wait", 0.8]]
@@ -4002,7 +4016,8 @@ with tempfile.TemporaryDirectory() as made:
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:
         json.dump(flow, f)
-    flowing = [["wait", 1.0], *command("show comments", F1), ["until", "Addressed by"], ["wait", 1.0]]
+    open_comments = [["wait", 1.0], *command("show comments", F1)]
+    flowing = [*open_comments, ["until", "Addressed by"], ["wait", 1.0]]
     shoot("50-flow-cards", flowing, NOTE_FILE, size="150x44", cellix=True)
     shoot("50-flow-cards-light", flowing, NOTE_FILE, size="150x44", background="eff1f5", cellix=True)
     # A press on a kind's pill lists that kind alone; its pill is the accent's.
@@ -4017,7 +4032,9 @@ with tempfile.TemporaryDirectory() as made:
                            *command("next comment", F1), ["until", "Comment 2 of"], ["wait", 0.6]],
           NOTE_FILE, size="150x44", cellix=True)
     # Narrow, as Claude Code docks it, where cards are short until one is lit.
-    shoot("57-flow-dock", flowing, NOTE_FILE, size="64x40", cellix=True)
+    # The addressed comment is third in document order, below the dock's first screen.
+    shoot("57-flow-dock", [*open_comments, ["wheel", *ON("Always exactly"), 3],
+                           ["until", "Addressed by"], ["wait", 1.0]], NOTE_FILE, size="64x40", cellix=True)
     os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
     with open(f"{ROOT}/.cellix/threads.json", "w") as f:
         json.dump(review, f)

@@ -5346,7 +5346,17 @@ The Rust desktop package is a separate Cargo workspace for macOS, Linux and Wind
 Its window owns machines, workspace selection, appearance and system clipboard actions.
 Each project runs the existing client through a PTY. The client keeps its editor,
 agents, in-project layouts and local notifications. Standalone Cellix retains its
-workspace bar and theme picker. Desktop on Unix receives Cellix's compressed RGB tiles over
+workspace bar and theme picker. In Desktop, the window bar owns notifications,
+settings and close actions. The embedded status bar keeps file and project details.
+The gear beside each machine targets a live editor on that machine even with
+the shell focused. The window gear opens global Desktop preferences.
+Close applies to the selected workspace, machine or window. A verified client
+reports running jobs, persistence and unsaved changes. Desktop waits for the
+client to resolve save prompts and acknowledge its choice before removing
+the workspace. Cancellation stops the sequence.
+Shell prompts accept Option plus Left, Right and Backspace as word editing commands.
+Agents and full-screen terminal applications retain modified arrow sequences.
+Desktop on Unix receives Cellix's compressed RGB tiles over
 the PTY and composites them as textures. Pointer events use the same pixel scale.
 Shells and Windows ConPTY use terminal cells. The CLI has no dependency on a desktop or graphics library.
 
@@ -5422,3 +5432,14 @@ One full-width bar combines window controls, the current host and workspace, and
 the application actions. macOS uses the native traffic lights. Other platforms
 request window moves, resize and state changes from the window manager.
 Focus mode keeps the window controls and Exit focus above the active workspace.
+
+Select a machine heading to scope search to that machine. The local list includes
+recent folders and discoverable sessions. Close confirmation and connection
+details overlay the workspace. Closing the docked shell returns input to the editor.
+Desktop and Cellix share text sizes, action icons, spacing and light and dark
+palettes. An appearance change also refreshes the terminal colors in agent panes.
+
+Vitrine terminals prefer the interactive console. Running a managed workspace,
+listing folders and restoring a broker require command execution. Use Vitrine's
+command interface where available and fall back to SSH when necessary. Only SSH
+can request a saved password from the operating system keychain.

@@ -280,10 +280,23 @@ impl Workspaces {
         self.room(PAD) + self.room(MARK) + said + self.room(PAD)
     }
 
+    /// Reserve the same rounded left edge that Resume uses when there is no
+    /// room for the machine name. Both drawing and hit testing use this width.
+    fn new_label_fits(&self, start: f32) -> bool {
+        if self.one_bar() {
+            return false;
+        }
+        let edge = f32::from(self.size.0) - 1.0;
+        let limit = self.resume_label().map_or(edge, |label| {
+            (edge - self.resume_width(&label)).floor() - BETWEEN
+        });
+        start + self.new_width(true) <= limit
+    }
+
     /// Where the New Workspace button goes, and where it ends.
     fn new_button(&self) -> (f32, f32) {
         let start = self.spans().1;
-        (start, start + self.new_width(!self.one_bar()))
+        (start, start + self.new_width(self.new_label_fits(start)))
     }
 
     /// Whether there's one bar at the foot: the workspaces lead the status bar's own row, the
@@ -420,6 +433,18 @@ impl Workspaces {
             }
         }
         changed
+    }
+
+    pub(crate) fn request_desktop_quit(&mut self, keep: bool) -> bool {
+        if self.list.len() != 1
+            || self.choosing
+            || self.layer.is_some()
+            || !self.app_mut().request_desktop_quit(keep)
+        {
+            return false;
+        }
+        self.settle();
+        true
     }
 
     pub fn handle(&mut self, event: Event) {
@@ -1607,8 +1632,8 @@ impl Workspaces {
             ..base
         };
         let x = mark + self.room(MARK) + self.room(GAP);
-        // Its mark alone where the workspaces lead the status bar's row: the tip names it.
-        if !self.one_bar() {
+        // The tip names the button when only the plus fits.
+        if self.new_label_fits(start) {
             label(grid, (x, y), NEW_WORKSPACE, text, right);
         }
     }
@@ -3900,24 +3925,61 @@ mod tests {
         assert!(!text.contains("opens it"), "{text}");
     }
 
-    /// Unix only: sessions outlive Cellix only there.
-    #[test]
     #[cfg(unix)]
-    fn what_stopped_anywhere_resumes_from_the_bar() {
-        let (_dir, first, second) = projects();
-        let aside = crate::hold::folder_of(&second).join("stopped");
+    fn leave_stopped_terminal(second: &Path) {
+        let aside = crate::hold::folder_of(second).join("stopped");
         fs::create_dir_all(&aside).unwrap();
         let job = crate::hold::Job {
             name: "Terminal".to_string(),
             argv: vec!["sh".to_string()],
             env: Vec::new(),
-            folder: second.clone(),
+            folder: second.to_path_buf(),
             size: (80, 24),
             pixels: (0, 0),
             member: None,
         };
         fs::write(aside.join("1-1.json"), serde_json::to_vec(&job).unwrap()).unwrap();
         fs::write(aside.join("1-1.log"), "$ cargo watch\r\n").unwrap();
+    }
+
+    /// At 100 columns the full label used to paint beneath Resume and
+    /// clicking the left edge of Resume opened the folder picker.
+    #[test]
+    #[cfg(unix)]
+    fn narrow_footer_keeps_new_and_resume_separate() {
+        let (dir, first, second) = projects();
+        leave_stopped_terminal(&second);
+        let third = dir.path().join("integration-service");
+        fs::create_dir(&third).unwrap();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.open(second.clone());
+        spaces.open(third);
+        spaces.list[1].app.rejoin_sessions();
+        spaces.poll();
+        spaces.app_mut().home = Some(dir.path().to_path_buf());
+        let grid = screen(&spaces);
+        let row = grid.row_text(29);
+        assert!(row.contains("Resume 1 Session"), "{row}");
+        assert!(!row.contains("New Work"), "{row}");
+        let plus = spot(&grid, 29, "+");
+        click(&mut spaces, MouseKind::Left, plus);
+        assert!(screen(&spaces).text().contains("Folder or path to open"));
+        key(&mut spaces, Key::Esc, Mods::default());
+        let (resume, _) = spaces.resume_button().unwrap();
+        assert!(spaces.new_button().1 + BETWEEN <= resume);
+        click(&mut spaces, MouseKind::Left, (resume as u16, 29));
+        assert_eq!(spaces.stopped(), 0);
+        assert!(bar(&spaces).contains("New Workspace"));
+        let _ = fs::remove_dir_all(crate::hold::folder_of(&second));
+    }
+
+    /// Unix only: sessions outlive Cellix only there.
+    #[test]
+    #[cfg(unix)]
+    fn what_stopped_anywhere_resumes_from_the_bar() {
+        let (_dir, first, second) = projects();
+        leave_stopped_terminal(&second);
         let mut spaces = spaces();
         spaces.open(first);
         spaces.open(second.clone());
