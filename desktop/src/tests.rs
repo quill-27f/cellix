@@ -63,6 +63,7 @@ fn remote_shell_never_interpolates_folder_as_code() {
     let mut b = Bookmark {
         kind: Kind::Ssh,
         host: "lab".into(),
+        keepalive: None,
         space: "Work".into(),
         name: "SSH".into(),
         directory: "~/O'Neil $(false)".into(),
@@ -90,6 +91,7 @@ fn restore_skips_ordinary_shells_custom_commands_and_unverified_projects() {
             space: "Work".into(),
             directory: dir.path().display().to_string(),
             host: "lab".into(),
+            keepalive: None,
         };
         state.tabs.push((b, None));
     }
@@ -353,6 +355,7 @@ fn linux_connectors_pass_one_command_and_never_type_into_an_interactive_prompt()
         space: "Work".into(),
         kind: Kind::Vitrine,
         host: "Fedora Dev".into(),
+        keepalive: None,
         directory: "~/Program files".into(),
     };
     guest.validate().unwrap();
@@ -395,4 +398,34 @@ fn linux_connectors_pass_one_command_and_never_type_into_an_interactive_prompt()
     };
     assert_eq!(command.get_args().count(), 0);
     assert_eq!(session.state(), recovery::State::Manual);
+}
+
+#[test]
+fn desktop_ssh_keepalive_survives_reload_and_reaches_the_transport() {
+    let mut entry: Bookmark = serde_json::from_str(
+        r#"{"kind":"Ssh","name":"Server","host":"lab","directory":"~","space":"Work"}"#,
+    )
+    .unwrap();
+    assert_eq!(entry.keepalive, None);
+    for (selected, expected) in [(None, 15), (Some(28), 28), (Some(0), 5), (Some(250), 60)] {
+        entry.keepalive = selected;
+        let saved = serde_json::to_string(&entry).unwrap();
+        let reloaded: Bookmark = serde_json::from_str(&saved).unwrap();
+        let option = format!("ServerAliveInterval={expected}");
+        let mut session = recovery::Recovery::new(profile(&reloaded, Theme::Auto), None);
+        let Some(recovery::Action::Launch { command, .. }) = session.connect() else {
+            panic!()
+        };
+        assert!(
+            command
+                .get_args()
+                .any(|arg| arg.to_str() == Some(option.as_str()))
+        );
+        if selected.is_some() {
+            let Some(Profile::Custom { args, .. }) = workspace_shell(&reloaded) else {
+                panic!()
+            };
+            assert!(args.contains(&option));
+        }
+    }
 }

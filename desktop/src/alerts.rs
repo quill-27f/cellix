@@ -357,6 +357,7 @@ mod tests {
             .into(),
             name: "Cellix".into(),
             host: host.into(),
+            keepalive: None,
             directory: "/work".into(),
             kind: if host.is_empty() {
                 Kind::Local

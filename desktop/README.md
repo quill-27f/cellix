@@ -79,7 +79,7 @@ harness/guard.sh --gpu -- target/desktop-package/cellix-desktop
 
 ## Using the shell
 
-Choose **Terminal** to launch the system shell in a folder. From an open
+Choose **Open normal terminal** to launch the system shell in a folder. From an open
 Cellix workspace, **Terminal** toggles an independent shell on the same host.
 A remote shell requires a separate SSH connection. A custom executable has
 no inferred workspace shell. Point custom profiles at trusted executables or
@@ -88,14 +88,21 @@ wrapper scripts and keep credentials out of names, aliases and paths.
 Use Command on macOS and Ctrl+Shift on Windows and Linux with K for search,
 B for the sidebar, N for the launcher, comma for settings, W for close and
 1–9 for Spaces. Use Command/Ctrl+Shift+F for focus mode and Ctrl+backtick
-for the workspace shell. Click the connection label for diagnostics,
+for the workspace shell. Click the information icon for diagnostics,
 retry or disconnect. Copy and Paste use the local text clipboard, including
 in SSH sessions. Image transfer is unverified.
+
+Use **Split** to see two workspaces. When only one is open, select a second
+from the launcher. Drag the divider to resize or double-click it to center.
+Click inside a workspace to send keyboard input there. Narrow windows stack
+the panes. **Focus** hides the sidebar, toolbar and other pane. Move the
+pointer to the top right to leave focus mode. **Global Compass** shows
+connection counts and pending requests across open Spaces.
 
 Settings and bookmarks live in desktop.json under the platform's user
 configuration directory for Cellix Desktop. Session restore requires
 a prior broker identity. Ordinary shells and custom commands need an
-explicit launch. Restore is off by default. A fresh launch replaces the
+explicit launch. Automatic restore is off by default. A fresh launch replaces the
 previous layout. Reopening an existing target focuses its tab.
 
 See [ADR 001](../docs/desktop/ARCHITECTURE.md) for design and outstanding checks.
@@ -104,12 +111,12 @@ See [ADR 001](../docs/desktop/ARCHITECTURE.md) for design and outstanding checks
 
 Run only when it is safe for windows to take focus. The visual feature
 enables eframe's screenshot exit and fixtures in the worktree target directory.
-The shell and Cellix scenes use real processes through a custom profile.
+The shell and Cellix scenes run real processes with an isolated sample project.
 The SSH form scene opens no connection.
 
 ```sh
 harness/guard.sh -- cargo build --manifest-path desktop/Cargo.toml --locked --features visual
-for scene in launcher settings profile shell cellix; do
+for scene in launcher settings profile shell cellix search split dock focus compass; do
   EFRAME_SCREENSHOT_TO="$PWD/target/desktop-$scene.png" harness/guard.sh --gpu -- desktop/target/debug/cellix-desktop --visual="$scene"
 done
 ```

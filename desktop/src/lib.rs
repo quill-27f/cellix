@@ -39,6 +39,8 @@ pub struct Bookmark {
     pub kind: Kind,
     pub directory: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive: Option<u8>,
 }
 
 pub fn cli(current: Option<&Path>) -> PathBuf {
@@ -54,6 +56,10 @@ pub fn cli(current: Option<&Path>) -> PathBuf {
 }
 
 impl Bookmark {
+    pub fn keepalive_seconds(&self) -> u8 {
+        self.keepalive.unwrap_or(15).clamp(5, 60)
+    }
+
     pub fn destination(&self) -> &str {
         match self.kind {
             Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand | Kind::Custom => &self.host,
@@ -151,6 +157,8 @@ pub struct Library {
     pub restore: bool,
     pub tabs: Vec<(Bookmark, Option<String>)>,
     pub selected: usize,
+    pub split: Option<[usize; 2]>,
+    pub divider: Option<f32>,
     pub sidebar_hidden: bool,
 }
 

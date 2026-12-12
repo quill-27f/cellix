@@ -319,7 +319,7 @@ impl Terminal {
         self.recovery.diagnostics()
     }
 
-    fn send(&mut self, data: Vec<u8>) {
+    pub(super) fn send(&mut self, data: Vec<u8>) {
         if let Some(p) = &self.session
             && p.input.try_send(data).is_err()
         {
@@ -327,7 +327,7 @@ impl Terminal {
         }
     }
 
-    fn writable(&self) -> bool {
+    pub(super) fn writable(&self) -> bool {
         self.recovery.input_enabled() || self.recovery.allows_authentication()
     }
 
@@ -497,6 +497,9 @@ impl Terminal {
         }
     }
 
+    pub(super) fn focus_on_entry(&mut self, active: bool) {
+        self.focus = active;
+    }
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
         let finding = self.find.is_some();
         if finding {
@@ -574,7 +577,7 @@ impl Terminal {
             self.size = next;
             // A one-frame native capture must wait for the CLI's actual redraw.
             #[cfg(all(feature = "visual", unix))]
-            if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
+            if self.client && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
                 for _ in 0..30 {
                     thread::sleep(Duration::from_millis(20));
                     self.tick(ui.ctx());

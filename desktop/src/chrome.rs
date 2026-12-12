@@ -1,0 +1,819 @@
+use super::*;
+use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Compass,
+    Split,
+    Sidebar,
+    Search,
+    Bell,
+    Plus,
+    Settings,
+    Terminal,
+    Code,
+    Laptop,
+    Server,
+    Copy,
+    Paste,
+    Focus,
+    Close,
+    Info,
+    Next,
+    Back,
+}
+
+fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
+    let p = ui.painter();
+    let stroke = Stroke::new(1.45, ink);
+    let at = |x, y| center + vec2(x, y);
+    let line = |points: &[(f32, f32)]| {
+        p.add(egui::Shape::line(
+            points.iter().map(|&(x, y)| at(x, y)).collect(),
+            stroke,
+        ));
+    };
+    let frame = |x, y, w, h| {
+        p.rect_stroke(
+            Rect::from_min_size(at(x, y), vec2(w, h)),
+            1.8,
+            stroke,
+            StrokeKind::Middle,
+        );
+    };
+    match icon {
+        Icon::Compass => {
+            p.circle_stroke(center, 7., stroke);
+            line(&[(-3., 3.), (-1., -1.), (3., -3.), (1., 1.), (-3., 3.)]);
+        }
+        Icon::Split => {
+            frame(-7., -6., 14., 12.);
+            line(&[(0., -6.), (0., 6.)]);
+        }
+        Icon::Sidebar => {
+            frame(-7., -6., 14., 12.);
+            line(&[(-2., -6.), (-2., 6.)]);
+        }
+        Icon::Search => {
+            p.circle_stroke(at(-1., -1.), 5.3, stroke);
+            line(&[(3., 3.), (7., 7.)]);
+        }
+        Icon::Bell => {
+            line(&[
+                (-7., 4.),
+                (-5., 1.),
+                (-5., -2.),
+                (-4., -5.),
+                (0., -7.),
+                (4., -5.),
+                (5., -2.),
+                (5., 1.),
+                (7., 4.),
+                (-7., 4.),
+            ]);
+            line(&[(-2., 6.), (0., 7.), (2., 6.)]);
+        }
+        Icon::Settings => {
+            p.circle_stroke(center, 5.6, stroke);
+            p.circle_stroke(center, 2., stroke);
+            for i in 0..8 {
+                let v = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+                p.line_segment([center + v * 5.7, center + v * 7.7], Stroke::new(2., ink));
+            }
+        }
+        Icon::Plus => {
+            line(&[(-6., 0.), (6., 0.)]);
+            line(&[(0., -6.), (0., 6.)]);
+        }
+        Icon::Terminal => {
+            frame(-7., -6., 14., 12.);
+            line(&[(-4., -3.), (-1., 0.), (-4., 3.)]);
+            line(&[(0., 3.), (4., 3.)]);
+        }
+        Icon::Code => {
+            line(&[(-4., -4.), (-8., 0.), (-4., 4.)]);
+            line(&[(4., -4.), (8., 0.), (4., 4.)]);
+            line(&[(1.5, -6.), (-1.5, 6.)]);
+        }
+        Icon::Laptop => {
+            frame(-6., -5., 12., 9.);
+            line(&[(-8., 6.), (8., 6.)]);
+        }
+        Icon::Server => {
+            for y in [-6., 1.] {
+                frame(-7., y, 14., 5.);
+                p.circle_filled(at(-4., y + 2.5), 0.9, ink);
+            }
+        }
+        Icon::Copy => {
+            frame(-3., -3., 10., 10.);
+            line(&[(-6., 3.), (-6., -6.), (3., -6.)]);
+        }
+        Icon::Paste => {
+            frame(-3., -7., 6., 4.);
+            line(&[
+                (-3., -5.),
+                (-6., -5.),
+                (-6., 7.),
+                (6., 7.),
+                (6., -5.),
+                (3., -5.),
+            ]);
+        }
+        Icon::Focus => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    line(&[(x * 2., y * 6.), (x * 6., y * 6.), (x * 6., y * 2.)]);
+                }
+            }
+        }
+        Icon::Close => {
+            line(&[(-5., -5.), (5., 5.)]);
+            line(&[(5., -5.), (-5., 5.)]);
+        }
+        Icon::Info => {
+            p.circle_stroke(center, 7., stroke);
+            p.circle_filled(at(0., -3.), 1., ink);
+            line(&[(0., -0.5), (0., 4.)]);
+        }
+        Icon::Next => line(&[(-2., -4.), (2., 0.), (-2., 4.)]),
+        Icon::Back => {
+            line(&[(0., -6.), (-6., 0.), (0., 6.)]);
+            line(&[(-6., 0.), (7., 0.)]);
+        }
+    }
+}
+
+fn accent(ui: &Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(185, 162, 241)
+    } else {
+        Color32::from_rgb(96, 64, 159)
+    }
+}
+
+fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui::Response) {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    if selected {
+        if ui.visuals().dark_mode {
+            ui.painter()
+                .rect_filled(rect, 6., Color32::from_rgb(57, 51, 70));
+            ui.painter().rect_stroke(
+                rect,
+                6.,
+                Stroke::new(1., Color32::from_rgb(73, 64, 88)),
+                StrokeKind::Inside,
+            );
+        } else {
+            ui.painter()
+                .rect_filled(rect, 7., accent(ui).gamma_multiply(0.16));
+        }
+    } else if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 7., ui.visuals().text_color().gamma_multiply(0.08));
+    }
+    (
+        rect,
+        response
+            .on_hover_text(tip)
+            .on_hover_cursor(egui::CursorIcon::PointingHand),
+    )
+}
+
+fn action(ui: &mut Ui, icon: Icon, label: &str, tip: &str, selected: bool) -> egui::Response {
+    let ink = if selected {
+        accent(ui)
+    } else {
+        ui.visuals().text_color()
+    };
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), ink);
+    let width = if label.is_empty() {
+        30.
+    } else {
+        38. + text.size().x
+    };
+    let (rect, resp) = tile(ui, vec2(width, 30.), tip, selected);
+    draw(
+        ui,
+        rect.left_center() + vec2(15., 0.),
+        icon,
+        if selected || resp.hovered() {
+            ink
+        } else {
+            ui.visuals().weak_text_color()
+        },
+    );
+    ui.painter().galley(
+        rect.left_center() + vec2(29., -text.size().y / 2.),
+        text,
+        ink,
+    );
+    resp
+}
+
+fn caption(ui: &Ui, rect: Rect, offset: egui::Vec2, text: &str, size: f32, ink: Color32) -> Rect {
+    ui.painter().with_clip_rect(rect).text(
+        rect.left_center() + offset,
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(size),
+        ink,
+    )
+}
+
+const SIDEBAR_BREAKPOINT: f32 = 780.;
+fn drawer_id() -> egui::Id {
+    egui::Id::unique("workspace-drawer")
+}
+
+impl Desktop {
+    pub(super) fn toggle_sidebar(&mut self, ctx: &Context) {
+        if self.focus && self.page == Page::Session {
+            self.focus = false;
+        }
+        if ctx.content_rect().width() > SIDEBAR_BREAKPOINT {
+            self.library.sidebar_hidden = !self.library.sidebar_hidden;
+        } else if !self.tabs.is_empty() {
+            egui::Popup::toggle_id(ctx, drawer_id());
+        }
+    }
+
+    pub(super) fn focus_exit(&mut self, ui: &mut Ui) {
+        let corner = ui.ctx().content_rect().right_top();
+        let hot = Rect::from_min_max(corner - vec2(134., 0.), corner + vec2(0., 54.));
+        if !ui.input(|i| i.pointer.hover_pos().is_some_and(|p| hot.contains(p))) {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("focus-exit"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::RIGHT_TOP, vec2(-8., 8.))
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(ui.visuals().window_fill())
+                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                    .corner_radius(8.)
+                    .inner_margin(2)
+                    .show(ui, |ui| {
+                        if action(
+                            ui,
+                            Icon::Focus,
+                            "Exit focus",
+                            "Exit focus · Command/Ctrl + Shift + F",
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.focus = false;
+                            if let Some(tab) = self.tabs.get_mut(self.current) {
+                                tab.active().focus_on_entry(true);
+                            }
+                        }
+                    });
+            });
+    }
+
+    pub(super) fn chrome(&mut self, ui: &mut Ui) {
+        let empty = self.tabs.is_empty();
+        let wide = ui.available_width() > SIDEBAR_BREAKPOINT;
+        if (wide || empty) && egui::Popup::is_id_open(ui.ctx(), drawer_id()) {
+            egui::Popup::close_id(ui.ctx(), drawer_id());
+        }
+        let sidebar = !empty && wide && !self.library.sidebar_hidden;
+        if sidebar {
+            let frame = egui::Frame::NONE
+                .fill(if ui.visuals().dark_mode {
+                    Color32::from_rgb(34, 36, 43)
+                } else {
+                    ui.visuals().panel_fill
+                })
+                .inner_margin(10);
+            egui::Panel::left("spaces")
+                .default_size(253.)
+                .min_size(210.)
+                .max_size((ui.available_width() * 0.32).min(360.))
+                .frame(frame)
+                .show(ui, |ui| self.sidebar(ui));
+        }
+        let home = empty && self.page == Page::Home;
+        let fill = if home {
+            ui.visuals().window_fill()
+        } else if ui.visuals().dark_mode {
+            Color32::from_rgb(40, 42, 50)
+        } else {
+            Color32::from_rgb(245, 245, 249)
+        };
+        egui::Panel::top("navigation")
+            .resizable(false)
+            .exact_size(46.)
+            .show_separator_line(!home)
+            .frame(egui::Frame::NONE.fill(fill).inner_margin(8))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                ui.horizontal_centered(|ui| {
+                    if !empty {
+                        let toggle = action(
+                            ui,
+                            Icon::Sidebar,
+                            "",
+                            if ui.ctx().os().is_mac() {
+                                "Toggle sidebar · ⌘ B"
+                            } else {
+                                "Toggle sidebar · Ctrl Shift B"
+                            },
+                            false,
+                        );
+                        if wide {
+                            if toggle.clicked() {
+                                self.toggle_sidebar(ui.ctx());
+                            }
+                        } else {
+                            let height = ui.ctx().content_rect().height() - 66.;
+                            egui::Popup::from_toggle_button_response(&toggle)
+                                .id(drawer_id())
+                                .layout(egui::Layout::top_down(egui::Align::Min))
+                                .width(253.)
+                                .show(|ui| {
+                                    ui.set_width(233.);
+                                    ui.set_height(height);
+                                    ui.spacing_mut().item_spacing = vec2(8., 7.);
+                                    self.sidebar(ui);
+                                });
+                        }
+                    }
+                    if self.page != Page::Session
+                        && !home
+                        && action(ui, Icon::Back, "", "Back", false).clicked()
+                    {
+                        self.back();
+                    }
+                    if !sidebar
+                        && !empty
+                        && action(ui, Icon::Plus, "", "Open workspace", false).clicked()
+                    {
+                        self.page = Page::Home;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if action(
+                            ui,
+                            Icon::Settings,
+                            "",
+                            "Settings",
+                            self.page == Page::Settings,
+                        )
+                        .clicked()
+                        {
+                            self.page = Page::Settings;
+                        }
+                        self.bell(ui, false);
+                        if !sidebar {
+                            if !empty
+                                && action(
+                                    ui,
+                                    Icon::Compass,
+                                    "",
+                                    "Global Compass",
+                                    self.page == Page::Compass,
+                                )
+                                .clicked()
+                            {
+                                self.page = Page::Compass;
+                            }
+
+                            if action(
+                                ui,
+                                Icon::Search,
+                                "",
+                                "Quick search",
+                                self.page == Page::Search,
+                            )
+                            .clicked()
+                            {
+                                self.search_workspaces();
+                            }
+                        }
+                        if self.page == Page::Session {
+                            self.session_toolbar(ui);
+                        }
+                    });
+                });
+            });
+    }
+
+    fn search_workspaces(&mut self) {
+        self.query.clear();
+        self.page = Page::Search;
+    }
+
+    fn bell(&mut self, ui: &mut Ui, full: bool) {
+        let count = self.alert_count();
+        let tip = if count == 0 {
+            "Notifications".to_string()
+        } else {
+            format!("Notifications · {count}")
+        };
+        let response = action(
+            ui,
+            Icon::Bell,
+            if full { &tip } else { "" },
+            &tip,
+            self.page == Page::Notifications,
+        );
+        if count > 0 && !full {
+            ui.painter()
+                .circle_filled(response.rect.right_top() + vec2(-6., 6.), 3., accent(ui));
+        }
+        if response.clicked() {
+            self.page = Page::Notifications;
+        }
+    }
+
+    fn session_toolbar(&mut self, ui: &mut Ui) {
+        let roomy = ui.available_width() > 610.;
+
+        if action(ui, Icon::Close, "", "Close workspace", false).clicked() {
+            self.page = Page::Close;
+        }
+        if action(
+            ui,
+            Icon::Focus,
+            "",
+            "Focus · return with Command/Ctrl + Shift + F",
+            false,
+        )
+        .clicked()
+        {
+            self.focus = true;
+        }
+        if action(ui, Icon::Split, "", "Toggle split", self.split.is_some()).clicked() {
+            self.toggle_split();
+        }
+        let tab = &mut self.tabs[self.current];
+        ui.separator();
+        if action(
+            ui,
+            Icon::Paste,
+            if roomy { "Paste" } else { "" },
+            "Paste from local clipboard",
+            false,
+        )
+        .clicked()
+        {
+            tab.active().paste(ui.ctx());
+        }
+        if action(
+            ui,
+            Icon::Copy,
+            if roomy { "Copy" } else { "" },
+            "Copy selection to local clipboard",
+            false,
+        )
+        .clicked()
+        {
+            tab.active().copy(ui.ctx());
+        }
+        if matches!(
+            tab.entry.kind,
+            Kind::Local | Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand
+        ) {
+            let (icon, label) = if tab.in_shell {
+                (Icon::Code, "Cellix")
+            } else {
+                (Icon::Terminal, "Terminal")
+            };
+            if action(ui, icon, label, label, false).clicked() {
+                tab.toggle_shell();
+            }
+        }
+        let state = tab.active().label();
+        if action(
+            ui,
+            Icon::Info,
+            "",
+            &format!("{state} · Connection details"),
+            false,
+        )
+        .clicked()
+        {
+            self.page = Page::Diagnostics;
+        }
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
+        let host = tab.entry.destination();
+        resp.on_hover_text(format!(
+            "{host} / {}\n{}",
+            tab.entry.name, tab.entry.directory
+        ));
+        let muted = ui.visuals().weak_text_color();
+        let mut start = 8.;
+        if r.width() > 155. {
+            let mut left = r;
+            left.set_width((r.width() * 0.46).min(180.));
+            start = caption(ui, left, vec2(start, 0.), host, 12.5, muted)
+                .right()
+                .min(left.right())
+                - r.left()
+                + 13.;
+            draw(ui, r.left_center() + vec2(start, 0.), Icon::Next, muted);
+            start += 12.;
+        }
+        caption(
+            ui,
+            r,
+            vec2(start, 0.),
+            &tab.entry.name,
+            13.5,
+            ui.visuals().text_color(),
+        );
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        let muted = ui.visuals().weak_text_color();
+        let width = ui.available_width();
+        let (r, response) = tile(
+            ui,
+            vec2(width, 34.),
+            "Quick search",
+            self.page == Page::Search,
+        );
+        if ui.visuals().dark_mode && !response.hovered() && self.page != Page::Search {
+            ui.painter()
+                .rect_filled(r, 7., Color32::from_rgb(48, 51, 60));
+        }
+        ui.painter().rect_stroke(
+            r,
+            7.,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+            StrokeKind::Inside,
+        );
+        draw(ui, r.left_center() + vec2(16., 0.), Icon::Search, muted);
+        caption(ui, r, vec2(32., 0.), "Quick search", 13., muted);
+        let keys = if ui.ctx().os().is_mac() {
+            "⌘ K"
+        } else {
+            "Ctrl Shift K"
+        };
+        ui.painter().text(
+            r.right_center() - vec2(10., 0.),
+            Align2::RIGHT_CENTER,
+            keys,
+            FontId::proportional(11.),
+            muted,
+        );
+        if response.clicked() {
+            self.search_workspaces();
+        }
+        if action(
+            ui,
+            Icon::Compass,
+            "Global Compass",
+            "Global Compass",
+            self.page == Page::Compass,
+        )
+        .clicked()
+        {
+            self.page = Page::Compass;
+        }
+        ui.separator();
+        let mut groups = std::collections::BTreeMap::new();
+        for (i, t) in self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.entry.space == self.space)
+        {
+            groups
+                .entry(t.entry.destination().to_owned())
+                .or_insert_with(Vec::new)
+                .push((t.entry.clone(), Some(i)));
+        }
+        for b in &self.library.bookmarks {
+            if b.space == self.space && !self.tabs.iter().any(|t| t.entry.same_target(b)) {
+                groups
+                    .entry(b.destination().to_owned())
+                    .or_default()
+                    .push((b.clone(), None));
+            }
+        }
+        egui::ScrollArea::vertical()
+            .max_height((ui.available_height() - 104.).max(60.))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (host, entries) in groups {
+                    ui.add_space(7.);
+                    let (r, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
+                    let local = matches!(entries[0].0.kind, Kind::Local | Kind::Shell);
+                    let heading = if local { muted } else { accent(ui) };
+                    draw(
+                        ui,
+                        r.left_center() + vec2(14., 0.),
+                        if local { Icon::Laptop } else { Icon::Server },
+                        heading,
+                    );
+                    let title = if local {
+                        let device = if cfg!(target_os = "macos") {
+                            "THIS MAC"
+                        } else {
+                            "THIS COMPUTER"
+                        };
+                        format!("{device} · {host}")
+                    } else if entries
+                        .iter()
+                        .any(|(_, index)| index.is_some_and(|i| self.tabs[i].client.live()))
+                    {
+                        format!("{host} · connected")
+                    } else {
+                        host.clone()
+                    };
+                    caption(ui, r, vec2(30., 0.), &title.to_uppercase(), 10.5, heading);
+                    for (b, index) in entries {
+                        let active = index == Some(self.current) && self.page == Page::Session;
+                        let shell =
+                            index.is_some_and(|i| self.tabs[i].in_shell) || b.kind == Kind::Shell;
+                        let (status, color) = if let Some(i) = index {
+                            let terminal = self.tabs[i].active();
+                            let status = terminal.label();
+                            let color = if terminal.live() || status == "Connected" {
+                                Color32::from_rgb(140, 196, 164)
+                            } else {
+                                Color32::from_rgb(223, 183, 120)
+                            };
+                            (status, color)
+                        } else {
+                            (
+                                "Saved workspace".to_owned(),
+                                Color32::from_rgb(133, 139, 152),
+                            )
+                        };
+                        let width = ui.available_width();
+                        let (r, response) = tile(
+                            ui,
+                            vec2(width, 51.),
+                            &format!("{} · {host}\n{}\n{status}", b.name, b.directory),
+                            active,
+                        );
+                        let ink = if active && ui.visuals().dark_mode {
+                            Color32::from_rgb(240, 233, 255)
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        draw(
+                            ui,
+                            r.left_center() + vec2(17., 0.),
+                            if shell { Icon::Terminal } else { Icon::Code },
+                            if active { accent(ui) } else { muted },
+                        );
+                        let mut text = r;
+                        text.max.x -= 23.;
+                        caption(ui, text, vec2(34., -9.), &b.name, 13.5, ink);
+                        caption(ui, text, vec2(34., 9.), &status, 11.5, muted);
+                        ui.painter()
+                            .circle_filled(r.right_center() - vec2(13., 0.), 3.5, color);
+                        if response.clicked() {
+                            if let Some(i) = index {
+                                self.select(i);
+                            } else {
+                                self.open(b, None);
+                            }
+                        }
+                    }
+                }
+            });
+        if action(ui, Icon::Plus, "Add workspace", "Add workspace", false).clicked() {
+            self.page = Page::Home;
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if action(ui, Icon::Plus, "", "New space", false).clicked() {
+                self.page = Page::Settings;
+            }
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, s) in self.library.spaces.clone().into_iter().enumerate() {
+                        let n = self.tabs.iter().filter(|t| t.entry.space == s).count();
+                        let selected = s == self.space;
+                        let (r, response) = tile(
+                            ui,
+                            vec2(34., 34.),
+                            &format!("{s} · {n} open workspaces"),
+                            selected,
+                        );
+                        let ink = if selected {
+                            accent(ui)
+                        } else if ui.visuals().dark_mode {
+                            if i % 2 == 0 {
+                                Color32::from_rgb(151, 191, 177)
+                            } else {
+                                Color32::from_rgb(142, 183, 219)
+                            }
+                        } else {
+                            muted
+                        };
+                        if !selected {
+                            ui.painter().rect_filled(r, 8., ink.gamma_multiply(0.10));
+                        }
+                        let glyph = match s.to_lowercase().as_str() {
+                            "development" => Some(Icon::Code),
+                            "personal" => Some(Icon::Laptop),
+                            "research" => Some(Icon::Compass),
+                            _ => None,
+                        };
+                        if let Some(icon) = glyph {
+                            draw(ui, r.center(), icon, ink);
+                        } else {
+                            ui.painter().text(
+                                r.center(),
+                                Align2::CENTER_CENTER,
+                                i + 1,
+                                FontId::proportional(14.),
+                                ink,
+                            );
+                        }
+                        if response.clicked() {
+                            self.choose_space(s);
+                        }
+                    }
+                });
+            });
+        });
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn narrow_drawer_shortcut_and_focus_exit() {
+    use egui::{Event, RawInput, pos2};
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            kind: Kind::Shell,
+            space: app.space.clone(),
+            name: "Terminal".into(),
+            directory: dir.path().display().to_string(),
+            host: String::new(),
+            keepalive: None,
+        },
+        None,
+    );
+    let frame = |app: &mut Desktop, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(680., 440.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(!frame(&mut app, vec![]).contains("Quick search"));
+    let modifiers = if ctx.os().is_mac() {
+        Modifiers::COMMAND
+    } else {
+        Modifiers::CTRL | Modifiers::SHIFT
+    };
+    let toggle = || {
+        vec![
+            Event::ModifiersChanged(modifiers),
+            Event::Key {
+                key: Key::B,
+                modifiers,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+            },
+        ]
+    };
+    frame(&mut app, toggle());
+    assert!(frame(&mut app, vec![]).contains("Quick search"));
+    frame(&mut app, toggle());
+    assert!(!frame(&mut app, vec![]).contains("Quick search"));
+    app.focus = true;
+    let pos = pos2(630., 25.);
+    frame(&mut app, vec![Event::PointerMoved(pos)]);
+    assert!(frame(&mut app, vec![]).contains("Exit focus"));
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            vec![Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    assert!(!app.focus);
+}

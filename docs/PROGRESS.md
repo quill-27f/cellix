@@ -7761,3 +7761,14 @@ SSH, Vitrine and Linux command connectors select the matching release on the hos
 Desktop Settings includes automatic updates, a manual action and a stored opt-out.
 Interactive custom commands keep their own login and launch flow. Live Vitrine,
 real WAN and upgrading from a previous desktop release still need field testing.
+
+## 2026-12-12 · 0.34.1 Desktop visual revision
+
+Rebuilt the launcher, sidebar, connection center and quick switcher from the
+visual guide. Added Global Compass for open workspaces, resizable split view,
+a docked shell and mouse access to leave focus mode. The guide's illustrative
+editor content is replaced by the real client. Native OS title bars remain.
+Tests drive keyboard search, the narrow drawer, focus exit and real PTYs.
+macOS visual review used Orchard sample data. The shell capture hit the GPU
+guard once. Limited the visual-only wait to clients needing a redraw and
+spaced out captures. Live remote split recovery remains unverified.

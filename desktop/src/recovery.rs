@@ -16,11 +16,13 @@ pub enum Profile {
     },
     Ssh {
         alias: String,
+        keepalive: u8,
         directory: String,
         theme: String,
     },
     Vitrine {
         machine: String,
+        keepalive: u8,
         directory: String,
         theme: String,
     },
@@ -150,11 +152,13 @@ impl Profile {
                 Some(cmd)
             }
             Self::Ssh {
+                keepalive,
                 alias,
                 directory,
                 theme,
             }
             | Self::Vitrine {
+                keepalive,
                 machine: alias,
                 directory,
                 theme,
@@ -181,7 +185,7 @@ impl Profile {
                 cmd.args([
                     "-tt",
                     "-o",
-                    "ServerAliveInterval=15",
+                    &format!("ServerAliveInterval={keepalive}"),
                     "-o",
                     "ServerAliveCountMax=3",
                     "-o",
@@ -656,6 +660,7 @@ mod tests {
     fn ssh() -> Profile {
         Profile::Ssh {
             alias: "work".into(),
+            keepalive: 15,
             directory: "~/My 'project' $(echo bad)".into(),
             theme: "auto".into(),
         }
@@ -709,6 +714,7 @@ mod tests {
         for alias in ["-V", "work;whoami", "host\nname", "a b", ""] {
             let bad = Profile::Ssh {
                 alias: alias.into(),
+                keepalive: 15,
                 directory: ".".into(),
                 theme: "light".into(),
             };

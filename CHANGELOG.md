@@ -2,6 +2,14 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.1] - 2026-12-12
+
+### Changed
+- Desktop opens on a new launcher with session restore, local and remote profiles, bookmarks and a keyboard quick switcher.
+- The workspace sidebar groups projects by environment. Switch Spaces, check connection health and open agent notifications from the toolbar.
+- Split two workspaces, resize the divider or use Focus to give one workspace the whole window. The workspace terminal docks below the editor.
+- Global Compass shows connected projects and pending requests across open workspaces.
+
 ## [0.34.0] - 2026-12-12
 
 ### Added

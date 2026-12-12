@@ -1,9 +1,14 @@
 mod alerts;
 mod bootstrap;
+mod chrome;
+mod launcher;
+mod preferences;
 pub mod recovery;
+mod style;
 mod terminal;
 mod update;
 mod views;
+mod workspace;
 
 use cellix_desktop::{Bookmark, Kind, Library, Theme, cli};
 use egui::{Color32, Context, Key, Modifiers, Ui};
@@ -23,7 +28,14 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: cfg!(target_os = "macos"),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(if cfg!(feature = "visual") {
-                [1024., 640.]
+                if matches!(
+                    std::env::args().nth(1).as_deref(),
+                    Some("--visual=launcher" | "--visual=profile")
+                ) {
+                    [938., 760.]
+                } else {
+                    [1024., 640.]
+                }
             } else {
                 [1190., 780.]
             })
@@ -73,11 +85,13 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
         },
         Kind::Ssh => Profile::Ssh {
             alias: b.host.clone(),
+            keepalive: b.keepalive_seconds(),
             directory,
             theme,
         },
         Kind::Vitrine => Profile::Vitrine {
             machine: b.host.clone(),
+            keepalive: b.keepalive_seconds(),
             directory,
             theme,
         },
@@ -107,11 +121,28 @@ fn workspace_shell(b: &Bookmark) -> Option<Profile> {
             let path = bootstrap::remote_path(&b.directory);
             let command = format!(r#"cd -- {path} && exec "${{SHELL:-/bin/sh}}" -l"#);
             let (executable, args) = match b.kind {
-                Kind::Ssh => ("ssh".into(), vec!["-tt".into(), b.host.clone(), command]),
-                Kind::Vitrine => (
-                    bootstrap::vitrine(),
-                    vec!["ssh".into(), b.host.clone(), "-tt".into(), command],
-                ),
+                Kind::Ssh | Kind::Vitrine => {
+                    let vitrine = b.kind == Kind::Vitrine;
+                    let mut args = Vec::new();
+                    let executable = if vitrine {
+                        args.extend(["ssh".into(), b.host.clone()]);
+                        bootstrap::vitrine()
+                    } else {
+                        "ssh".into()
+                    };
+                    args.push("-tt".into());
+                    if b.keepalive.is_some() {
+                        args.extend([
+                            "-o".into(),
+                            format!("ServerAliveInterval={}", b.keepalive_seconds()),
+                        ]);
+                    }
+                    if !vitrine {
+                        args.push(b.host.clone());
+                    }
+                    args.push(command);
+                    (executable, args)
+                }
                 _ => (b.host.clone().into(), vec![command]),
             };
             Some(Profile::Custom { executable, args })
@@ -125,12 +156,13 @@ struct Tab {
     client: Terminal,
     shell: Option<Terminal>,
     in_shell: bool,
+    shell_focus: bool,
     disconnected: bool,
 }
 
 impl Tab {
     fn active(&mut self) -> &mut Terminal {
-        if self.in_shell {
+        if self.in_shell && self.shell_focus {
             self.shell.as_mut().unwrap_or(&mut self.client)
         } else {
             &mut self.client
@@ -142,12 +174,15 @@ impl Tab {
             self.shell
                 .get_or_insert_with(|| Terminal::new(command, None));
             self.in_shell = !self.in_shell;
+            self.shell_focus = self.in_shell;
+            self.active().focus_on_entry(true);
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
+    Compass,
     Notifications,
     Home,
     Session,
@@ -160,6 +195,8 @@ enum Page {
 }
 
 struct Desktop {
+    split: Option<[usize; 2]>,
+    divider: f32,
     updates: update::Updater,
     alerts: alerts::Center,
     path: PathBuf,
@@ -182,6 +219,8 @@ impl Desktop {
     fn load(path: PathBuf, ctx: &Context) -> std::io::Result<Self> {
         let library = Library::load(&path)?;
         let mut app = Self {
+            split: None,
+            divider: 0.5,
             updates: update::Updater::new(),
             alerts: Default::default(),
             path,
@@ -199,39 +238,7 @@ impl Desktop {
             focus: false,
             error: String::new(),
         };
-        for theme in [egui::Theme::Dark, egui::Theme::Light] {
-            ctx.style_mut_of(theme, |s| {
-                s.spacing.button_padding = egui::vec2(10., 6.);
-                s.spacing.item_spacing = egui::vec2(8., 7.);
-                let dark = theme == egui::Theme::Dark;
-                s.visuals.override_text_color = Some(if dark {
-                    Color32::from_rgb(238, 238, 239)
-                } else {
-                    Color32::from_rgb(62, 65, 88)
-                });
-                s.visuals.weak_text_color = Some(if dark {
-                    Color32::from_rgb(172, 174, 189)
-                } else {
-                    Color32::from_rgb(81, 84, 108)
-                });
-                s.spacing.text_edit_width = 360.;
-                s.visuals.panel_fill = if dark {
-                    Color32::from_rgb(16, 17, 20)
-                } else {
-                    Color32::from_rgb(220, 224, 232)
-                };
-                s.visuals.window_fill = if dark {
-                    Color32::from_rgb(23, 25, 29)
-                } else {
-                    Color32::from_rgb(239, 241, 245)
-                };
-                s.visuals.selection.bg_fill = if dark {
-                    Color32::from_rgb(64, 53, 92)
-                } else {
-                    Color32::from_rgb(203, 196, 245)
-                };
-            });
-        }
+        style::install(ctx);
         app.appearance(ctx);
         if !cfg!(any(test, feature = "visual")) && !app.library.disable_updates {
             app.updates.check();
@@ -252,6 +259,7 @@ impl Desktop {
 
     fn restore(&mut self) {
         let selected = self.library.selected;
+        let mut positions = vec![None; self.previous.len()];
         for (i, (b, id)) in std::mem::take(&mut self.previous).into_iter().enumerate() {
             if matches!(b.kind, Kind::Local | Kind::Ssh | Kind::Vitrine)
                 && id.as_deref().is_some_and(|s| {
@@ -260,7 +268,8 @@ impl Desktop {
                         && s.bytes().any(|c| c != b'0')
                 })
             {
-                self.open(b, id);
+                self.open(b.clone(), id);
+                positions[i] = self.tabs.iter().position(|tab| tab.entry.same_target(&b));
                 if i == selected {
                     self.library.selected = self.current;
                 }
@@ -268,6 +277,14 @@ impl Desktop {
         }
         if !self.tabs.is_empty() {
             self.select(self.library.selected.min(self.tabs.len() - 1));
+            if let Some([a, b]) = self.library.split
+                && let (Some(Some(left)), Some(Some(right))) = (positions.get(a), positions.get(b))
+                && left != right
+                && [*left, *right].contains(&self.current)
+            {
+                self.split = Some([*left, *right]);
+                self.divider = self.library.divider.unwrap_or(0.5).clamp(0.25, 0.75);
+            }
         }
     }
 
@@ -288,6 +305,8 @@ impl Desktop {
                 })
                 .collect();
             self.library.selected = self.current;
+            self.library.split = self.split.filter(|[a, b]| a != b);
+            self.library.divider = self.library.split.map(|_| self.divider);
         }
         if self.library != self.saved {
             match self.library.save(&self.path) {
@@ -298,6 +317,12 @@ impl Desktop {
     }
 
     fn select(&mut self, index: usize) {
+        if let Some(pair) = &mut self.split
+            && !pair.contains(&index)
+        {
+            pair[1] = index;
+        }
+        self.tabs[index].active().focus_on_entry(true);
         self.error.clear();
         self.current = index;
         self.space = self.tabs[index].entry.space.clone();
@@ -320,6 +345,7 @@ impl Desktop {
             client,
             shell: None,
             in_shell: false,
+            shell_focus: false,
             disconnected: false,
         });
         self.select(self.tabs.len() - 1);
@@ -382,7 +408,7 @@ impl Desktop {
             self.page = Page::Search;
         }
         if key(desktop, Key::B) {
-            self.library.sidebar_hidden = !self.library.sidebar_hidden;
+            self.toggle_sidebar(ctx);
         }
         if key(desktop, Key::Comma) {
             self.page = Page::Settings;
@@ -432,6 +458,8 @@ impl Desktop {
         self.shortcuts(ui.ctx());
         if self.page != Page::Session || !self.focus {
             self.chrome(ui);
+        } else {
+            self.focus_exit(ui);
         }
         if !self.error.is_empty() {
             egui::Panel::bottom("error").show(ui, |ui| {
@@ -443,7 +471,10 @@ impl Desktop {
                 });
             });
         }
-        egui::CentralPanel::default().show(ui, |ui| {
+        let content = egui::Frame::NONE
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(if self.page == Page::Session { 0 } else { 18 });
+        egui::CentralPanel::default().frame(content).show(ui, |ui| {
             if self.page == Page::Session {
                 // Do not forward the search field’s Enter, paste, or a switch shortcut
                 // to the newly selected PTY in the same frame.
@@ -469,15 +500,21 @@ impl Desktop {
                     });
                 }
                 let size = self.library.font.unwrap_or(15.);
-                self.tabs[self.current].active().show(ui, size);
+                self.workspace(ui, size);
             } else {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(28.);
-                    ui.vertical_centered(|ui| {
-                        ui.set_max_width(580.);
-                        ui.vertical(|ui| self.page_content(ui));
+                egui::ScrollArea::vertical()
+                    .id_salt(self.page as u8)
+                    .show(ui, |ui| {
+                        if matches!(self.page, Page::Home | Page::Search) {
+                            self.page_content(ui);
+                        } else {
+                            let width = ui.available_width().min(980.);
+                            ui.vertical_centered(|ui| {
+                                ui.set_width(width);
+                                ui.vertical(|ui| self.page_content(ui));
+                            });
+                        }
                     });
-                });
             }
         });
         self.save_changes();

@@ -5407,3 +5407,13 @@ at launch. Settings can disable automatic updates. SSH, Vitrine and Linux
 connectors can provision the matching Linux CLI for the remote user. A generic
 interactive command never receives setup text. Reconnection still checks the
 original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
+
+### Desktop navigation
+
+The launcher groups session recovery, three primary ways to connect and saved
+bookmarks. The workspace sidebar groups projects by environment within the
+selected Space. Search spans Spaces. Global Compass summarizes the connections
+and requests the app can currently observe. Desktop split panes have separate PTYs
+and independent session identities. A divider switches from horizontal placement
+to stacking as the window narrows. A workspace shell docks beneath the client.
+Focus mode hides the surrounding chrome and the other workspace.

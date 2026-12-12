@@ -1,0 +1,714 @@
+//! Startup and cross-Space navigation. The same rows serve saved and open projects.
+use super::*;
+use egui::{
+    Align2, FontId, Frame, Painter, Pos2, Rect, Response, RichText, Role, Sense, Stroke,
+    StrokeKind, TextEdit, WidgetInfo, pos2, vec2,
+};
+
+struct Ink {
+    text: Color32,
+    muted: Color32,
+    accent: Color32,
+    card: Color32,
+    line: Color32,
+    tint: Color32,
+    selected: Color32,
+}
+
+impl Ink {
+    fn new(dark: bool) -> Self {
+        let color = |d: u32, l: u32| {
+            let [_, r, g, b] = (if dark { d } else { l }).to_be_bytes();
+            Color32::from_rgb(r, g, b)
+        };
+        Self {
+            text: color(0xe5e5ed, 0x282938),
+            muted: color(0xa3a8b5, 0x5c6072),
+            accent: color(0xb9a2f1, 0x604595),
+            card: color(0x252831, 0xffffff),
+            line: color(0x373a45, 0xd4d7e1),
+            tint: color(0x302b3e, 0xebe4fa),
+            selected: color(0x4d4265, 0xbba6e3),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Folder,
+    Server,
+    Prompt,
+    Laptop,
+    History,
+    Search,
+    Chevron,
+    Pencil,
+    Logo,
+}
+
+impl Icon {
+    fn for_kind(kind: Kind) -> Self {
+        match kind {
+            Kind::Local | Kind::Vitrine => Self::Laptop,
+            Kind::Ssh | Kind::RemoteCommand => Self::Server,
+            Kind::Shell | Kind::Custom => Self::Prompt,
+        }
+    }
+
+    fn draw(self, p: &Painter, center: Pos2, size: f32, ink: Color32) {
+        let scale = size / 24.;
+        let pt = |x: f32, y: f32| center + vec2(x - 12., y - 12.) * scale;
+        let pen = Stroke::new((1.65 * scale).max(1.25), ink);
+        let line = |points: &[(f32, f32)]| {
+            p.line(points.iter().map(|&(x, y)| pt(x, y)).collect(), pen);
+        };
+        let outline = |x, y, w, h| {
+            p.rect_stroke(
+                Rect::from_min_size(pt(x, y), vec2(w, h) * scale),
+                2,
+                pen,
+                StrokeKind::Middle,
+            );
+        };
+        match self {
+            Self::Folder => line(&[
+                (3., 5.),
+                (10., 5.),
+                (12., 8.),
+                (21., 8.),
+                (21., 19.),
+                (3., 19.),
+                (3., 5.),
+            ]),
+            Self::Server => {
+                for y in [3., 14.] {
+                    outline(3., y, 18., 7.);
+                    p.circle_filled(pt(7., y + 3.5), scale, ink);
+                    line(&[(11., y + 3.5), (17., y + 3.5)]);
+                }
+            }
+            Self::Prompt => {
+                outline(3., 4., 18., 16.);
+                line(&[(7., 9.), (10., 12.), (7., 15.)]);
+                line(&[(12., 15.), (17., 15.)]);
+            }
+            Self::Laptop => {
+                outline(5., 3., 14., 14.);
+                line(&[(5., 17.), (2., 21.), (22., 21.), (19., 17.)]);
+            }
+            Self::History => {
+                let arc = (0..30)
+                    .map(|i| {
+                        let a = 3.2 + i as f32 * 0.18;
+                        pt(12. + 9. * a.cos(), 12. + 9. * a.sin())
+                    })
+                    .collect();
+                p.line(arc, pen);
+                line(&[(3., 5.), (3., 12.), (9., 12.)]);
+                line(&[(12., 6.), (12., 12.), (17., 15.)]);
+            }
+            Self::Search => {
+                p.circle_stroke(pt(10., 10.), 7. * scale, pen);
+                line(&[(15., 15.), (21., 21.)]);
+            }
+            Self::Chevron => line(&[(9., 5.), (16., 12.), (9., 19.)]),
+            Self::Pencil => line(&[
+                (4., 16.),
+                (16., 4.),
+                (20., 8.),
+                (8., 20.),
+                (3., 21.),
+                (4., 16.),
+                (8., 20.),
+            ]),
+            Self::Logo => {
+                let thick = Stroke::new(2.45 * scale, ink);
+                let arc = (0..32)
+                    .map(|i| {
+                        let a = 0.78 + i as f32 * 0.154;
+                        pt(8. + 5. * a.cos(), 12. + 6.2 * a.sin())
+                    })
+                    .collect();
+                p.line(arc, thick);
+                p.line(vec![pt(15., 8.5), pt(19.5, 12.), pt(15., 15.5)], thick);
+            }
+        }
+    }
+}
+
+fn action(ui: &Ui, rect: Rect, id: egui::Id, label: &str) -> Response {
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+    response
+}
+
+fn text(p: &Painter, bounds: Rect, value: &str, size: f32, ink: Color32) {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(value.into(), FontId::proportional(size), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(bounds.width().max(1.));
+    let galley = p.layout_job(job);
+    p.galley(
+        bounds.left_center() - vec2(0., galley.size().y / 2.),
+        galley,
+        ink,
+    );
+}
+
+fn tile(ui: &mut Ui, height: f32) -> Rect {
+    ui.allocate_space(vec2(ui.available_width(), height)).1
+}
+
+fn card_grid(ui: &mut Ui, colors: &Ink) -> Option<Kind> {
+    let choices = [
+        (Kind::Local, Icon::Folder, "Local folder"),
+        (Kind::Ssh, Icon::Server, "SSH connection"),
+        (Kind::Custom, Icon::Prompt, "Custom command"),
+    ];
+    let mut picked = None;
+    let stacked = ui.available_width() < 396.;
+    let area = tile(ui, if stacked { 151. } else { 83. });
+    for (i, (kind, icon, label)) in choices.into_iter().enumerate() {
+        let rect = if stacked {
+            Rect::from_min_size(area.min + vec2(0., i as f32 * 52.), vec2(area.width(), 47.))
+        } else {
+            let w = (area.width() - 20.) / 3.;
+            Rect::from_min_size(area.min + vec2(i as f32 * (w + 10.), 0.), vec2(w, 83.))
+        };
+        let r = action(ui, rect, ui.scope_id().with(label), label);
+        let hover = r.hovered() || r.has_focus();
+        let p = ui.painter();
+        p.rect(
+            rect,
+            7,
+            if hover { colors.tint } else { colors.card },
+            (1., if hover { colors.accent } else { colors.line }),
+            StrokeKind::Inside,
+        );
+        icon.draw(
+            p,
+            if stacked {
+                rect.left_center() + vec2(25., 0.)
+            } else {
+                rect.center() - vec2(0., 14.)
+            },
+            23.,
+            if hover { colors.accent } else { colors.muted },
+        );
+        p.text(
+            rect.center() + vec2(0., if stacked { 0. } else { 16. }),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(if rect.width() < 142. { 12. } else { 14. }),
+            colors.text,
+        );
+        if r.clicked() {
+            picked = Some(kind);
+        }
+    }
+    picked
+}
+
+fn restore(ui: &mut Ui, colors: &Ink, previous: &[(Bookmark, Option<String>)]) -> bool {
+    let eligible = previous
+        .iter()
+        .filter(|(entry, token)| {
+            matches!(entry.kind, Kind::Local | Kind::Ssh | Kind::Vitrine)
+                && token.as_deref().is_some_and(|s| {
+                    s.len() == 32
+                        && s.bytes().all(|c| c.is_ascii_hexdigit())
+                        && s.bytes().any(|c| c != b'0')
+                })
+        })
+        .collect::<Vec<_>>();
+    if eligible.is_empty() {
+        return false;
+    }
+    let count = eligible.len();
+    let hosts = eligible
+        .iter()
+        .map(|(b, _)| (b.kind as u8, b.destination()))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let caption = format!(
+        "{count} workspace{}  ·  {hosts} environment{}",
+        if count == 1 { "" } else { "s" },
+        if hosts == 1 { "" } else { "s" }
+    );
+    let rect = tile(ui, 71.);
+    let r = action(
+        ui,
+        rect,
+        ui.scope_id().with("restore"),
+        "Restore last session",
+    )
+    .on_hover_text("Restore verified workspaces. Open shells and custom commands manually.");
+    let p = ui.painter();
+    p.rect(
+        rect,
+        9,
+        colors.tint,
+        (
+            1.,
+            if r.hovered() || r.has_focus() {
+                colors.accent
+            } else {
+                colors.selected
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    Icon::History.draw(p, rect.left_center() + vec2(27., 0.), 23., colors.accent);
+    Icon::Chevron.draw(p, rect.right_center() - vec2(26., 0.), 18., colors.accent);
+    let bounds = rect.shrink2(vec2(51., 0.));
+    text(
+        p,
+        bounds.translate(vec2(0., -9.)),
+        "Restore last session",
+        14.,
+        colors.text,
+    );
+    text(
+        p,
+        bounds.translate(vec2(0., 10.)),
+        &caption,
+        12.,
+        colors.muted,
+    );
+    ui.add_space(12.);
+    r.clicked()
+}
+
+enum Pick {
+    Open,
+    Edit,
+    None,
+}
+
+fn project(
+    ui: &mut Ui,
+    colors: &Ink,
+    b: &Bookmark,
+    state: Option<&str>,
+    selected: bool,
+    editable: bool,
+) -> Pick {
+    let rect = tile(ui, 64.);
+    let id = ui.scope_id().with((b.kind as u8, &b.host, &b.directory));
+    let mut target = rect;
+    if editable {
+        target.max.x -= 38.;
+    }
+    let r = action(
+        ui,
+        target,
+        id,
+        &format!("Open {} on {}", b.name, b.destination()),
+    );
+    let detail = [&b.space, b.destination(), &b.directory]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    let p = ui.painter();
+    if selected || r.hovered() || r.has_focus() {
+        p.rect_filled(rect, 7, colors.tint);
+    }
+    let status_width = if state.is_some() && target.width() > 400. {
+        142.
+    } else {
+        0.
+    };
+    let bounds = Rect::from_min_max(
+        target.min + vec2(40., 0.),
+        target.max - vec2(31. + status_width, 0.),
+    );
+    Icon::for_kind(b.kind).draw(p, rect.left_center() + vec2(16., 0.), 20., colors.accent);
+    text(
+        p,
+        bounds.translate(vec2(0., -9.)),
+        &b.name,
+        14.,
+        colors.text,
+    );
+    text(
+        p,
+        bounds.translate(vec2(0., 10.)),
+        &detail,
+        12.,
+        colors.muted,
+    );
+    if let Some(label) = state
+        && status_width > 0.
+    {
+        let area = Rect::from_min_max(
+            pos2(bounds.right() + 10., rect.top()),
+            target.max - vec2(24., 0.),
+        );
+        text(p, area, label, 12., colors.muted);
+    }
+    Icon::Chevron.draw(p, target.right_center() - vec2(14., 0.), 16., colors.accent);
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], (1., colors.line));
+    let tip = if let Some(label) = state {
+        format!("{detail}\n{label}")
+    } else {
+        detail
+    };
+    if r.on_hover_text(tip).clicked() {
+        return Pick::Open;
+    }
+    if editable {
+        let edit = Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(32., 32.));
+        let button = action(ui, edit, id.with("edit"), &format!("Edit {}", b.name))
+            .on_hover_text("Edit bookmark");
+        let ink = if button.hovered() || button.has_focus() {
+            colors.accent
+        } else {
+            colors.muted
+        };
+        Icon::Pencil.draw(p, edit.center(), 16., ink);
+        if button.clicked() {
+            return Pick::Edit;
+        }
+    }
+    Pick::None
+}
+
+impl Desktop {
+    pub(super) fn launcher(&mut self, ui: &mut Ui) {
+        let search = self.page == Page::Search;
+        let colors = Ink::new(ui.visuals().dark_mode);
+        let width = ui.available_width().min(if search { 650. } else { 544. });
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.;
+            if search {
+                ui.add_space(24.);
+                self.switcher(ui, &colors);
+                return;
+            }
+            let content = 358.
+                + self.library.bookmarks.len().max(1) as f32 * 64.
+                + if self.previous.is_empty() { 0. } else { 83. };
+            ui.add_space(((ui.clip_rect().height() - content) * 0.4).clamp(12., 115.));
+            let (logo, _) = ui.allocate_exact_size(vec2(56., 56.), Sense::hover());
+            ui.painter().rect_filled(logo, 15, colors.tint);
+            Icon::Logo.draw(ui.painter(), logo.center(), 39., colors.accent);
+            ui.add_space(14.);
+            ui.label(
+                RichText::new("Welcome to Cellix")
+                    .strong()
+                    .size(24.)
+                    .color(colors.text),
+            );
+            ui.add_space(8.);
+            ui.label(
+                RichText::new("Where your projects and agents live.")
+                    .size(14.)
+                    .color(colors.muted),
+            );
+            ui.add_space(23.);
+            if restore(ui, &colors, &self.previous) {
+                self.restore();
+                return;
+            }
+            if let Some(kind) = card_grid(ui, &colors) {
+                self.edit(kind, None);
+                return;
+            }
+            ui.add_space(17.);
+            let bar = tile(ui, 28.);
+            ui.painter().text(
+                bar.left_center(),
+                Align2::LEFT_CENTER,
+                "BOOKMARKS",
+                FontId::proportional(11.),
+                colors.muted,
+            );
+            if self.library.spaces.len() > 1 {
+                ui.painter()
+                    .with_clip_rect(Rect::from_min_max(bar.min + vec2(99., 0.), bar.max))
+                    .text(
+                        bar.right_center(),
+                        Align2::RIGHT_CENTER,
+                        &self.space,
+                        FontId::proportional(12.),
+                        colors.muted,
+                    );
+            }
+            if self.library.bookmarks.is_empty() {
+                ui.add_space(16.);
+                ui.label(
+                    RichText::new("Save a project to open it here next time.")
+                        .size(13.)
+                        .color(colors.muted),
+                );
+                ui.add_space(16.);
+            }
+            for (i, b) in self.library.bookmarks.iter().enumerate() {
+                match project(ui, &colors, b, None, false, true) {
+                    Pick::Open => {
+                        self.open(b.clone(), None);
+                        return;
+                    }
+                    Pick::Edit => {
+                        self.edit(b.kind, Some(i));
+                        return;
+                    }
+                    Pick::None => {}
+                }
+            }
+            ui.add_space(14.);
+            self.launch_links(ui, &colors);
+        });
+    }
+
+    fn launch_links(&mut self, ui: &mut Ui, colors: &Ink) {
+        let links = [
+            (Kind::Shell, "Open normal terminal", Icon::Prompt),
+            (Kind::Vitrine, "Vitrine", Icon::Laptop),
+            (Kind::RemoteCommand, "Linux connector", Icon::Server),
+        ];
+        let cols = if ui.available_width() >= 410. { 3 } else { 1 };
+        let row = tile(ui, if cols == 3 { 34. } else { 102. });
+        let mut x = row.center().x - 205.;
+        for (i, (kind, name, icon)) in links.into_iter().enumerate() {
+            let w = [175., 95., 140.][i];
+            let rect = if cols == 3 {
+                let r = Rect::from_min_size(pos2(x, row.top()), vec2(w, 34.));
+                x += w;
+                r
+            } else {
+                Rect::from_min_size(row.min + vec2(0., 34. * i as f32), vec2(row.width(), 34.))
+            };
+            let r = action(ui, rect, ui.scope_id().with(name), name);
+            let ink = if r.hovered() || r.has_focus() {
+                colors.accent
+            } else {
+                colors.muted
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(name.into(), FontId::proportional(13.), ink);
+            let start = rect.center() - vec2((galley.size().x + 23.) * 0.5, 0.);
+            icon.draw(ui.painter(), start + vec2(8., 0.), 16., ink);
+            ui.painter()
+                .galley(start + vec2(23., -galley.size().y * 0.5), galley, ink);
+            if r.clicked() {
+                self.edit(kind, None);
+                return;
+            }
+        }
+        if !self.tabs.is_empty() && ui.button("Back").clicked() {
+            self.back();
+        }
+    }
+
+    fn switcher(&mut self, ui: &mut Ui, colors: &Ink) {
+        ui.heading("Switch workspace");
+        ui.add_space(14.);
+        let width = ui.available_width();
+        let id = ui.scope_id().with("switcher-selection");
+        let mut cursor = ui
+            .ctx()
+            .data_mut(|data| data.get_temp::<usize>(id).unwrap_or_default());
+        let (up, down, enter) = ui.input_mut(|input| {
+            (
+                input.consume_key(Modifiers::NONE, Key::ArrowUp),
+                input.consume_key(Modifiers::NONE, Key::ArrowDown),
+                input.consume_key(Modifiers::NONE, Key::Enter),
+            )
+        });
+        let mut go = None;
+        let mut space = None;
+        Frame::new()
+            .fill(colors.card)
+            .stroke((1., colors.line))
+            .corner_radius(12)
+            .inner_margin(9)
+            .show(ui, |ui| {
+                ui.set_width((width - 20.).max(40.));
+                let bar = tile(ui, 39.);
+                Icon::Search.draw(
+                    ui.painter(),
+                    bar.left_center() + vec2(15., 0.),
+                    20.,
+                    colors.muted,
+                );
+                let input = ui.place(
+                    Rect::from_min_max(bar.min + vec2(34., 0.), bar.max - vec2(50., 0.)),
+                    TextEdit::singleline(&mut self.query)
+                        .frame(Frame::NONE)
+                        .font(FontId::proportional(15.))
+                        .hint_text("Find workspace or machine…")
+                        .desired_width(f32::INFINITY),
+                );
+                if input.changed() {
+                    cursor = 0;
+                }
+                input.request_focus();
+                if action(
+                    ui,
+                    Rect::from_center_size(bar.right_center() - vec2(23., 0.), vec2(44., 30.)),
+                    id.with("esc"),
+                    "Back",
+                )
+                .clicked()
+                {
+                    self.back();
+                }
+                ui.painter().text(
+                    bar.right_center() - vec2(23., 0.),
+                    Align2::CENTER_CENTER,
+                    "ESC",
+                    FontId::proportional(11.),
+                    colors.muted,
+                );
+                let mut list = Vec::new();
+                for tab in &self.tabs {
+                    if tab.entry.matches(&self.query) {
+                        list.push((&tab.entry, Some(tab.client.label()), None));
+                    }
+                }
+                for (i, b) in self.library.bookmarks.iter().enumerate() {
+                    if !b.matches(&self.query) {
+                        continue;
+                    }
+                    if let Some(open) = list.iter_mut().find(|(entry, _, _)| entry.same_target(b)) {
+                        open.2 = Some(i);
+                    } else {
+                        list.push((b, None, Some(i)));
+                    }
+                }
+                let query = self.query.to_lowercase();
+                let spaces = self
+                    .library
+                    .spaces
+                    .iter()
+                    .filter(|s| s.to_lowercase().contains(&query))
+                    .collect::<Vec<_>>();
+                let projects = list.len();
+                let count = projects + spaces.len();
+                if count == 0 {
+                    ui.add_space(18.);
+                    ui.weak("No matching workspaces or bookmarks.");
+                    ui.add_space(18.);
+                } else {
+                    cursor = cursor.min(count - 1);
+                    if down {
+                        cursor = (cursor + 1) % count;
+                    }
+                    if up {
+                        cursor = (cursor + count - 1) % count;
+                    }
+                }
+                for (i, (b, state, edit)) in list.into_iter().enumerate() {
+                    let top = ui.cursor().min;
+                    let pick =
+                        project(ui, colors, b, state.as_deref(), cursor == i, edit.is_some());
+                    if cursor == i && (up || down) {
+                        ui.scroll_to_rect(Rect::from_min_size(top, vec2(1., 64.)), None);
+                    }
+                    match pick {
+                        Pick::Edit => go = Some((b.clone(), edit)),
+                        Pick::Open => go = Some((b.clone(), None)),
+                        Pick::None if enter && i == cursor => go = Some((b.clone(), None)),
+                        Pick::None => {}
+                    }
+                }
+                for (offset, name) in spaces.into_iter().enumerate() {
+                    let chosen = cursor == projects + offset;
+                    let zone = tile(ui, 46.);
+                    let r = action(ui, zone, id.with(name), &format!("Switch to Space {name}"));
+                    if chosen && (up || down) {
+                        r.scroll_to_me(None);
+                    }
+                    let p = ui.painter();
+                    if chosen || r.hovered() {
+                        p.rect_filled(zone, 7, colors.tint);
+                    }
+                    Icon::Folder.draw(p, zone.left_center() + vec2(16., 0.), 20., colors.accent);
+                    text(
+                        p,
+                        zone.shrink2(vec2(40., 0.)),
+                        &format!("Space  ·  {name}"),
+                        14.,
+                        colors.text,
+                    );
+                    Icon::Chevron.draw(p, zone.right_center() - vec2(14., 0.), 16., colors.accent);
+                    if r.clicked() || chosen && enter {
+                        space = Some(name.clone());
+                    }
+                }
+                ui.add_space(10.);
+                ui.weak("↑ ↓  Navigate      Enter  Open      Esc  Back");
+                ui.add_space(4.);
+            });
+        ui.ctx().data_mut(|data| data.insert_temp(id, cursor));
+        if let Some(name) = space {
+            self.choose_space(name);
+            return;
+        }
+        if let Some((b, index)) = go {
+            if index.is_some() {
+                self.edit(b.kind, index);
+            } else if let Some(i) = self.tabs.iter().position(|tab| tab.entry.same_target(&b)) {
+                self.select(i);
+            } else {
+                self.open(b, None);
+            }
+            return;
+        }
+        ui.add_space(20.);
+        if let Some(kind) = card_grid(ui, colors) {
+            self.edit(kind, None);
+        }
+        ui.add_space(8.);
+        self.launch_links(ui, colors);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, RawInput, Shape};
+
+    #[test]
+    fn switcher_uses_arrow_keys_and_enter_to_choose_an_empty_space() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        app.library.spaces = vec!["Personal".into(), "Research".into()];
+        app.page = Page::Search;
+        let mut frame = |key| {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 720.))),
+                focused: true,
+                ..Default::default()
+            };
+            if let Some(key) = key {
+                input.events.push(Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let mut out = ctx.run_ui(input, |ui| app.launcher(ui));
+            out.textures_delta.clear();
+            out
+        };
+        let first = frame(None);
+        assert!(
+            first.shapes.iter().any(
+                |s| matches!(&s.shape, Shape::Text(t) if t.galley.text().contains("Research"))
+            )
+        );
+        let _ = frame(Some(Key::ArrowDown));
+        let _ = frame(Some(Key::Enter));
+        assert_eq!(app.space, "Research");
+        assert!(app.page == Page::Home);
+    }
+}

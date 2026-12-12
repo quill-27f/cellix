@@ -10,7 +10,7 @@ the project. Use Cellix in your terminal or open the desktop preview for local a
 
 [Install](#install) · [Quick start](#quick-start) · [Desktop](#cellix-desktop) · [Full guide](GUIDE.md) · [Releases](https://github.com/quill-27f/cellix/releases/latest)
 
-![Cellix in a terminal with a Rust file open beside a scripted Claude Code session](docs/images/hero.png)
+![Cellix Desktop with the Orchard workspace selected and harvest.py open](docs/images/desktop-cellix.png)
 
 ## Install
 
@@ -25,6 +25,9 @@ Intel Mac, Linux x64 and Linux ARM64 builds. Desktop includes a matching CLI. On
 Windows, extract both executables into the same folder and run `cellix-desktop`.
 
 ## Quick start
+
+![Cellix in a terminal with a Rust file open beside a scripted Claude Code session](docs/images/hero.png)
+
 
 Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
@@ -42,13 +45,15 @@ Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 Open a folder or save an SSH connection as a bookmark. Group workspaces into Spaces,
 switch projects from the sidebar and choose **System**, **Dark** or **Light** in desktop Settings.
 
-![Cellix Desktop with the Orchard workspace selected in the Development Space and harvest.py open](docs/images/desktop-cellix.png)
-
-| Run a command in the project shell | Save a connection using an SSH alias |
+| Start or restore a workspace | Connect to a host |
 | --- | --- |
-| [![Orchard shell running the harvest script](docs/images/desktop-shell.png)](docs/images/desktop-shell.png) | [![SSH profile for the Orchard staging server](docs/images/desktop-profile.png)](docs/images/desktop-profile.png) |
+| [![Launcher with bookmarks and session restore](docs/images/desktop-launcher.png)](docs/images/desktop-launcher.png) | [![SSH profile and connection health](docs/images/desktop-profile.png)](docs/images/desktop-profile.png) |
 
-Select **Terminal** to open a shell on the workspace host and **Cellix** to return to the editor.
+Select **Terminal** to dock a shell below the editor. Use **Split** to work in two projects
+at once, or **Focus** to give the current workspace the whole window.
+
+![Running the Orchard project in the workspace terminal](docs/images/desktop-shell.png)
+
 **Copy** and **Paste** use your local text clipboard in both local and SSH sessions.
 Desktop installs the matching CLI on supported Linux hosts over SSH, Vitrine or a Linux connector.
 **Notifications** brings agent requests and results from open workspaces into one inbox.
