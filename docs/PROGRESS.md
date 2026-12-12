@@ -7982,3 +7982,15 @@ Made the vector tile square with matched corner curves and inset the bevel.
 Regenerated macOS, Windows and Linux assets. Checked the decoded macOS
 sizes beside Chess and added a test for equal padding around the opaque
 tile. Live launcher effects on other systems remain unverified. Next, release.
+
+## 0.34.6 — Machines, session recovery and agent layouts
+
+Prepared matching CLI and Desktop versions. All nine layout scenes and the
+packaged icon were reviewed. Desktop smoke tests passed, including a lost
+local broker and a second visit to Compass. No live sign-in on a remote
+guest or forced close of a user's Ghostty window was attempted. Next,
+verify the release build and check the Homebrew installation.
+
+The release notes now link Desktop and CLI downloads for every build,
+including Windows. The ten generated filenames match the archive matrix
+from 0.34.5. The versioned CLI and Desktop checks passed locally.

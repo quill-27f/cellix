@@ -2,6 +2,19 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.6] - 2026-12-12
+
+### Added
+- New machine saves a connection without creating a workspace. On machines that accept remote commands, Desktop checks for a matching Cellix version, installs or updates it when needed, and lists running workspaces automatically.
+
+### Fixed
+- The launcher icon has a square outline and a continuous rim along the top and bottom.
+- Closing an agent keeps its pane available in the selected layout. Files, Changes and Layouts sit together, with the Layouts icon centered on hover.
+- If an attached local session ends, use Reopen folder to join the current session or start a new one in the same tab. Retry still checks the original session.
+- Global Compass keeps the machine selector visible when reopened and during reconnects. Its controls and the connection banner are vertically aligned.
+- Vitrine uses your machine display name and opens Cellix automatically when the console shell signals a fresh prompt. For an existing prompt or a shell without integration, choose Start Cellix after signing in.
+- Command+Backspace sends Ctrl+U to the editor and terminal programs on macOS. At the end of a command this clears the pending line in Bash and zsh.
+
 ## [0.34.5] - 2026-12-12
 
 ### Changed

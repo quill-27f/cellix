@@ -18,33 +18,41 @@ DOWNLOAD = "https://github.com/quill-27f/cellix/releases/download/v{}/cellix-{}.
 targets = [
     ("macOS, Apple silicon", "aarch64-apple-darwin", "tar.gz"),
     ("macOS, Intel", "x86_64-apple-darwin", "tar.gz"),
-    ("Linux, ARM (static)", "aarch64-unknown-linux-musl", "tar.gz"),
-    ("Linux, x86-64 (static)", "x86_64-unknown-linux-musl", "tar.gz"),
-    # Paused while no one tests on Windows (2026-11-09), with its build in release.yml.
-    # ("Windows, x86-64", "x86_64-pc-windows-msvc", "zip"),
+    ("Linux, ARM64", "aarch64-unknown-linux-musl", "tar.gz"),
+    ("Linux, x86-64", "x86_64-unknown-linux-musl", "tar.gz"),
+    ("Windows, x86-64", "x86_64-pc-windows-msvc", "zip"),
 ]
 print(found.group(1).strip())
-print(f"""
+print("""
 ## Install
 
+Cellix Desktop includes the matching CLI. On macOS, use Homebrew.
+
 ```sh
-brew install quill-27f/tap/cellix    # brew upgrade cellix if you have it
+brew install --cask quill-27f/tap/cellix-desktop
+# For an existing installation
+brew upgrade --cask quill-27f/tap/cellix-desktop
+```
+
+| Machine | Desktop with CLI | Standalone CLI |
+|---|---|---|""")
+for name, target, kind in targets:
+    desktop = "desktop-" + target.replace("-linux-musl", "-linux-gnu")
+    archive = "tar.gz" if "linux" in target else "zip"
+    gui = DOWNLOAD.format(version, desktop, archive)
+    cli = DOWNLOAD.format(version, target, kind)
+    print(f"| {name} | [Desktop ({archive})]({gui}) | [CLI ({kind})]({cli}) |")
+print(f"""
+Check the archive against the SHA-256 digest in `checksums.txt`. Linux Desktop
+uses glibc. The standalone Linux CLI is statically linked.
+
+### Standalone CLI
+
+Choose Homebrew or Cargo.
+
+```sh
+brew install quill-27f/tap/cellix
 cargo install --locked --git https://github.com/quill-27f/cellix --tag v{version} cellix
 ```
 
-Or take the binary for your machine, which needs nothing else installed:
-
-| Machine | Download |
-|---|---|""")
-for name, target, kind in targets:
-    print(f"| {name} | [cellix-{target}.{kind}]({DOWNLOAD.format(version, target, kind)}) |")
-print(f"""
-```sh
-mkdir -p ~/.local/bin
-curl -fL {DOWNLOAD.format(version, "<target>", "tar.gz")} | tar xz -C ~/.local/bin ./cellix
-```
-
-There's no Windows build of this release; on Windows, `cargo install` as above.
-
-Then `cellix setup claude`, `codex` or `gemini` adds it to your agent. `checksums.txt` has the
-SHA-256 of each archive.""")
+Run `cellix setup claude`, `cellix setup codex` or `cellix setup gemini` to connect your agent.""")
