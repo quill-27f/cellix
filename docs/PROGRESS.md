@@ -7975,3 +7975,10 @@ close with their last tab. The workspace test now clicks the displayed Files
 label because its old fixed column is empty space. The focused tests cover
 closing and restarting from an empty slot, saved dividers, narrow windows
 and header clicks. Next, check the launcher icon at small sizes.
+
+### 2026-12-12 · Keep the icon rim inside the launcher outline
+
+Made the vector tile square with matched corner curves and inset the bevel.
+Regenerated macOS, Windows and Linux assets. Checked the decoded macOS
+sizes beside Chess and added a test for equal padding around the opaque
+tile. Live launcher effects on other systems remain unverified. Next, release.

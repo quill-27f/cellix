@@ -524,6 +524,18 @@ fn application_mark_has_a_transparent_surround_and_opaque_center() {
     assert_eq!((icon.width, icon.height), (256, 256));
     assert_eq!(icon.rgba[3], 0);
     assert_eq!(icon.rgba[4 * (128 * 256 + 128) + 3], 255);
+    // The launcher rounds the tile. The opaque rim has to be square and
+    // centred, ignoring the translucent drop shadow below it.
+    let mut inset = [usize::MAX; 4];
+    for (i, pixel) in icon.rgba.chunks_exact(4).enumerate() {
+        if pixel[3] >= 128 {
+            let (x, y) = (i % 256, i / 256);
+            for (edge, d) in inset.iter_mut().zip([x, y, 255 - x, 255 - y]) {
+                *edge = (*edge).min(d);
+            }
+        }
+    }
+    assert_eq!(inset, [25; 4]);
 }
 
 #[test]
