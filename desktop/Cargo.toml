@@ -1,6 +1,6 @@
 [package]
 name = "cellix-desktop"
-version = "0.34.1"
+version = "0.34.2"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -33,3 +33,6 @@ debug = 0
 [features]
 cli-smoke = []
 visual = ["eframe/__screenshot"]
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.31"

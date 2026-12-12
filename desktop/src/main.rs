@@ -16,6 +16,11 @@ use recovery::Profile;
 use std::path::PathBuf;
 use terminal::Terminal;
 
+fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/cellix.png"))
+        .expect("bundled Cellix icon")
+}
+
 fn main() -> eframe::Result {
     if std::env::args_os()
         .nth(1)
@@ -27,6 +32,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         clipboard_shortcuts: cfg!(target_os = "macos"),
         viewport: egui::ViewportBuilder::default()
+            .with_icon(app_icon())
             .with_inner_size(if cfg!(feature = "visual") {
                 if matches!(
                     std::env::args().nth(1).as_deref(),
@@ -195,6 +201,7 @@ enum Page {
 }
 
 struct Desktop {
+    mark: egui::TextureHandle,
     split: Option<[usize; 2]>,
     divider: f32,
     updates: update::Updater,
@@ -218,7 +225,17 @@ struct Desktop {
 impl Desktop {
     fn load(path: PathBuf, ctx: &Context) -> std::io::Result<Self> {
         let library = Library::load(&path)?;
+        let icon = app_icon();
+        let mark = ctx.load_texture(
+            "Cellix",
+            egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            Default::default(),
+        );
         let mut app = Self {
+            mark,
             split: None,
             divider: 0.5,
             updates: update::Updater::new(),

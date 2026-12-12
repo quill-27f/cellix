@@ -12,6 +12,11 @@ fn stage(desktop: &Path, cli: &Path, out: &Path) -> io::Result<()> {
     let dir = if cfg!(target_os = "macos") {
         let contents = out.join("Cellix.app/Contents");
         fs::create_dir_all(contents.join("MacOS"))?;
+        fs::create_dir_all(contents.join("Resources"))?;
+        fs::write(
+            contents.join("Resources/Cellix.icns"),
+            include_bytes!("../assets/Cellix.icns"),
+        )?;
         fs::write(
             contents.join("Info.plist"),
             format!(
@@ -19,6 +24,7 @@ fn stage(desktop: &Path, cli: &Path, out: &Path) -> io::Result<()> {
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>cellix-desktop</string>
 <key>CFBundleIdentifier</key><string>dev.cellix.desktop</string>
+<key>CFBundleIconFile</key><string>Cellix.icns</string>
 <key>CFBundleName</key><string>Cellix</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{0}</string>

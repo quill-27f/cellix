@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.2] - 2026-12-12
+
+### Changed
+- A new Cellix icon appears in the Desktop launcher and window, Finder, the macOS Dock and the Windows executable. The Linux archive includes a PNG for desktop launchers.
+- On macOS, upgrade with `brew upgrade --cask quill-27f/tap/cellix-desktop` or download the new application bundle. Earlier standalone Mac updaters do not recognize the new signed icon resource.
+
 ## [0.34.1] - 2026-12-12
 
 ### Changed

@@ -429,3 +429,11 @@ fn desktop_ssh_keepalive_survives_reload_and_reaches_the_transport() {
         }
     }
 }
+
+#[test]
+fn application_mark_has_a_transparent_surround_and_opaque_center() {
+    let icon = app_icon();
+    assert_eq!((icon.width, icon.height), (256, 256));
+    assert_eq!(icon.rgba[3], 0);
+    assert_eq!(icon.rgba[4 * (128 * 256 + 128) + 3], 255);
+}

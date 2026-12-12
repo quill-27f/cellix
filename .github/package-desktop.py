@@ -23,14 +23,18 @@ def package(cli_target, desktop_target, version, native):
             shutil.copyfile(doc, resources / doc)
         if Path("desktop/README.md").is_file():
             shutil.copyfile("desktop/README.md", resources / "DESKTOP.md")
+        if not (mac or windows):
+            shutil.copyfile("desktop/assets/cellix.png", resources / "cellix.png")
         cli = binaries / ("cellix" + suffix)
         gui = binaries / ("cellix-desktop" + suffix)
         shutil.copy2(Path("target") / cli_target / "release" / cli.name, cli)
         shutil.copy2(Path("target/desktop") / desktop_target / "release" / gui.name, gui)
         if mac:
+            shutil.copyfile("desktop/assets/Cellix.icns", resources / "Cellix.icns")
             with (root / "Contents/Info.plist").open("wb") as file:
                 plistlib.dump({
                     "CFBundleName": "Cellix",
+                    "CFBundleIconFile": "Cellix.icns",
                     "CFBundleIdentifier": "com.quill27f.cellix",
                     "CFBundleExecutable": gui.name,
                     "CFBundlePackageType": "APPL",

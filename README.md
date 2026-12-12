@@ -1,3 +1,5 @@
+<img src="desktop/assets/cellix.png" alt="" width="80" align="right">
+
 # Cellix
 
 [![CI](https://github.com/quill-27f/cellix/actions/workflows/ci.yml/badge.svg)](https://github.com/quill-27f/cellix/actions/workflows/ci.yml)

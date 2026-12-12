@@ -205,6 +205,7 @@ impl Package {
             files.extend([
                 "Cellix.app/Contents/Info.plist",
                 "Cellix.app/Contents/_CodeSignature/CodeResources",
+                "Cellix.app/Contents/Resources/Cellix.icns",
                 "Cellix.app/Contents/Resources/LICENSE-MIT",
                 "Cellix.app/Contents/Resources/LICENSE-APACHE",
                 "Cellix.app/Contents/Resources/README.md",
@@ -551,11 +552,16 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let stage = tempfile::tempdir_in(root.path()).unwrap();
             let [cli, app] = package.binaries();
+            let icon = "Cellix.app/Contents/Resources/Cellix.icns";
             let guide = "Cellix.app/Contents/Resources/GUIDE.md";
             package
-                .extract(&zip_fixture(&[cli, app, "../outside", guide]), stage.path())
+                .extract(
+                    &zip_fixture(&[cli, app, "../outside", guide, icon]),
+                    stage.path(),
+                )
                 .unwrap();
             assert!(!root.path().join("outside").exists());
+            assert_eq!(stage.path().join(icon).exists(), package == Package::Mac);
             assert_eq!(stage.path().join(guide).exists(), package == Package::Mac);
             let empty = tempfile::tempdir().unwrap();
             assert!(package.extract(&zip_fixture(&[app]), empty.path()).is_err());

@@ -43,7 +43,6 @@ enum Icon {
     Search,
     Chevron,
     Pencil,
-    Logo,
 }
 
 impl Icon {
@@ -121,17 +120,6 @@ impl Icon {
                 (4., 16.),
                 (8., 20.),
             ]),
-            Self::Logo => {
-                let thick = Stroke::new(2.45 * scale, ink);
-                let arc = (0..32)
-                    .map(|i| {
-                        let a = 0.78 + i as f32 * 0.154;
-                        pt(8. + 5. * a.cos(), 12. + 6.2 * a.sin())
-                    })
-                    .collect();
-                p.line(arc, thick);
-                p.line(vec![pt(15., 8.5), pt(19.5, 12.), pt(15., 15.5)], thick);
-            }
         }
     }
 }
@@ -393,8 +381,12 @@ impl Desktop {
                 + if self.previous.is_empty() { 0. } else { 83. };
             ui.add_space(((ui.clip_rect().height() - content) * 0.4).clamp(12., 115.));
             let (logo, _) = ui.allocate_exact_size(vec2(56., 56.), Sense::hover());
-            ui.painter().rect_filled(logo, 15, colors.tint);
-            Icon::Logo.draw(ui.painter(), logo.center(), 39., colors.accent);
+            ui.painter().image(
+                self.mark.id(),
+                logo.expand(6.),
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                Color32::WHITE,
+            );
             ui.add_space(14.);
             ui.label(
                 RichText::new("Welcome to Cellix")

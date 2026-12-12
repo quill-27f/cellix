@@ -7772,3 +7772,10 @@ Tests drive keyboard search, the narrow drawer, focus exit and real PTYs.
 macOS visual review used Orchard sample data. The shell capture hit the GPU
 guard once. Limited the visual-only wait to clients needing a redraw and
 spaced out captures. Live remote split recovery remains unverified.
+
+## 2026-12-12 · 0.34.2 Desktop application icon
+
+Added the original Cellix mark in SVG and platform sizes. Reviewed the launcher
+capture and the 32-pixel icon. Covered transparency and signed-resource staging.
+Older standalone macOS builds need a manual download for this resource change.
+The macOS Homebrew cask installs the entire bundle.
