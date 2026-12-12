@@ -5416,6 +5416,8 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 
 The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine.
+Desktop checks the matching remote CLI and lists running workspaces in the
+background when a machine is added or selected. Discovery never takes focus.
 Saving a machine persists its transport and optional name without creating a
 workspace. Folders determine workspace names. Bookmark names are separate. Each machine has a folder picker.
 Search spans all machines. Global Compass opens the All projects view of a connected

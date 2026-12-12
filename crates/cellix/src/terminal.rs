@@ -1569,6 +1569,9 @@ pub fn run(options: Options) -> io::Result<()> {
             None if options.runtime.is_none() => "0".repeat(32),
             None => return Err(io::Error::other("broker lacks desktop support")),
         };
+        // Desktop bypasses Workspaces::open. Record the path for passive discovery
+        // without asking a future terminal window to reopen it.
+        crate::hold::mark_project(&root);
         app.use_desktop(theme);
         let workspace = finish_workspace(
             app,

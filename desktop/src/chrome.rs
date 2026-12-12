@@ -672,7 +672,7 @@ impl Desktop {
                 .or_insert_with(Vec::new)
                 .push((t.entry.clone(), Some(i)));
         }
-        let running = self.running.entries(&self.space, &self.library);
+        let running = self.running_entries();
         for b in self.library.bookmarks.iter().chain(&running) {
             if !groups
                 .get(&b.machine_key())
@@ -899,7 +899,9 @@ impl Desktop {
                                 Color32::from_rgb(223, 183, 120)
                             };
                             (status, color)
-                        } else if self.running.find(&b).is_some() {
+                        } else if self.running.find(&b).is_some()
+                            || self.remote.identity(&b).is_some()
+                        {
                             ("Running in Cellix".into(), Color32::from_rgb(140, 196, 164))
                         } else {
                             (

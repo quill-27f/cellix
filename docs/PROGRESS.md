@@ -7952,3 +7952,14 @@ embedded layer visible after resize. Desktop repeats an unacknowledged
 hide and cancels that retry on reopen. A two-editor smoke test reopened
 Compass while the second reconnected. Reviewed native screenshots.
 Next, check the remote CLI and discover running sessions on registration.
+
+### 2026-12-12 · Check new machines and discover their running workspaces
+
+Adding or selecting a saved machine checks the exact CLI, installs a verified
+build when necessary, then lists live brokers without opening a workspace.
+The list is in memory and opening a row uses its reported identity. The real
+CLI PTY tests cover standalone and embedded editors. Local fixtures exercised
+missing and old CLI versions, cached reuse, a failed checksum and discovery
+through a connector. Reviewed the machine status screen. Live guest access
+and remote logins are unverified. Console-only guests still need sign-in at
+workspace launch. Next, preserve agent slots and tighten the layout header.

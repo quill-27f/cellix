@@ -673,7 +673,7 @@ impl Desktop {
                 ui.add_space(4.);
                 caption(
                     ui,
-                    "Use + next to the machine to add a folder. You can also open a terminal without a workspace.",
+                    "Cellix will check the remote version, install or update if needed and list running workspaces. Use + to add a folder.",
                 );
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
@@ -704,6 +704,7 @@ fn adding_a_machine_saves_only_the_connection_and_uses_folder_names_for_projects
     let path = temp.path().join("settings.json");
     let ctx = Context::default();
     let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.remote.offline = true;
     app.edit_machine(None);
     app.draft.kind = Kind::Vitrine;
     app.draft.name = "Workstation".into();

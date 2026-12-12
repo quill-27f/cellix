@@ -203,17 +203,25 @@ pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     if directory.trim().is_empty() || directory.chars().any(char::is_control) {
         return None;
     }
+    let flags = mode.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
+    Some(install_command(&format!(
+        "{flags} {} {}",
+        quote(theme),
+        remote_path(directory)
+    )))
+}
+
+pub fn sessions_command() -> String {
+    install_command("--desktop-sessions")
+}
+
+fn install_command(arguments: &str) -> String {
     let script = quote(&format!(
         "export CELLIX_DESKTOP_PIXELS={}\n{INSTALL}",
         u8::from(cfg!(unix))
     ));
     let version = quote(env!("CARGO_PKG_VERSION"));
-    let flags = mode.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
-    Some(format!(
-        "exec sh -c {script} cellix-desktop {version} {flags} {} {}",
-        quote(theme),
-        remote_path(directory)
-    ))
+    format!("exec sh -c {script} cellix-desktop {version} {arguments}")
 }
 
 // At a confirmed shell prompt only. Send one bounded line so the
@@ -240,12 +248,24 @@ fail() {
 }
 version=$1
 shift
+mode=$1
 matches() {
-    [ "$("$1" --version 2>/dev/null)" = "cellix $version" ] &&
-        "$1" --help 2>/dev/null | grep -F -- '--desktop-attach ' >/dev/null
+    [ "$("$1" --version 2>/dev/null)" = "cellix $version" ] || return 1
+    help=$("$1" --help 2>/dev/null) || return 1
+    printf '%s\n' "$help" | grep -F -- '--desktop-attach ' >/dev/null || return 1
+    # An old CLI treats an unknown flag as a path and opens the editor.
+    if [ "$mode" = --desktop-sessions ]; then
+        printf '%s\n' "$help" | grep -F -- '--desktop-sessions' >/dev/null || return 1
+    fi
+}
+launch() {
+    if [ "$mode" = --desktop-sessions ]; then
+        printf '\000cellix-sessions-v1\000'
+    fi
+    exec "$@"
 }
 if command -v cellix >/dev/null 2>&1 && matches cellix; then
-    exec cellix "$@"
+    launch cellix "$@"
 fi
 case "$(uname -s):$(uname -m)" in
     Linux:x86_64|Linux:amd64) arch=x86_64 ;;
@@ -278,14 +298,17 @@ install_cli() (
     actual=$(sha256sum < "$tmp/$asset") || fail install
     [ "${actual%% *}" = "$expected" ] || fail integrity
     tar -xzOf "$tmp/$asset" ./cellix > "$tmp/cellix" && chmod 700 "$tmp/cellix" || fail install
-    matches "$tmp/cellix" || fail integrity
+    matches "$tmp/cellix" || {
+        if [ "$mode" = --desktop-sessions ]; then fail version; fi
+        fail integrity
+    }
     mv -f "$tmp/cellix" "$binary" || fail install
 )
 if ! matches "$binary"; then
     install_cli || exit 78
 fi
 export PATH="$dest:$PATH"
-exec "$binary" "$@"
+launch "$binary" "$@"
 "#;
 
 #[cfg(all(test, unix))]
@@ -429,7 +452,10 @@ printf '<%s>' "$@"
                 "cellix",
                 r#"case "$1" in
                 --version) echo "cellix $VERSION" ;;
-                --help) echo "cellix --desktop-attach TOKEN dark|light|auto FOLDER" ;;
+                --help) echo "cellix --desktop-attach TOKEN dark|light|auto FOLDER"
+                        echo "cellix --desktop-sessions" ;;
+                --desktop-sessions) [ "$#" = 1 ] || exit 99
+                                    echo '[]' ;;
                 *) printf '%s\n' "$@" ;;
             esac"#,
             );
@@ -504,6 +530,28 @@ printf '<%s>' "$@"
                 .output()
                 .unwrap()
         }
+    }
+
+    #[test]
+    fn machine_setup_installs_then_lists_sessions_without_launching_a_workspace() {
+        let fixture = Fixture::new();
+        let missing = Fixture::new();
+        fs::remove_file(missing.root.path().join("cellix")).unwrap();
+        let command = sessions_command();
+        let listed = b"\0cellix-sessions-v1\0[]\n";
+        let first_install = missing.run_line(&command);
+        assert!(first_install.status.success() && first_install.stdout.ends_with(listed));
+        let setup = fixture.run_line(&command);
+        assert!(setup.status.success(), "{setup:?}");
+        assert!(setup.stdout.ends_with(listed));
+        assert_eq!(fixture.run_line(&command).stdout, listed);
+        assert_eq!(
+            fs::read_to_string(fixture.root.path().join("requests"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
     }
 
     #[test]

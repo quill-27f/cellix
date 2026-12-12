@@ -840,6 +840,38 @@ pub(crate) fn attach(
     ))
 }
 
+/// Discover a live broker without taking focus, retiring it or starting a replacement.
+/// A broker without an identity cannot be reattached by Desktop.
+#[cfg(unix)]
+pub fn running_runtime(root: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
+    let timeout = Some(Duration::from_millis(250));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    let message = serde_json::to_string(&Attach {
+        protocol: PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").into(),
+        passive: true,
+        always: false,
+        pane: false,
+    })
+    .ok()?;
+    writeln!(stream, "{ATTACH} {message}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream.take(4096))
+        .read_line(&mut line)
+        .ok()?;
+    let welcome: Welcome = serde_json::from_str(&line).ok()?;
+    let id = welcome.runtime;
+    (welcome.attached
+        && welcome.protocol == PROTOCOL
+        && id.len() == 32
+        && id.bytes().all(|c| c.is_ascii_hexdigit())
+        && id.bytes().any(|c| c != b'0'))
+    .then_some(id)
+}
+
 /// A window's connection to its broker, with what reads it: kept, as it may have read past the
 /// welcome already.
 #[cfg(unix)]

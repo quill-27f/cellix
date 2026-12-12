@@ -560,7 +560,7 @@ impl Desktop {
             ui.add_space(6.);
             ui.weak(self.library.machine_label(machine));
             if let Some(i) = self.library.machine_index(machine)
-                && ui.button("Edit machine").clicked()
+                && self.remote.status(ui, machine)
             {
                 self.edit_machine(Some(i));
                 return;
@@ -636,13 +636,21 @@ impl Desktop {
                     colors.muted,
                 );
                 let mut list = Vec::new();
+                let matches = |b: &Bookmark| {
+                    b.matches(&self.query)
+                        || self
+                            .library
+                            .machine_label(b)
+                            .to_lowercase()
+                            .contains(&self.query.to_lowercase())
+                };
                 for tab in &self.tabs {
-                    if included(&tab.entry) && tab.entry.matches(&self.query) {
+                    if included(&tab.entry) && matches(&tab.entry) {
                         list.push((&tab.entry, Some(tab.client.label()), None));
                     }
                 }
                 for (i, b) in self.library.bookmarks.iter().enumerate() {
-                    if !included(b) || !b.matches(&self.query) {
+                    if !included(b) || !matches(b) {
                         continue;
                     }
                     if let Some(open) = list.iter_mut().find(|(entry, _, _)| entry.same_target(b)) {
@@ -651,9 +659,9 @@ impl Desktop {
                         list.push((b, None, Some(i)));
                     }
                 }
-                let running = self.running.entries(&self.space, &self.library);
+                let running = self.running_entries();
                 for b in &running {
-                    if !included(b) || !b.matches(&self.query) {
+                    if !included(b) || !matches(b) {
                         continue;
                     }
                     if let Some((_, status, _)) =

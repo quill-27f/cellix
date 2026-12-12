@@ -3,9 +3,9 @@
 use crate::{Bookmark, Kind, bootstrap};
 use egui::{Button, Context, Frame, Key, RichText, ScrollArea, vec2};
 use std::{
-    io::Read,
+    io::{self, Read},
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LIMIT: usize = 2 * 1024 * 1024;
+pub(super) const LIMIT: usize = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const LOGIN: &str = "Can’t browse this machine. Check your connection or enter a folder and open it through the normal login.";
 const INVALID: &str = "Enter a folder path without control characters.";
@@ -68,25 +68,30 @@ printf "\000""#;
         "exec sh -c '{SCRIPT}' cellix-folders {}",
         bootstrap::remote_path(&machine.directory)
     );
+    batch_command(machine, &script).ok_or_else(|| LOGIN.into())
+}
+
+// Folder browsing and machine setup use a separate, noninteractive command.
+// Neither operation can fall back to writing into a console.
+pub(super) fn batch_command(machine: &Bookmark, script: &str) -> Option<Command> {
     let mut cmd = match machine.kind {
         Kind::Ssh | Kind::Vitrine => bootstrap::transport(
             &machine.host,
             machine.kind == Kind::Vitrine,
             bootstrap::Purpose::Folders,
-            &script,
-        )
-        .ok_or(LOGIN)?,
-        Kind::RemoteCommand => {
+            script,
+        )?,
+        Kind::RemoteCommand if Path::new(&machine.host).is_absolute() => {
             let mut command = Command::new(&machine.host);
             command.arg(script);
             command
         }
-        _ => return Err("This command does not support workspace folders.".into()),
+        _ => return None,
     };
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    Ok(cmd)
+    Some(cmd)
 }
 
 fn parse_listing(bytes: &[u8]) -> ResultList {
@@ -130,9 +135,30 @@ fn parse_listing(bytes: &[u8]) -> ResultList {
 }
 
 fn remote_listing(machine: &Bookmark, cancel: &AtomicBool) -> ResultList {
-    let mut child = remote_command(machine)?
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let (status, bytes) = batch_output(remote_command(machine)?, cancel, Duration::from_secs(12))
+        .map_err(|err| match err.kind() {
+        io::ErrorKind::TimedOut => {
+            "Folder request timed out. Try again or enter the path directly.".into()
+        }
+        _ => err.to_string(),
+    })?;
+    match status.code() {
+        Some(69) if machine.kind == Kind::Vitrine => Err(
+            "Enable SSH in this guest to browse folders. Open the machine for interactive sign-in."
+                .into(),
+        ),
+        Some(44) => Err("Folder not found or permission denied.".into()),
+        Some(0) => parse_listing(&bytes),
+        _ => Err(LOGIN.into()),
+    }
+}
+
+pub(super) fn batch_output(
+    mut command: Command,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
+    let mut child = command.spawn()?;
     let stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -140,32 +166,23 @@ fn remote_listing(machine: &Bookmark, cancel: &AtomicBool) -> ResultList {
         let read = stdout.take((LIMIT + 1) as u64).read_to_end(&mut bytes);
         let _ = tx.send(read.map(|_| bytes));
     });
-    let deadline = Instant::now() + Duration::from_secs(12);
+    let deadline = Instant::now() + timeout;
     let mut result = None;
     loop {
         if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Folder request timed out. Try again or enter the path directly.".into());
+            return Err(io::ErrorKind::TimedOut.into());
         }
         if result.is_none() {
             result = rx.try_recv().ok();
         }
         match child.try_wait() {
-            Ok(Some(status)) if machine.kind == Kind::Vitrine && status.code() == Some(69) => {
-                return Err("Enable SSH in this guest to browse folders. Open the machine for interactive sign-in.".into());
-            }
-            Ok(Some(status)) if status.code() == Some(44) => {
-                return Err("Folder not found or permission denied.".into());
-            }
-            Ok(Some(status)) if !status.success() => return Err(LOGIN.into()),
-            Ok(Some(_)) if result.is_some() => {
-                return parse_listing(&result.unwrap().map_err(|_| LOGIN)?);
-            }
-            Err(_) => {
+            Ok(Some(status)) if result.is_some() => return Ok((status, result.unwrap()?)),
+            Err(err) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(LOGIN.into());
+                return Err(err);
             }
             _ => thread::sleep(Duration::from_millis(25)),
         }

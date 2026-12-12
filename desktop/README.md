@@ -25,7 +25,12 @@ has not been notarized by Apple.
 **New machine** saves a connection without creating a workspace. The optional
 machine name labels the sidebar heading. Choose **+** beside the machine to add
 a folder. The workspace takes its name from the folder. The terminal icon
-opens a shell directly.
+opens a shell directly. When you add a machine or choose its heading, Desktop
+checks for the matching Cellix version and installs it if needed. The list
+includes live sessions discovered on that host. Select one to attach.
+Refresh repeats the check. Console-only Vitrine guests can set up Cellix when
+you open a folder after signing in. Listing other sessions on those guests
+requires a command channel.
 
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
 running on this Mac, or **Linux connector** for your own executable.

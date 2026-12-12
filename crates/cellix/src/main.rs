@@ -178,6 +178,7 @@ const USAGE: &str = "\
 Usage: cellix [--wait] [files]
   cellix --desktop dark|light|auto FOLDER
   cellix --desktop-attach TOKEN dark|light|auto FOLDER
+  cellix --desktop-sessions List live workspace folders and broker identities as JSON
 
   cellix ls                 What's running in Cellix on this machine, by folder
 
@@ -1319,6 +1320,19 @@ fn main() -> ExitCode {
         ["todo", rest @ ..] => return todo(rest),
         ["compass", rest @ ..] => return compass(rest),
         ["mcp", args @ ..] => return mcp::command(args),
+        ["--desktop-sessions"] => {
+            #[cfg(unix)]
+            match cellix::hold::desktop_sessions() {
+                Ok(sessions) => println!("{}", serde_json::json!(sessions)),
+                Err(err) => {
+                    eprintln!("cellix: {err}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            #[cfg(not(unix))]
+            println!("[]");
+            return ExitCode::SUCCESS;
+        }
         ["ls"] => return list(),
         ["hook", kind] => return hook("Claude Code", kind),
         ["hook", "--agent", agent, kind] => return hook(agent, kind),
@@ -1419,7 +1433,7 @@ fn main() -> ExitCode {
         {
             Some((*theme, *folder, Some(id.to_string())))
         }
-        ["--desktop" | "--desktop-attach", ..] => return ExitCode::from(2),
+        ["--desktop" | "--desktop-attach" | "--desktop-sessions", ..] => return ExitCode::from(2),
         _ => None,
     };
     let embedded = desktop.is_some();

@@ -8907,6 +8907,41 @@ fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
     );
 }
 
+#[cfg(unix)]
+fn desktop_sessions(dir: &Path) -> Vec<(String, String)> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .env("XDG_CACHE_HOME", test_cache(dir))
+        .arg("--desktop-sessions")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_discovery_finds_a_terminal_editor_without_starting_or_replacing_it() {
+    let dir = project();
+    assert!(desktop_sessions(dir.path()).is_empty());
+    let mut terminal = Screen::start(dir.path(), &["hello.txt"]);
+    terminal.wait_for("hello from a file");
+    let sessions = desktop_sessions(dir.path());
+    assert_eq!(sessions.len(), 1);
+    let (path, runtime) = &sessions[0];
+    assert_eq!(Path::new(path), dir.path().canonicalize().unwrap());
+    assert_eq!(desktop_sessions(dir.path()), sessions);
+    // A forged marker in another cache folder must never produce a second row.
+    let forged = Path::new(&test_cache(dir.path())).join("cellix/sessions/forged");
+    std::fs::create_dir_all(&forged).unwrap();
+    std::fs::write(forged.join("project"), path).unwrap();
+    assert_eq!(desktop_sessions(dir.path()), sessions);
+    let mut desktop = Screen::start(dir.path(), &["--desktop-attach", runtime, "auto", path]);
+    wait_written(
+        &mut desktop,
+        format!("777;cellix;1;ready;{runtime}").as_bytes(),
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn desktop_reports_a_lost_broker_after_a_successful_attachment() {
@@ -8980,6 +9015,13 @@ fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {
     let at = bytes.windows(ready.len()).position(|w| w == ready).unwrap();
     let token = std::str::from_utf8(&bytes[at + ready.len()..at + ready.len() + 32]).unwrap();
     assert!(token.bytes().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(
+        desktop_sessions(dir.path()),
+        [(
+            dir.path().canonicalize().unwrap().display().to_string(),
+            token.to_owned()
+        )]
+    );
     let mut other = Screen::start(
         dir.path(),
         &["--desktop-attach", &"f".repeat(32), "auto", "."],

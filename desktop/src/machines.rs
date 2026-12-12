@@ -58,6 +58,9 @@ impl Desktop {
             }
             self.running = discovery::Running::start(ctx);
         }
+        if self.library.machine_index(&machine).is_some() {
+            self.remote.refresh(&machine, ctx);
+        }
         self.machine = Some(machine);
         self.query.clear();
         self.page = Page::Search;
@@ -134,13 +137,14 @@ impl Desktop {
 
     pub(super) fn forget_machine(&mut self, i: usize) {
         let mut next = self.library.clone();
-        next.machines.remove(i);
+        let removed = next.machines.remove(i);
         if let Err(e) = next.save(&self.path) {
             self.error = format!("Could not remove machine. {e}");
             return;
         }
         self.saved = next.clone();
         self.library = next;
+        self.remote.remove(&removed.entry(&self.space));
         self.back();
     }
 }

@@ -86,6 +86,18 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         }
         "search" => app.page = Page::Search,
         "settings" => app.page = Page::Settings,
+        "machine-ready" => {
+            let host = Machine {
+                name: "Workstation".into(),
+                kind: Kind::Vitrine,
+                host: "Linux".into(),
+            };
+            let entry = host.entry(&app.space);
+            app.library.machines.push(host);
+            app.remote.preview(&entry);
+            app.page = Page::Search;
+            app.machine = Some(entry);
+        }
         "new-machine" => {
             app.edit_machine(None);
             app.draft.kind = Kind::Vitrine;

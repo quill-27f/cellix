@@ -376,6 +376,49 @@ pub fn activity(project: &Path) -> Activity {
     }
 }
 
+/// Only canonical, marked folders whose brokers answered a passive probe.
+/// Open flags, stopped jobs and orphaned terminals cannot prove a broker identity.
+#[cfg(unix)]
+pub fn desktop_sessions() -> std::io::Result<Vec<(String, String)>> {
+    let base = sessions_base();
+    match base.symlink_metadata() {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(meta) if !meta.is_dir() => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+        Ok(_) => {}
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(base)?.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let marker = entry.path().join(PROJECT);
+        if !marker
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 16384)
+        {
+            continue;
+        }
+        let Ok(path) = std::fs::read_to_string(marker) else {
+            continue;
+        };
+        let project = Path::new(&path);
+        if project.is_absolute()
+            && !path.chars().any(char::is_control)
+            && folder_of(project) == entry.path()
+            && project.is_dir()
+            && project
+                .canonicalize()
+                .is_ok_and(|p| p.as_os_str() == project.as_os_str())
+            && let Some(runtime) = cellix_agent::route::running_runtime(project)
+        {
+            found.push((path, runtime));
+        }
+    }
+    found.sort_unstable();
+    Ok(found)
+}
+
 /// The projects on this machine with something running, stopped and waiting to be resumed,
 /// or open as a workspace, by their folders, sorted.
 pub fn projects_with_activity() -> Vec<(PathBuf, Activity)> {

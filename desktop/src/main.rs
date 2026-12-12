@@ -10,6 +10,7 @@ mod launcher;
 mod machines;
 mod preferences;
 pub mod recovery;
+mod remote_sessions;
 mod style;
 mod terminal;
 mod update;
@@ -267,6 +268,7 @@ struct Desktop {
     alerts: alerts::Center,
     compass_target: Option<(Bookmark, Option<std::time::Instant>)>,
     running: discovery::Running,
+    remote: remote_sessions::Catalog,
     path: PathBuf,
     library: Library,
     saved: Library,
@@ -310,6 +312,7 @@ impl Desktop {
             alerts: Default::default(),
             compass_target: None,
             running: discovery::Running::start(ctx),
+            remote: Default::default(),
             path,
             space: library.spaces[0].clone(),
             saved: library.clone(),
@@ -448,7 +451,9 @@ impl Desktop {
             self.select(i);
             return;
         }
-        let id = id.or_else(|| self.running.find(&b).flatten());
+        let id = id
+            .or_else(|| self.running.find(&b).flatten())
+            .or_else(|| self.remote.identity(&b).map(str::to_owned));
         let client = Terminal::new(profile(&b, self.library.theme), id);
         self.previous.clear();
         self.open_client(b, client);
@@ -633,6 +638,7 @@ impl Desktop {
 
     fn draw(&mut self, ui: &mut Ui) {
         self.running.poll();
+        self.remote.poll(&self.library, &self.space);
         self.advance_close(ui.ctx());
         let previous = (
             self.page,

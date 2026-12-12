@@ -80,6 +80,10 @@ Keep this decision provisional until those gaps are measured.
 ## Installing a matching client
 
 For SSH, command-capable Vitrine connections and Linux connectors, launch a single quoted remote command.
+Registering or selecting a saved machine checks for the exact CLI version and
+runs --desktop-sessions without a PTY over SSH. A passive probe reports only
+verified live folder and broker pairs. The report stays in memory. Desktop
+attaches with that identity only when the user chooses the project.
 Reuse a compatible executable on PATH or install the exact desktop version
 into a per-user, per-architecture cache after checking the release digest.
 An interactive terminal is never a channel for unattended shell input.

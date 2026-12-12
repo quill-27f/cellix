@@ -1205,3 +1205,46 @@ fn compass_keeps_the_machine_selector_between_visits_without_a_live_editor() {
         frame(&mut app, &ctx, None);
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn registering_a_machine_shows_live_remote_workspaces_without_opening_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    bootstrap::tests::executable(
+        dir.path(),
+        "connector",
+        r#"
+        case "$1" in
+            *"cellix-desktop "*" --desktop-sessions") ;;
+            *) exit 88 ;;
+        esac
+        printf '\000cellix-sessions-v1\000[["/home/work/orchard","1234567890abcdef1234567890abcdef"]]\n'
+    "#,
+    );
+    app.edit_machine(None);
+    app.draft.kind = Kind::RemoteCommand;
+    app.draft.name = "Workstation".into();
+    app.draft.host = dir.path().join("connector").display().to_string();
+    app.save_machine(&ctx).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let text = frame(&mut app, &ctx, None);
+        if text.contains("orchard") && text.contains("1 running workspace") {
+            assert!(text.contains("Workstation"));
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 5, "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let b = app.running_entries().pop().unwrap();
+    assert_eq!(
+        app.remote.identity(&b),
+        Some("1234567890abcdef1234567890abcdef")
+    );
+    assert!(app.tabs.is_empty() && app.library.bookmarks.is_empty());
+    assert_eq!(b.name, "orchard");
+    app.forget_machine(0);
+    assert!(app.running_entries().is_empty());
+}
