@@ -8909,6 +8909,68 @@ fn scheduling_brief_work_in_the_app_pins_it_and_opens_manage_harness() {
 
 #[test]
 #[cfg(unix)]
+fn desktop_reports_a_lost_broker_after_a_successful_attachment() {
+    use std::process::{Command, Stdio};
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let mut broker = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .arg("workspace-broker")
+        .arg(&root)
+        .env("XDG_CACHE_HOME", test_cache(dir.path()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !cellix_agent::socket_path(&root).exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut desktop = Screen::start(dir.path(), &["--desktop", "dark", "."]);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    broker.kill().unwrap();
+    broker.wait().unwrap();
+    assert_eq!(desktop.wait_end().exit_code(), 78);
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_takes_input_after_the_original_terminal_hangs_up() {
+    let dir = project();
+    let mut original = Screen::start(dir.path(), &["hello.txt"]);
+    original.wait_for("hello from a file");
+    // Match Desktop discovery, then require this exact broker on attachment.
+    use std::io::{BufRead, BufReader};
+    let root = dir.path().canonicalize().unwrap();
+    let mut stream =
+        std::os::unix::net::UnixStream::connect(cellix_agent::socket_path(&root)).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    writeln!(
+        stream,
+        "attach {{\"protocol\":1,\"version\":\"{}\",\"passive\":true}}",
+        env!("CARGO_PKG_VERSION")
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    let welcome: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let token = welcome["runtime"].as_str().unwrap();
+    let mut desktop = Screen::start(dir.path(), &["--desktop-attach", token, "dark", "."]);
+    wait_written(
+        &mut desktop,
+        format!("777;cellix;1;ready;{token}").as_bytes(),
+    );
+    original.close();
+    original.wait_exit();
+    desktop.send(b"\x1b[44;5u");
+    desktop.wait_for("Appearance");
+    desktop.send(b"\x1b[44;5u");
+    desktop.wait_gone("Appearance");
+}
+
+#[test]
+#[cfg(unix)]
 fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {
     let dir = project();
     let mut screen = Screen::start(dir.path(), &["--desktop", "light", "."]);

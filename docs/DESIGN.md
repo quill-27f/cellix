@@ -5438,3 +5438,6 @@ a broker. On a console-only guest the user signs in and explicitly starts
 Cellix at an empty prompt. Desktop sends a single bounded shell command with
 the same version and checksum checks and waits for the editor handshake. Only SSH
 can request a saved password from the operating system keychain.
+
+Retry keeps the session identity. When a local session is gone, Reopen folder
+explicitly joins the current session for the directory or starts a new one.

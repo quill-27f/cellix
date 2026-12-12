@@ -90,7 +90,7 @@ impl State {
             Self::Connecting => "Connecting",
             Self::Reattaching => "Reattaching workspace",
             Self::Manual => "Manual connection · confirm when ready",
-            Self::Console => "Vitrine console · sign in to start Cellix",
+            Self::Console => "Waiting for shell",
             Self::Connected => "Connected",
             Self::Restored => "Session restored",
             Self::WaitingForNetwork => "Waiting for network",
@@ -99,7 +99,7 @@ impl State {
                 Failure::Network => "Transport interrupted",
                 Failure::Authentication => "Sign in to reconnect",
                 Failure::HostKey => "Check host key before reconnecting",
-                Failure::Missing => "Original workspace no longer running",
+                Failure::Missing => "Original session ended",
                 Failure::Mismatch => "Workspace identity changed",
                 Failure::Unsupported => "Install the matching Cellix CLI on this host",
                 Failure::Install => {
@@ -445,6 +445,24 @@ impl Recovery {
         self.start(false)
     }
 
+    // A retry must always use the original identity. Only the explicit
+    // Reopen folder action can drop it after the local broker is gone.
+    pub fn can_reopen_folder(&self) -> bool {
+        matches!(
+            self.state,
+            State::Blocked(Failure::Missing | Failure::Mismatch)
+        ) && matches!(&self.profile, Profile::Local { directory, .. } if directory.is_dir())
+    }
+
+    pub fn reopen_folder(&mut self) -> Option<Action> {
+        if !self.can_reopen_folder() {
+            return None;
+        }
+        self.identity = None;
+        self.brokerless = false;
+        self.start(false)
+    }
+
     pub fn retry(&mut self) -> Option<Action> {
         self.start(false)
     }
@@ -587,7 +605,14 @@ impl Recovery {
     /// An isolated SSH diagnostic can narrow an unattended failure, but
     /// terminal output alone must never authenticate a host or enable input.
     pub fn terminated(&mut self, generation: u64, status: i32) -> Option<Action> {
-        let reason = if status == 0 {
+        // The CLI reports a lost broker with exit 78 after its ready
+        // handshake. The original process may have gone with its terminal.
+        let reason = if status == 78
+            && self.input_enabled()
+            && matches!(self.profile, Profile::Local { .. })
+        {
+            Failure::Missing
+        } else if status == 0 {
             Failure::Ended
         } else if status == 255 && self.profile.ssh() {
             if self.input_enabled() {
@@ -963,6 +988,38 @@ mod tests {
             r.received(new, &ready());
             r.terminated(new, 255);
         }
+    }
+
+    #[test]
+    fn lost_local_broker_requires_an_explicit_reopen_to_leave_the_old_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let mut r = Recovery::new(
+            Profile::Local {
+                executable: "cellix".into(),
+                directory: root.path().into(),
+                theme: "dark".into(),
+            },
+            Some(TOKEN.into()),
+        );
+        let (g, _) = launch(r.connect());
+        r.received(g, &ready());
+        assert!(r.reopen_folder().is_none());
+        r.terminated(g, 78);
+        assert!(r.can_reopen_folder());
+        let (attempt, cmd) = launch(r.retry());
+        assert_eq!(cmd.get_args().nth(1).unwrap(), TOKEN);
+        r.received(attempt, &osc("missing"));
+        let (fresh, cmd) = launch(r.reopen_folder());
+        assert_eq!(cmd.get_args().next().unwrap(), "--desktop");
+        assert!(r.identity().is_none() && !r.input_enabled());
+        r.received(attempt, &ready());
+        assert!(!r.input_enabled());
+        r.received(fresh, &osc("ready;1234567890abcdef1234567890abcdef"));
+        assert!(r.input_enabled());
+        let mut remote = Recovery::new(ssh(), Some(TOKEN.into()));
+        let (g, _) = launch(remote.connect());
+        remote.received(g, &osc("missing"));
+        assert!(remote.reopen_folder().is_none());
     }
 
     #[test]

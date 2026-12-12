@@ -18,6 +18,12 @@ impl Running {
         self.sessions.extend(self.incoming.try_iter());
     }
 
+    pub(super) fn forget_runtime(&mut self, id: Option<&str>) {
+        if let Some(id) = id {
+            self.sessions.retain(|s| s.runtime.as_deref() != Some(id));
+        }
+    }
+
     pub(super) fn find(&self, b: &Bookmark) -> Option<Option<String>> {
         self.sessions
             .iter()

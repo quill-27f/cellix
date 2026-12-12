@@ -392,8 +392,18 @@ impl Terminal {
     pub fn live(&self) -> bool {
         self.fresh && self.recovery.input_enabled()
     }
+    pub(super) fn can_reopen_folder(&self) -> bool {
+        self.recovery.can_reopen_folder()
+    }
+
     pub fn retry(&mut self) {
         let a = self.recovery.retry();
+        self.focus = true;
+        self.act(a);
+    }
+    pub(super) fn reopen_folder(&mut self) {
+        let a = self.recovery.reopen_folder();
+        self.focus = true;
         self.act(a);
     }
     pub fn disconnect(&mut self) {
@@ -423,6 +433,15 @@ impl Terminal {
 
     pub(super) fn writable(&self) -> bool {
         self.recovery.input_enabled() || self.recovery.allows_authentication()
+    }
+
+    pub(super) fn start_console(&mut self) {
+        if let Some(line) = self.recovery.console_launch() {
+            self.send(line);
+            self.focus = true;
+        } else {
+            self.warning = Some("Choose a shorter folder path or use SSH.".into());
+        }
     }
 
     fn input(&mut self, data: Vec<u8>) {
@@ -673,19 +692,11 @@ impl Terminal {
         {
             self.recovery.confirm_custom();
         }
-        if self.recovery.state() == State::Console {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("At an empty shell prompt after sign-in, start the workspace here.");
-                if ui.button("Start Cellix").clicked() {
-                    if let Some(line) = self.recovery.console_launch() {
-                        self.send(line);
-                        self.focus = true;
-                    } else {
-                        self.warning = Some("Choose a shorter folder path or use SSH.".into());
-                    }
-                }
-            });
-        } else if self.recovery.state() != State::Manual && self.recovery.allows_authentication() {
+        if matches!(
+            self.recovery.state(),
+            State::Connecting | State::Reattaching
+        ) && self.recovery.allows_authentication()
+        {
             ui.label("Remote login · check the host before entering credentials");
         }
         if self.offered.is_some() {

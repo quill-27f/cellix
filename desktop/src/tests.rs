@@ -1047,3 +1047,84 @@ exec "$base/cellix" "$@"
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.tabs[0].entry.name, "Untracked workspace");
 }
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn a_missing_local_runtime_can_be_reopened_from_the_banner() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let entry = Bookmark {
+        name: "Orchard".into(),
+        directory: folder.display().to_string(),
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    let client = Terminal::with_pixels(
+        Profile::Local {
+            executable: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/debug/cellix")
+                .canonicalize()
+                .unwrap(),
+            directory: folder,
+            theme: "dark".into(),
+        },
+        Some("f".repeat(32)),
+        false,
+    );
+    app.open_client(entry, client);
+    let draw = |app: &mut Desktop, events| {
+        app.tabs[0].tick(&ctx);
+        headless(
+            &ctx,
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        )
+        .shapes
+    };
+    let start = std::time::Instant::now();
+    let pos = loop {
+        if let Some(pos) = draw(&mut app, vec![]).iter().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Reopen folder" => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        }) {
+            break pos;
+        }
+        assert!(
+            start.elapsed().as_secs() < 10,
+            "{}",
+            app.tabs[0].client.diagnostics()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    draw(&mut app, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        draw(
+            &mut app,
+            vec![Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    while !app.tabs[0].client.live() {
+        draw(&mut app, vec![]);
+        assert!(
+            start.elapsed().as_secs() < 15,
+            "{}",
+            app.tabs[0].client.diagnostics()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(app.tabs.len(), 1);
+    assert_ne!(app.tabs[0].client.identity().unwrap(), "f".repeat(32));
+}

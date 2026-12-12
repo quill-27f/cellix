@@ -42,7 +42,9 @@ shell. Hidden sessions tick in the app logic pass. Only the selected view
 receives input. The supervisor owns generation, readiness and retries.
 A new client uses `--desktop THEME FOLDER`. Restore passes the previous
 identity to the supervisor for `--desktop-attach ID THEME FOLDER`.
-Missing or mismatched identities must never silently start new work.
+Retry keeps the original identity. If the local broker disappears or a different
+broker owns the same directory, only **Reopen folder** releases the old ID and
+starts a fresh handshake. An attached local CLI signals broker loss with exit 78.
 Persist bookmarks and layout by atomic replacement in the user config
 directory. Keep shell output, input and authentication outside this file.
 

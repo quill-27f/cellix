@@ -1,5 +1,15 @@
 use super::*;
 use egui::{Frame, Sense, Stroke, UiBuilder, vec2};
+use recovery::State;
+
+// horizontal_wrapped starts with the interaction height. Give labels the
+// same center line as the padded buttons before the first widget is placed.
+fn action_row(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 30.;
+        ui.horizontal_wrapped(contents);
+    });
+}
 
 // Only the close affordance hides the dock. Its background focuses the shell.
 fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> bool {
@@ -109,6 +119,55 @@ impl Desktop {
     fn pane(&mut self, ui: &mut Ui, i: usize, size: f32) {
         let tab = &mut self.tabs[i];
         let active = self.current == i && ui.is_enabled();
+        let terminal = &mut tab.client;
+        let state = terminal.connection_state();
+        if !matches!(state, State::Connected | State::Restored | State::Manual) {
+            let console = state == State::Console;
+            let color = if console {
+                ui.visuals().text_color()
+            } else if ui.visuals().dark_mode {
+                Color32::from_rgb(223, 183, 120)
+            } else {
+                Color32::from_rgb(123, 77, 14)
+            };
+            Frame::NONE
+                .fill(ui.visuals().panel_fill)
+                .inner_margin(10.)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    action_row(ui, |ui| {
+                        if console {
+                            ui.label("Sign in if needed. Start at an empty shell prompt.");
+                            if ui.button("Start Cellix").clicked() {
+                                terminal.start_console();
+                            }
+                        } else {
+                            ui.colored_label(color, terminal.label());
+                            if matches!(state, State::Connecting | State::Reattaching) {
+                                ui.spinner();
+                            } else {
+                                let reopen = terminal.can_reopen_folder();
+                                let label = if reopen { "Reopen folder" } else { "Retry" };
+                                if ui.button(label).clicked() {
+                                    if reopen {
+                                        self.running.forget_runtime(terminal.identity());
+                                        terminal.reopen_folder();
+                                    } else {
+                                        terminal.retry();
+                                    }
+                                    tab.disconnected = false;
+                                    tab.shell_focus = false;
+                                }
+                            }
+                        }
+                        if ui.button("Details").clicked() {
+                            tab.shell_focus = false;
+                            self.current = i;
+                            self.page = Page::Diagnostics;
+                        }
+                    });
+                });
+        }
         if tab.in_shell && tab.shell.is_some() && ui.available_height() > 200. {
             let outer = ui.available_rect_before_wrap();
             let top = outer.bottom() - (outer.height() * 0.32).max(108.);
@@ -147,33 +206,6 @@ impl Desktop {
         }
         let terminal = tab.active();
         terminal.focus_on_entry(active);
-        let state = terminal.label();
-        if !terminal.live() && state != "Connected" {
-            let warning = if ui.visuals().dark_mode {
-                Color32::from_rgb(223, 183, 120)
-            } else {
-                Color32::from_rgb(123, 77, 14)
-            };
-            Frame::NONE
-                .fill(warning.gamma_multiply(0.10))
-                .inner_margin(10.)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(warning, &state);
-                        if !terminal.writable() {
-                            ui.weak("Input paused");
-                            if ui.button("Retry").clicked() {
-                                terminal.retry();
-                            }
-                        }
-                        if ui.button("Details").clicked() {
-                            self.current = i;
-                            self.page = Page::Diagnostics;
-                        }
-                    });
-                });
-        }
         terminal.show(ui, size);
     }
 
@@ -317,7 +349,7 @@ impl Desktop {
             .unwrap_or(first);
         if machines.len() > 1 {
             Frame::NONE.inner_margin(10).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                action_row(ui, |ui| {
                     ui.weak("Machine");
                     for ((_, name), &i) in &machines {
                         if ui.selectable_label(index == i, name).clicked() {
@@ -542,4 +574,43 @@ fn dock_focus_survives_widget_changes_and_only_the_close_icon_hides_it() {
         std::fs::read_to_string(root.path().join("dock/input")).unwrap(),
         "second\n"
     );
+}
+
+#[test]
+fn machine_and_recovery_rows_center_text_and_controls() {
+    let ctx = Context::default();
+    style::install(&ctx);
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        action_row(ui, |ui| {
+            ui.weak("Machine");
+            let _ = ui.selectable_label(true, "Local");
+            let _ = ui.selectable_label(false, "Workstation");
+        });
+        action_row(ui, |ui| {
+            ui.label("Session ended");
+            let _ = ui.button("Retry");
+            let _ = ui.button("Details");
+        });
+    });
+    output.textures_delta.clear();
+    let y = |word| {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == word => {
+                    Some(t.pos.y + t.galley.size().y / 2.)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {word}"))
+    };
+    for (a, b) in [
+        ("Machine", "Local"),
+        ("Machine", "Workstation"),
+        ("Session ended", "Retry"),
+        ("Retry", "Details"),
+    ] {
+        assert!((y(a) - y(b)).abs() <= 1., "{a} {} vs {b} {}", y(a), y(b));
+    }
 }

@@ -122,7 +122,7 @@ impl Desktop {
                 self.confirm_close(ctx, matches!(action, DialogAction::Keep));
                 return;
             }
-            DialogAction::Retry | DialogAction::Disconnect => {
+            DialogAction::Retry | DialogAction::Reopen | DialogAction::Disconnect => {
                 let tab = &mut self.tabs[self.current];
                 let disconnect = matches!(action, DialogAction::Disconnect);
                 if !(tab.in_shell && tab.shell_focus) {
@@ -132,7 +132,12 @@ impl Desktop {
                     tab.active().disconnect();
                     return;
                 }
-                tab.active().retry();
+                if matches!(action, DialogAction::Reopen) {
+                    self.running.forget_runtime(tab.active().identity());
+                    tab.active().reopen_folder();
+                } else {
+                    tab.active().retry();
+                }
             }
             DialogAction::Back => self.closing.scope = Default::default(),
         }
@@ -266,6 +271,8 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
                     State::Disconnected => "Reconnect to continue in this tab.",
                     State::Manual => "Complete sign-in in the terminal.",
                     State::Console => "Sign in, then choose Start Cellix at an empty shell prompt.",
+                    State::Blocked(_) if terminal.can_reopen_folder() =>
+                        "The original session is unavailable. Reopen this folder to join its current session or start a new one.",
                     State::Blocked(_) => "Check the connection before trying again.",
                 };
                 ui.weak(message);
@@ -295,8 +302,18 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
             {
                 return DialogAction::Back;
             }
-            if !healthy && ui.button("Reconnect").clicked() {
-                return DialogAction::Retry;
+            let reopen = terminal.can_reopen_folder();
+            let retry = if reopen { "Reopen folder" } else { "Reconnect" };
+            if !healthy
+                && !terminal.writable()
+                && !matches!(state, State::Connecting | State::Reattaching)
+                && ui.button(retry).clicked()
+            {
+                return if reopen {
+                    DialogAction::Reopen
+                } else {
+                    DialogAction::Retry
+                };
             }
             if state != State::Disconnected && ui.button("Disconnect").clicked() {
                 return DialogAction::Disconnect;
@@ -312,6 +329,7 @@ enum DialogAction {
     Close,
     Keep,
     Retry,
+    Reopen,
     Disconnect,
     Back,
 }

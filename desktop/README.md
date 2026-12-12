@@ -154,6 +154,10 @@ retry or disconnect. Right-click for Copy and Paste or use Command+C/V on macOS
 and Ctrl+Shift+C/V on Windows and Linux. Both use the local text clipboard,
 including in SSH sessions. Image transfer is unverified.
 
+**Retry** reconnects to the original session. If the local session is gone,
+choose **Reopen folder** to join the folder's current session or start a new one.
+This cannot restore processes that have already exited.
+
 Use **Split** to see two workspaces. When only one is open, select a second
 from the launcher. Drag the divider to resize or double-click it to center.
 Click inside a workspace to send keyboard input there. Narrow windows stack
@@ -184,7 +188,7 @@ The SSH form scene opens no connection.
 
 ```sh
 harness/guard.sh -- cargo build --manifest-path desktop/Cargo.toml --locked --features visual
-for scene in launcher settings profile shell cellix agents pair search split dock focus compass; do
+for scene in launcher settings profile shell cellix agents pair search split dock focus compass recovery; do
   EFRAME_SCREENSHOT_TO="$PWD/target/desktop-$scene.png" harness/guard.sh --gpu -- desktop/target/debug/cellix-desktop --visual="$scene"
 done
 ```

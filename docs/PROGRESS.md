@@ -7922,3 +7922,14 @@ The 79 Desktop checks passed, including clearing a pending command in Bash
 and zsh and preserving the suffix in a Desktop text field. The shortcut
 follows the receiving program's Ctrl+U binding. Physical keyboard input and
 remote shell customizations remain unverified. Include in the next release.
+
+### 2026-12-12 · Recover an attached local workspace
+
+A real PTY handoff kept taking input after the original terminal hung up.
+Killing the test folder's broker separately produced exit 78. Desktop now offers
+Reopen folder for missing or changed local sessions, clears the discovery ID
+on that action and keeps ordinary retries pinned. The CLI smoke test clicked
+the banner and reached a live editor. Checked the Compass and connection rows
+in native screenshots. The exact Ghostty freeze remains unconfirmed. Earlier
+verification hit a missing profiler file in the blinking caret test and a
+subsequent run passed unchanged. Next, finish Vitrine console launch.

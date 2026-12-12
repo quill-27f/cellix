@@ -54,6 +54,19 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         });
     }
     match scene {
+        "recovery" => {
+            app.library.bookmarks[0] = entry.clone();
+            let client = Terminal::new(
+                Profile::Local {
+                    executable: std::env::current_dir()?.join("target/debug/cellix"),
+                    directory: dir.clone(),
+                    theme: "dark".into(),
+                },
+                Some("f".repeat(32)),
+            );
+            app.open_client(entry, client);
+            settle(ctx, &mut app.tabs[0].client);
+        }
         "launcher" => {
             app.previous = app
                 .library
@@ -148,7 +161,33 @@ if __name__ == "__main__":
             });
             app.select(0);
             match scene {
-                "compass" => app.page = Page::Compass,
+                "compass" => {
+                    // Show the machine switcher using a second isolated local CLI.
+                    let other = dir.join("research");
+                    std::fs::create_dir(&other)?;
+                    let mut client = Terminal::new(
+                        Profile::Local {
+                            executable: std::env::current_dir()?.join("target/debug/cellix"),
+                            directory: other,
+                            theme: app.library.theme.argument(),
+                        },
+                        None,
+                    );
+                    settle(ctx, &mut client);
+                    app.tabs.push(Tab {
+                        entry: app.library.bookmarks[1].clone(),
+                        client,
+                        in_shell: false,
+                        shell_focus: false,
+                        shell: None,
+                        disconnected: false,
+                    });
+                    app.page = Page::Compass;
+                    let tab = &mut app.tabs[0];
+                    tab.client.set_compass(true);
+                    settle(ctx, &mut tab.client);
+                    app.compass_target = Some((tab.entry.clone(), None));
+                }
                 "focus" => app.focus = true,
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
