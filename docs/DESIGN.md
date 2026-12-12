@@ -5336,3 +5336,41 @@ missing, so the person's edits survive and a deleted role comes back. Files are 
 `create_new`, which never follows a link at the name, into a `.cellix/roles` made one folder at a
 time that refuses a link on the way, so nothing lands outside the project. The approval stands
 whatever happens to the roles: one that can't be written is said on stderr, not an error.
+
+## Side pane layouts
+
+A session belongs to one of at most four groups. Each group has a tab strip and a
+front tab. Only the focused session receives typing. Drag a tab to the right or
+bottom edge to divide a group, or to the middle of another group to join it.
+Dragging a divider changes its percentage of the available space. Zoom shows
+one group until toggled again. Splitting a sole tab leaves room to start another
+session. Moving or closing the last tab removes its group.
+
+Workspace state records the cuts, sizes and front tabs by session host. Resume
+replaces a stopped host's identity in place. Compact windows, the pane below
+the file, a left-hand pane and the pane inside Claude Code show one strip of
+tabs until the regular geometry returns. A group too small for its controls
+also falls back to one strip. All geometry is in Grid cells.
+
+**Code and agent** has a single strip. **Code and agents** puts two groups
+beside the file. **Agents** has a two-by-two grid. Switching fills groups in
+reading order and extra tabs share the last group. Ctrl+Alt+L goes forward
+and Ctrl+Alt+Shift+L goes back. Without the Kitty keyboard protocol, the
+crossterm Unix parser reads ESC followed by form feed (0x1b 0x0c) as Alt
+plus Ctrl+L. Those bytes carry no Shift bit. If the terminal sends them for
+both chords, use the layout menu or command palette to choose by name.
+
+Agents replaces the file area with the session grid. Workspaces and agents
+share the left column. Agents are grouped by project and ordered by urgency,
+with working ahead of finished. Files, Changes and the file name return to
+code. The workspace chips and their plus leave the foot while the list is
+visible. Under 120 columns, on the left, below the file or inside Claude Code,
+Agents shows a single group with tabs.
+
+Save Current Layout keeps the pane dimensions, partitions and optional starter
+programs in `~/.config/cellix/layouts.json`. It starts programs only for groups
+empty after existing tabs have been placed. Built-in layouts stay in the binary.
+
+Settings under Appearance lists the layouts after Side pane. Filtering for
+layout finds the same choices. Rename and Delete apply to saved layouts only.
+The radio choice applies on first opening a workspace without saved state.

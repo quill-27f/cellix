@@ -148,4 +148,7 @@ and write where you stopped at the end of this file under "Progress".
 
 ## Progress
 
-(Codex: write here as you go.)
+12 December 2026. Steps 1–6 implemented. All seven ledger tests passed,
+including the PTY restart and Resume case. Tour evidence is in
+`target/tour-layouts` (245–252). The lead owns the integrated verification
+required before commit.

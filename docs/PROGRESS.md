@@ -7680,3 +7680,23 @@ asked. Unverified: the person's own session in a real Ghostty.
 ## 2026-12-11: Release 0.33.4
 
 The false "needs you" and the raw-command notification, released at once as the person asked.
+
+## 2026-12-12: Layouts for side pane sessions
+
+Added draggable splits, zoom, built-in layouts and keyboard switching. Agents
+puts workspaces and agents beside a grid. Named layouts keep the sizes and
+optional starters. Appearance manages layouts and the default for new workspaces.
+README and DESIGN cover the choices and compact fallbacks.
+
+The original 100-column PTY case exercises the narrow window. A separate
+172-column run proved that both stand-ins returned in their splits after
+Stop and Quit and Resume. The Motion test needs a taller window to show the
+switch below Layouts. The Review test now measures the five toolbar buttons
+by their actual spans. Both keep their original interaction and fit assertions.
+
+The seven layout ledger tests passed. Reviewed scenes 245–252 in
+`target/tour-layouts`. The retakes show the centered drop label, keyboard
+focus in one split, workspace selection, urgency and saved layout controls.
+
+The lead owns integrated verification. Real mouse interaction over SSH and
+physical keyboard encodings remain unverified. No push or release.

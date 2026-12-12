@@ -10869,5 +10869,54 @@
     "title": "A failed test run is news under Finished, said by its program, and doesn't mark its workspace as needing the person",
     "test": "notifications_list_what_waits_everywhere_and_a_press_goes_there",
     "passes": true
+  },
+  {
+    "id": "side-splits",
+    "milestone": 15,
+    "title": "Drag session tabs into splits, resize, focus, zoom and close groups",
+    "test": "side_splits_drag_focus_zoom_and_close",
+    "passes": true
+  },
+  {
+    "id": "split-resume",
+    "milestone": 15,
+    "title": "Side pane sessions keep their splits through Stop and Quit and Resume",
+    "test": "split_sessions_survive_stop_restart_and_resume",
+    "passes": true
+  },
+  {
+    "id": "builtin-layouts",
+    "milestone": 15,
+    "title": "The layout menu and keyboard cycle between code, two sessions and a grid",
+    "test": "layout_menu_and_keys_repartition_the_live_tabs",
+    "passes": true
+  },
+  {
+    "id": "agents-layout",
+    "milestone": 15,
+    "title": "Workspaces and agents replace the workspace chips in the Agents layout",
+    "test": "agents_layout_lists_projects_and_moves_the_foot",
+    "passes": true
+  },
+  {
+    "id": "saved-layouts",
+    "milestone": 15,
+    "title": "Named layouts keep the pane width and split sizes and appear in the menu and palette",
+    "test": "saved_layout_restores_size_and_appears_in_both_lists",
+    "passes": true
+  },
+  {
+    "id": "manage-layouts",
+    "milestone": 15,
+    "title": "Settings filters layouts, renames and deletes them and sets the default for new workspaces",
+    "test": "layout_settings_rename_delete_and_start_new_workspaces",
+    "passes": true
+  },
+  {
+    "id": "layout-starters",
+    "milestone": 15,
+    "title": "Starter programs run only in empty groups and can be turned off",
+    "test": "saved_layout_starts_only_empty_groups",
+    "passes": true
   }
 ]

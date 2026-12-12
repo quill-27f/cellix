@@ -231,6 +231,9 @@ pub enum Control {
     InterfaceSize(u16),
     /// Which side of the window the side pane stands at, as `side_pane` names it.
     SidePane(&'static str),
+    LayoutDefault(usize),
+    LayoutRename(usize),
+    LayoutDelete(usize),
     SmoothScroll,
     Motion,
     Minimap,
@@ -334,6 +337,8 @@ enum Row {
     Size,
     /// Which side the side pane stands at.
     Side,
+    Layouts,
+    Layout(usize),
     /// A switch, by what it does.
     Switch(Control),
     AutoSave,
@@ -407,7 +412,9 @@ fn draw_category(
 impl Row {
     fn section(&self) -> Section {
         match self {
-            Row::Theme | Row::Height | Row::Size | Row::Side => Section::Appearance,
+            Row::Theme | Row::Height | Row::Size | Row::Side | Row::Layouts | Row::Layout(_) => {
+                Section::Appearance
+            }
             Row::Switch(Control::FormatOnSave | Control::ReadingWidth | Control::CursorBlink) => {
                 Section::Editor
             }
@@ -421,7 +428,7 @@ impl Row {
     /// Rows it takes, with the air under it.
     fn rows(&self) -> u16 {
         match self {
-            Row::Server(_) | Row::Shortcut(_) => 1,
+            Row::Layouts | Row::Layout(_) | Row::Server(_) | Row::Shortcut(_) => 1,
             Row::Block(_) => BLOCK_STEP,
             _ => 3,
         }
@@ -630,6 +637,9 @@ pub struct SettingsPage {
     /// Every command and its keys, as the Keyboard section lists them.
     pub shortcuts: Vec<Shortcut>,
     /// What's typed in the filter, which narrows the rows of every page to those that fit.
+    pub layouts: Vec<String>,
+    pub(crate) previews: Vec<crate::app::layouts::Miniature>,
+    pub layout_default: usize,
     pub filter: TextBox,
     /// The first of what it found that's in view.
     pub found_top: usize,
@@ -668,6 +678,9 @@ impl SettingsPage {
             installing_what: None,
             failed: None,
             shortcuts: Vec::new(),
+            layouts: vec![],
+            previews: vec![],
+            layout_default: 0,
             filter: TextBox::default(),
             found_top: 0,
             keys_top: 0,
@@ -712,6 +725,10 @@ impl SettingsPage {
         let sides = ["left", "right", "layout", "agents", "secondary side bar"];
         if pair(SIDE_PANE) || fits(&sides) {
             rows.push(Row::Side);
+        }
+        if fits(&["layouts", "new workspaces"]) || self.layouts.iter().any(|name| fits(&[name])) {
+            rows.push(Row::Layouts);
+            rows.extend((0..self.layouts.len()).map(Row::Layout));
         }
         let switches = |section: Section, rows: &mut Vec<Row>| {
             for (control, words) in SWITCHES {
@@ -776,7 +793,9 @@ impl SettingsPage {
         let mut short = false;
         for row in self.found_rows().into_iter().skip(self.found_top) {
             let rows = row.rows();
-            if short && rows > 1 {
+            let after_layouts = matches!(placed.last(), Some((Row::Layout(_), _)))
+                && !matches!(row, Row::Layout(_));
+            if after_layouts || short && rows > 1 {
                 y += 1;
             }
             if y + rows.min(2) > page.bottom() {
@@ -880,8 +899,62 @@ impl SettingsPage {
     /// Where a part of Appearance stands on screen, `y` rows down the page and `rows` tall,
     /// with the page scrolled as it is. Nowhere, if any of it is past either end: half a
     /// switch isn't drawn, and nothing is drawn over the bars under the page.
+    fn layout_height(&self) -> u16 {
+        if self.layouts.is_empty() {
+            0
+        } else {
+            self.layouts.len() as u16 + 2
+        }
+    }
+    fn layout_spots(&self, page: Rect, y: Option<u16>, i: usize, spots: &mut Vec<(Rect, Control)>) {
+        let h = u16::from(y.is_some());
+        let y = y.unwrap_or(page.bottom());
+        let end = page.right();
+        let actions = if i >= 3 { 17.min(page.w / 2) } else { 0 };
+        spots.push((
+            Rect::new(page.x, y, page.w - actions, h),
+            Control::LayoutDefault(i),
+        ));
+        if i >= 3 {
+            spots.push((
+                Rect::new(end - actions, y, actions / 2, h),
+                Control::LayoutRename(i),
+            ));
+            spots.push((
+                Rect::new(end - actions / 2, y, actions / 2, h),
+                Control::LayoutDelete(i),
+            ));
+        }
+    }
+    fn layout_line(&self, grid: &mut Grid, page: Rect, y: u16, i: usize, theme: &Theme) {
+        let radio = if self.layout_default == i {
+            "◉"
+        } else {
+            "○"
+        };
+
+        let kind = if i < 3 { "built in" } else { "yours" };
+        let label = format!("{radio}      {}  {kind}", self.layouts[i]);
+        let actions = if i >= 3 { 17.min(page.w / 2) } else { 0 };
+        grid.put_str(page.x, y, &label, theme.text, page.right() - actions);
+        if let Some(mini) = self.previews.get(i) {
+            mini.draw(grid, page.x as f32 + 3., y as f32, theme.text);
+        }
+        if i >= 3 {
+            let mut style = theme.text;
+            style.fg = theme.accent;
+            grid.put_str(
+                page.right() - actions,
+                y,
+                "Rename",
+                style,
+                page.right() - actions / 2,
+            );
+            grid.put_str(page.right() - actions / 2, y, "Delete", style, page.right());
+        }
+    }
     fn appearance_row(&self, page: Rect, y: u16, rows: u16) -> Option<u16> {
-        self.scrolled_place(page, (y, rows), APPEARANCE_ROWS)
+        self.scrolled_place(page, (y, rows), APPEARANCE_ROWS + self.layout_height())
     }
 
     /// The same on Integrations, whose cards a short window scrolls through: with the Default
@@ -1009,7 +1082,7 @@ impl SettingsPage {
             return;
         }
         let whole = match self.section {
-            Section::Appearance => Some(APPEARANCE_ROWS),
+            Section::Appearance => Some(APPEARANCE_ROWS + self.layout_height()),
             Section::Integrations => Some(self.integration_rows()),
             _ => None,
         };
@@ -1246,8 +1319,20 @@ impl SettingsPage {
                     let x = start + i as u16 * SEGMENT_WIDTH;
                     spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::SidePane(name)));
                 }
+                for i in 0..self.layouts.len() {
+                    self.layout_spots(
+                        page,
+                        self.appearance_row(page, SWITCHES_ROW + 1 + i as u16, 1),
+                        i,
+                        &mut spots,
+                    );
+                }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
-                    let y = self.appearance_row(page, SWITCHES_ROW + 3 * i as u16, 2);
+                    let y = self.appearance_row(
+                        page,
+                        SWITCHES_ROW + self.layout_height() + 3 * i as u16,
+                        2,
+                    );
                     spots.push((place(y, page.x, (page.w, 2)), control));
                 }
             }
@@ -1375,6 +1460,8 @@ impl SettingsPage {
                         spots.push((rect, Control::InterfaceSize(size)));
                     }
                 }
+                Row::Layouts => {}
+                Row::Layout(i) => self.layout_spots(page, Some(y), i, spots),
                 Row::Side => {
                     let start = Self::side_start(page);
                     for (i, (name, _)) in SIDE_PANES.iter().enumerate() {
@@ -1444,7 +1531,7 @@ impl SettingsPage {
         let page = Self::content(area);
         let (all, shown, from) = match self.section {
             _ if self.filtering() => return None,
-            Section::Appearance => (APPEARANCE_ROWS, page.h, page.y),
+            Section::Appearance => (APPEARANCE_ROWS + self.layout_height(), page.h, page.y),
             Section::Integrations => (self.integration_rows(), page.h, page.y),
             Section::Editor => {
                 let room = page.h.saturating_sub(SERVERS_ROW);
@@ -1515,7 +1602,10 @@ impl SettingsPage {
         let page = Self::content(area);
         let focused = self.focused(area);
         let (place, all) = match self.section {
-            Section::Appearance => (focused.and_then(Self::appearance_place), APPEARANCE_ROWS),
+            Section::Appearance => (
+                focused.and_then(|c| self.appearance_place(c)),
+                APPEARANCE_ROWS + self.layout_height(),
+            ),
             Section::Integrations => (
                 focused.and_then(|c| self.integration_place(c)),
                 self.integration_rows(),
@@ -1578,16 +1668,19 @@ impl SettingsPage {
     }
 
     /// How far down Appearance a control is, and how many rows it takes.
-    fn appearance_place(control: Control) -> Option<(u16, u16)> {
+    fn appearance_place(&self, control: Control) -> Option<(u16, u16)> {
         match control {
             Control::Theme(_) => Some((CARDS_ROW, CARD_HEIGHT)),
             Control::RowHeight(_) => Some((ROW_HEIGHT_ROW, 2)),
             Control::InterfaceSize(_) => Some((SIZE_ROW, 2)),
+            Control::LayoutDefault(i) | Control::LayoutRename(i) | Control::LayoutDelete(i) => {
+                Some((SWITCHES_ROW + 1 + i as u16, 1))
+            }
             Control::SidePane(_) => Some((SIDE_ROW, 2)),
             other => {
                 let switches = Self::appearance_switches();
                 let at = switches.iter().position(|switch| *switch == other)?;
-                Some((SWITCHES_ROW + 3 * at as u16, 2))
+                Some((SWITCHES_ROW + self.layout_height() + 3 * at as u16, 2))
             }
         }
     }
@@ -1644,6 +1737,22 @@ impl SettingsPage {
                     let room = Self::side_start(page).saturating_sub(1);
                     let rooms = (y, room, page.right());
                     draw_text_over(grid, page, rooms, SIDE_PANE, (measure, theme));
+                }
+                if !self.layouts.is_empty()
+                    && let Some(y) = self.appearance_row(page, SWITCHES_ROW, 1)
+                {
+                    grid.put_str(
+                        page.x,
+                        y,
+                        "Layouts    New workspaces start in",
+                        theme.text,
+                        page.right(),
+                    );
+                }
+                for i in 0..self.layouts.len() {
+                    if let Some(y) = self.appearance_row(page, SWITCHES_ROW + 1 + i as u16, 1) {
+                        self.layout_line(grid, page, y, i, theme);
+                    }
                 }
                 // What's drawn is what has a place in view: a part the window has no room
                 // for has none, and comes into view as the page scrolls.
@@ -2065,6 +2174,16 @@ impl SettingsPage {
                         _ => None,
                     });
                 }
+                Row::Layouts => {
+                    grid.put_str(
+                        page.x,
+                        y,
+                        "Layouts    New workspaces start in",
+                        theme.text,
+                        page.right(),
+                    );
+                }
+                Row::Layout(i) => self.layout_line(grid, page, y, i, theme),
                 Row::Side => {
                     rule(grid, y);
                     let room = Self::side_start(page).saturating_sub(1);
