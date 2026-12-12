@@ -64,6 +64,13 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 .collect();
         }
         "empty" => app.library.bookmarks.clear(),
+        "notifications" => app.page = Page::Notifications,
+        "inbox" => {
+            app.page = Page::Notifications;
+            app.library.theme = Theme::Light;
+            app.appearance(ctx);
+            app.alerts.preview(&app.library.bookmarks);
+        }
         "search" => app.page = Page::Search,
         "settings" => app.page = Page::Settings,
         "profile" => {

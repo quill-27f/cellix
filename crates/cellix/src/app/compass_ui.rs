@@ -298,6 +298,9 @@ impl App {
     /// had last looked at each tracked project. Opening it is looking, so each is marked as
     /// looked at now, and the layer keeps the old times for as long as it stays up.
     pub(crate) fn compass_looked(&mut self) -> std::collections::HashMap<PathBuf, Option<u64>> {
+        if self.desktop {
+            self.compass.refresh_tracking();
+        }
         let seen = self
             .compass
             .tracking
@@ -315,7 +318,7 @@ impl App {
         if let Err(e) = self.compass.look(&roots) {
             self.say(format!("Compass couldn't keep when you looked: {e}"));
         }
-        if !self.compass.fresh && !self.compass.tracking.tracked.is_empty() {
+        if self.desktop || (!self.compass.fresh && !self.compass.tracking.tracked.is_empty()) {
             self.compass.read();
         }
         seen

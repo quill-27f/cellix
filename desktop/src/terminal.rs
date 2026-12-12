@@ -169,6 +169,9 @@ pub(super) enum QuitResult {
 
 #[derive(serde::Deserialize, Clone, Copy, Debug)]
 pub(super) struct ClientState {
+    // Older clients do not advertise the Compass control channel.
+    #[serde(default)]
+    pub compass: Option<bool>,
     pub can_keep: bool,
     pub has_jobs: bool,
     pub dirty: bool,
@@ -361,6 +364,15 @@ impl Terminal {
     }
     pub(super) fn client_state(&self) -> Option<ClientState> {
         self.inbox.state
+    }
+    pub(super) fn compass_state(&self) -> Option<bool> {
+        self.client_state().filter(|_| self.live())?.compass
+    }
+    pub(super) fn set_compass(&mut self, open: bool) {
+        if self.compass_state().is_some() {
+            let code = if open { b"\x1b[103;8u" } else { b"\x1b[117;8u" };
+            self.send(code.to_vec());
+        }
     }
     pub(super) fn request_quit(&mut self, keep: bool) -> bool {
         if !self.live() || self.inbox.state.is_none() {
@@ -661,7 +673,19 @@ impl Terminal {
         {
             self.recovery.confirm_custom();
         }
-        if self.recovery.state() != State::Manual && self.recovery.allows_authentication() {
+        if self.recovery.state() == State::Console {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("At an empty shell prompt after sign-in, start the workspace here.");
+                if ui.button("Start Cellix").clicked() {
+                    if let Some(line) = self.recovery.console_launch() {
+                        self.send(line);
+                        self.focus = true;
+                    } else {
+                        self.warning = Some("Choose a shorter folder path or use SSH.".into());
+                    }
+                }
+            });
+        } else if self.recovery.state() != State::Manual && self.recovery.allows_authentication() {
             ui.label("Remote login · check the host before entering credentials");
         }
         if self.offered.is_some() {
@@ -1022,8 +1046,8 @@ fn paste_bytes(s: &str, bracketed: bool) -> Vec<u8> {
 }
 
 fn terminal_key(key: Key, m: Modifiers, mode: TermMode, client: bool) -> Option<Vec<u8>> {
-    // Only the confirmed desktop dialog can issue a quit request.
-    if client && m.alt && m.shift && m.ctrl && matches!(key, Key::Q | Key::K) {
+    // Reserve the Desktop quit and Compass commands for their UI actions.
+    if client && m.alt && m.shift && m.ctrl && matches!(key, Key::Q | Key::K | Key::G | Key::U) {
         return None;
     }
     // Let Cellix route the physical chord to its editor or inner terminal. In

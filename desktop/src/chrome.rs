@@ -2,7 +2,7 @@ use super::*;
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
 
 #[derive(Clone, Copy)]
-enum Icon {
+pub(super) enum Icon {
     Compass,
     Split,
     Sidebar,
@@ -21,7 +21,7 @@ enum Icon {
     Back,
 }
 
-fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
+pub(super) fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
     let p = ui.painter();
     let stroke = Stroke::new(1.45, ink);
     let at = |x, y| center + vec2(x, y);
@@ -411,7 +411,7 @@ impl Desktop {
                         )
                         .clicked()
                         {
-                            self.page = Page::Settings;
+                            self.toggle_page(Page::Settings);
                         }
                         self.bell(ui, false);
                         if !sidebar {
@@ -425,7 +425,7 @@ impl Desktop {
                                 )
                                 .clicked()
                             {
-                                self.page = Page::Compass;
+                                self.toggle_page(Page::Compass);
                             }
 
                             if action(
@@ -464,7 +464,11 @@ impl Desktop {
         }
     }
 
-    fn search_workspaces(&mut self) {
+    pub(super) fn search_workspaces(&mut self) {
+        if self.page == Page::Search && self.machine.is_none() {
+            self.back();
+            return;
+        }
         self.machine = None;
         self.query.clear();
         self.page = Page::Search;
@@ -489,7 +493,7 @@ impl Desktop {
                 .circle_filled(response.rect.right_top() + vec2(-6., 6.), 3., accent(ui));
         }
         if response.clicked() {
-            self.page = Page::Notifications;
+            self.toggle_page(Page::Notifications);
         }
     }
 
@@ -572,6 +576,10 @@ impl Desktop {
     }
 
     fn machine_settings(&mut self, machine: &Bookmark, ctx: &Context) {
+        if self.page == Page::Edit && self.draft.machine_key() == machine.machine_key() {
+            self.back();
+            return;
+        }
         self.focus = false;
         self.error.clear();
         if let Some(i) = self.machine_editor(machine) {
@@ -650,7 +658,7 @@ impl Desktop {
         )
         .clicked()
         {
-            self.page = Page::Compass;
+            self.toggle_page(Page::Compass);
         }
         ui.separator();
         let mut groups = std::collections::BTreeMap::new();
@@ -829,7 +837,16 @@ impl Desktop {
                             .rect_filled(header, 6., accent(ui).gamma_multiply(0.10));
                     }
                     if open.clicked() {
-                        self.browse_machine(machine.clone(), ui.ctx());
+                        if self.page == Page::Search
+                            && self
+                                .machine
+                                .as_ref()
+                                .is_some_and(|b| b.machine_key() == machine.machine_key())
+                        {
+                            self.back();
+                        } else {
+                            self.browse_machine(machine.clone(), ui.ctx());
+                        }
                     }
                     let title = if local && header.width() < 90. {
                         "LOCAL"
@@ -929,7 +946,11 @@ impl Desktop {
             });
         ui.separator();
         if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
-            self.edit(Kind::Ssh, None);
+            if self.page == Page::Edit && self.editing.is_none() {
+                self.back();
+            } else {
+                self.edit(Kind::Ssh, None);
+            }
         }
     }
 }

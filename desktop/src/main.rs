@@ -265,6 +265,7 @@ struct Desktop {
     divider: f32,
     updates: update::Updater,
     alerts: alerts::Center,
+    compass_target: Option<(Bookmark, Option<std::time::Instant>)>,
     running: discovery::Running,
     path: PathBuf,
     library: Library,
@@ -305,6 +306,7 @@ impl Desktop {
             divider: 0.5,
             updates: update::Updater::new(),
             alerts: Default::default(),
+            compass_target: None,
             running: discovery::Running::start(ctx),
             path,
             space: library.spaces[0].clone(),
@@ -429,6 +431,11 @@ impl Desktop {
     }
 
     fn open(&mut self, mut b: Bookmark, id: Option<String>) {
+        // Old Vitrine bookmarks used an empty folder to launch a shell.
+        // Explicit terminal actions now use open_terminal instead.
+        if b.kind == Kind::Vitrine && b.directory.trim().is_empty() {
+            b.directory = "~".into();
+        }
         if let Err(message) = b.validate() {
             self.error = message;
             return;
@@ -528,7 +535,18 @@ impl Desktop {
         self.page = Page::Edit;
     }
 
+    fn toggle_page(&mut self, page: Page) {
+        if self.page == page {
+            self.back();
+        } else {
+            self.page = page;
+        }
+    }
+
     fn back(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.current) {
+            tab.active().focus_on_entry(true);
+        }
         self.page = if self.tabs.is_empty() {
             Page::Home
         } else {
@@ -544,23 +562,30 @@ impl Desktop {
             Modifiers::CTRL | Modifiers::SHIFT
         };
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if egui::Popup::is_any_open(ctx) && key(Modifiers::NONE, Key::Escape) {
+            egui::Popup::close_all(ctx);
+            return;
+        }
         if self.page != Page::Session && key(Modifiers::NONE, Key::Escape) {
             self.back();
+            return;
+        }
+        if matches!(self.page, Page::Close | Page::Diagnostics) {
+            return;
+        }
+        if key(desktop, Key::K) {
+            self.search_workspaces();
+            return;
+        }
+        if key(desktop, Key::Comma) {
+            self.toggle_page(Page::Settings);
             return;
         }
         if !matches!(self.page, Page::Session | Page::Home) {
             return;
         }
-        if key(desktop, Key::K) {
-            self.machine = None;
-            self.query.clear();
-            self.page = Page::Search;
-        }
         if key(desktop, Key::B) {
             self.toggle_sidebar(ctx);
-        }
-        if key(desktop, Key::Comma) {
-            self.page = Page::Settings;
         }
         if key(desktop, Key::N) {
             self.add_current();
@@ -666,7 +691,11 @@ impl Desktop {
         }
         let content = egui::Frame::NONE
             .fill(ui.visuals().panel_fill)
-            .inner_margin(if self.page == Page::Session { 0 } else { 18 });
+            .inner_margin(if matches!(self.page, Page::Session | Page::Compass) {
+                0
+            } else {
+                18
+            });
         egui::CentralPanel::default().frame(content).show(ui, |ui| {
             if self.page == Page::Session {
                 // Do not forward the search field’s Enter, paste, or a switch shortcut
@@ -694,6 +723,8 @@ impl Desktop {
                 }
                 let size = self.library.font.unwrap_or(15.);
                 self.workspace(ui, size);
+            } else if self.page == Page::Compass {
+                self.compass(ui);
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(self.page as u8)
@@ -701,7 +732,13 @@ impl Desktop {
                         if matches!(self.page, Page::Home | Page::Search) {
                             self.page_content(ui);
                         } else {
-                            let width = ui.available_width().min(980.);
+                            let width =
+                                ui.available_width()
+                                    .min(if self.page == Page::Notifications {
+                                        740.
+                                    } else {
+                                        980.
+                                    });
                             ui.vertical_centered(|ui| {
                                 ui.set_width(width);
                                 ui.vertical(|ui| self.page_content(ui));
@@ -718,6 +755,9 @@ impl Desktop {
         }
         if self.page != Page::Edit {
             self.login = Default::default();
+        }
+        if self.page != Page::Compass {
+            self.leave_compass();
         }
         self.save_changes();
     }

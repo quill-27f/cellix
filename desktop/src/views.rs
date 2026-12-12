@@ -265,9 +265,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
                     }
                     State::Disconnected => "Reconnect to continue in this tab.",
                     State::Manual => "Complete sign-in in the terminal.",
-                    State::Console => {
-                        "Sign in through the guest console. Workspace features need an SSH server."
-                    }
+                    State::Console => "Sign in, then choose Start Cellix at an empty shell prompt.",
                     State::Blocked(_) => "Check the connection before trying again.",
                 };
                 ui.weak(message);

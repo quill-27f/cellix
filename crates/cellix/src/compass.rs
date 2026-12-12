@@ -610,6 +610,19 @@ impl Compass {
         }
     }
 
+    // A different workspace may have added the first tracked folder,
+    // before this editor has even started its Compass reader.
+    pub(crate) fn refresh_tracking(&mut self) {
+        if let Some(file) = &self.file {
+            let latest = Tracking::from_settings(file);
+            if latest.tracked != self.tracking.tracked {
+                self.projects.clear();
+                self.fresh = false;
+            }
+            self.tracking = latest;
+        }
+    }
+
     pub fn preview_brief(&mut self, scope: Tracked) -> io::Result<()> {
         if let Some(active) = self.preview.as_ref().filter(|p| p.loading()) {
             return if active.scope == scope {

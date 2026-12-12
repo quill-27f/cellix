@@ -2055,7 +2055,7 @@ fn all_projects(pen: &mut Pen, compass: &Compass, page: &Page, around: &Around) 
     if tracked == 0 {
         r += pen.para(
             (x, r),
-            "Open a workspace below to read its brief. Track a workspace to follow its progress here.",
+            if around.untracked.is_empty() { "Track this workspace to follow its progress here." } else { "Open a workspace below to read its brief. Track a workspace to follow its progress here." },
             (quiet, 100),
             right,
         );

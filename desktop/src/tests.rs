@@ -325,6 +325,9 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
     );
     for width in [1150., 740., 1100.] {
         let mut text = String::new();
+        // The explorer text can survive a resize in the emulator before
+        // Cellix has processed SIGWINCH. Wait for the right toolbar too.
+        let mut aligned = false;
         for _ in 0..150 {
             term.tick(&ctx);
             let input = RawInput {
@@ -334,6 +337,10 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
             let output = headless(&ctx, input, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| term.show(ui, 14.));
             });
+            aligned = output.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                Shape::Text(t) if t.pos.x > width - 65. && t.pos.x < width && t.pos.y < 48.)
+            });
             text = output
                 .shapes
                 .into_iter()
@@ -342,13 +349,13 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
                     _ => None,
                 })
                 .collect();
-            if term.live() && text.contains("local-proof.txt") {
+            if aligned && term.live() && text.contains("local-proof.txt") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(
-            term.live() && text.contains("local-proof.txt"),
+            aligned && term.live() && text.contains("local-proof.txt"),
             "width {width}, {} · {text}",
             term.diagnostics()
         );
@@ -363,7 +370,9 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
             screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1100., 610.))),
             ..Default::default()
         };
-        let output = headless(&ctx, input, |ui| term.show(ui, 14.));
+        let output = headless(&ctx, input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| term.show(ui, 14.));
+        });
         settings = output
             .shapes
             .into_iter()
@@ -436,6 +445,15 @@ fn linux_connectors_pass_one_command_and_never_type_into_an_interactive_prompt()
     ));
     assert!(workspace_shell(&console).is_none());
     assert!(!console.same_target(&guest));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.json");
+    let mut legacy = Library::default();
+    legacy.bookmarks.push(console);
+    legacy.save(&path).unwrap();
+    let restored = Library::load(&path).unwrap();
+    assert!(
+        matches!(profile(&restored.bookmarks[0], Theme::Auto), Profile::Vitrine { directory, .. } if directory == "~")
+    );
     guest.host = "--mac-keys".into();
     assert!(guest.validate().is_err());
 
@@ -850,4 +868,174 @@ fn machine_actions_are_aligned_and_visible_with_or_without_a_workspace() {
         assert!(shell.right() < add.left());
         assert!(((shell.center().x + add.center().x) / 2. - width / 2.).abs() <= 2.);
     }
+}
+
+#[test]
+fn desktop_views_close_on_repeat_click_or_escape_without_closing_the_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            directory: dir.path().display().to_string(),
+            space: app.space.clone(),
+            ..Default::default()
+        },
+        Some("invalid".into()),
+    );
+    let paint = |app: &mut Desktop, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1024., 720.))),
+            events,
+            ..Default::default()
+        };
+        headless(&ctx, input, |ui| app.draw(ui)).shapes
+    };
+    for (name, page) in [
+        ("bell", Page::Notifications),
+        ("gear", Page::Settings),
+        ("Quick search", Page::Search),
+        ("Global Compass", Page::Compass),
+        ("host", Page::Search),
+    ] {
+        for step in 0..3 {
+            paint(&mut app, vec![]);
+            let shapes = paint(&mut app, vec![]);
+            let gear = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Circle(c)
+                        if c.radius == 5.6 && c.center.y < 36. && c.center.x > 900. =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("window gear");
+            let pos = match name {
+                "gear" => gear,
+                "bell" => gear - vec2(32., 0.),
+                _ => shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t)
+                            if t.pos.x < 220.
+                                && (t.galley.text() == name
+                                    || (name == "host"
+                                        && matches!(t.galley.text(), "LOCAL" | "THIS MAC"))) =>
+                        {
+                            Some(t.pos + t.galley.rect.center().to_vec2())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {name}")),
+            };
+            paint(&mut app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                paint(
+                    &mut app,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            assert!(
+                app.page == if step == 1 { Page::Session } else { page },
+                "{name} click {step}"
+            );
+        }
+        frame(&mut app, &ctx, Some((Modifiers::NONE, Key::Escape)));
+        assert!(
+            app.page == Page::Session && app.tabs.len() == 1,
+            "{name} Escape"
+        );
+    }
+}
+
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor() {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let tracked = dir.join("tracked-apple");
+    let project = dir.join("untracked-orchard");
+    let config = dir.join(".config/cellix");
+    for path in [&tracked, &project, &config] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::fs::write(
+        config.join("settings.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "compass":{"tracked":[{"folder":tracked,"kind":"product"}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    std::os::unix::fs::symlink(cli, dir.join("cellix")).unwrap();
+    bootstrap::tests::executable(
+        &dir,
+        "isolated",
+        r#"
+base=$(dirname "$0")
+export HOME="$base" XDG_CONFIG_HOME="$base/.config" XDG_CACHE_HOME="$base/.cache"
+exec "$base/cellix" "$@"
+"#,
+    );
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.join("profiles.json"), &ctx).unwrap();
+    let entry = Bookmark {
+        name: "Untracked workspace".into(),
+        directory: project.display().to_string(),
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    let client = Terminal::with_pixels(
+        Profile::Local {
+            executable: dir.join("isolated"),
+            directory: project,
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    app.open_client(entry, client);
+    let until = |app: &mut Desktop, shown: bool| {
+        let start = Instant::now();
+        loop {
+            app.tabs[0].tick(&ctx);
+            let text = frame(app, &ctx, None).replace(' ', "").replace('\n', "");
+            if app.tabs[0].client.compass_state() == Some(shown)
+                && (!shown
+                    || (text.contains("1projecttracked")
+                        && text.contains("tracked-apple")
+                        && !text.contains("Trackit")
+                        && text.contains("Manage")))
+            {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "state {:?} {text}",
+                app.tabs[0].client.compass_state()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&mut app, false);
+    app.toggle_page(Page::Compass);
+    until(&mut app, true);
+    frame(&mut app, &ctx, Some((Modifiers::NONE, Key::Escape)));
+    until(&mut app, false);
+    assert!(app.page == Page::Session);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].entry.name, "Untracked workspace");
 }

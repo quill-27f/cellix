@@ -619,7 +619,11 @@ pub fn draw(
             let around = Around {
                 here: shown.here,
                 known: shown.cards.len(),
-                untracked: shown.untracked,
+                untracked: if shown.desktop && !layer.page.managing {
+                    &[]
+                } else {
+                    shown.untracked
+                },
             };
             let mut page = layer.page.clone();
             page.top = layer.top();
@@ -731,7 +735,7 @@ fn tab_row(ink: &mut Ink, layer: &Layer, shown: &Shown) {
     };
     let room = f32::from(area.w.saturating_sub(2));
     let tabs = if shown.desktop {
-        &Tab::ALL[2..]
+        std::slice::from_ref(&layer.tab)
     } else {
         &Tab::ALL[..]
     };

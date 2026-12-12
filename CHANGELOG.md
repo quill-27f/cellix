@@ -5,6 +5,9 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 ## [0.34.5] - 2026-12-12
 
 ### Changed
+- Global Compass shows tracked projects, timelines and Manage actions per connected machine.
+- Close Notifications and other Desktop views with Escape or a second click. The inbox groups agent updates in cards.
+- Open workspace starts Cellix after the Linux update. On Vitrine guests with only a console, sign in and choose Start Cellix at an empty prompt.
 - Open a terminal directly from a machine without creating a workspace.
 - Remove a saved workspace from the sidebar or workspace list. The folder and its files stay on the machine.
 - The window title centers when space allows. Toolbar icons in the editor match Desktop's size and spacing on wide screens.

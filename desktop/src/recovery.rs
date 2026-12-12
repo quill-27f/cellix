@@ -90,7 +90,7 @@ impl State {
             Self::Connecting => "Connecting",
             Self::Reattaching => "Reattaching workspace",
             Self::Manual => "Manual connection · confirm when ready",
-            Self::Console => "Interactive Vitrine login · enable SSH for workspaces",
+            Self::Console => "Vitrine console · sign in to start Cellix",
             Self::Connected => "Connected",
             Self::Restored => "Session restored",
             Self::WaitingForNetwork => "Waiting for network",
@@ -507,6 +507,24 @@ impl Recovery {
         })
     }
 
+    pub fn console_launch(&mut self) -> Option<Vec<u8>> {
+        let Profile::Vitrine {
+            theme, directory, ..
+        } = &self.profile
+        else {
+            return None;
+        };
+        if self.state != State::Console || self.identity.is_some() {
+            return None;
+        }
+        let mut line = bootstrap::console_line(theme, directory)?.into_bytes();
+        line.push(b'\r');
+        self.handshake = Handshake::default();
+        self.transition(State::Connecting);
+        self.deadline = Some(Instant::now() + Duration::from_secs(150));
+        Some(line)
+    }
+
     pub fn confirm_custom(&mut self) {
         if self.state == State::Manual {
             self.transition(State::Connected);
@@ -739,6 +757,11 @@ mod tests {
         assert_eq!(r.state(), State::Console);
         r.received(g, &ready());
         assert!(r.allows_authentication() && !r.input_enabled() && r.identity().is_none());
+        let line = r.console_launch().unwrap();
+        assert_eq!(line.last(), Some(&b'\r'));
+        assert!(r.console_launch().is_none() && !r.input_enabled());
+        r.received(g, &ready());
+        assert!(r.input_enabled());
         let mut r = Recovery::new(profile, Some(TOKEN.into()));
         let (g, _) = launch(r.connect());
         assert!(matches!(

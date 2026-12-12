@@ -7892,3 +7892,20 @@ All 82 Desktop checks passed. The old selected-icon test counted transparent
 parts of the icon box as ink. Widened the highlight for the larger glyph
 and retained the 8 px horizontal and 3 px vertical minimums against the
 actual painted strokes, with an explicit nonempty assertion.
+
+### 2026-12-12 · Desktop views and Vitrine workspace launch
+
+Global Compass uses one connected editor per machine and its tracked projects,
+timeline, briefs and Manage actions. Notifications gained cards and an empty
+state. Repeat the action or use Escape to return. Reviewed four Compass tour
+scenes and both inbox captures. The resize smoke check sometimes sent the
+settings shortcut before the client repainted. It now also checks the right
+toolbar after each resize and keeps the panel size steady for the shortcut.
+
+Vitrine workspace launch defaults to home for old blank bookmarks. A console-only
+guest needs an explicit Start Cellix click at an empty signed-in shell prompt.
+The installer starts the editor after updating. Folder discovery and unattended
+recovery still need command execution. All 85 Desktop checks including CLI smoke
+passed. Verified the update and reuse with a simulated Linux archive and shell.
+The live guest reported console only. Its interactive session was left alone.
+Next verify console launch on an available guest with the published archive.

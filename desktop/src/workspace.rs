@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Frame, RichText, Sense, Stroke, UiBuilder, vec2};
+use egui::{Frame, Sense, Stroke, UiBuilder, vec2};
 
 // Only the close affordance hides the dock. Its background focuses the shell.
 fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> bool {
@@ -268,107 +268,96 @@ impl Desktop {
         }
     }
 
+    pub(super) fn leave_compass(&mut self) {
+        if let Some((entry, _)) = self.compass_target.take()
+            && let Some(tab) = self.tabs.iter_mut().find(|t| t.entry.same_target(&entry))
+        {
+            tab.client.set_compass(false);
+        }
+    }
+
+    // One connected editor per machine supplies that machine's own tracking
+    // file, timeline, Manage actions and project briefs. Never infer tracking
+    // from a saved bookmark, shell or the list of open tabs.
     pub(super) fn compass(&mut self, ui: &mut Ui) {
-        let dark = ui.visuals().dark_mode;
-        let accent = if dark {
-            Color32::from_rgb(185, 162, 241)
-        } else {
-            Color32::from_rgb(104, 68, 175)
-        };
-        let line = if dark {
-            Color32::from_rgb(52, 55, 65)
-        } else {
-            Color32::from_rgb(205, 208, 220)
-        };
-        let card = Frame::NONE
-            .fill(ui.visuals().window_fill)
-            .stroke(Stroke::new(1., line))
-            .corner_radius(10)
-            .inner_margin(16.);
-        ui.add_space(12.);
-        ui.label(
-            RichText::new("ACROSS ENVIRONMENTS")
-                .color(accent)
-                .small()
-                .strong(),
-        );
-        ui.label(RichText::new("Global Compass").size(28.).strong());
-        ui.weak("Project status across your open workspaces");
-        ui.add_space(12.);
-        let connected = self.tabs.iter().filter(|t| t.client.live()).count();
-        let needs = self
-            .tabs
-            .iter()
-            .filter(|t| t.client.live())
-            .flat_map(|t| t.client.alerts())
-            .filter(|a| a.needs)
-            .count();
-        ui.columns(3, |cols| {
-            for (ui, (label, n)) in cols.iter_mut().zip([
-                ("Workspaces", self.tabs.len()),
-                ("Connected", connected),
-                ("Needs you", needs),
-            ]) {
-                card.show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.weak(label);
-                    ui.label(RichText::new(n.to_string()).size(25.).strong());
-                });
+        let mut machines = std::collections::BTreeMap::new();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if !standalone(&tab.entry) && tab.client.compass_state().is_some() {
+                let key = tab.entry.machine_key();
+                if i == self.current {
+                    machines.insert(key, i);
+                } else {
+                    machines.entry(key).or_insert(i);
+                }
             }
-        });
-        ui.add_space(14.);
-        let mut open = None;
-        for (i, t) in self.tabs.iter().enumerate() {
-            let r = card
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&t.entry.name).strong().size(16.));
-                        ui.weak(format!(
-                            "{}    ·    {}",
-                            t.entry.destination(),
-                            t.client.label()
-                        ));
-                    });
-                    let alerts = t.client.alerts();
-                    if let Some(item) = alerts.iter().find(|a| a.needs).or_else(|| alerts.first()) {
-                        if !t.client.live() {
-                            ui.weak("Last received update");
-                        }
-                        ui.label(&item.title);
-                    } else {
-                        ui.weak(&t.entry.directory);
-                    }
-                })
-                .response
-                .interact(Sense::click());
-            if r.hovered() {
-                ui.painter().rect_stroke(
-                    r.rect,
-                    10.,
-                    Stroke::new(1., accent),
-                    egui::StrokeKind::Inside,
+        }
+        let Some(&first) = machines.values().next() else {
+            self.leave_compass();
+            ui.add_space(60.);
+            ui.vertical_centered(|ui| {
+                ui.heading("Global Compass");
+                ui.weak(
+                    "Connect a workspace with Cellix 0.34.5 or later to view tracked projects.",
                 );
-            }
-            if r.clicked() {
-                open = Some(i);
-            }
-        }
-        if let Some(i) = open {
-            self.select(i);
-        }
-        if self.tabs.is_empty() {
-            ui.label("Open a workspace to see its status here.");
-        }
-        ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Add workspace").clicked() {
-                self.add_current();
-            }
-            if ui.button("Notifications").clicked() {
-                self.page = Page::Notifications;
-            }
+            });
+            return;
+        };
+        let active = self.compass_target.as_ref().and_then(|(entry, _)| {
+            machines
+                .values()
+                .find(|&&i| self.tabs[i].entry.same_target(entry))
+                .copied()
         });
+        let mut index = active
+            .or_else(|| {
+                machines
+                    .get(&self.tabs[self.current].entry.machine_key())
+                    .copied()
+            })
+            .unwrap_or(first);
+        if machines.len() > 1 {
+            Frame::NONE.inner_margin(10).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Machine");
+                    for ((_, name), &i) in &machines {
+                        if ui.selectable_label(index == i, name).clicked() {
+                            index = i;
+                        }
+                    }
+                });
+            });
+        }
+        if active != Some(index) {
+            self.leave_compass();
+            let tab = &mut self.tabs[index];
+            tab.client.set_compass(true);
+            self.compass_target = Some((tab.entry.clone(), Some(std::time::Instant::now())));
+        }
+        let tab = &mut self.tabs[index];
+        if tab.client.compass_state() != Some(true) {
+            if let Some((_, Some(start))) = self.compass_target.as_ref() {
+                if start.elapsed() < std::time::Duration::from_secs(5) {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(75));
+                    ui.spinner();
+                } else {
+                    ui.label(
+                        "Compass is unavailable. Finish any open dialog in Cellix and try again.",
+                    );
+                }
+            } else {
+                // A project or Back was selected in the embedded layer.
+                tab.in_shell = false;
+                tab.shell_focus = false;
+                self.select(index);
+            }
+            return;
+        }
+        if let Some((_, pending)) = &mut self.compass_target {
+            pending.take();
+        }
+        tab.client.focus_on_entry(true);
+        tab.client.show(ui, self.library.font.unwrap_or(15.));
     }
 }
 

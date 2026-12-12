@@ -63,7 +63,7 @@ at once, or **Focus** to give the current workspace the whole window.
 
 Use the right-click menu or keyboard shortcuts to copy and paste between your computer and a session.
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
-Desktop installs the matching CLI on supported Linux hosts over a command-capable connection.
+On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
 **Notifications** brings agent requests and results from open workspaces into one inbox.
 Desktop checks for updates on launch. Manage updates in **Settings**.
 

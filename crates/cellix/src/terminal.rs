@@ -1323,6 +1323,7 @@ enum QuitResult {
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 struct DesktopState {
+    compass: bool,
     can_keep: bool,
     has_jobs: bool,
     dirty: bool,
@@ -1385,6 +1386,10 @@ impl DesktopQuit {
             (false, false, false)
         };
         let state = DesktopState {
+            compass: spaces
+                .layer
+                .as_ref()
+                .is_some_and(|l| l.tab == crate::above::Tab::Projects),
             can_keep,
             has_jobs,
             dirty,
@@ -2129,6 +2134,24 @@ pub fn run(options: Options) -> io::Result<()> {
                     batch = pasted_keys(batch, &mut pasting, Instant::now());
                 }
                 for event in batch {
+                    // Explicit show/hide, never toggle. A delayed dismissal
+                    // must not reopen Compass or type into an agent.
+                    if desktop
+                        && let ct::Event::Key(key) = &event
+                        && key.modifiers
+                            == (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT)
+                        && let KeyCode::Char(ch @ ('g' | 'G' | 'u' | 'U')) = key.code
+                    {
+                        if key.kind == KeyEventKind::Press
+                            && desktop_ready.is_none()
+                            && desktop_quit.pending_keep.is_none()
+                        {
+                            spaces.desktop_projects(ch.eq_ignore_ascii_case(&'g'));
+                            desktop_quit.previous = None;
+                            desktop_quit.sync(&mut out, &mut spaces)?;
+                        }
+                        continue;
+                    }
                     if desktop
                         && desktop_quit.intercept(&mut spaces, &event, desktop_ready.is_none())
                     {

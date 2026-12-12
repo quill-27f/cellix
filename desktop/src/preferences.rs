@@ -199,7 +199,7 @@ impl Desktop {
                     input(ui, &mut draft.host, "Machine name", 0.);
                     caption(
                         ui,
-                        "Terminals prefer the console. Workspaces need remote commands and can fall back to SSH. Use user@machine for an SSH account.",
+                        "Use ~ for your home folder. On a console-only guest, sign in and choose Start Cellix. Use user@machine for SSH.",
                     );
                 }
                 Kind::Custom | Kind::RemoteCommand => {
@@ -253,26 +253,31 @@ impl Desktop {
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui| {
                 let guest = self.draft.kind == Kind::Vitrine;
-                if (guest && primary(ui, "Open console"))
-                    || (matches!(self.draft.kind, Kind::Ssh | Kind::RemoteCommand)
-                        && ui.button("Open terminal").clicked())
+                if primary(ui, if guest { "Open workspace" } else { "Open" }) {
+                    if guest && self.draft.directory.trim().is_empty() {
+                        self.draft.directory = "~".into();
+                    }
+                    self.open(self.draft.clone(), None);
+                    return;
+                }
+                if matches!(
+                    self.draft.kind,
+                    Kind::Ssh | Kind::RemoteCommand | Kind::Vitrine
+                ) && ui
+                    .button(if guest {
+                        "Open console"
+                    } else {
+                        "Open terminal"
+                    })
+                    .clicked()
                 {
                     self.open_terminal(self.draft.clone());
                     return;
                 }
-                let open_workspace = if guest {
-                    ui.add_enabled(
-                        !self.draft.directory.trim().is_empty(),
-                        Button::new("Open workspace"),
-                    )
-                    .clicked()
-                } else {
-                    primary(ui, "Open")
-                };
-                if open_workspace {
-                    self.open(self.draft.clone(), None);
-                }
                 if ui.button("Save bookmark").clicked() {
+                    if guest && self.draft.directory.trim().is_empty() {
+                        self.draft.directory = "~".into();
+                    }
                     match self
                         .draft
                         .validate()

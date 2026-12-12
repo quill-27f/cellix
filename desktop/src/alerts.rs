@@ -1,7 +1,10 @@
 //! The desktop inbox receives snapshots, never commands. Reading a notification
 //! here cannot approve, dismiss, or otherwise act on a remote agent's request.
-use super::{Bookmark, Desktop, Kind};
-use egui::{Context, RichText, Ui};
+use super::{
+    Bookmark, Desktop, Kind,
+    chrome::{Icon, draw},
+};
+use egui::{Align, Button, Context, Frame, Label, Layout, RichText, Sense, Stroke, Ui, vec2};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -116,12 +119,41 @@ impl Source {
 
 #[derive(Default)]
 pub(super) struct Center {
+    #[cfg(all(feature = "visual", unix))]
+    preview: bool,
     sources: Vec<Source>,
     last_sent: Option<Instant>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Center {
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) fn preview(&mut self, entries: &[Bookmark]) {
+        self.preview = true;
+        for (i, (kind, text, age)) in [
+            ("Plan", "Review the proposed harvest schedule", 120),
+            ("Finished", "Exported the weekly report", 720),
+            ("Reply", "The staging environment is ready", 3600),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.sync(
+                &entries[i],
+                &[Item {
+                    id: i.to_string(),
+                    title: text.into(),
+                    kind: kind.into(),
+                    needs: i == 0,
+                    age,
+                }],
+                Some(Instant::now()),
+                true,
+            );
+        }
+        self.sources[2].rows[0].mark_read();
+    }
+
     fn sync(&mut self, entry: &Bookmark, items: &[Item], at: Option<Instant>, live: bool) {
         if let Some(source) = self.sources.iter_mut().find(|s| s.entry.same_target(entry)) {
             if source.entry != *entry {
@@ -226,6 +258,10 @@ fn category(kind: &str) -> &'static str {
 
 impl Desktop {
     pub(super) fn notify(&mut self, ctx: &Context) {
+        #[cfg(all(feature = "visual", unix))]
+        if self.alerts.preview {
+            return;
+        }
         self.alerts
             .sources
             .retain(|s| self.tabs.iter().any(|t| t.entry.same_target(&s.entry)));
@@ -263,18 +299,42 @@ impl Desktop {
     }
 
     pub(super) fn notifications(&mut self, ui: &mut Ui) {
-        ui.heading("Notifications");
+        let accent = ui.visuals().hyperlink_color;
+        let muted = ui.visuals().weak_text_color();
+        let card = ui.visuals().window_fill();
+        let line = ui.visuals().widgets.noninteractive.bg_stroke;
+        let count = self.alert_count();
+        ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
-            let count = self.alert_count();
-            ui.weak(format!("All machines  ·  {count} unread"));
-            if ui.button("Mark all as read").clicked() {
-                self.alerts.mark_all_read();
-            }
-            if ui.button("Back").clicked() {
-                self.back();
+            ui.heading("Notifications");
+            if count > 0 {
+                Frame::NONE
+                    .fill(accent.gamma_multiply(0.14))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(9, 4))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{count} unread"))
+                                .size(12.)
+                                .color(accent),
+                        );
+                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Mark all as read").clicked() {
+                        self.alerts.mark_all_read();
+                    }
+                });
             }
         });
-        ui.add_space(12.);
+        let live = self.alerts.sources.iter().filter(|s| s.live).count();
+        let sub = match live {
+            0 => "All machines".into(),
+            1 => "All machines  ·  1 connected workspace".into(),
+            _ => format!("All machines  ·  {live} connected workspaces"),
+        };
+        ui.weak(sub);
+        ui.add_space(10.);
+        ui.separator();
         let now = Instant::now();
         let mut rows = Vec::new();
         for source in &mut self.alerts.sources {
@@ -289,8 +349,35 @@ impl Desktop {
             }
         }
         if rows.is_empty() {
-            ui.label("No notifications");
-            ui.weak("Updates from open local and SSH workspaces will appear here.");
+            // The scroll area has unbounded height. Position the illustration
+            // against the visible viewport so short windows still fit the text.
+            let space = ui.clip_rect().bottom() - ui.cursor().top();
+            ui.add_space(((space - 160.) * 0.38).clamp(16., 240.));
+            ui.vertical_centered(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(96., 76.), Sense::hover());
+                let center = r.center();
+                let p = ui.painter();
+                p.circle_stroke(center, 36., Stroke::new(1., accent.gamma_multiply(0.18)));
+                p.circle_filled(center, 26., accent.gamma_multiply(0.13));
+                draw(ui, center, Icon::Bell, accent);
+                let check = center + vec2(17., 17.);
+                p.circle_filled(check, 11., ui.visuals().panel_fill);
+                p.circle_filled(check, 9., accent);
+                p.line(
+                    vec![
+                        check + vec2(-4., 0.),
+                        check + vec2(-1., 3.),
+                        check + vec2(4., -3.),
+                    ],
+                    Stroke::new(1.7, ui.visuals().panel_fill),
+                );
+                ui.add_space(6.);
+                ui.label(RichText::new("You're all caught up").size(18.).strong());
+                ui.weak("Agent requests, replies and completed tasks appear here.");
+                if live == 0 {
+                    ui.weak("Open a workspace to receive updates.");
+                }
+            });
             return;
         }
         rows.sort_by_key(|(group, elapsed, _, _)| (*group, *elapsed));
@@ -299,37 +386,91 @@ impl Desktop {
         for (group, elapsed, entry, row) in rows {
             if section != Some(group) {
                 section = Some(group);
-                ui.add_space(8.);
-                ui.strong(["Needs you", "Updates", "Offline · last known", "Earlier"][group]);
-                ui.separator();
+                ui.add_space(12.);
+                let heading = ["Needs you", "Updates", "Offline · last known", "Earlier"][group];
+                ui.label(RichText::new(heading).size(14.).strong());
+                ui.add_space(2.);
             }
             ui.push_id(
-                (entry.destination(), &entry.directory, row.item.id.clone()),
+                (entry.machine_key(), &entry.directory, row.item.id.clone()),
                 |ui| {
-                    ui.add_space(4.);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(&entry.name);
-                        ui.label(format!("{}  /  {}", entry.destination(), entry.directory))
-                            .on_hover_text(&entry.directory);
-                        ui.weak(age(elapsed));
-                    });
-                    let text = RichText::new(title(&row.item.title));
-                    ui.label(if row.read { text } else { text.strong() });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.weak(category(&row.item.kind));
-                        if ui.small_button("Open workspace").clicked() {
-                            row.mark_read();
-                            jump = Some(entry.clone());
-                        }
-                        if !row.read && ui.small_button("Mark read").clicked() {
-                            row.mark_read();
-                        }
-                        if ui.small_button("Dismiss").clicked() {
-                            row.dismiss();
-                        }
-                    });
-                    ui.add_space(5.);
-                    ui.separator();
+                    let unread = !row.read && group < 2;
+                    let border = if unread {
+                        Stroke::new(1., accent.gamma_multiply(0.42))
+                    } else {
+                        line
+                    };
+                    Frame::NONE
+                        .fill(card)
+                        .stroke(border)
+                        .corner_radius(12)
+                        .inner_margin(16)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(vec2(18., 18.), Sense::hover());
+                                let local = entry.kind == Kind::Local;
+                                draw(
+                                    ui,
+                                    r.center(),
+                                    if local { Icon::Laptop } else { Icon::Server },
+                                    muted,
+                                );
+                                let when = age(elapsed);
+                                let room = (ui.available_width() - 100.).max(60.);
+                                ui.allocate_ui_with_layout(
+                                    vec2(room, 18.),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            Label::new(RichText::new(&entry.name).strong())
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(&entry.name);
+                                    },
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(RichText::new(when).color(muted).size(12.));
+                                    if unread {
+                                        let (r, _) =
+                                            ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+                                        ui.painter().circle_filled(r.center(), 3.5, accent);
+                                    }
+                                });
+                            });
+                            let path = format!("{}  /  {}", entry.destination(), entry.directory);
+                            ui.add(
+                                Label::new(RichText::new(&path).size(12.).color(muted)).truncate(),
+                            )
+                            .on_hover_text(path);
+                            ui.add_space(3.);
+                            ui.label(RichText::new(title(&row.item.title)).size(15.));
+                            ui.add_space(3.);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(category(&row.item.kind))
+                                        .size(12.)
+                                        .color(if group == 0 { accent } else { muted }),
+                                );
+                                ui.add_space(4.);
+                                let open =
+                                    Button::new(RichText::new("Open workspace").color(accent))
+                                        .fill(accent.gamma_multiply(0.12))
+                                        .corner_radius(7);
+                                if ui.add(open).clicked() {
+                                    row.mark_read();
+                                    jump = Some(entry.clone());
+                                }
+                                if !row.read
+                                    && ui.add(Button::new("Mark read").frame(false)).clicked()
+                                {
+                                    row.mark_read();
+                                }
+                                if ui.add(Button::new("Dismiss").frame(false)).clicked() {
+                                    row.dismiss();
+                                }
+                            });
+                        });
                 },
             );
         }

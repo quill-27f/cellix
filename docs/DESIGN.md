@@ -5416,8 +5416,9 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 
 The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine. Each machine has a folder picker.
-Search spans all machines. Global Compass summarizes the connections
-and requests the app can currently observe. Desktop split panes have separate PTYs
+Search spans all machines. Global Compass opens the All projects view of a connected
+editor on each machine. Only tracked folders appear in its timeline.
+Manage exposes tracking actions. Escape or another click returns to the editor. Desktop split panes have separate PTYs
 and independent session identities. A divider switches from horizontal placement
 to stacking as the window narrows. A workspace shell docks beneath the client.
 One full-width bar combines window controls, the current host and workspace, and
@@ -5431,7 +5432,9 @@ details overlay the workspace. Closing the docked shell returns input to the edi
 Desktop and Cellix share text sizes, action icons, spacing and light and dark
 palettes. An appearance change also refreshes the terminal colors in agent panes.
 
-Vitrine terminals prefer the interactive console. Running a managed workspace,
-listing folders and restoring a broker require command execution. Use Vitrine's
-command interface where available and fall back to SSH when necessary. Only SSH
+Vitrine terminals prefer the interactive console. Use Vitrine's command
+interface or SSH for unattended workspace launch, listing folders and restoring
+a broker. On a console-only guest the user signs in and explicitly starts
+Cellix at an empty prompt. Desktop sends a single bounded shell command with
+the same version and checksum checks and waits for the editor handshake. Only SSH
 can request a saved password from the operating system keychain.

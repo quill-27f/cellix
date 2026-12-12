@@ -4204,3 +4204,34 @@ fn a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs() {
         "a press over Settings brings it back"
     );
 }
+
+#[test]
+fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
+    let (_dir, mut spaces) = tracked_window((170, 50));
+    spaces.app_mut().use_desktop("dark".into());
+    spaces.desktop_projects(true);
+    let grid = window_screen(&spaces);
+    let text = grid.text();
+    for label in [
+        "All projects",
+        "1 project tracked",
+        "Manage",
+        "SINCE YOU LAST LOOKED",
+        "WHERE EACH ONE IS",
+        "Today",
+        "Fix the sync retry loop.",
+    ] {
+        assert!(text.contains(label), "{label} missing in {text}");
+    }
+    assert!(!grid.row_text(0).contains("Workspaces"));
+    press(&mut spaces, place(&grid, "Manage", true));
+    assert!(spaces.layer.as_ref().unwrap().page.managing);
+    spaces.desktop_projects(false);
+    assert!(spaces.layer.is_none());
+    spaces.desktop_projects(true);
+    let grid = window_screen(&spaces);
+    press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
+    assert!(spaces.layer.is_none());
+    assert_eq!(spaces.list.len(), 1);
+    assert!(spaces.app().compass_page.is_some());
+}

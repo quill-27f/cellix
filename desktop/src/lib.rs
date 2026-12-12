@@ -192,6 +192,11 @@ impl Library {
         if data.spaces.is_empty() {
             data.spaces.push("Personal".into());
         }
+        for entry in &mut data.bookmarks {
+            if entry.kind == Kind::Vitrine && entry.directory.trim().is_empty() {
+                entry.directory = "~".into();
+            }
+        }
         data.font = Some(data.font.unwrap_or(15.).clamp(10., 32.));
         Ok(data)
     }

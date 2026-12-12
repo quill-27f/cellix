@@ -57,7 +57,7 @@ console_login() {
     clear_askpass
     if [ "$purpose" = workspace ]; then
         printf '\033]777;cellix;1;console\033\\'
-        echo 'Interactive login only. Running Cellix needs remote command support.'
+        echo 'Sign in, then choose Start Cellix at an empty shell prompt.'
     fi
     exec "$v" console "$machine"
 }
@@ -215,6 +215,19 @@ pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
         quote(theme),
         remote_path(directory)
     ))
+}
+
+// An explicit action at a signed-in shell only. Send one bounded line so the
+// login shell never interprets fragments or interpolates a folder name.
+pub fn console_line(theme: &str, directory: &str) -> Option<String> {
+    use base64::Engine;
+    use std::io::Write;
+    let script = command(&["--desktop"], theme, directory)?;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(script.as_bytes()).ok()?;
+    let payload = base64::engine::general_purpose::STANDARD.encode(gzip.finish().ok()?);
+    let line = format!(r#"sh -c "$(printf %s '{payload}' | base64 -d | gzip -dc)""#);
+    (line.len() < 4000).then_some(line)
 }
 
 // Keep paths and workspace arguments outside the script. Restrict the release
@@ -474,6 +487,10 @@ printf '<%s>' "$@"
                 "~/Alice's $(echo hello)",
             )
             .unwrap();
+            self.run_line(&remote)
+        }
+
+        fn run_line(&self, remote: &str) -> std::process::Output {
             Command::new("/bin/sh")
                 .arg("-c")
                 .arg(remote)
@@ -488,6 +505,21 @@ printf '<%s>' "$@"
                 .output()
                 .unwrap()
         }
+    }
+
+    #[test]
+    fn console_update_launches_desktop_in_the_requested_folder() {
+        let fixture = Fixture::new();
+        let line = console_line("dark", "~/Alice's $(echo hello)").unwrap();
+        assert!(!line.chars().any(char::is_control));
+        let expected = format!(
+            "--desktop\ndark\n{}/Alice's $(echo hello)\n",
+            fixture.home.display()
+        );
+        let installed = fixture.run_line(&line);
+        assert!(installed.status.success(), "{installed:?}");
+        assert!(installed.stdout.ends_with(expected.as_bytes()));
+        assert_eq!(fixture.run_line(&line).stdout, expected.as_bytes());
     }
 
     #[test]

@@ -8800,7 +8800,7 @@ impl App {
             && !key.mods.shift
             && key.key == Key::Char(',')
         {
-            if self.settings_page.is_none() && matches!(self.overlay, Overlay::None) {
+            if matches!(self.overlay, Overlay::None) {
                 self.run(Command::OpenSettings);
             }
             return;
@@ -50224,15 +50224,20 @@ while True:
         assert!(!welcome.contains("Open Folder"));
         assert!(!welcome.contains("Ctrl+Q quit"));
         app.run(Command::Layout(2));
-        app.handle(Event::Key(KeyEvent {
+        let settings = KeyEvent {
             key: Key::Char(','),
             mods: Mods {
                 ctrl: true,
                 shift: false,
                 alt: false,
             },
-        }));
+        };
+        app.handle(Event::Key(settings));
         assert!(!app.agents_layout());
+        assert!(app.settings_page.is_some());
+        app.handle(Event::Key(settings));
+        assert!(app.settings_page.is_none());
+        app.handle(Event::Key(settings));
         assert!(app.settings_page.is_some());
         app.run(Command::CloseTab);
         app.run(Command::Layout(0));

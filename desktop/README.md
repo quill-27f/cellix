@@ -31,11 +31,12 @@ Use **Custom command** for interactive programs that do not accept a command.
 Desktop never types installation scripts into an interactive login prompt.
 
 For Vitrine, choose **Open console** to sign in directly. A terminal prefers the
-guest console, even when SSH is available. **Open workspace** needs a command
-channel. Desktop checks for a command-capable Vitrine connection before using
-SSH. Vitrine 0.4.3 only offers interactive console login without SSH. You can
-still use the terminal there. Folder discovery and managed workspaces need SSH
-on that version.
+guest console, even when SSH is available. **Open workspace** starts Cellix in the
+specified folder (default `~`) using Vitrine command execution or SSH.
+If only the Linux console is available, sign in and click **Start Cellix**
+at an empty shell prompt. This runs the installer and opens the editor in
+one step. The console needs `base64` and `gzip`. Folder browsing and automatic
+session recovery still require a command channel.
 
 Use `user@host` or `user@machine` for a specific SSH account. After verifying
 the host, expand **SSH password** to save an optional password in the system
@@ -154,8 +155,14 @@ Use **Split** to see two workspaces. When only one is open, select a second
 from the launcher. Drag the divider to resize or double-click it to center.
 Click inside a workspace to send keyboard input there. Narrow windows stack
 the panes. **Focus** hides the sidebar and other pane. Choose **Exit focus**
-in the window bar to return. **Global Compass** shows
-connection counts and pending requests across open workspaces.
+in the window bar to return. **Global Compass** shows the tracked projects,
+timeline and briefs from a connected Cellix editor on each machine. Select
+**Manage** to change tracking. Press Escape or repeat the toolbar action to
+close a view.
+
+| Notifications | Inbox |
+| --- | --- |
+| ![Empty inbox](../docs/images/desktop-notifications.png) | ![Agent updates](../docs/images/desktop-inbox.png) |
 
 Settings and bookmarks live in desktop.json under the platform's user
 configuration directory for Cellix Desktop. Session restore requires

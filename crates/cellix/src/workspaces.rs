@@ -435,6 +435,17 @@ impl Workspaces {
         changed
     }
 
+    pub(crate) fn desktop_projects(&mut self, open: bool) {
+        if self.list.len() != 1 || !self.app().desktop || self.choosing {
+            return;
+        }
+        if open && !self.app().overlay_is_open() && !self.app().asking() {
+            self.show_tab(Tab::Projects);
+        } else if !open && self.layer.as_ref().is_some_and(|l| l.tab == Tab::Projects) {
+            self.layer = None;
+        }
+    }
+
     pub(crate) fn request_desktop_quit(&mut self, keep: bool) -> bool {
         if self.list.len() != 1
             || self.choosing
@@ -2053,7 +2064,7 @@ impl Workspaces {
 
     /// The layer up on `tab`, as it was if it was up already.
     fn show_tab(&mut self, tab: Tab) {
-        if self.app().desktop && tab != Tab::Notifications {
+        if self.app().desktop && tab == Tab::Workspaces {
             return;
         }
         let fresh = self.layer.is_none();
@@ -2273,6 +2284,7 @@ impl Workspaces {
                 }
             }
             Key::Esc => self.layer = None,
+            Key::Right | Key::Left | Key::Tab | Key::BackTab if plain && self.app().desktop => {}
             Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 3]),
             Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 2) % 3]),
             Key::Down if plain => self.scroll_layer(1),
@@ -2426,6 +2438,13 @@ impl Workspaces {
         match hit {
             CompassHit::Open(root, ..) => {
                 self.layer = None;
+                // Desktop owns the workspace list. Show the selected tracked
+                // project's existing Compass brief without opening a second
+                // hidden workspace inside this PTY.
+                if self.app().desktop {
+                    self.app_mut().open_project_compass(root);
+                    return;
+                }
                 let found = self.find(&root).or_else(|| {
                     self.list.iter().position(|w| {
                         w.app
