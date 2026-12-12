@@ -872,8 +872,16 @@ fn machine_actions_are_aligned_and_visible_with_or_without_a_workspace() {
 
 #[test]
 fn desktop_views_close_on_repeat_click_or_escape_without_closing_the_tab() {
+    use egui::os::OperatingSystem::{Mac, Nix, Windows};
+    for os in [Mac, Windows, Nix] {
+        check_desktop_dismissal(os);
+    }
+}
+
+fn check_desktop_dismissal(os: egui::os::OperatingSystem) {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
+    ctx.set_os(os);
     let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
     app.open(
         Bookmark {
@@ -906,7 +914,7 @@ fn desktop_views_close_on_repeat_click_or_escape_without_closing_the_tab() {
                 .iter()
                 .find_map(|s| match &s.shape {
                     Shape::Circle(c)
-                        if c.radius == 5.6 && c.center.y < 36. && c.center.x > 900. =>
+                        if c.radius == 5.6 && c.center.y < 36. && c.center.x > 512. =>
                     {
                         Some(c.center)
                     }

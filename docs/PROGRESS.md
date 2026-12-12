@@ -7909,3 +7909,8 @@ recovery still need command execution. All 85 Desktop checks including CLI smoke
 passed. Verified the update and reuse with a simulated Linux archive and shell.
 The live guest reported console only. Its interactive session was left alone.
 Next verify console launch on an available guest with the published archive.
+
+Linux and Windows CI exposed a Mac-only position assumption in the Desktop
+dismissal test. Find the gear by its shape in the right half of the title bar
+and run the full click and Escape sequence for all three window layouts.
+The 85 Desktop checks including the revised test pass locally.
