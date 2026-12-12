@@ -5415,9 +5415,13 @@ original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 ### Desktop navigation
 
 The launcher groups session recovery, three primary ways to connect and saved
-bookmarks. The workspace sidebar groups projects by machine. Each machine has a folder picker.
+bookmarks. The workspace sidebar groups projects by machine.
+Saving a machine persists its transport and optional name without creating a
+workspace. Folders determine workspace names. Bookmark names are separate. Each machine has a folder picker.
 Search spans all machines. Global Compass opens the All projects view of a connected
 editor on each machine. Only tracked folders appear in its timeline.
+The selector includes saved and open machines even before they send a report.
+Choosing one without a live editor opens that machine's workspace list.
 Manage exposes tracking actions. Escape or another click returns to the editor. Desktop split panes have separate PTYs
 and independent session identities. A divider switches from horizontal placement
 to stacking as the window narrows. A workspace shell docks beneath the client.

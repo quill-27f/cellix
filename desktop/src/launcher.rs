@@ -401,6 +401,15 @@ fn project(
 }
 
 impl Desktop {
+    fn new_connection(&mut self, kind: Kind) {
+        if matches!(kind, Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand) {
+            self.edit_machine(None);
+            self.draft.kind = kind;
+        } else {
+            self.edit(kind, None);
+        }
+    }
+
     pub(super) fn launcher(&mut self, ui: &mut Ui) {
         let search = self.page == Page::Search;
         let colors = Ink::new(ui.visuals().dark_mode);
@@ -449,7 +458,7 @@ impl Desktop {
                 if kind == Kind::Local {
                     self.add_workspace(None);
                 } else {
-                    self.edit(kind, None);
+                    self.new_connection(kind);
                 }
                 return;
             }
@@ -534,7 +543,7 @@ impl Desktop {
                 } else if kind == Kind::Local {
                     self.add_workspace(None);
                 } else {
-                    self.edit(kind, None);
+                    self.new_connection(kind);
                 }
                 return;
             }
@@ -549,7 +558,13 @@ impl Desktop {
         if let Some(machine) = &scope {
             ui.heading("All workspaces");
             ui.add_space(6.);
-            ui.weak(machine.destination());
+            ui.weak(self.library.machine_label(machine));
+            if let Some(i) = self.library.machine_index(machine)
+                && ui.button("Edit machine").clicked()
+            {
+                self.edit_machine(Some(i));
+                return;
+            }
         } else {
             ui.heading("Switch workspace");
         }
@@ -747,7 +762,7 @@ impl Desktop {
             if kind == Kind::Local {
                 self.add_workspace(None);
             } else {
-                self.edit(kind, None);
+                self.new_connection(kind);
             }
         }
         ui.add_space(8.);

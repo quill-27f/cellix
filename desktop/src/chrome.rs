@@ -307,7 +307,7 @@ impl Desktop {
         }
         if ctx.content_rect().width() > SIDEBAR_BREAKPOINT {
             self.library.sidebar_hidden = !self.library.sidebar_hidden;
-        } else if !self.tabs.is_empty() {
+        } else if !self.tabs.is_empty() || !self.library.machines.is_empty() {
             egui::Popup::toggle_id(ctx, drawer_id());
         }
     }
@@ -338,7 +338,7 @@ impl Desktop {
     }
 
     pub(super) fn chrome(&mut self, ui: &mut Ui) {
-        let empty = self.tabs.is_empty();
+        let empty = self.tabs.is_empty() && self.library.machines.is_empty();
         let wide = ui.available_width() > SIDEBAR_BREAKPOINT;
         if (wide || empty) && egui::Popup::is_id_open(ui.ctx(), drawer_id()) {
             egui::Popup::close_id(ui.ctx(), drawer_id());
@@ -552,7 +552,7 @@ impl Desktop {
             self.page = Page::Diagnostics;
         }
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.), Sense::hover());
-        let host = tab.entry.destination();
+        let host = self.library.machine_label(&tab.entry);
         resp.on_hover_text(format!(
             "{host} / {}\n{}",
             tab.entry.name, tab.entry.directory
@@ -590,6 +590,10 @@ impl Desktop {
             }
             self.select(i);
             self.tabs[i].client.send(b"\x1b[44;5u".to_vec());
+            return;
+        }
+        if let Some(i) = self.library.machine_index(machine) {
+            self.edit_machine(Some(i));
             return;
         }
         // A saved connection is still editable while its editor is unreachable.
@@ -681,17 +685,35 @@ impl Desktop {
             }
         }
         groups.entry((0, "Local".into())).or_default();
+        for machine in &self.library.machines {
+            groups
+                .entry(machine.entry(&self.space).machine_key())
+                .or_default();
+        }
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 56.).max(60.))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for ((_, host), entries) in groups {
+                for ((kind, host), entries) in groups {
                     ui.add_space(7.);
                     let (r, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::hover());
-                    let local = entries
-                        .first()
-                        .is_none_or(|(b, _)| matches!(b.kind, Kind::Local | Kind::Shell));
+                    let local = kind == Kind::Local as u8;
+                    let fallback = Bookmark {
+                        space: self.space.clone(),
+                        ..Default::default()
+                    };
+                    let saved = self
+                        .library
+                        .machines
+                        .iter()
+                        .find(|m| m.kind as u8 == kind && m.host == host)
+                        .map(|m| m.entry(&self.space));
+                    let machine = saved
+                        .as_ref()
+                        .or_else(|| entries.first().map(|(b, _)| b))
+                        .unwrap_or(&fallback);
+                    let host = self.library.machine_label(machine).to_owned();
                     let heading = if local { muted } else { accent(ui) };
                     draw(
                         ui,
@@ -707,11 +729,6 @@ impl Desktop {
                         host.to_uppercase()
                     };
                     let mut header = r;
-                    let default_machine = Bookmark {
-                        space: self.space.clone(),
-                        ..Default::default()
-                    };
-                    let machine = entries.first().map_or(&default_machine, |(b, _)| b);
                     if machine.kind != Kind::Custom {
                         header.max.x -= 30.;
                         let add = Rect::from_min_max(egui::pos2(header.max.x, r.top()), r.max);
@@ -728,7 +745,11 @@ impl Desktop {
                         }
                         draw(ui, add.center(), Icon::Plus, heading);
                         if response.clicked() {
-                            self.add_workspace(entries.first().map(|(b, _)| b.clone()));
+                            self.add_workspace(
+                                saved
+                                    .clone()
+                                    .or_else(|| entries.first().map(|(b, _)| b.clone())),
+                            );
                         }
                     }
                     let right = header.max;
@@ -946,10 +967,10 @@ impl Desktop {
             });
         ui.separator();
         if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
-            if self.page == Page::Edit && self.editing.is_none() {
+            if self.page == Page::Edit && matches!(self.machine_form, Some(machines::Form::New)) {
                 self.back();
             } else {
-                self.edit(Kind::Ssh, None);
+                self.edit_machine(None);
             }
         }
     }

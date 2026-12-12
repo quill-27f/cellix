@@ -312,6 +312,7 @@ pub struct Terminal {
     fresh: bool,
     recovery: Recovery,
     console: ConsolePrompt,
+    closing_compass: Option<(std::time::Instant, u8)>,
     session: Option<Session>,
     screen: Term<Events>,
     events: Receiver<Signal>,
@@ -369,6 +370,7 @@ impl Terminal {
             fresh: false,
             recovery,
             console: Default::default(),
+            closing_compass: None,
             screen,
             events,
             size,
@@ -397,6 +399,7 @@ impl Terminal {
                 self.session = None;
                 self.exited_cleanly = false;
                 self.console = Default::default();
+                self.closing_compass = None;
                 self.sent_theme = None;
                 self.fresh = false;
                 self.inbox.partial.clear();
@@ -445,7 +448,11 @@ impl Terminal {
         self.client_state().filter(|_| self.live())?.compass
     }
     pub(super) fn set_compass(&mut self, open: bool) {
+        self.closing_compass = None;
         if self.compass_state().is_some() {
+            if !open {
+                self.closing_compass = Some((std::time::Instant::now(), 3));
+            }
             let code = if open { b"\x1b[103;8u" } else { b"\x1b[117;8u" };
             self.send(code.to_vec());
         }
@@ -630,6 +637,20 @@ impl Terminal {
         {
             self.console.prompt = Prompt::Waiting;
             self.start_console();
+        }
+        // Moving back to the full-height editor resizes the PTY at the same
+        // time as dismissal. If the editor still reports the projects layer,
+        // repeat the explicit hide command until acknowledged, never a toggle.
+        if let Some((sent, left)) = self.closing_compass {
+            if self.compass_state() != Some(true) || left == 0 {
+                self.closing_compass = None;
+            } else {
+                if sent.elapsed() >= Duration::from_millis(150) {
+                    self.send(b"\x1b[117;8u".to_vec());
+                    self.closing_compass = Some((std::time::Instant::now(), left - 1));
+                }
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
         }
         // Only a verified Cellix client accepts terminal background reports.
         // Never send them to a custom command, shell or SSH login prompt.

@@ -77,3 +77,70 @@ fn recent_folders_are_unique_and_existing() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "cellix");
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Form {
+    New,
+    Saved(usize),
+}
+
+pub(super) fn folder_name(b: &Bookmark) -> String {
+    let path = if b.kind == Kind::Custom {
+        &b.host
+    } else {
+        &b.directory
+    };
+    match path.as_str() {
+        "~" | "~/" => "Home".into(),
+        _ => Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path)
+            .into(),
+    }
+}
+
+impl Desktop {
+    pub(super) fn edit_machine(&mut self, index: Option<usize>) {
+        self.edit(Kind::Ssh, None);
+        self.error.clear();
+        self.machine_form = Some(match index {
+            Some(i) => {
+                self.draft = self.library.machines[i].entry(&self.space);
+                Form::Saved(i)
+            }
+            None => Form::New,
+        });
+    }
+
+    pub(super) fn save_machine(&mut self, ctx: &Context) -> Result<(), String> {
+        let saved = Machine::from_draft(self.draft.clone())?;
+        let entry = saved.entry(&self.space);
+        let mut next = self.library.clone();
+        let existing = next.machine_index(&entry);
+        match self.machine_form {
+            Some(Form::New) if existing.is_none() => next.machines.push(saved),
+            Some(Form::Saved(i)) if existing == Some(i) => next.machines[i] = saved,
+            _ => return Err("This machine is already saved. Select it in the sidebar.".into()),
+        }
+        next.save(&self.path)
+            .map_err(|e| format!("Could not save machine. {e}"))?;
+        self.saved = next.clone();
+        self.library = next;
+        self.error.clear();
+        self.browse_machine(entry, ctx);
+        Ok(())
+    }
+
+    pub(super) fn forget_machine(&mut self, i: usize) {
+        let mut next = self.library.clone();
+        next.machines.remove(i);
+        if let Err(e) = next.save(&self.path) {
+            self.error = format!("Could not remove machine. {e}");
+            return;
+        }
+        self.saved = next.clone();
+        self.library = next;
+        self.back();
+    }
+}

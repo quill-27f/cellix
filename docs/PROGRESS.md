@@ -7941,3 +7941,14 @@ after sign-in. Plain text, replayed prompts and terminal-only connections
 do not trigger a launch. The simulated console PTY test covers login,
 startup and receiving a live inbox. No live guest or SSH login was used.
 Next, separate saving machines from opening workspaces.
+
+### 2026-12-12 · Keep machine registration independent of workspace state
+
+New machine now persists a transport and optional machine name without a
+workspace. Folder selection supplies the workspace title. Tested adding
+Workstation for Vitrine guest Linux, reloading and removal. Compass lists
+machines before editors report status. Reproduced a dismissal leaving the
+embedded layer visible after resize. Desktop repeats an unacknowledged
+hide and cancels that retry on reopen. A two-editor smoke test reopened
+Compass while the second reconnected. Reviewed native screenshots.
+Next, check the remote CLI and discover running sessions on registration.

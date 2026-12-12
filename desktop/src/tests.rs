@@ -1046,6 +1046,49 @@ exec "$base/cellix" "$@"
     assert!(app.page == Page::Session);
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.tabs[0].entry.name, "Untracked workspace");
+    let remote = Bookmark {
+        name: "Remote orchard".into(),
+        kind: Kind::Vitrine,
+        host: "Linux".into(),
+        directory: "~/dev".into(),
+        ..Default::default()
+    };
+    let folder = dir.join("second");
+    std::fs::create_dir(&folder).unwrap();
+    // Use a second isolated CLI as the remote so this never contacts a VM.
+    let client = Terminal::with_pixels(
+        Profile::Local {
+            executable: dir.join("isolated"),
+            directory: folder,
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    app.open_client(remote, client);
+    app.select(0);
+    let start = Instant::now();
+    while app.tabs[1].client.compass_state().is_none() {
+        app.tabs[1].tick(&ctx);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for second_visit in [false, true] {
+        if second_visit {
+            app.tabs[1].client.disconnect();
+            app.tabs[1].client.retry();
+            assert!(app.tabs[1].client.compass_state().is_none());
+        }
+        app.toggle_page(Page::Compass);
+        until(&mut app, true);
+        let text = frame(&mut app, &ctx, None);
+        for label in ["Machine", "Local", "Linux"] {
+            assert!(text.lines().any(|s| s == label), "{label}: {text}");
+        }
+        frame(&mut app, &ctx, Some((Modifiers::NONE, Key::Escape)));
+        until(&mut app, false);
+        assert!(app.page == Page::Session);
+    }
 }
 
 #[test]
@@ -1127,4 +1170,38 @@ fn a_missing_local_runtime_can_be_reopened_from_the_banner() {
     }
     assert_eq!(app.tabs.len(), 1);
     assert_ne!(app.tabs[0].client.identity().unwrap(), "f".repeat(32));
+}
+
+#[test]
+fn compass_keeps_the_machine_selector_between_visits_without_a_live_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.library.machines.push(Machine {
+        kind: Kind::Vitrine,
+        host: "Linux".into(),
+        name: "Workstation".into(),
+    });
+    for name in ["one", "two"] {
+        app.library.bookmarks.push(Bookmark {
+            name: name.into(),
+            kind: Kind::Vitrine,
+            host: "Linux".into(),
+            directory: format!("~/dev/{name}"),
+            ..Default::default()
+        });
+    }
+    for _ in 0..2 {
+        app.toggle_page(Page::Compass);
+        let text = frame(&mut app, &ctx, None);
+        assert!(
+            text.contains("Machine") && text.lines().any(|s| s == "Local"),
+            "{text}"
+        );
+        assert_eq!(text.matches("Workstation").count(), 1, "{text}");
+        assert!(text.contains("Connect a workspace"));
+        assert!(app.tabs.is_empty());
+        app.toggle_page(Page::Compass);
+        frame(&mut app, &ctx, None);
+    }
 }

@@ -312,18 +312,79 @@ impl Desktop {
     // file, timeline, Manage actions and project briefs. Never infer tracking
     // from a saved bookmark, shell or the list of open tabs.
     pub(super) fn compass(&mut self, ui: &mut Ui) {
+        // A live editor supplies the report, but a reconnect or a slow first
+        // state message must not change which machines the user can choose.
         let mut machines = std::collections::BTreeMap::new();
+        let local = Bookmark {
+            space: self.space.clone(),
+            ..Default::default()
+        };
+        machines.insert(local.machine_key(), (&local, None));
+        let saved: Vec<_> = self
+            .library
+            .machines
+            .iter()
+            .map(|m| m.entry(&self.space))
+            .collect();
+        for b in saved
+            .iter()
+            .chain(&self.library.bookmarks)
+            .chain(self.tabs.iter().map(|t| &t.entry))
+        {
+            if b.kind != Kind::Custom {
+                machines.entry(b.machine_key()).or_insert((b, None));
+            }
+        }
         for (i, tab) in self.tabs.iter().enumerate() {
             if !standalone(&tab.entry) && tab.client.compass_state().is_some() {
                 let key = tab.entry.machine_key();
-                if i == self.current {
-                    machines.insert(key, i);
-                } else {
-                    machines.entry(key).or_insert(i);
+                if let Some((_, editor)) = machines.get_mut(&key)
+                    && (i == self.current || editor.is_none())
+                {
+                    *editor = Some(i);
                 }
             }
         }
-        let Some(&first) = machines.values().next() else {
+        let active = self.compass_target.as_ref().and_then(|(entry, _)| {
+            machines
+                .get(&entry.machine_key())?
+                .1
+                .filter(|&i| self.tabs[i].entry.same_target(entry))
+        });
+        let mut selected = active
+            .or_else(|| {
+                machines
+                    .get(&self.tabs.get(self.current)?.entry.machine_key())?
+                    .1
+            })
+            .or_else(|| machines.values().find_map(|(_, editor)| *editor));
+        let mut browse = None;
+        Frame::NONE.inner_margin(10).show(ui, |ui| {
+            action_row(ui, |ui| {
+                ui.weak("Machine");
+                for &(entry, editor) in machines.values() {
+                    let name = self.library.machine_label(entry);
+                    let response =
+                        ui.selectable_label(editor.is_some() && editor == selected, name);
+                    if editor.is_none() {
+                        if response
+                            .on_hover_text("Open a workspace to view tracked projects")
+                            .clicked()
+                        {
+                            browse = Some(entry.clone());
+                        }
+                    } else if response.clicked() {
+                        selected = editor;
+                    }
+                }
+            });
+        });
+        if let Some(entry) = browse {
+            self.leave_compass();
+            self.browse_machine(entry, ui.ctx());
+            return;
+        }
+        let Some(index) = selected else {
             self.leave_compass();
             ui.add_space(60.);
             ui.vertical_centered(|ui| {
@@ -334,31 +395,6 @@ impl Desktop {
             });
             return;
         };
-        let active = self.compass_target.as_ref().and_then(|(entry, _)| {
-            machines
-                .values()
-                .find(|&&i| self.tabs[i].entry.same_target(entry))
-                .copied()
-        });
-        let mut index = active
-            .or_else(|| {
-                machines
-                    .get(&self.tabs[self.current].entry.machine_key())
-                    .copied()
-            })
-            .unwrap_or(first);
-        if machines.len() > 1 {
-            Frame::NONE.inner_margin(10).show(ui, |ui| {
-                action_row(ui, |ui| {
-                    ui.weak("Machine");
-                    for ((_, name), &i) in &machines {
-                        if ui.selectable_label(index == i, name).clicked() {
-                            index = i;
-                        }
-                    }
-                });
-            });
-        }
         if active != Some(index) {
             self.leave_compass();
             let tab = &mut self.tabs[index];

@@ -86,6 +86,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         }
         "search" => app.page = Page::Search,
         "settings" => app.page = Page::Settings,
+        "new-machine" => {
+            app.edit_machine(None);
+            app.draft.kind = Kind::Vitrine;
+            app.draft.host = "Linux".into();
+            app.draft.name = "Workstation".into();
+        }
         "profile" => {
             app.edit(Kind::Ssh, None);
             app.draft.name = "Orchard staging".into();

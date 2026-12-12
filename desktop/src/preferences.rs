@@ -125,7 +125,16 @@ impl Desktop {
         });
     }
     pub(super) fn editor(&mut self, ui: &mut Ui) {
-        self.panels(ui, Self::connection_form, Self::connection_health);
+        if self.machine_form.is_some() {
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(ui.available_width().min(520.));
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    self.machine_editor_form(ui)
+                });
+            });
+        } else {
+            self.panels(ui, Self::connection_form, Self::connection_health);
+        }
     }
     fn connection_form(&mut self, ui: &mut Ui) {
         card(ui, "Connection settings", |ui| {
@@ -182,8 +191,10 @@ impl Desktop {
                 caption(ui, connection_name(self.draft.kind));
             }
             let draft = &mut self.draft;
-            field(ui, "Connection name");
-            input(ui, &mut draft.name, "Display name", 0.);
+            if self.naming_bookmark {
+                field(ui, "Bookmark name");
+                input(ui, &mut draft.name, "Folder name", 0.);
+            }
             let local = matches!(draft.kind, Kind::Local | Kind::Shell);
             match draft.kind {
                 Kind::Ssh => {
@@ -257,7 +268,11 @@ impl Desktop {
                     if guest && self.draft.directory.trim().is_empty() {
                         self.draft.directory = "~".into();
                     }
-                    self.open(self.draft.clone(), None);
+                    let mut b = self.draft.clone();
+                    if self.editing.is_none() {
+                        b.name = machines::folder_name(&b);
+                    }
+                    self.open(b, None);
                     return;
                 }
                 if matches!(
@@ -275,6 +290,11 @@ impl Desktop {
                     return;
                 }
                 if ui.button("Save bookmark").clicked() {
+                    if !self.naming_bookmark {
+                        self.naming_bookmark = true;
+                        self.draft.name = machines::folder_name(&self.draft);
+                        return;
+                    }
                     if guest && self.draft.directory.trim().is_empty() {
                         self.draft.directory = "~".into();
                     }
@@ -593,4 +613,155 @@ fn desktop_profile_reflows_and_switches_type_without_reusing_the_host() {
     assert_eq!(app.draft.kind, Kind::Custom);
     assert!(app.draft.host.is_empty());
     assert_eq!(app.draft.name, "Orchard");
+}
+
+impl Desktop {
+    fn machine_editor_form(&mut self, ui: &mut Ui) {
+        let Some(form) = self.machine_form else {
+            return;
+        };
+        let new = matches!(form, machines::Form::New);
+        card(
+            ui,
+            if new {
+                "New machine"
+            } else {
+                "Machine settings"
+            },
+            |ui| {
+                if new {
+                    ui.horizontal_wrapped(|ui| {
+                        for (kind, label) in [
+                            (Kind::Ssh, "SSH"),
+                            (Kind::Vitrine, "Vitrine"),
+                            (Kind::RemoteCommand, "Linux connector"),
+                        ] {
+                            if ui
+                                .selectable_label(self.draft.kind == kind, label)
+                                .clicked()
+                                && self.draft.kind != kind
+                            {
+                                self.draft.kind = kind;
+                                self.draft.host.clear();
+                                self.login = Default::default();
+                                self.error.clear();
+                            }
+                        }
+                    });
+                }
+                let (label, hint) = match self.draft.kind {
+                    Kind::Ssh => ("SSH destination", "user@host or SSH config alias"),
+                    Kind::Vitrine => ("Vitrine guest", "Guest name or .utm path"),
+                    _ => ("Linux connector", "Absolute path to a trusted executable"),
+                };
+                field(ui, label);
+                if new {
+                    input(ui, &mut self.draft.host, hint, 0.);
+                } else {
+                    ui.label(&self.draft.host);
+                }
+                field(ui, "Machine name · optional");
+                input(ui, &mut self.draft.name, "Use the destination", 0.);
+                if matches!(self.draft.kind, Kind::Ssh | Kind::Vitrine) {
+                    self.login.show(ui, &self.draft);
+                } else {
+                    caption(
+                        ui,
+                        "Choose a trusted program that opens a remote Linux PTY and executes its first argument.",
+                    );
+                }
+                ui.add_space(4.);
+                caption(
+                    ui,
+                    "Use + next to the machine to add a folder. You can also open a terminal without a workspace.",
+                );
+                ui.add_space(6.);
+                ui.horizontal_wrapped(|ui| {
+                    if primary(ui, if new { "Add machine" } else { "Save changes" }) {
+                        if let Err(e) = self.save_machine(ui.ctx()) {
+                            self.error = e;
+                        }
+                    } else if ui.button("Cancel").clicked() {
+                        self.back();
+                    }
+                });
+                if let machines::Form::Saved(i) = form {
+                    ui.separator();
+                    ui.collapsing("Remove machine…",|ui| {
+                    ui.weak("This forgets the connection. Saved workspaces and open sessions stay available.");
+                    if ui.button("Remove machine").clicked(){self.forget_machine(i);}
+                });
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn adding_a_machine_saves_only_the_connection_and_uses_folder_names_for_projects() {
+    use egui::{Event, PointerButton, RawInput, Rect, Shape, pos2};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    let ctx = Context::default();
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.edit_machine(None);
+    app.draft.kind = Kind::Vitrine;
+    app.draft.name = "Workstation".into();
+    app.draft.host = "Linux".into();
+    let mut draw = |events| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(460., 700.))),
+                events,
+                ..Default::default()
+            },
+            |ui| app.editor(ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                )),
+                _ => None,
+            })
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let labels = draw(vec![]);
+    for label in [
+        "Bookmark name",
+        "Remote folder",
+        "Open workspace",
+        "Open console",
+    ] {
+        assert!(!labels.contains_key(label));
+    }
+    let pos = labels["Add machine"];
+    draw(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        draw(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }]);
+    }
+    assert!(app.tabs.is_empty() && app.library.bookmarks.is_empty());
+    assert!(app.page == Page::Search);
+    let restored = Library::load(&path).unwrap();
+    assert!(restored.tabs.is_empty() && restored.bookmarks.is_empty());
+    let mut b = restored.machines[0].entry(&app.space);
+    assert_eq!(b.host, "Linux");
+    b.directory = "~/dev/orchard".into();
+    b.name = machines::folder_name(&b);
+    assert_eq!(restored.machine_label(&b), "Workstation");
+    assert_eq!(b.name, "orchard");
+    app.edit_machine(None);
+    app.draft = b;
+    assert!(app.save_machine(&ctx).is_err());
+    app.forget_machine(0);
+    assert!(Library::load(&path).unwrap().machines.is_empty());
 }

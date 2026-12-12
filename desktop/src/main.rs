@@ -17,7 +17,7 @@ mod views;
 mod window;
 mod workspace;
 
-use cellix_desktop::{Bookmark, Kind, Library, Theme, cli};
+use cellix_desktop::{Bookmark, Kind, Library, Machine, Theme, cli};
 use egui::{Color32, Context, Key, Modifiers, Ui};
 use recovery::Profile;
 use std::path::PathBuf;
@@ -278,6 +278,8 @@ struct Desktop {
     login: credentials::Form,
     machine: Option<Bookmark>,
     recents: Vec<Bookmark>,
+    machine_form: Option<machines::Form>,
+    naming_bookmark: bool,
     draft: Bookmark,
     editing: Option<usize>,
     removing: Option<Bookmark>,
@@ -320,6 +322,8 @@ impl Desktop {
             login: Default::default(),
             machine: None,
             recents: Vec::new(),
+            machine_form: None,
+            naming_bookmark: false,
             draft: Bookmark::default(),
             editing: None,
             removing: None,
@@ -517,6 +521,8 @@ impl Desktop {
 
     fn edit(&mut self, kind: Kind, index: Option<usize>) {
         self.login = Default::default();
+        self.machine_form = None;
+        self.naming_bookmark = index.is_some();
         self.editing = index;
         self.draft = index
             .map(|i| self.library.bookmarks[i].clone())

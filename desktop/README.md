@@ -22,6 +22,11 @@ has not been notarized by Apple.
 
 ## Connect a Linux workspace
 
+**New machine** saves a connection without creating a workspace. The optional
+machine name labels the sidebar heading. Choose **+** beside the machine to add
+a folder. The workspace takes its name from the folder. The terminal icon
+opens a shell directly.
+
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
 running on this Mac, or **Linux connector** for your own executable.
 The connector receives a single shell command as its first argument. Run it on
@@ -30,8 +35,8 @@ a connector for a configured SSH alias can use `exec ssh -tt staging "$1"`.
 Use **Custom command** for interactive programs that do not accept a command.
 Desktop never types installation scripts into an interactive login prompt.
 
-For Vitrine, choose **Open console** to sign in directly. A terminal prefers the
-guest console, even when SSH is available. **Open workspace** starts Cellix in the
+For Vitrine, use the machine terminal to sign in directly. A terminal prefers the
+guest console, even when SSH is available. Choosing a folder starts Cellix in the
 specified folder (default `~`) using Vitrine command execution or SSH.
 If only a console is available,
 sign in. Cellix starts automatically when the shell signals a new prompt
@@ -164,7 +169,9 @@ from the launcher. Drag the divider to resize or double-click it to center.
 Click inside a workspace to send keyboard input there. Narrow windows stack
 the panes. **Focus** hides the sidebar and other pane. Choose **Exit focus**
 in the window bar to return. **Global Compass** shows the tracked projects,
-timeline and briefs from a connected Cellix editor on each machine. Select
+timeline and briefs from a connected Cellix editor on each machine. The machine
+selector stays visible while reconnecting. Select a machine without a connected
+editor to browse its workspaces. Select
 **Manage** to change tracking. Press Escape or repeat the toolbar action to
 close a view.
 

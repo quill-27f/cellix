@@ -238,15 +238,7 @@ impl FolderPicker {
             return Err(INVALID.into());
         }
         b.directory = self.path.clone();
-        let name = if self.local() {
-            Path::new(&self.path).file_name().and_then(|n| n.to_str())
-        } else {
-            self.path.trim_end_matches('/').rsplit('/').next()
-        };
-        b.name = name
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or(&self.path)
-            .into();
+        b.name = crate::machines::folder_name(&b);
         b.validate()?;
         Ok(b)
     }

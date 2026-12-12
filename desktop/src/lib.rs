@@ -43,6 +43,43 @@ pub struct Bookmark {
     pub keepalive: Option<u8>,
 }
 
+/// A saved transport is independent of the folders opened over it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct Machine {
+    pub kind: Kind,
+    pub host: String,
+    pub name: String,
+}
+
+impl Machine {
+    pub fn from_draft(mut b: Bookmark) -> Result<Self, String> {
+        if !matches!(b.kind, Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand) {
+            return Err("Choose a remote machine.".into());
+        }
+        if b.name.trim().is_empty() {
+            b.name = b.host.clone();
+        }
+        b.directory = "~".into();
+        b.validate()?;
+        Ok(Self {
+            kind: b.kind,
+            host: b.host,
+            name: b.name,
+        })
+    }
+
+    pub fn entry(&self, space: &str) -> Bookmark {
+        Bookmark {
+            kind: self.kind,
+            host: self.host.clone(),
+            name: self.name.clone(),
+            space: space.into(),
+            directory: "~".into(),
+            keepalive: None,
+        }
+    }
+}
+
 pub fn cli(current: Option<&Path>) -> PathBuf {
     let name = if cfg!(windows) {
         "cellix.exe"
@@ -161,6 +198,8 @@ pub struct Library {
     pub disable_updates: bool,
     pub spaces: Vec<String>,
     pub bookmarks: Vec<Bookmark>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<Machine>,
     // Omit removed folders from passive CLI discovery without keeping another
     // copy of the user's project names and paths in the desktop profile.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -199,6 +238,17 @@ impl Library {
         }
         data.font = Some(data.font.unwrap_or(15.).clamp(10., 32.));
         Ok(data)
+    }
+
+    pub fn machine_index(&self, b: &Bookmark) -> Option<usize> {
+        self.machines
+            .iter()
+            .position(|m| m.kind == b.kind && m.host == b.host)
+    }
+
+    pub fn machine_label<'a>(&'a self, b: &'a Bookmark) -> &'a str {
+        self.machine_index(b)
+            .map_or_else(|| b.destination(), |i| self.machines[i].name.as_str())
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
