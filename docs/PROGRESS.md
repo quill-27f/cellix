@@ -7680,3 +7680,13 @@ asked. Unverified: the person's own session in a real Ghostty.
 ## 2026-12-11: Release 0.33.4
 
 The false "needs you" and the raw-command notification, released at once as the person asked.
+
+## 2026-12-12: Manage harness changes the next role launch in Agents
+
+Team saved its pick, but Agents and the + menu kept reading the original role file.
+Both now use the installed pick and follow the approved workflow's lead when it moves.
+The rendered App test changes Reviewer with a live session, checks the marks and lead
+summary, reopens Agents and checks the new program and prompt. The first test draft
+toggled Agents closed before its final click, so it now closes and reopens the pane.
+Seven headless scenes captured. The cell PNG was blank, so I checked its text.
+Next, check the change with live providers in a real terminal.

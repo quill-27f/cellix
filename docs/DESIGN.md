@@ -5233,7 +5233,9 @@ approved workflow's roles, the lead first, then the project's, the person's and 
 ones but the Harness Architect; a stage the lead's own helpers run isn't a tab and isn't
 listed. Each row is a checkbox (the workflow's roles ticked), what the role does, and the agent
 it opens in: Claude Code or Codex, as installed, picked beside it and kept machine-wide in
-`team_agents`, first from the role file's `agent:`. The lead's row shows the agent that leads:
+`team_agents`, first from the role file's `agent:`. The Agents pane and its + menu use the same installed
+pick for the role's mark and next launch. Changing the pick leaves role files and running
+sessions alone. The lead's row in both places follows the approved harness's lead:
 moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
 the lead through the broker as Approve starts it (`lead_start::request`, again after one that
 ended), the others with `start_role` and their files' words. A role already open says it's

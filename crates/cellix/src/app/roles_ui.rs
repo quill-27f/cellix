@@ -22,7 +22,37 @@ impl App {
     /// Reads the roles again: the project's, the person's and Cellix's own.
     pub(super) fn refresh_roles(&mut self) {
         let personal = self.personal_roles();
-        self.agents.roles = roles::find(self.workspace.root(), personal.as_deref());
+        let root = self.workspace.root();
+        let mut roles = roles::find(root, personal.as_deref());
+        // These are launch choices. Leave the files and the programs of live tabs alone.
+        let installed = self.agents.installed_agents();
+        for role in &mut roles {
+            if let Some(pick) = self.settings.team_agents.get(&role.stem)
+                && installed.iter().any(|o| !o.custom && o.program == *pick)
+            {
+                role.agent = Some(pick.clone());
+            }
+        }
+        #[cfg(unix)]
+        {
+            // Moving the lead changes the record, never the role file written at approval.
+            self.agents.harness = crate::harness_revisions::summary(root).map(|s| {
+                if let (Some(stem), Some(lead)) = (&s.lead_stem, &s.lead)
+                    && let Some(role) = roles
+                        .iter_mut()
+                        .find(|r| r.source == Source::Project && r.stem == *stem)
+                {
+                    role.agent = Some(lead.clone());
+                }
+                crate::agents::Harness {
+                    workflow: s.workflow,
+                    paused: s.paused,
+                    lead: s.lead,
+                    revision: s.revision,
+                }
+            });
+        }
+        self.agents.roles = roles;
     }
 
     /// A press on a role's row: its agent starts with the role's prompt, as from the + menu.
@@ -174,20 +204,6 @@ impl App {
                 self.say(format!("Copied the role to {place}"));
             }
             Err(e) => self.say(format!("Could not copy the role: {e}")),
-        }
-    }
-
-    /// Reads whether the project has an approved harness, for the HARNESS group.
-    pub(super) fn refresh_harness(&mut self) {
-        #[cfg(unix)]
-        {
-            let summary = crate::harness_revisions::summary(self.workspace.root());
-            self.agents.harness = summary.map(|s| crate::agents::Harness {
-                workflow: s.workflow,
-                paused: s.paused,
-                lead: s.lead,
-                revision: s.revision,
-            });
         }
     }
 

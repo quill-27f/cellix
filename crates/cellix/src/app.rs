@@ -14219,7 +14219,6 @@ impl App {
             &self.side_path(),
         );
         self.refresh_roles();
-        self.refresh_harness();
         self.agents.scan(self.workspace.root());
     }
 

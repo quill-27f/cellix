@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// What the lead's file is called where the strategy names no workflow.
-const LEAD: &str = "lead";
+pub(super) const LEAD: &str = "lead";
 
 /// Writes the roles of the approved `revision` that `root` has no file for yet, and says
 /// which it wrote.
