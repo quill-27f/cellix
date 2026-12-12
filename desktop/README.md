@@ -98,6 +98,16 @@ Select a machine heading to see its open and saved workspaces. This computer
 also lists existing recent project folders and discoverable local sessions. macOS and Linux display the
 graphical Cellix interface. Windows ConPTY and ordinary shells use terminal cells.
 
+Click the terminal icon beside a machine to open a shell without choosing
+a folder. Click it again to return to the same shell. Vitrine prefers the
+guest console. On SSH and Linux connectors, the shell starts in the login
+directory. Type `exit` to close the terminal. Desktop leaves these shells
+out of session restore.
+
+Once a workspace is closed, click the trash icon on its saved row and
+choose **Remove**. This forgets the workspace in Desktop and keeps the
+project files on the machine. Use **+** to add it again.
+
 ## Window controls
 
 Drag the open area of the window bar to move Cellix. Double-click to maximize

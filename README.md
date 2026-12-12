@@ -54,7 +54,9 @@ another host. Select a machine to see its workspaces or **+** to choose a folder
 | [![Launcher with bookmarks and session restore](docs/images/desktop-launcher.png)](docs/images/desktop-launcher.png) | [![SSH profile and connection health](docs/images/desktop-profile.png)](docs/images/desktop-profile.png) |
 
 The gear beside a machine opens its Cellix preferences. The window gear controls Desktop.
-Select **Terminal** to dock a shell below the editor. Use **Split** to work in two projects
+Click the terminal icon beside a machine for a shell without a workspace.
+Use the trash icon on a closed workspace to remove it from Desktop and keep its files.
+Select **Terminal** in the window bar to dock a shell below the editor. Use **Split** to work in two projects
 at once, or **Focus** to give the current workspace the whole window.
 
 ![Running the Orchard project in the workspace terminal](docs/images/desktop-shell.png)

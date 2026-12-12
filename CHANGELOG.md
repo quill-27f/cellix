@@ -2,6 +2,14 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.34.5] - 2026-12-12
+
+### Changed
+- Open a terminal directly from a machine without creating a workspace.
+- Remove a saved workspace from the sidebar or workspace list. The folder and its files stay on the machine.
+- The window title centers when space allows. Toolbar icons in the editor match Desktop's size and spacing on wide screens.
+- Agent history and input panels adapt to light and dark themes even when a session replays its original background colors.
+
 ## [0.34.4] - 2026-12-12
 
 ### Changed

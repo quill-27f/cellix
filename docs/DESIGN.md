@@ -2006,21 +2006,13 @@ the user on 2026-11-15, who found everything too small; the Sizes board of the e
 design). Words are seven tenths of a row, 13 pt, where they were three fifths, 11 pt beside 14 pt
 code. Small words, a button's, a chip's and both bars', are nine tenths of that, and a section's
 heading four fifths. A page's words are the interface's, so they grew with it. An icon beside a
-name is 16 pt (`GLYPH`). An icon in a chip at the top right is 13 pt: VS Code's are 16 in a bar
-35 pt tall, this bar is one row, and a larger icon would stand against its chip, which keeps 3 px
-over and under the icon's box as VS Code's hover chips do. Every chip in a row of tabs, under
-the pointer on those icons, the sidebar's button, the + or a tab behind, and the count of tabs
-out of view, is one height (`measures::bar_chip`): on a row with room, 34 px of the terminal's
-line, kept at that height, which leaves 8 px over and under it in a row of 50, and so 8 px over
-the sheet's line under the row, and 4 px round a 13 pt icon; the icons' and the button's were a
-control's 39 px, 5 px over that line, beside the count's 35 (0.11.0's release check, m4; the
-8 px rule over the design's 20/28 chip, decided with the user). On a row the terminal's line
-tall, nine tenths of it. Making the two tab rows two rows
-tall, which would hold 16 pt, was weighed and left (2026-11-16, the user asking for the choice
-to be made): it costs a row of the file in each pane for 3 pt, in a window that has forty rows
-and inside Claude Code often fewer; at 13 pt the icons are the words' own size and read at a
-glance; and a terminal without pictures would spend the row on nothing or be laid out
-differently from one with them. A rail icon is 24 pt, on a rail five
+name is 16 pt (`GLYPH`). The top-right actions share Desktop's 16 pt icons and the terminal
+button uses the same framed prompt. At 160 columns and above, a graphical window with
+room for the tabs gives each action four columns, about 32 pt. Narrower panes retain
+the compact strip so the tabs stay usable. Badges follow the icon's upper right corner
+as the space between buttons changes. All hover chips in the tab row share one height
+(`measures::bar_chip`). The strip stays one row tall in both rendering modes.
+A rail icon is 24 pt, on a rail five
 columns wide with two rows from one icon to the next, either of which presses it; in cells the
 rail keeps its four columns. Code is the terminal's own size and didn't change. Words a sixth
 wider leave a name in the sidebar about five letters fewer before it's cut.

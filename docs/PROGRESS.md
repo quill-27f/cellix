@@ -7861,3 +7861,34 @@ single space and the cell renderer keeps its original column positions.
 All 563 tour scenes captured. The Compass review heading is fully painted,
 but its text grid shares columns with the evidence label. The fixture now
 checks the heading prefix, provenance and separate-task count together.
+
+## 0.34.5 — Agent panels, toolbars and saved workspaces
+
+Explicit prompt colors and their blank padding survived theme changes.
+Replaying both launch palettes now checks history, composer, dim and
+indexed text, ordinary shells and colored fills. The focused tour adds
+both restored panel colors. These are replay fixtures, not a live vendor
+session. Changed the old top-right size assertion from 13 to 16 pt to
+match Desktop. Wide controls use the same pitch and responsive hit areas.
+The title stays clear of the native buttons. A saved workspace can be
+removed and re-added without deleting its folder. Check persistence and
+late discovery, then verify the installed package on a restored session.
+
+The terminal button on a machine opens its shell without saving a workspace.
+The same shortcut is on saved launcher rows and in machine search. The
+local click test opens a real shell twice, checks reuse and exits with the
+original tab still selected. Remote tests inspect profile routing without
+contacting a server. A multi-window capture reached the shared GPU guard
+limit after three scenes. The guard saw no GPU reset. Check remaining
+windows separately with the original budget and allow resources to drain.
+All nine targeted tour scenes reviewed, including the two new panel
+replays. Individual Mac captures passed at the original limits. Desktop
+tests passed (81 including CLI smoke). The resize smoke test failed once
+on the settings shortcut and passed on subsequent runs. The visual check
+uses the app framebuffer, which omits native traffic lights.
+A subsequent machine capture hit the GPU budget during startup. The final
+action row is covered by a headless paint test at 396, 680 and 1080 points.
+All 82 Desktop checks passed. The old selected-icon test counted transparent
+parts of the icon box as ink. Widened the highlight for the larger glyph
+and retained the 8 px horizontal and 3 px vertical minimums against the
+actual painted strokes, with an explicit nonempty assertion.

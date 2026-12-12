@@ -3477,6 +3477,23 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-agents", [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
                         *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.5]], CODE_FILE,
           env={"PATH": f"{agents_bin}:{os.environ['PATH']}"})
+    # Replay old agent colours in a pane whose new theme is the opposite.
+    # Include the blanks on either side of the text, as in a restored composer.
+    for variant, background, panel, ink in [
+        ("dark", "22242b", "243;243;243", "228;229;239"),
+        ("light", "ffffff", "32;33;42", "45;46;53"),
+    ]:
+        replay = f"{scratch}/replay-{variant}"
+        os.makedirs(replay, exist_ok=True)
+        with open(f"{replay}/claude", "w") as f:
+            f.write("#!/bin/sh\nprintf 'Session restored\\n\\n"
+                    f"\\033[48;2;{panel}m  Earlier message             \\033[0m\\n\\n"
+                    f"\\033[48;2;{panel};38;2;{ink}m  Ask a follow-up             \\033[0m\\n'\n"
+                    "exec sleep 300\n")
+        os.chmod(f"{replay}/claude", 0o755)
+        shoot(f"14-agent-panel-{variant}", [*command("Open Claude Code", F1),
+              ["until", "Ask a follow-up"], ["wait", 0.4]], CODE_FILE,
+              env={"PATH": f"{replay}:{os.environ['PATH']}"}, background=background)
     # The + after the pane's tabs drops a menu of what it starts: Terminal, the agents (one
     # not installed dimmed), the roles, a new worktree. Pointed at, never pressed: a row
     # starts a real agent.

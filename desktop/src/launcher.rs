@@ -269,8 +269,10 @@ fn restore(ui: &mut Ui, colors: &Ink, previous: &[(Bookmark, Option<String>)]) -
 }
 
 enum Pick {
+    Terminal,
     Open,
     Edit,
+    Remove,
     None,
 }
 
@@ -285,8 +287,16 @@ fn project(
     let rect = tile(ui, 64.);
     let id = ui.scope_id().with((b.kind as u8, &b.host, &b.directory));
     let mut target = rect;
+    let removable = editable && state.is_none();
+    let terminal = removable && b.kind != Kind::Custom && rect.width() >= 350.;
     if editable {
-        target.max.x -= 38.;
+        target.max.x -= if terminal {
+            106.
+        } else if removable {
+            72.
+        } else {
+            38.
+        };
     }
     let r = action(
         ui,
@@ -347,7 +357,34 @@ fn project(
         return Pick::Open;
     }
     if editable {
-        let edit = Rect::from_center_size(rect.right_center() - vec2(17., 0.), vec2(32., 32.));
+        if removable && chrome::remove_button(ui, rect.right_center() - vec2(17., 0.), b) {
+            return Pick::Remove;
+        }
+        if terminal {
+            let at = rect.right_center() - vec2(51., 0.);
+            let tip = format!("Open terminal on {}", b.machine_key().1);
+            let resp = action(
+                ui,
+                Rect::from_center_size(at, vec2(32., 32.)),
+                id.with("terminal"),
+                &tip,
+            )
+            .on_hover_text(tip);
+            Icon::Prompt.draw(
+                p,
+                at,
+                16.,
+                if resp.hovered() {
+                    colors.accent
+                } else {
+                    colors.muted
+                },
+            );
+            if resp.clicked() {
+                return Pick::Terminal;
+            }
+        }
+        let edit = Rect::from_center_size(target.right_center() + vec2(21., 0.), vec2(32., 32.));
         let button = action(ui, edit, id.with("edit"), &format!("Edit {}", b.name))
             .on_hover_text("Edit bookmark");
         let ink = if button.hovered() || button.has_focus() {
@@ -436,6 +473,10 @@ impl Desktop {
             }
             for (i, b) in self.library.bookmarks.iter().enumerate() {
                 match project(ui, &colors, b, None, false, true) {
+                    Pick::Terminal => {
+                        self.open_terminal(b.clone());
+                        return;
+                    }
                     Pick::Open => {
                         self.open(b.clone(), None);
                         return;
@@ -444,6 +485,7 @@ impl Desktop {
                         self.edit(b.kind, Some(i));
                         return;
                     }
+                    Pick::Remove => self.removing = Some(b.clone()),
                     Pick::None => {}
                 }
             }
@@ -484,7 +526,12 @@ impl Desktop {
             ui.painter()
                 .galley(start + vec2(23., -galley.size().y * 0.5), galley, ink);
             if r.clicked() {
-                if kind == Kind::Local {
+                if kind == Kind::Shell {
+                    self.open_terminal(Bookmark {
+                        space: self.space.clone(),
+                        ..Default::default()
+                    });
+                } else if kind == Kind::Local {
                     self.add_workspace(None);
                 } else {
                     self.edit(kind, None);
@@ -528,6 +575,7 @@ impl Desktop {
             )
         });
         let mut go = None;
+        let mut terminal = None;
 
         Frame::new()
             .fill(colors.card)
@@ -588,7 +636,7 @@ impl Desktop {
                         list.push((b, None, Some(i)));
                     }
                 }
-                let running = self.running.entries(&self.space);
+                let running = self.running.entries(&self.space, &self.library);
                 for b in &running {
                     if !included(b) || !b.matches(&self.query) {
                         continue;
@@ -608,6 +656,7 @@ impl Desktop {
                         .chain(self.previous.iter().map(|(entry, _)| entry))
                     {
                         if included(b)
+                            && !(b.kind == Kind::Local && self.library.hidden_local(&b.directory))
                             && b.matches(&self.query)
                             && !list.iter().any(|(e, _, _)| e.same_target(b))
                         {
@@ -637,9 +686,11 @@ impl Desktop {
                         ui.scroll_to_rect(Rect::from_min_size(top, vec2(1., 64.)), None);
                     }
                     match pick {
+                        Pick::Terminal => terminal = Some(b.clone()),
                         Pick::Edit => go = Some((b.clone(), edit)),
                         Pick::Open => go = Some((b.clone(), None)),
                         Pick::None if enter && i == cursor => go = Some((b.clone(), None)),
+                        Pick::Remove => self.removing = Some(b.clone()),
                         Pick::None => {}
                     }
                 }
@@ -648,6 +699,10 @@ impl Desktop {
                 ui.add_space(4.);
             });
         ui.ctx().data_mut(|data| data.insert_temp(id, cursor));
+        if let Some(machine) = terminal {
+            self.open_terminal(machine);
+            return;
+        }
         if let Some((b, index)) = go {
             if index.is_some() {
                 self.edit(b.kind, index);
@@ -660,13 +715,32 @@ impl Desktop {
         }
         ui.add_space(20.);
         if let Some(machine) = scope {
-            if machine.kind != Kind::Custom
-                && ui
-                    .add(egui::Button::new("+  Add workspace").min_size(vec2(158., 34.)))
-                    .clicked()
-            {
-                self.add_workspace(Some(machine));
-            }
+            let folder = machine.kind != Kind::Custom;
+            let size = vec2(158., 34.);
+            let width = if folder {
+                size.x * 2. + ui.spacing().item_spacing.x
+            } else {
+                size.x
+            };
+            ui.allocate_ui_with_layout(
+                vec2(width, size.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if ui
+                        .add(egui::Button::new("Open terminal").min_size(size))
+                        .clicked()
+                    {
+                        self.open_terminal(machine.clone());
+                    }
+                    if folder
+                        && ui
+                            .add(egui::Button::new("+  Add workspace").min_size(size))
+                            .clicked()
+                    {
+                        self.add_workspace(Some(machine));
+                    }
+                },
+            );
             return;
         }
         if let Some(kind) = card_grid(ui, colors) {

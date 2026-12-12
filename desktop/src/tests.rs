@@ -613,3 +613,241 @@ fn exiting_the_dock_twice_keeps_the_same_live_editor_and_workspace() {
         assert_eq!(tab.client.identity(), Some(identity.as_str()));
     }
 }
+
+#[test]
+fn trash_in_sidebar_confirms_removal_and_keeps_project_files_and_open_tabs() {
+    use egui::{PointerButton, Pos2};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("profiles.json");
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    let folder = dir.path().join("Orchard");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("source"), "keep").unwrap();
+    let saved = Bookmark {
+        name: "Orchard".into(),
+        directory: folder.canonicalize().unwrap().display().to_string(),
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    let other = Bookmark {
+        name: "Remote".into(),
+        kind: Kind::Ssh,
+        host: "lab".into(),
+        ..saved.clone()
+    };
+    app.library.remember(saved.clone(), None).unwrap();
+    app.library.remember(other.clone(), None).unwrap();
+    app.open(other.clone(), Some("invalid".into()));
+    let paint = |app: &mut Desktop, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080., 720.))),
+            events,
+            ..Default::default()
+        };
+        headless(&ctx, input, |ui| app.draw(ui)).shapes
+    };
+    let click = |app: &mut Desktop, name: &str| {
+        paint(app, vec![]);
+        let pos = paint(app, vec![])
+            .into_iter()
+            .find_map(|s| match s.shape {
+                // The remove button is 25 points to the right of the saved status dot.
+                Shape::Circle(c)
+                    if name == "trash"
+                        && c.radius == 3.5
+                        && c.fill == Color32::from_rgb(133, 139, 152) =>
+                {
+                    Some(c.center + vec2(25., 0.))
+                }
+                Shape::Text(t) if t.galley.text() == name => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"));
+        paint(app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            paint(
+                app,
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    click(&mut app, "trash");
+    assert_eq!(app.removing.as_ref(), Some(&saved));
+    click(&mut app, "Cancel");
+    assert!(app.removing.is_none() && app.library.bookmarks.len() == 2);
+    click(&mut app, "trash");
+    click(&mut app, "Remove");
+    assert!(app.removing.is_none() && app.page == Page::Session);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].entry, other);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("source")).unwrap(),
+        "keep"
+    );
+    let mut reloaded = Desktop::load(path, &ctx).unwrap();
+    assert_eq!(reloaded.library.bookmarks, vec![other]);
+    reloaded.browse_machine(saved.clone(), &ctx);
+    reloaded.recents.push(saved.clone());
+    assert!(!frame(&mut reloaded, &ctx, None).contains("Orchard"));
+    reloaded.library.remember(saved, None).unwrap();
+    assert!(frame(&mut reloaded, &ctx, None).contains("Orchard"));
+}
+
+#[test]
+fn direct_machine_shell_ignores_project_and_never_bootstraps_cellix() {
+    for kind in [Kind::Ssh, Kind::Vitrine, Kind::RemoteCommand, Kind::Custom] {
+        let host = if matches!(kind, Kind::Custom | Kind::RemoteCommand) {
+            std::env::current_exe().unwrap().display().to_string()
+        } else {
+            "alice@lab".to_string()
+        };
+        let machine = Bookmark {
+            space: "Work".into(),
+            host: host.clone(),
+            kind,
+            directory: "~/must-not-run".into(),
+            ..Default::default()
+        };
+        let (entry, command) = login_terminal(machine.clone()).unwrap();
+        assert_eq!(entry.machine_key(), machine.machine_key());
+        assert!(entry.directory.is_empty() && standalone(&entry));
+        assert!(workspace_shell(&entry).is_none());
+        let login = r#"exec "${SHELL:-/bin/sh}" -l"#;
+        match command {
+            Profile::RemoteShell {
+                alias,
+                guest,
+                remote,
+                ..
+            } => {
+                assert_eq!(alias, host);
+                assert_eq!(guest, kind == Kind::Vitrine);
+                assert_eq!(remote, login);
+            }
+            Profile::Custom { executable, args } => {
+                assert_eq!(executable, PathBuf::from(host));
+                if kind == Kind::Custom {
+                    assert!(args.is_empty());
+                } else {
+                    assert_eq!(args, [login]);
+                }
+            }
+            _ => panic!("a terminal should not start a workspace"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn machine_terminal_button_opens_one_unsaved_shell_and_exit_returns_to_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            name: "Orchard".into(),
+            directory: dir.path().display().to_string(),
+            space: app.space.clone(),
+            ..Default::default()
+        },
+        Some("invalid".into()),
+    );
+    let paint = |app: &mut Desktop, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100., 720.))),
+            events,
+            ..Default::default()
+        };
+        headless(&ctx, input, |ui| app.draw(ui)).shapes
+    };
+    for _ in 0..2 {
+        paint(&mut app, vec![]);
+        let pos = paint(&mut app, vec![])
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Rect(r)
+                    if r.rect.size() == vec2(14., 12.)
+                        && r.rect.center().x < 230.
+                        && r.rect.center().y > 100. =>
+                {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .expect("machine terminal icon");
+        paint(&mut app, vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            paint(
+                &mut app,
+                vec![Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.current, 1);
+        assert_eq!(app.tabs[1].entry.kind, Kind::Shell);
+        assert!(app.library.bookmarks.is_empty() && app.picker.is_none());
+        app.save_changes();
+        assert_eq!(app.library.tabs.len(), 1);
+        assert_eq!(app.library.tabs[0].0.name, "Orchard");
+    }
+    app.tabs[1].client.send(b"exit\r".to_vec());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while app.tabs.len() > 1 {
+        app.tabs[1].tick(&ctx);
+        app.dismiss_finished_shells();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert_eq!(app.current, 0);
+    assert_eq!(app.tabs[0].entry.name, "Orchard");
+}
+
+#[test]
+fn machine_actions_are_aligned_and_visible_with_or_without_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.browse_machine(Bookmark::default(), &ctx);
+    for width in [396., 680., 1080.] {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 440.))),
+            ..Default::default()
+        };
+        let out = headless(&ctx, input, |ui| app.launcher(ui));
+        let button = |label| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        let rect = t.galley.rect.translate(t.pos.to_vec2());
+                        assert!(
+                            s.clip_rect.expand(1.).contains_rect(rect),
+                            "{label} {rect:?} {:?}",
+                            s.clip_rect
+                        );
+                        Some(rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let shell = button("Open terminal");
+        let add = button("+  Add workspace");
+        assert!((shell.center().y - add.center().y).abs() <= 1.);
+        assert!(shell.right() < add.left());
+        assert!(((shell.center().x + add.center().x) / 2. - width / 2.).abs() <= 2.);
+    }
+}

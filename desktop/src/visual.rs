@@ -73,7 +73,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.directory = "/srv/orchard".into();
         }
         "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus" | "dock"
-        | "details" | "close" | "machine" | "exit" => {
+        | "details" | "close" | "machine" | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -144,6 +144,7 @@ if __name__ == "__main__":
                 "compass" => app.page = Page::Compass,
                 "focus" => app.focus = true,
                 "close" => app.page = Page::Close,
+                "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
                 "machine" => app.browse_machine(app.tabs[0].entry.clone(), ctx),
                 "dock" | "split" | "exit" => {
@@ -205,7 +206,7 @@ if __name__ == "__main__":
         }
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
     }
-    if matches!(scene, "close" | "details") {
+    if matches!(scene, "close" | "details" | "remove") {
         // Glow reads the first presented frame. Measure the floating area
         // in a scratch context so that frame already contains the dialog.
         let scratch = Context::default();
@@ -219,7 +220,13 @@ if __name__ == "__main__":
                 )),
                 ..Default::default()
             },
-            |_| app.session_dialog(&scratch),
+            |_| {
+                if scene == "remove" {
+                    app.removal_dialog(&scratch);
+                } else {
+                    app.session_dialog(&scratch);
+                }
+            },
         );
         output.textures_delta.clear();
         let areas = scratch.memory(|m| m.areas().clone());

@@ -11,23 +11,84 @@ impl Desktop {
             Page::Notifications => self.notifications(ui),
             Page::Compass => self.compass(ui),
             Page::Close | Page::Diagnostics => {} // Drawn over the active session.
-            Page::Delete => {
-                ui.heading("Remove this bookmark?");
-                ui.label(&self.draft.name);
-                if ui.button("Remove bookmark").clicked() {
-                    self.library.bookmarks.remove(self.editing.take().unwrap());
-                    self.page = Page::Home;
-                }
-                if ui.button("Cancel").clicked() {
-                    self.page = Page::Edit;
-                }
-            }
             Page::Session => {}
         }
     }
 }
 
 impl Desktop {
+    pub(super) fn removal_dialog(&mut self, ctx: &Context) {
+        let Some(entry) = &self.removing else { return };
+        let id = egui::Id::unique("remove-workspace");
+        let answer = Modal::new(id)
+            .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+            .frame(Frame::popup(&ctx.global_style()).corner_radius(14).inner_margin(22))
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 76.).clamp(200.,420.));
+                ui.spacing_mut().interact_size.y = 32.;
+                ui.spacing_mut().item_spacing = vec2(9., 10.);
+                ui.heading("Remove workspace?");
+                ui.strong(&entry.name);
+                ui.weak(format!("{}  ·  {}", entry.destination(), entry.directory));
+                ui.label("This removes the workspace from Desktop. Files and running sessions stay intact.");
+                ui.separator();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let remove = RichText::new("Remove").color(ui.visuals().error_fg_color);
+                    if ui.button(remove).clicked() {
+                        Some(true)
+                    } else if ui.button("Cancel").clicked() {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                }).inner
+            });
+        let dismissed = answer.should_close();
+        if dismissed || answer.inner.is_some() {
+            let entry = self.removing.take().unwrap();
+            if !dismissed && answer.inner == Some(true) {
+                self.remove_workspace(&entry);
+            }
+            if self.page == Page::Session
+                && let Some(tab) = self.tabs.get_mut(self.current)
+            {
+                tab.active().focus_on_entry(true);
+            }
+        }
+    }
+
+    fn remove_workspace(&mut self, entry: &Bookmark) {
+        let Some(index) = self
+            .library
+            .bookmarks
+            .iter()
+            .position(|b| b.same_target(entry))
+        else {
+            return;
+        };
+        let mut next = self.library.clone();
+        next.forget(entry);
+        if let Err(e) = next.save(&self.path) {
+            self.error = format!("Could not remove workspace. {e}");
+            return;
+        }
+        self.saved = next.clone();
+        self.library = next;
+        self.previous.retain(|(b, _)| !b.same_target(entry));
+        self.recents.retain(|b| !b.same_target(entry));
+        if let Some(i) = self.editing {
+            if i == index {
+                self.editing = None;
+                if self.page == Page::Edit {
+                    self.back();
+                }
+            } else if i > index {
+                self.editing = Some(i - 1);
+            }
+        }
+    }
+
     pub(super) fn session_dialog(&mut self, ctx: &Context) {
         if self.tabs.get(self.current).is_none() {
             self.back();

@@ -253,10 +253,12 @@ impl Desktop {
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui| {
                 let guest = self.draft.kind == Kind::Vitrine;
-                if guest && primary(ui, "Open console") {
-                    let mut console = self.draft.clone();
-                    console.directory.clear();
-                    self.open(console, None);
+                if (guest && primary(ui, "Open console"))
+                    || (matches!(self.draft.kind, Kind::Ssh | Kind::RemoteCommand)
+                        && ui.button("Open terminal").clicked())
+                {
+                    self.open_terminal(self.draft.clone());
+                    return;
                 }
                 let open_workspace = if guest {
                     ui.add_enabled(
@@ -292,8 +294,10 @@ impl Desktop {
                 if ui.button("Cancel").clicked() {
                     self.back();
                 }
-                if self.editing.is_some() && ui.button("Remove").clicked() {
-                    self.page = Page::Delete;
+                if let Some(saved) = self.editing.and_then(|i| self.library.bookmarks.get(i))
+                    && ui.button("Remove workspace…").clicked()
+                {
+                    self.removing = Some(saved.clone());
                 }
             });
         });

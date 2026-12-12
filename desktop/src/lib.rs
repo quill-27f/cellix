@@ -161,6 +161,10 @@ pub struct Library {
     pub disable_updates: bool,
     pub spaces: Vec<String>,
     pub bookmarks: Vec<Bookmark>,
+    // Omit removed folders from passive CLI discovery without keeping another
+    // copy of the user's project names and paths in the desktop profile.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hidden_local: std::collections::BTreeSet<String>,
     pub theme: Theme,
     pub font: Option<f32>,
     pub restore: bool,
@@ -202,6 +206,35 @@ impl Library {
         Ok(())
     }
 
+    fn folder_key(path: &str) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(path.as_bytes()))
+    }
+
+    pub fn hidden_local(&self, path: &str) -> bool {
+        !self.hidden_local.is_empty() && self.hidden_local.contains(&Self::folder_key(path))
+    }
+
+    pub fn forget(&mut self, entry: &Bookmark) {
+        self.bookmarks.retain(|b| !b.same_target(entry));
+        if entry.kind == Kind::Local {
+            self.hidden_local.insert(Self::folder_key(&entry.directory));
+        }
+        // Keep the remaining launcher's restore selection and split stable.
+        if let Some(i) = self.tabs.iter().position(|(b, _)| b.same_target(entry)) {
+            self.tabs.remove(i);
+            let shift = |n: usize| n.saturating_sub(usize::from(n > i));
+            self.selected = shift(self.selected).min(self.tabs.len().saturating_sub(1));
+            self.split = self
+                .split
+                .filter(|pair| !pair.contains(&i))
+                .map(|pair| pair.map(shift));
+            if self.split.is_none() {
+                self.divider = None;
+            }
+        }
+    }
+
     pub fn remember(&mut self, entry: Bookmark, editing: Option<usize>) -> Result<(), String> {
         if self
             .bookmarks
@@ -210,6 +243,10 @@ impl Library {
             .any(|(i, b)| Some(i) != editing && b.same_target(&entry))
         {
             return Err("This destination is already bookmarked.".into());
+        }
+        if entry.kind == Kind::Local {
+            self.hidden_local
+                .remove(&Self::folder_key(&entry.directory));
         }
         if !self.spaces.contains(&entry.space) {
             self.spaces.push(entry.space.clone());

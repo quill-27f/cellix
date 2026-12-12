@@ -24,9 +24,10 @@ impl Running {
             .find(|s| b.kind == Kind::Local && s.path == b.directory)
             .map(|s| s.runtime.clone())
     }
-    pub(super) fn entries(&self, space: &str) -> Vec<Bookmark> {
+    pub(super) fn entries(&self, space: &str, library: &Library) -> Vec<Bookmark> {
         self.sessions
             .iter()
+            .filter(|s| !library.hidden_local(&s.path))
             .map(|session| Bookmark {
                 name: std::path::Path::new(&session.path)
                     .file_name()
@@ -68,7 +69,9 @@ impl Desktop {
         let mut picked = None;
         for session in &running.sessions {
             let matches = |b: &Bookmark| b.kind == Kind::Local && b.directory == session.path;
-            if self.tabs.iter().any(|t| matches(&t.entry)) {
+            if self.library.hidden_local(&session.path)
+                || self.tabs.iter().any(|t| matches(&t.entry))
+            {
                 continue;
             }
             let name = std::path::Path::new(&session.path)
@@ -293,4 +296,24 @@ mod local {
             assert_eq!(rows[0].runtime, Some("a".repeat(32)));
         }
     }
+}
+
+#[test]
+fn removing_a_workspace_hides_late_discovery_without_losing_reattachment() {
+    let entry = Bookmark {
+        directory: "/projects/Orchard".into(),
+        ..Default::default()
+    };
+    let mut library = Library::default();
+    library.remember(entry.clone(), None).unwrap();
+    library.forget(&entry);
+    let mut running = Running::start(&Context::default());
+    running.sessions.push(Session {
+        path: entry.directory.clone(),
+        runtime: Some("session".into()),
+    });
+    assert!(running.entries("Personal", &library).is_empty());
+    assert_eq!(running.find(&entry), Some(Some("session".into())));
+    library.remember(entry, None).unwrap();
+    assert_eq!(running.entries("Personal", &library).len(), 1);
 }

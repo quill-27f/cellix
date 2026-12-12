@@ -131,9 +131,51 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
     }
 }
 
+fn standalone(b: &Bookmark) -> bool {
+    matches!(b.kind, Kind::Shell | Kind::Custom)
+        || (b.kind != Kind::Local && b.directory.is_empty())
+}
+
+// Validate the transport before launching it. An empty directory on these
+// temporary remote tabs distinguishes a login shell from any project.
+fn login_terminal(mut entry: Bookmark) -> Result<(Bookmark, Profile), String> {
+    entry.name = "Terminal".into();
+    if matches!(entry.kind, Kind::Local | Kind::Shell) {
+        entry.kind = Kind::Shell;
+        entry.directory = directories::BaseDirs::new()
+            .ok_or("Cannot find the home directory.")?
+            .home_dir()
+            .display()
+            .to_string();
+        entry.host.clear();
+    } else {
+        entry.directory = "~".into();
+    }
+    entry.validate()?;
+    if entry.kind != Kind::Shell {
+        entry.directory.clear();
+    }
+    let login = r#"exec "${SHELL:-/bin/sh}" -l"#;
+    let profile = match entry.kind {
+        Kind::RemoteCommand => Profile::Custom {
+            executable: entry.host.clone().into(),
+            args: vec![login.into()],
+        },
+        Kind::Ssh | Kind::Vitrine => Profile::RemoteShell {
+            alias: entry.host.clone(),
+            guest: entry.kind == Kind::Vitrine,
+            keepalive: Some(entry.keepalive_seconds()),
+            remote: login.into(),
+        },
+        Kind::Shell | Kind::Custom => profile(&entry, Theme::Auto),
+        Kind::Local => unreachable!(),
+    };
+    Ok((entry, profile))
+}
+
 fn workspace_shell(b: &Bookmark) -> Option<Profile> {
     match b.kind {
-        Kind::Vitrine if b.directory.is_empty() => None,
+        _ if standalone(b) => None,
         Kind::Local => Some(Profile::Shell {
             executable: shell(),
             directory: b.directory.clone().into(),
@@ -215,7 +257,6 @@ enum Page {
     Search,
     Diagnostics,
     Close,
-    Delete,
 }
 
 struct Desktop {
@@ -238,6 +279,7 @@ struct Desktop {
     recents: Vec<Bookmark>,
     draft: Bookmark,
     editing: Option<usize>,
+    removing: Option<Bookmark>,
     query: String,
     picker: Option<folders::FolderPicker>,
     focus: bool,
@@ -278,6 +320,7 @@ impl Desktop {
             recents: Vec::new(),
             draft: Bookmark::default(),
             editing: None,
+            removing: None,
             query: String::new(),
             picker: None,
             focus: false,
@@ -334,10 +377,11 @@ impl Desktop {
     }
 
     fn save_changes(&mut self) {
-        if self.previous.is_empty() || !self.tabs.is_empty() {
+        if self.previous.is_empty() || self.tabs.iter().any(|t| !standalone(&t.entry)) {
             self.library.tabs = self
                 .tabs
                 .iter()
+                .filter(|t| !standalone(&t.entry))
                 .map(|t| {
                     (
                         t.entry.clone(),
@@ -349,8 +393,18 @@ impl Desktop {
                     )
                 })
                 .collect();
-            self.library.selected = self.current;
-            self.library.split = self.split.filter(|[a, b]| a != b);
+            let saved_index = |i: usize| {
+                let tab = self.tabs.get(i)?;
+                self.library
+                    .tabs
+                    .iter()
+                    .position(|(b, _)| b.same_target(&tab.entry))
+            };
+            self.library.selected = saved_index(self.current).unwrap_or_default();
+            self.library.split = self
+                .split
+                .filter(|[a, b]| a != b)
+                .and_then(|[a, b]| Some([saved_index(a)?, saved_index(b)?]));
             self.library.divider = self.library.split.map(|_| self.divider);
         }
         if self.library != self.saved {
@@ -386,6 +440,25 @@ impl Desktop {
         let id = id.or_else(|| self.running.find(&b).flatten());
         let client = Terminal::new(profile(&b, self.library.theme), id);
         self.previous.clear();
+        self.open_client(b, client);
+    }
+
+    fn open_terminal(&mut self, machine: Bookmark) {
+        let (entry, command) = match login_terminal(machine) {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.error = error;
+                return;
+            }
+        };
+        if let Some(i) = self.tabs.iter().position(|t| t.entry.same_target(&entry)) {
+            self.select(i);
+        } else {
+            self.open_client(entry, Terminal::new(command, None));
+        }
+    }
+
+    fn open_client(&mut self, b: Bookmark, client: Terminal) {
         self.tabs.push(Tab {
             entry: b,
             client,
@@ -535,7 +608,10 @@ impl Desktop {
             self.current,
             self.tabs.get(self.current).map(|t| t.in_shell),
         );
-        if self.picker.is_none() {
+        let removing = self.removing.is_some();
+        if removing {
+            self.removal_dialog(ui.ctx());
+        } else if self.picker.is_none() {
             self.shortcuts(ui.ctx());
         }
         if let Some(picker) = &mut self.picker {
@@ -559,7 +635,7 @@ impl Desktop {
         }
         // Split panes also read raw pointer presses to transfer terminal focus.
         // They must not receive the click that confirms or dismisses a modal.
-        let pointer = modal.then(|| {
+        let pointer = (modal || removing).then(|| {
             ui.disable();
             ui.set_opacity(1.);
             ui.ctx().input_mut(|input| {
@@ -707,6 +783,7 @@ impl eframe::App for Desktop {
         if !self.tabs.is_empty() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.picker = None;
+            self.removing = None;
             self.ask_close(closing::Scope::Window);
         }
         for tab in &mut self.tabs {

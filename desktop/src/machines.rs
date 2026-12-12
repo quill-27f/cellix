@@ -53,6 +53,8 @@ impl Desktop {
                 .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
             {
                 self.recents = recent(&cache, &self.space);
+                self.recents
+                    .retain(|b| !self.library.hidden_local(&b.directory));
             }
             self.running = discovery::Running::start(ctx);
         }

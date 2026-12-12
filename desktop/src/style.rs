@@ -57,6 +57,7 @@ pub fn install(ctx: &Context) {
             v.panel_fill = color(0x17191e, 0xf6f7fb);
             v.window_fill = color(0x22242b, 0xffffff);
             v.extreme_bg_color = color(0x13151a, 0xffffff);
+            v.error_fg_color = color(0xff9a92, 0xa62c2f);
             v.hyperlink_color = accent;
             v.selection.bg_fill = color(0x403752, 0xe3daf8);
             v.selection.stroke = Stroke::new(1.5, accent);

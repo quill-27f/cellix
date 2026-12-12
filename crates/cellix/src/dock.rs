@@ -164,13 +164,11 @@ const CLOSE_INK: f32 = 5.6 / 24.0;
 const MAXIMIZE_INK: f32 = 2.1 / 24.0;
 /// The button that closes the pane.
 const HIDE_WIDTH: u16 = 3;
-/// Rows tall each icon at the top right is: the pane's buttons and the icons beside them.
-/// 13 pt where a row is 18.5 pt. VS Code's are 16 pt in a bar 35 pt tall; this bar is a row,
-/// and more than this would stand against its chip.
-pub const ACTION_ICON: f32 = cellix_render::SMALL_GLYPH;
+/// Toolbar actions share Desktop's 16pt box. Small inline marks stay at text size.
+pub const ACTION_ICON: f32 = cellix_render::GLYPH;
 /// The chip behind one of them that's showing or hovered, in columns and rows: as tall as a
 /// button, with the icon's box 8 px inside it at the sides.
-pub const ACTION_PILL: (f32, f32) = (2.5, 0.89);
+pub const ACTION_PILL: (f32, f32) = (2.75, 0.89);
 /// The hover chip of the button that hides the pane, and of the one that shows it: as tall
 /// and round as the icons' chips, narrower, so a column stays clear between it and the
 /// sheet's edge.
@@ -2275,7 +2273,7 @@ impl Session {
             && content.mode.contains(TermMode::SHOW_CURSOR)
             && cursor.shape != CursorShape::Hidden
             && offset == 0;
-        let agent = self.agent() || self.agent_session.is_some();
+        let agent = self.agent() || self.agent_session.is_some() || self.agent_in_front().is_some();
         let mut shades = std::collections::HashMap::new();
         for indexed in content.display_iter {
             let (point, cell) = (indexed.point, indexed.cell);
@@ -2288,27 +2286,34 @@ impl Session {
             }
             let mut fg = self.color(cell.fg, theme, theme.text.fg);
             let mut bg = self.color(cell.bg, theme, ground);
-            // Agents can keep old truecolour text across a live theme change.
-            // Preserve explicit colour pairs, graphics, and ordinary shell output.
-            if agent
-                && cell.c != ' '
-                && matches!(cell.bg, Color::Named(NamedColor::Background))
-                && matches!(cell.fg, Color::Spec(_) | Color::Indexed(16..))
-                && !cell.flags.intersects(Flags::HIDDEN | Flags::INVERSE)
-            {
-                fg = *shades.entry(fg).or_insert_with(|| {
-                    if crate::theme::contrast(fg, ground) < 3.0 {
-                        crate::theme::readable(fg, ground, 4.5)
-                    } else {
-                        fg
-                    }
-                });
+            // On restore an agent may repaint a whole prompt in its launch
+            // palette. Reinterpret neutral panel runs at draw time, including
+            // their padding. Keep single-cell swatches and saturated fills.
+            let adapt = agent && !cell.flags.intersects(Flags::HIDDEN | Flags::INVERSE);
+            let default_bg = matches!(cell.bg, Color::Named(NamedColor::Background));
+            let panel = adapt
+                && matches!(cell.bg, Color::Spec(_) | Color::Indexed(16..))
+                && stale_panel(bg, theme.is_light())
+                && {
+                    let row = &self.term.grid()[point.line];
+                    let col = point.column.0;
+                    (col > 0 && row[Column(col - 1)].bg == cell.bg)
+                        || (col + 1 < self.term.columns() && row[Column(col + 1)].bg == cell.bg)
+                        || cell.fg == Color::Named(NamedColor::Foreground)
+                };
+            if panel {
+                bg = theme.row_hover;
             }
             if cell.flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
             }
             if cell.flags.contains(Flags::DIM) {
                 fg = theme.gutter.fg;
+            }
+            if adapt && cell.c != ' ' && (default_bg || panel) && fg != theme.text.fg {
+                fg = *shades
+                    .entry((fg, bg))
+                    .or_insert_with(|| crate::theme::readable(fg, bg, 4.5));
             }
             if picked(x, y) {
                 bg = theme.selection;
@@ -2429,6 +2434,14 @@ impl Drop for Session {
             self.stop();
         }
     }
+}
+
+// Chat surfaces are nearly neutral, including the slightly blue tinted
+// backgrounds of Claude Code. Never transform a colored diff or badge here.
+fn stale_panel(Rgb(r, g, b): Rgb, light: bool) -> bool {
+    let low = r.min(g).min(b);
+    let high = r.max(g).max(b);
+    high - low <= 32 && if light { high <= 100 } else { low >= 175 }
 }
 
 fn palette_of(theme: &Theme) -> &'static [Rgb; 16] {
@@ -4364,7 +4377,11 @@ impl Dock {
         let on_it = hover.is_some_and(|h| button.contains(h.0, h.1));
         // Out of room, the + gives way: the icons at the top right start the same things.
         let plus_shows = self.plus_shows(area);
-        let font = cellix_render::Font::default();
+        // The plus sign has less ink than a capital. Match the nearby controls.
+        let font = cellix_render::Font {
+            size: 125,
+            ..Default::default()
+        };
         let plus_wide = measure.width("+", font);
         let maximize = self.maximize_button(area);
         // With the button that maximizes the pane right after it, the + stands in the middle
@@ -4398,7 +4415,7 @@ impl Dock {
         };
         if plus_shows {
             let at = middle - plus_wide / 2.0;
-            grid.label_at(at, plus + 1, area.y, "+", style, area.right(), 100);
+            grid.label_at(at, plus + 1, area.y, "+", style, area.right(), font.size);
         }
         // Maximized, it stands on the chip a selected icon has, so it's plain how to get back.
         // In a short row it keeps its place at the end of the pane's part of it, where it
@@ -5313,6 +5330,50 @@ mod tests {
         assert_eq!(indexed(16, &DARK), Rgb(0, 0, 0));
         assert_eq!(indexed(231, &DARK), Rgb(255, 255, 255));
         assert_eq!(indexed(232, &DARK), Rgb(8, 8, 8));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn restored_agent_panels_follow_both_themes_without_rewriting_the_pty() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r"printf '\033[48;2;249;249;249m  status?  \033[0m\r\n\033[48;2;243;243;243;38;2;150;155;171m  Ask Codex  \033[0m\r\n\033[48;5;235;38;5;240m  Claude  \033[0m\r\n\033[48;2;22;33;49m  \033[2mClaude  \033[0m\r\n\033[48;2;190;30;20mDIFF\033[0m'; sleep 5";
+        let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
+        let mut session =
+            Session::start("Test", &argv, &[], dir.path(), (80, 24), (10, 20)).unwrap();
+        let light = Theme::named(Some("light"));
+        let dark = Theme::default();
+        let area = Rect::new(0, 0, 80, 24);
+        let mut grid = Grid::new(80, 24, light.text);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            session.poll(&light);
+            session.draw(&mut grid, area, &light, false);
+            if grid.row_text(4).contains("DIFF") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        session.agent_session = Some("restored".to_string());
+        for theme in [&light, &dark, &light, &dark] {
+            session.draw(&mut grid, area, theme, false);
+            let rows = if theme.is_light() { 2..4 } else { 0..2 };
+            for y in rows {
+                for x in 0..10 {
+                    let style = grid.cell(x, y).style;
+                    assert_eq!(style.bg, theme.row_hover);
+                    if (2..8).contains(&x) {
+                        assert!(crate::theme::contrast(style.fg, style.bg) >= 4.5);
+                    }
+                }
+            }
+            assert_eq!(grid.cell(0, 4).style.bg, Rgb(190, 30, 20));
+        }
+        session.shell = true;
+        session.agent_session = None;
+        session.draw(&mut grid, area, &dark, false);
+        assert_eq!(grid.cell(0, 0).style.bg, Rgb(249, 249, 249));
+        session.stop();
     }
 
     #[test]

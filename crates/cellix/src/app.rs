@@ -5687,8 +5687,6 @@ impl App {
         if self.docked() {
             return self.docked_actions();
         }
-        // The same place whatever's open, so a second click finds the same icon.
-        let wide = ACTION_SPANS.iter().sum::<u16>() + PANE_CLOSE + ACTION_MARGIN + ACTION_END;
         // With the pane at the left, the icons stand over the file's tabs.
         let pane = self
             .dock_area()
@@ -5696,17 +5694,23 @@ impl App {
         let least = pane.map_or(self.main_area().x + FILE_TABS_ROOM, |pane| {
             pane.x + PANE_TABS_ROOM
         });
+        // Match Desktop's 32pt action pitch on wide graphical windows. Keep
+        // room for the first tab and its controls even after a manual split.
+        let tail = PANE_CLOSE + ACTION_MARGIN + ACTION_END;
+        let roomy = [4; PANE_ACTIONS.len()];
+        let spans = if !self.measure.in_cells()
+            && self.size.0 >= 160
+            && self.size.0.saturating_sub(least) >= roomy.iter().sum::<u16>() + tail + 16
+        {
+            roomy
+        } else {
+            ACTION_SPANS
+        };
+        let wide = spans.iter().sum::<u16>() + tail;
         let Some(start) = self.size.0.checked_sub(wide).filter(|x| *x >= least) else {
             return Vec::new();
         };
-        let cell = |i: usize| {
-            Rect::new(
-                start + ACTION_SPANS[..i].iter().sum::<u16>(),
-                0,
-                ACTION_SPANS[i],
-                1,
-            )
-        };
+        let cell = |i: usize| Rect::new(start + spans[..i].iter().sum::<u16>(), 0, spans[i], 1);
         let actions = PANE_ACTIONS.iter().enumerate();
         actions
             .map(|(i, (icon, command, name))| (cell(i), *icon, *command, *name))
@@ -5972,7 +5976,9 @@ impl App {
                 _ => false,
             };
             if waiting {
-                let dot = Bounds::cells(cell.right() as f32 - 1.2, cell.y as f32 + 0.1, 0.8, 0.4);
+                // Anchor the badge to the icon's shoulder, independent of hit width.
+                let middle = cell.x as f32 + cell.w as f32 / 2.0;
+                let dot = Bounds::cells(middle + 0.3, cell.y as f32 + 0.07, 0.7, 0.35);
                 grid.panel(dot, 22, Some(theme.attention), None);
             }
         }
@@ -42803,16 +42809,30 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 continue;
             }
             let chip = around(inner).unwrap_or_else(|| panic!("{which:?} has no chip"));
-            let air = [
-                (inner.x - chip.x) * 17 / 64,
-                (chip.x + chip.w - inner.x - inner.w) * 17 / 64,
-                (inner.y - chip.y) * 36 / 64,
-                (chip.y + chip.h - inner.y - inner.h) * 36 / 64,
-            ];
-            // The icon's box, rounded down: its strokes stand two or three pixels further in
-            // still. At the top right the bar is one row, and an icon of 13 pt in it has
-            // what VS Code leaves inside its own hover chips: 3 px over and under the box,
-            // and 8 at the sides.
+            // The 16 pt SVG view box includes clear space. Check the actual
+            // strokes against all four chip edges at the tour's pixel scale.
+            let mut air = [i32::MAX; 4];
+            for y in 0..128 {
+                for x in 0..128 {
+                    let u = (x as f32 + 0.5) / 128.;
+                    let v = (y as f32 + 0.5) / 128.;
+                    if !cellix_render::inked(which, u, v) {
+                        continue;
+                    }
+                    let px = (inner.x - chip.x) as f32 + u * inner.w as f32;
+                    let py = (inner.y - chip.y) as f32 + v * inner.h as f32;
+                    let gaps = [
+                        px * 17.,
+                        (chip.w as f32 - px) * 17.,
+                        py * 36.,
+                        (chip.h as f32 - py) * 36.,
+                    ];
+                    for (edge, gap) in air.iter_mut().zip(gaps) {
+                        *edge = (*edge).min((gap / 64.).floor() as i32);
+                    }
+                }
+            }
+            assert!(air[0] < i32::MAX, "missing icon strokes");
             let least = [8, 8, 3, 3];
             assert!(
                 air.iter().zip(least).all(|(a, least)| *a >= least),
@@ -44319,10 +44339,30 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         tall as f32 / cellix_render::UNIT as f32 * 18.5
     }
 
-    /// Icons are the sizes VS Code's are: 16 pt beside a name and among the views, which
-    /// run across the top of the sidebar in a row of their own, and 13 pt at the top right,
-    /// which is what a bar one row tall holds with a chip round each. The rail's were 24 pt
-    /// while there was one where icons are painted.
+    #[test]
+    fn wide_graphical_pane_actions_share_the_desktop_pitch_and_hit_area() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (192, 44));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(16, 37)));
+        let spots = action_spots(&app);
+        assert_eq!(spots.len(), PANE_ACTIONS.len());
+        assert!(spots.iter().all(|cell| cell.w == 4));
+        for (cell, _, command, _) in app.pane_actions() {
+            for x in cell.x..cell.right() {
+                assert_eq!(app.action_at(x, cell.y), Some(command));
+            }
+        }
+        app.run(Command::ListAgents);
+        assert_eq!(action_spots(&app), spots);
+        app.dock.width = Some(42);
+        app.handle(Event::Resize(192, 43));
+        assert_eq!(
+            action_spots(&app).iter().map(|r| r.w).collect::<Vec<_>>(),
+            ACTION_SPANS
+        );
+    }
+
+    /// The top-right tools share the same 16pt icon box as Desktop and the views.
     #[test]
     fn icons_are_the_sizes_vs_code_has() {
         let (dir, _) = project();
@@ -44339,7 +44379,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         for (icon, ..) in PANE_ACTIONS {
             let at_the_top_right = icon_points(&app, icon, false);
             assert!(
-                near(at_the_top_right, 13.0),
+                near(at_the_top_right, 16.0),
                 "{icon:?}: {at_the_top_right} pt"
             );
         }

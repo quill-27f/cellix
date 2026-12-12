@@ -135,9 +135,42 @@ fn accent(ui: &Ui) -> Color32 {
     }
 }
 
+pub(super) fn remove_button(ui: &Ui, center: Pos2, entry: &Bookmark) -> bool {
+    let area = Rect::from_center_size(center, vec2(28., 30.));
+    let id = ui
+        .scope_id()
+        .with(("remove-workspace", entry.machine_key(), &entry.directory));
+    let label = format!("Remove {} from Desktop", entry.name);
+    let response = ui
+        .interact(area, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    let p = ui.painter();
+    let ink = if response.hovered() || response.has_focus() {
+        let color = ui.visuals().error_fg_color;
+        p.rect_filled(area, 6., color.gamma_multiply(0.1));
+        color
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let pen = Stroke::new(1.35, ink);
+    let at = |x, y| center + vec2(x, y);
+    p.line_segment([at(-6., -4.), at(6., -4.)], pen);
+    p.line_segment([at(-2., -6.), at(2., -6.)], pen);
+    p.line(
+        vec![at(-4.5, -4.), at(-4., 6.), at(4., 6.), at(4.5, -4.)],
+        pen,
+    );
+    for x in [-1.4, 1.4] {
+        p.line_segment([at(x, -1.7), at(x, 3.8)], pen);
+    }
+    response.clicked()
+}
+
 fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip));
     if selected {
         if ui.visuals().dark_mode {
             ui.painter()
@@ -172,7 +205,7 @@ fn action(ui: &mut Ui, icon: Icon, label: &str, tip: &str, selected: bool) -> eg
     };
     let text = ui
         .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(12.5), ink);
+        .layout_no_wrap(label.to_string(), FontId::proportional(13.), ink);
     let width = if label.is_empty() {
         30.
     } else {
@@ -207,6 +240,61 @@ fn caption(ui: &Ui, rect: Rect, offset: egui::Vec2, text: &str, size: f32, ink: 
     )
 }
 
+// AppKit centers its traffic lights 16 points from the top. Leave the same
+// space beyond the last action as around the native controls.
+fn title_bar(ui: &Ui, id: &'static str, fill: Color32) -> egui::Panel {
+    let mac = ui.ctx().os().is_mac();
+    let mut inset = egui::Margin::symmetric(6, if mac { 1 } else { 3 });
+    if mac {
+        inset.right = 16;
+    }
+    egui::Panel::top(id)
+        .resizable(false)
+        .exact_size(if mac { 32. } else { 36. })
+        .frame(egui::Frame::NONE.fill(fill).inner_margin(inset))
+}
+
+fn divider(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(12., 18.), Sense::hover());
+    ui.painter().vline(
+        r.center().x,
+        r.y_range(),
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
+}
+
+// Center on the window, not the uneven gap between the traffic lights
+// and the actions. On smaller screens the title moves clear of the buttons.
+fn workspace_title(ui: &Ui, r: Rect, host: &str, name: &str) {
+    let bounds = r.shrink2(vec2(8., 0.));
+    if bounds.width() < 12. {
+        return;
+    }
+    let muted = ui.visuals().weak_text_color();
+    let ink = ui.visuals().text_color();
+    let p = ui.painter_at(bounds);
+    let label = |text: &str, color, width| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.into(), FontId::proportional(13.), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        p.layout_job(job)
+    };
+    let machine = (bounds.width() >= 150. && host != name)
+        .then(|| label(host, muted, (bounds.width() * 0.4).min(180.)));
+    let prefix = machine.as_ref().map_or(0., |m| m.size().x + 24.);
+    let title = label(name, ink, bounds.width() - prefix);
+    let width = prefix + title.size().x;
+    let x = (ui.ctx().content_rect().center().x - width / 2.)
+        .min(bounds.right() - width)
+        .max(bounds.left());
+    let y = bounds.center().y;
+    if let Some(machine) = machine {
+        p.galley(egui::pos2(x, y - machine.size().y / 2.), machine, muted);
+        draw(ui, egui::pos2(x + prefix - 12., y), Icon::Next, muted);
+    }
+    p.galley(egui::pos2(x + prefix, y - title.size().y / 2.), title, ink);
+}
+
 const SIDEBAR_BREAKPOINT: f32 = 780.;
 fn drawer_id() -> egui::Id {
     egui::Id::unique("workspace-drawer")
@@ -225,36 +313,28 @@ impl Desktop {
     }
 
     pub(super) fn focus_exit(&mut self, ui: &mut Ui) {
-        egui::Panel::top("focus-navigation")
-            .resizable(false)
-            .exact_size(36.)
-            .frame(
-                egui::Frame::NONE
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(6, 3)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    window::background(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        window::controls(ui);
-                        if action(
-                            ui,
-                            Icon::Focus,
-                            "Exit focus",
-                            "Exit focus · Command/Ctrl + Shift + F",
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.focus = false;
-                            if let Some(tab) = self.tabs.get_mut(self.current) {
-                                tab.active().focus_on_entry(true);
-                            }
+        title_bar(ui, "focus-navigation", ui.visuals().window_fill).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                window::background(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    window::controls(ui);
+                    if action(
+                        ui,
+                        Icon::Focus,
+                        "Exit focus",
+                        "Exit focus · Command/Ctrl + Shift + F",
+                        false,
+                    )
+                    .clicked()
+                    {
+                        self.focus = false;
+                        if let Some(tab) = self.tabs.get_mut(self.current) {
+                            tab.active().focus_on_entry(true);
                         }
-                    });
-                })
-            });
+                    }
+                });
+            })
+        });
     }
 
     pub(super) fn chrome(&mut self, ui: &mut Ui) {
@@ -272,15 +352,8 @@ impl Desktop {
         } else {
             Color32::from_rgb(245, 245, 249)
         };
-        egui::Panel::top("navigation")
-            .resizable(false)
-            .exact_size(36.)
+        title_bar(ui, "navigation", fill)
             .show_separator_line(!home)
-            .frame(
-                egui::Frame::NONE
-                    .fill(fill)
-                    .inner_margin(egui::Margin::symmetric(6, 3)),
-            )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 ui.horizontal_centered(|ui| {
@@ -368,6 +441,7 @@ impl Desktop {
                             }
                         }
                         if self.page == Page::Session {
+                            divider(ui);
                             self.session_toolbar(ui);
                         }
                     });
@@ -438,11 +512,8 @@ impl Desktop {
             self.toggle_split();
         }
         let tab = &mut self.tabs[self.current];
-        ui.separator();
-        if matches!(
-            tab.entry.kind,
-            Kind::Local | Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand
-        ) {
+        divider(ui);
+        if !standalone(&tab.entry) {
             let (icon, label) = if tab.in_shell {
                 (Icon::Code, "Cellix")
             } else {
@@ -482,27 +553,7 @@ impl Desktop {
             "{host} / {}\n{}",
             tab.entry.name, tab.entry.directory
         ));
-        let muted = ui.visuals().weak_text_color();
-        let mut start = 8.;
-        if r.width() > 155. {
-            let mut left = r;
-            left.set_width((r.width() * 0.46).min(180.));
-            start = caption(ui, left, vec2(start, 0.), host, 12.5, muted)
-                .right()
-                .min(left.right())
-                - r.left()
-                + 13.;
-            draw(ui, r.left_center() + vec2(start, 0.), Icon::Next, muted);
-            start += 12.;
-        }
-        caption(
-            ui,
-            r,
-            vec2(start, 0.),
-            &tab.entry.name,
-            13.5,
-            ui.visuals().text_color(),
-        );
+        workspace_title(ui, r, host, &tab.entry.name);
     }
 
     fn machine_editor(&self, machine: &Bookmark) -> Option<usize> {
@@ -609,7 +660,7 @@ impl Desktop {
                 .or_insert_with(Vec::new)
                 .push((t.entry.clone(), Some(i)));
         }
-        let running = self.running.entries(&self.space);
+        let running = self.running.entries(&self.space, &self.library);
         for b in self.library.bookmarks.iter().chain(&running) {
             if !groups
                 .get(&b.machine_key())
@@ -640,20 +691,12 @@ impl Desktop {
                         if local { Icon::Laptop } else { Icon::Server },
                         heading,
                     );
-                    let title = if local {
-                        let device = if cfg!(target_os = "macos") {
-                            "THIS MAC"
-                        } else {
-                            "THIS COMPUTER"
-                        };
-                        device.to_owned()
-                    } else if entries
-                        .iter()
-                        .any(|(_, index)| index.is_some_and(|i| self.tabs[i].client.live()))
-                    {
-                        format!("{host} · connected")
+                    let title = if local && cfg!(target_os = "macos") {
+                        "THIS MAC".to_owned()
+                    } else if local {
+                        "LOCAL".to_owned()
                     } else {
-                        host.clone()
+                        host.to_uppercase()
                     };
                     let mut header = r;
                     let default_machine = Bookmark {
@@ -716,6 +759,32 @@ impl Desktop {
                     if gear.clicked() {
                         self.machine_settings(machine, ui.ctx());
                     }
+                    let right = header.max;
+                    header.max.x -= 30.;
+                    let button = Rect::from_min_max(egui::pos2(header.max.x, r.top()), right);
+                    let tip = format!("Open terminal on {host}");
+                    let response = ui
+                        .interact(
+                            button,
+                            ui.scope_id()
+                                .with(("machine-terminal", machine.machine_key())),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(&tip);
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip)
+                    });
+                    if response.hovered() || response.has_focus() {
+                        ui.painter()
+                            .rect_filled(button, 6., accent(ui).gamma_multiply(0.12));
+                    }
+                    draw(ui, button.center(), Icon::Terminal, heading);
+                    if response.clicked() {
+                        egui::Popup::close_id(ui.ctx(), drawer_id());
+                        self.open_terminal(machine.clone());
+                        return;
+                    }
                     if let Some(first) = entries.iter().find_map(|(_, index)| *index) {
                         let right = header.max;
                         header.max.x -= 28.;
@@ -762,18 +831,27 @@ impl Desktop {
                     if open.clicked() {
                         self.browse_machine(machine.clone(), ui.ctx());
                     }
-                    caption(
-                        ui,
-                        header,
-                        vec2(30., 0.),
-                        &title.to_uppercase(),
-                        10.5,
+                    let title = if local && header.width() < 90. {
+                        "LOCAL"
+                    } else {
+                        &title
+                    };
+                    let mut label = egui::text::LayoutJob::simple_singleline(
+                        title.to_owned(),
+                        FontId::proportional(10.5),
+                        heading,
+                    );
+                    label.wrap =
+                        egui::text::TextWrapping::truncate_at_width((header.width() - 32.).max(1.));
+                    let galley = ui.painter().layout_job(label);
+                    ui.painter().galley(
+                        header.left_center() + vec2(30., -galley.size().y / 2.),
+                        galley,
                         heading,
                     );
                     for (b, index) in entries {
                         let active = index == Some(self.current) && self.page == Page::Session;
-                        let shell =
-                            index.is_some_and(|i| self.tabs[i].in_shell) || b.kind == Kind::Shell;
+                        let shell = index.is_some_and(|i| self.tabs[i].in_shell) || standalone(&b);
                         let (status, color) = if let Some(i) = index {
                             let terminal = self.tabs[i].active();
                             let status = terminal.label();
@@ -810,7 +888,13 @@ impl Desktop {
                             if active { accent(ui) } else { muted },
                         );
                         let mut text = r;
-                        text.max.x -= 23.;
+                        let removable = index.is_none()
+                            && self
+                                .library
+                                .bookmarks
+                                .iter()
+                                .any(|saved| saved.same_target(&b));
+                        text.max.x -= if removable { 51. } else { 23. };
                         caption(ui, text, vec2(34., -9.), &b.name, 13.5, ink);
                         caption(
                             ui,
@@ -824,9 +908,16 @@ impl Desktop {
                             11.5,
                             muted,
                         );
-                        ui.painter()
-                            .circle_filled(r.right_center() - vec2(13., 0.), 3.5, color);
-                        if response.clicked() {
+                        let status_x = if removable { 41. } else { 13. };
+                        ui.painter().circle_filled(
+                            r.right_center() - vec2(status_x, 0.),
+                            3.5,
+                            color,
+                        );
+                        if removable && remove_button(ui, r.right_center() - vec2(16., 0.), &b) {
+                            egui::Popup::close_id(ui.ctx(), drawer_id());
+                            self.removing = Some(b);
+                        } else if response.clicked() {
                             if let Some(i) = index {
                                 self.select(i);
                             } else {
@@ -1020,4 +1111,50 @@ exec cat > "$3/input"
     app.tabs[1].client.disconnect();
     app.machine_settings(&machine, &ctx);
     assert_eq!(app.current, 0);
+}
+
+#[test]
+fn mac_window_title_and_actions_share_the_native_controls_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            space: app.space.clone(),
+            name: "Orchard".into(),
+            directory: dir.path().display().to_string(),
+            ..Default::default()
+        },
+        None,
+    );
+    for width in [1280., 680.] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 480.))),
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| app.chrome(ui));
+        frame.textures_delta.clear();
+        let text = |name| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.y < 32. && t.galley.text() == name => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+        };
+        let title = text("Orchard").expect("visible workspace title");
+        assert!((title.center().y - 16.).abs() <= 1.);
+        if width > 1000. {
+            let group = title.union(text("Local").unwrap());
+            assert!((group.center().x - width / 2.).abs() <= 1.);
+        } else {
+            assert!(title.left() >= 150. && title.right() <= width - 260.);
+        }
+        let gear = frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.radius == 5.6 && c.center.y < 32. => Some(c.center),
+            _ => None,
+        });
+        assert_eq!(gear, Some(egui::pos2(width - 31., 16.)));
+    }
 }

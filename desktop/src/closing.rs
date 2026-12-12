@@ -251,7 +251,7 @@ impl Desktop {
             return;
         }
         for i in (0..self.tabs.len()).rev() {
-            if self.tabs[i].entry.kind != Kind::Shell || !self.tabs[i].client.exited_cleanly {
+            if !standalone(&self.tabs[i].entry) || !self.tabs[i].client.exited_cleanly {
                 continue;
             }
             self.tabs.remove(i);

@@ -352,7 +352,7 @@ fn half_stroke(icon: Icon) -> f32 {
         | Icon::Compass
         | Icon::Workspaces
         | Icon::ReplaceAll => 0.9,
-        Icon::Agents => 0.8,
+        Icon::Agents | Icon::Terminal => 1.05,
         Icon::AgentClaude => 1.3,
         Icon::AgentCodex
         | Icon::Program
@@ -865,11 +865,10 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         Icon::SymbolValue => {
             segment(p, (4.5, 9.0), (19.5, 9.0)).min(segment(p, (4.5, 15.0), (19.5, 15.0)))
         }
-        Icon::Terminal => path(p, &[(3.5, 6.0), (10.0, 12.0), (3.5, 18.0)]).min(segment(
-            p,
-            (12.5, 18.0),
-            (20.5, 18.0),
-        )),
+        // Desktop's 14 × 12 pt frame and prompt in a 16 pt box.
+        Icon::Terminal => rounded(p, (1.5, 3.0), (22.5, 21.0), 2.7)
+            .min(path(p, &[(6.0, 7.5), (10.5, 12.0), (6.0, 16.5)]))
+            .min(segment(p, (12.0, 16.5), (18.0, 16.5))),
         Icon::Panel => {
             rounded(p, (3.0, 3.0), (21.0, 21.0), 4.0).min(segment(p, (3.0, 15.0), (21.0, 15.0)))
         }
@@ -1193,6 +1192,14 @@ mod tests {
             assert_eq!(Piece::decode(&text), Some(piece));
         }
         assert_eq!(Piece::decode("a"), None);
+    }
+
+    #[test]
+    fn the_terminal_frame_and_prompt_are_distinct() {
+        let stroke = |x: f32, y: f32| inked(Icon::Terminal, x / 24.0, y / 24.0);
+        assert!(stroke(12., 3.) && stroke(22.5, 12.) && stroke(1.5, 12.) && stroke(12., 21.));
+        assert!(stroke(10.5, 12.) && stroke(16., 16.5));
+        assert!(!stroke(12., 6.) && !stroke(16., 19.));
     }
 
     #[test]

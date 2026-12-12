@@ -5245,7 +5245,7 @@
   {
     "id": "sizes-icons-vscode",
     "milestone": 14,
-    "title": "Icons are the sizes VS Code's are where a row is 18.5 pt: 16 pt beside a name, for every × and among the views across the top of the sidebar, and 13 pt at the top right, which is what a bar one row tall holds with a chip round each",
+    "title": "Desktop and Cellix use 16 pt action icons beside file names, for every ×, among the sidebar views and at the top right on an 18.5 pt reference line",
     "test": "icons_are_the_sizes_vs_code_has",
     "passes": true
   },
