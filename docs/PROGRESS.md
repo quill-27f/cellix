@@ -7680,3 +7680,13 @@ asked. Unverified: the person's own session in a real Ghostty.
 ## 2026-12-11: Release 0.33.4
 
 The false "needs you" and the raw-command notification, released at once as the person asked.
+
+## 2026-12-12: Interface size through 200% in a narrow Settings sheet
+
+Settings wraps its categories and puts choices below their titles when space runs short.
+Compact theme choices replace previews there. The same layout drives search, clicks and
+keyboard scrolling. Code and agent terminals use the UI's base font size within a column.
+Rail and footer icons follow the scaled line. The palette and saved-size tests now use the
+new 200% limit. The tour covers seven sizes at two widths, plus three panes at
+150% and 200% with the editor's code repeated in a stand-in terminal. Still unverified in
+Ismet's own terminal. Next, check the layout there with his agent running.

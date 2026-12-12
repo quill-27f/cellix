@@ -304,21 +304,11 @@ const STATUS_PAD: f32 = 0.6;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
-/// Rows tall the bell is on the terminal's own line, where its chip is short: about as tall
-/// as the status words' capitals.
-const BELL_ICON: f32 = 0.50;
-/// And on a row with room: the size the design gives an icon in the bar, half a row of its
-/// 28, which is near the branch's beside it. At the line's size the bell and the power mark
-/// looked like footnotes to the branch.
-const STATUS_ICON: f32 = 0.70;
-
-/// How tall the bell and the power mark are on rows of this measure, in rows of its words.
+/// Keep the same scaled line as other small icons. In a short status chip
+/// leave each edge a sixteenth of that line clear, including on fitted rows.
 fn status_icon(measure: &dyn Measure) -> f32 {
-    if crate::measures::roomy(measure) {
-        STATUS_ICON
-    } else {
-        BELL_ICON
-    }
+    let (top, bottom) = status_chip(measure);
+    cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
 }
 /// Columns the bell has in the bar before its count, which its chip fills.
 const BELL_WIDTH: u16 = 3;

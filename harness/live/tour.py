@@ -3513,6 +3513,37 @@ with tempfile.TemporaryDirectory() as made:
             json.dump({"interface_size": size}, f)
         light = {"background": "eff1f5"} if "light" in name else {}
         shoot(name, steps, file, cellix=True, expect=expect, **light)
+    for width, window in [("narrow", "108x72"), ("wide", "260x80")]:
+        for percent in (80, 90, 100, 110, 125, 150, 200):
+            os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+            with open(sized, "w") as f:
+                json.dump({"interface_size": percent}, f)
+            shoot(f"scale-{width}-{percent}", settings, CODE_FILE, size=window,
+                  cellix=True, expect="200%")
+    # Keep Explorer, the sheet and a real PTY visible together. Repeat the
+    # file's opening lines at the same indentation for a direct type comparison.
+    scale_bin = f"{scratch}/scale-bin"
+    os.makedirs(scale_bin, exist_ok=True)
+    with open(f"{scale_bin}/claude", "w") as f:
+        f.write("#!/bin/sh\ncat <<'SAMPLE'\n" + "\n".join(CODE.splitlines()[:8])
+                + "\n\nClaude Code (stand-in)\nSAMPLE\nexec sleep 300\n")
+    os.chmod(f"{scale_bin}/claude", 0o755)
+    for percent, window in [(150, "195x68"), (200, "254x76")]:
+        for sheet in ("editor", "settings"):
+            os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
+            with open(sized, "w") as f:
+                json.dump({"interface_size": percent}, f)
+            steps = [*command("Open Claude Code", F1), ["until", "stand-in"]]
+            if sheet == "settings":
+                steps.extend(command("Preferences: Open Settings"))
+                steps.append(["until", "200%"])
+            with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+                env = {"XDG_CACHE_HOME": cache, "PATH": f"{scale_bin}:{os.environ['PATH']}"}
+                try:
+                    shoot(f"scale-three-{sheet}-{percent}", steps, CODE_FILE, size=window,
+                          env=env, cellix=True, expect="stand-in")
+                finally:
+                    subprocess.run(["pkill", "-TERM", "-f", cache])
     # Settings' pages, by their names in the list at its left.
     EDITOR_PAGE = ["click", *ON("Editor")]
     shoot("16-settings-editor", [*settings, EDITOR_PAGE], CODE_FILE)

@@ -48,7 +48,7 @@ fn place(app: &App, control: Control) -> Rect {
         .unwrap_or_else(|| panic!("{control:?} is on the page"))
 }
 
-/// Appearance has Interface size under Row height, its six sizes in a row at the page's
+/// Appearance has Interface size under Row height, its seven sizes in a row at the page's
 /// right with 100% chosen until another is. A click on 125% chooses it, keeps it for the
 /// machine and hands it to the terminal loop once; the page then shows 125% chosen.
 #[test]
@@ -61,7 +61,7 @@ fn interface_size_is_chosen_on_appearance() {
         text.contains("Words, icons and code, larger or smaller than the terminal's."),
         "{text}"
     );
-    for size in ["80%", "90%", "100%", "110%", "125%", "150%"] {
+    for size in ["80%", "90%", "100%", "110%", "125%", "150%", "200%"] {
         assert!(text.contains(size), "{size} is offered:\n{text}");
     }
     let height = place(&app, Control::RowHeight("airy"));
@@ -111,12 +111,14 @@ fn the_palette_steps_the_interface_size() {
     app.run(Command::LargerInterface);
     assert_eq!(app.take_interface_size_change(), Some(150));
     app.run(Command::LargerInterface);
+    assert_eq!(app.take_interface_size_change(), Some(200));
+    app.run(Command::LargerInterface);
     assert_eq!(
         app.take_interface_size_change(),
         None,
-        "150% is the largest"
+        "200% is the largest"
     );
-    assert!(screen(&app).text().contains("150% is the largest"));
+    assert!(screen(&app).text().contains("200% is the largest"));
 
     app.run(Command::ResetInterfaceSize);
     assert_eq!(app.take_interface_size_change(), Some(100));
@@ -157,11 +159,12 @@ fn a_saved_interface_size_is_one_offered() {
     assert_eq!(interface_size_percent(None), 100);
     assert_eq!(interface_size_percent(Some(125)), 125);
     assert_eq!(interface_size_percent(Some(120)), 125, "the nearest");
-    assert_eq!(interface_size_percent(Some(400)), 150);
+    assert_eq!(interface_size_percent(Some(400)), 200);
     assert_eq!(interface_size_percent(Some(10)), 80);
     assert_eq!(interface_size_step(100, true), Some(110));
     assert_eq!(interface_size_step(100, false), Some(90));
-    assert_eq!(interface_size_step(150, true), None);
+    assert_eq!(interface_size_step(150, true), Some(200));
+    assert_eq!(interface_size_step(200, true), None);
     assert_eq!(interface_size_step(80, false), None);
     let dir = tempfile::tempdir().unwrap();
     let cellix = dir.path().join(".cellix");
@@ -169,4 +172,53 @@ fn a_saved_interface_size_is_one_offered() {
     fs::write(cellix.join("settings.json"), r#"{"interface_size": 125}"#).unwrap();
     let settings = crate::settings::Settings::load(dir.path());
     assert_eq!(settings.interface_size, Some(125));
+}
+
+#[test]
+fn interface_size_keeps_settings_inside_the_sheet() {
+    for width in [108, 260] {
+        let (_dir, mut app) = project();
+        app.run(Command::OpenSettings);
+        for size in crate::settings::INTERFACE_SIZES {
+            app.handle(Event::Resize(width * 100 / size, 7200 / size * 10 / 14));
+            let area = app.sheet_area();
+            let page = app.settings_page.as_ref().unwrap();
+            let text = screen(&app).text();
+            for label in [
+                "Appearance",
+                "Editor",
+                "Integrations",
+                "Keyboard",
+                "Dark",
+                "Light",
+                "Row height",
+                "Interface size",
+            ] {
+                assert!(
+                    text.contains(label),
+                    "{width} at {size}% lacks {label}\n{text}"
+                );
+            }
+            for (r, control) in page.controls(area) {
+                if r.h == 0 {
+                    continue;
+                }
+                assert!(
+                    r.x >= area.x && r.right() <= area.right() && r.bottom() <= area.bottom(),
+                    "{control:?} at {r:?} in {area:?}"
+                );
+                assert_eq!(page.control_at(area, r.x, r.y), Some(control.clone()));
+                assert_eq!(page.control_at(area, r.right() - 1, r.y), Some(control));
+            }
+            for percent in crate::settings::INTERFACE_SIZES {
+                let r = place(&app, Control::InterfaceSize(percent));
+                assert!(
+                    r.h > 0 && text.contains(&format!("{percent}%")),
+                    "{width} at {size}%\n{text}"
+                );
+                click(&mut app, r);
+                assert_eq!(app.take_interface_size_change(), Some(percent));
+            }
+        }
+    }
 }

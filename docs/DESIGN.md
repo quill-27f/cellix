@@ -1731,9 +1731,11 @@ is on.
 draws larger or smaller than the terminal's own size, as the terminal's zoom does, but for
 Cellix alone (asked for on 10 December 2026: "a size option in settings where I can increase
 and decrease the whole, text, icons, etc. of Cellix, something like zoom in from the terminal
-but Cellix specific"). Its choices are 80, 90, 100, 110, 125 and 150 per cent, a row of them
-at the page's right as Row height's are, with what it does on the row under them running the
-page's width: beside six choices it had a third of the page and was cut short. The palette has
+but Cellix specific"). Its choices are 80, 90, 100, 110, 125, 150 and 200 per cent.
+On a wide page they sit beside the title with the explanation underneath. Where space is
+short, the categories wrap above the filter, a theme selector replaces the preview cards,
+and choices use the full line under their title. The sizes can split across two lines.
+Search results use the same controls. The palette has
 **View: Larger Interface**, **Smaller Interface** and **Reset Interface Size**, which step
 through the same sizes and say where they stop. It's the machine's, `interface_size` in
 `~/.config/cellix/settings.json` (a workspace's own settings can set it too), and 100 unless
@@ -1741,12 +1743,11 @@ set; a number between the steps is read as the nearest of them.
 
 It's a cell of Cellix's own, the terminal's times the size (`Display::own_cell`): columns
 that many pixels wide and lines that many tall, which Row height's rows are then 1.4 or 1.2
-of. Everything takes its size from that cell already, as it does from the terminal's: code's
-letters fit a column, words, icons and controls take theirs from the line (`with_type_row`),
-and the grid holds as many columns and rows as the window has room for (`grid_size`), so a
-larger size shows less and a smaller one more, as a terminal's zoom does. Nothing in the
-interface knows the size. A choice lays the window out again at once, as a new row height
-does. What's at 100% is as it was.
+of. Code, agent terminal text and interface labels share the same base font size from
+the scaled line. Monospaced letters also have to fit a column. Box drawing keeps its full
+advance so lines join. Icons, including the bell, Settings and power, scale with the line.
+Row height gives the icons and letters extra space. The grid holds as many columns and
+rows as the window has room for (`grid_size`). Choosing a size lays the window out again.
 
 Rows already stood between the terminal's lines (see Row height). Columns now stand between
 its columns the same way: a band of a row starts so many pixels across, in the terminal's

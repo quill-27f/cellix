@@ -10600,7 +10600,7 @@
   {
     "id": "interface-size-setting",
     "milestone": 15,
-    "title": "Settings' Appearance has Interface size, 80% to 150%: a click chooses it for the machine and the window is laid out again at that size",
+    "title": "Settings' Appearance has Interface size, 80% to 200%: a click chooses it for the machine and the window is laid out again at that size",
     "test": "interface_size_is_chosen_on_appearance",
     "passes": true
   },

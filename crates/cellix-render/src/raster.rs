@@ -388,7 +388,15 @@ impl SoftwareRasterizer {
             return mask.clone();
         }
         let (width, height) = (self.cell.0 * 2, self.cell.1);
-        let mut buffer = Buffer::new(&mut self.fonts, self.metrics);
+        // Code and PTY text share the UI's em, limited by column width. Box
+        // drawing needs its full advance so adjacent edges still meet.
+        let mut metrics = self.metrics;
+        if !boxes(&key.symbol) {
+            metrics.font_size = metrics
+                .font_size
+                .min(text_pixels(self.type_row, Font::default()));
+        }
+        let mut buffer = Buffer::new(&mut self.fonts, metrics);
         buffer.set_size(Some(width as f32 * 2.0), Some(height as f32));
         // Asked for a monospaced Han glyph, the search stops at a font that only has blanks.
         // A wide glyph fills its two cells whatever font it's from.
@@ -1112,13 +1120,15 @@ fn draw_icon(
     stride: usize,
     left: usize,
     cell: (usize, usize),
+    line: usize,
     piece: Piece,
     fg: Rgb,
 ) {
     const SAMPLES: usize = 4;
     let (cw, ch) = cell;
     let (full_w, full_h) = (cw * piece.width as usize, ch * piece.height as usize);
-    let side = full_w.min(full_h) as f32 * 0.94;
+    // As for Paint::Icon, size from the scaled line and centre in the row.
+    let side = full_w.min(line * piece.height as usize) as f32 * 0.94;
     let (off_x, off_y) = ((full_w as f32 - side) / 2.0, (full_h as f32 - side) / 2.0);
     for y in 0..ch {
         for x in 0..cw {
@@ -1184,7 +1194,7 @@ impl Rasterizer for SoftwareRasterizer {
                 continue;
             }
             if let Some(piece) = Piece::decode(&cell.symbol) {
-                draw_icon(&mut rgb, width, i * cw, (cw, ch), piece, fg);
+                draw_icon(&mut rgb, width, i * cw, (cw, ch), self.type_row, piece, fg);
                 continue;
             }
             let key = GlyphKey {

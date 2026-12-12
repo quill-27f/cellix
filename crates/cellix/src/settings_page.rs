@@ -130,8 +130,8 @@ const INTERFACE_SIZE: (&str, &str) = (
     "Interface size",
     "Words, icons and code, larger or smaller than the terminal's.",
 );
-/// A size's choice is wide enough for "125%" with a column and a half either side.
-const SIZE_WIDTH: u16 = 7;
+/// A size's choice is wide enough for "125%" with a column either side.
+const SIZE_WIDTH: u16 = 6;
 const SIDE_PANE: (&str, &str) = (
     "Side pane",
     "Agents, terminals and comments at the window's left or right.",
@@ -161,6 +161,42 @@ const AUTO_SAVE_WIDTH: u16 = 14;
 const NAV_WIDTH: u16 = 20;
 /// Narrower than this, the sections run across the top instead.
 const SIDE_NAV: u16 = 76;
+const COMPACT_SAVING: u16 = ROW_HEIGHT_ROW - (CARDS_ROW + 3);
+const SIZE_TRACK_MIN: u16 = 5 * INTERFACE_SIZES.len() as u16;
+const COMPACT_WIDTH: u16 = SIZE_WIDTH * INTERFACE_SIZES.len() as u16 + 18;
+
+// A compact page replaces the preview cards with one track under a heading.
+fn compact(page: Rect) -> bool {
+    page.w < COMPACT_WIDTH
+}
+
+fn appearance_rows(page: Rect) -> u16 {
+    if compact(page) {
+        APPEARANCE_ROWS - COMPACT_SAVING
+    } else {
+        APPEARANCE_ROWS
+    }
+}
+
+fn appearance_part(page: Rect, y: u16, rows: u16) -> (u16, u16) {
+    if !compact(page) || y < CARDS_ROW {
+        return (y, rows);
+    }
+    let top = if y == CARDS_ROW {
+        y
+    } else {
+        y - COMPACT_SAVING
+    };
+    (
+        top,
+        if y == SIZE_ROW && page.w < SIZE_TRACK_MIN {
+            3
+        } else {
+            2
+        },
+    )
+}
+
 const MAX_WIDTH: u16 = 100;
 const CARD_WIDTH: u16 = 24;
 const CARD_HEIGHT: u16 = 8;
@@ -779,7 +815,12 @@ impl SettingsPage {
             if short && rows > 1 {
                 y += 1;
             }
-            if y + rows.min(2) > page.bottom() {
+            let needed = if matches!(row, Row::Size) && page.w < SIZE_TRACK_MIN {
+                3
+            } else {
+                rows.min(2)
+            };
+            if y + needed > page.bottom() {
                 break;
             }
             placed.push((row.clone(), y));
@@ -868,7 +909,63 @@ impl SettingsPage {
         crate::context::elide(name, room, measure)
     }
 
-    /// Appearance's switches, in the order the page has them.
+    /// The page and search results use the same tracks. If the title and
+    /// choices cannot share a line, give the choices the next line's width.
+    fn choices(&self, row: &Row, page: Rect, y: Option<u16>, spots: &mut Vec<(Rect, Control)>) {
+        let controls = match row {
+            Row::Theme => THEMES.map(|t| Control::Theme(t.0)).to_vec(),
+            Row::Height => ROW_HEIGHTS.map(|t| Control::RowHeight(t.0)).to_vec(),
+            Row::Size => INTERFACE_SIZES.map(Control::InterfaceSize).to_vec(),
+            Row::Side => SIDE_PANES.map(|t| Control::SidePane(t.0)).to_vec(),
+            Row::Keymap => KEYMAPS.map(|t| Control::Keymap(t.0)).to_vec(),
+            Row::AutoSave => AUTO_SAVES.map(|t| Control::AutoSave(t.0)).to_vec(),
+            Row::DefaultAgent => default_agents_on(&self.disabled)
+                .into_iter()
+                .map(|t| Control::DefaultAgent(t.0))
+                .chain((0..self.custom_agents.len()).map(Control::DefaultCustom))
+                .collect(),
+            _ => return,
+        };
+        let width = |c: &Control| match c {
+            Control::InterfaceSize(_) => SIZE_WIDTH,
+            Control::AutoSave(_) => AUTO_SAVE_WIDTH,
+            Control::DefaultAgent(_) => AGENT_WIDTH,
+            Control::DefaultCustom(i) => custom_agent_width(&self.custom_agents[*i]),
+            _ => SEGMENT_WIDTH,
+        };
+        let total: u16 = controls.iter().map(width).sum();
+        let stacked = if matches!(row, Row::DefaultAgent) {
+            total + 15 > page.w
+        } else {
+            compact(page)
+        };
+        let across = if matches!(row, Row::Size) && page.w < SIZE_TRACK_MIN {
+            4
+        } else {
+            controls.len()
+        };
+        for (line, group) in controls.chunks(across.max(1)).enumerate() {
+            let top = y.map_or(page.bottom(), |y| y + u16::from(stacked) + line as u16);
+            let mut x = if stacked {
+                page.x
+            } else {
+                page.right() - total
+            };
+            for (i, c) in group.iter().enumerate() {
+                let end = if stacked {
+                    page.x + page.w * (i + 1) as u16 / group.len() as u16
+                } else {
+                    x + width(c)
+                };
+                spots.push((
+                    Rect::new(x, top, end - x, u16::from(top < page.bottom())),
+                    c.clone(),
+                ));
+                x = end;
+            }
+        }
+    }
+
     fn appearance_switches() -> Vec<Control> {
         let mut all = vec![Control::SmoothScroll, Control::Motion, Control::Minimap];
         all.extend(VIEW_SWITCHES);
@@ -881,7 +978,7 @@ impl SettingsPage {
     /// with the page scrolled as it is. Nowhere, if any of it is past either end: half a
     /// switch isn't drawn, and nothing is drawn over the bars under the page.
     fn appearance_row(&self, page: Rect, y: u16, rows: u16) -> Option<u16> {
-        self.scrolled_place(page, (y, rows), APPEARANCE_ROWS)
+        self.scrolled_place(page, appearance_part(page, y, rows), appearance_rows(page))
     }
 
     /// The same on Integrations, whose cards a short window scrolls through: with the Default
@@ -1009,7 +1106,7 @@ impl SettingsPage {
             return;
         }
         let whole = match self.section {
-            Section::Appearance => Some(APPEARANCE_ROWS),
+            Section::Appearance => Some(appearance_rows(Self::content(area))),
             Section::Integrations => Some(self.integration_rows()),
             _ => None,
         };
@@ -1182,7 +1279,17 @@ impl SettingsPage {
     /// Where the page's content goes, under the tabs and the filter's field.
     fn content(area: Rect) -> Rect {
         let side = if area.w >= SIDE_NAV { NAV_WIDTH + 2 } else { 0 };
-        let top = area.y + FILTER_ROWS + if side > 0 { 2 } else { 4 };
+        let top = area.y
+            + FILTER_ROWS
+            + if side > 0 {
+                2
+            } else if area.w < 32 {
+                7
+            } else if area.w < 54 {
+                5
+            } else {
+                4
+            };
         let left = area.x + side + 2;
         let width = area.right().saturating_sub(left + 2).min(MAX_WIDTH);
         Rect::new(left, top, width, area.bottom().saturating_sub(top))
@@ -1195,6 +1302,15 @@ impl SettingsPage {
         for (i, (name, section)) in SECTIONS.iter().enumerate() {
             let rect = if area.w >= SIDE_NAV {
                 Rect::new(area.x + 2, area.y + 2 + i as u16, NAV_WIDTH, 1)
+            } else if area.w < 54 {
+                let cols = if area.w < 32 { 1 } else { 2 };
+                let width = area.w.saturating_sub(4) / cols;
+                Rect::new(
+                    area.x + 2 + i as u16 % cols * width,
+                    area.y + 2 + i as u16 / cols,
+                    width,
+                    1,
+                )
             } else {
                 let before: usize = SECTIONS[..i].iter().map(|s| s.0.len() + 3).sum();
                 let width = name.len() as u16 + 2;
@@ -1224,27 +1340,27 @@ impl SettingsPage {
                     Some(y) => Rect::new(x, y, w, h),
                     None => Rect::new(x, page.bottom(), w, 0),
                 };
-                let card = CARD_WIDTH.min(page.w.saturating_sub(4) / 3);
-                let y = self.appearance_row(page, CARDS_ROW, CARD_HEIGHT);
-                for (i, (name, _, _)) in THEMES.iter().enumerate() {
-                    let x = page.x + i as u16 * (card + 2);
-                    spots.push((place(y, x, (card, CARD_HEIGHT)), Control::Theme(name)));
+                if compact(page) {
+                    self.choices(
+                        &Row::Theme,
+                        page,
+                        self.appearance_row(page, CARDS_ROW, 2),
+                        &mut spots,
+                    );
+                } else {
+                    let card = CARD_WIDTH.min(page.w.saturating_sub(4) / 3);
+                    let y = self.appearance_row(page, CARDS_ROW, CARD_HEIGHT);
+                    for (i, (name, _, _)) in THEMES.iter().enumerate() {
+                        let x = page.x + i as u16 * (card + 2);
+                        spots.push((place(y, x, (card, CARD_HEIGHT)), Control::Theme(name)));
+                    }
                 }
-                let y = self.appearance_row(page, ROW_HEIGHT_ROW, 2);
-                let start = page.right().saturating_sub(SEGMENT_WIDTH * 3);
-                for (i, (name, _)) in ROW_HEIGHTS.iter().enumerate() {
-                    let x = start + i as u16 * SEGMENT_WIDTH;
-                    spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::RowHeight(name)));
-                }
-                let y = self.appearance_row(page, SIZE_ROW, 2);
-                for (x, size) in Self::size_places(page) {
-                    spots.push((place(y, x, (SIZE_WIDTH, 1)), Control::InterfaceSize(size)));
-                }
-                let y = self.appearance_row(page, SIDE_ROW, 2);
-                let start = Self::side_start(page);
-                for (i, (name, _)) in SIDE_PANES.iter().enumerate() {
-                    let x = start + i as u16 * SEGMENT_WIDTH;
-                    spots.push((place(y, x, (SEGMENT_WIDTH, 1)), Control::SidePane(name)));
+                for (row, top) in [
+                    (Row::Height, ROW_HEIGHT_ROW),
+                    (Row::Size, SIZE_ROW),
+                    (Row::Side, SIDE_ROW),
+                ] {
+                    self.choices(&row, page, self.appearance_row(page, top, 2), &mut spots);
                 }
                 for (i, control) in Self::appearance_switches().into_iter().enumerate() {
                     let y = self.appearance_row(page, SWITCHES_ROW + 3 * i as u16, 2);
@@ -1254,12 +1370,12 @@ impl SettingsPage {
             Section::Editor => {
                 let format = Rect::new(page.x, page.y + FORMAT_ROW, page.w, 2);
                 spots.push((format, Control::FormatOnSave));
-                let start = page.right().saturating_sub(AUTO_SAVE_WIDTH * 3);
-                for (i, (name, _)) in AUTO_SAVES.iter().enumerate() {
-                    let x = start + i as u16 * AUTO_SAVE_WIDTH;
-                    let rect = Rect::new(x, page.y + AUTO_SAVE_ROW, AUTO_SAVE_WIDTH, 1);
-                    spots.push((rect, Control::AutoSave(name)));
-                }
+                self.choices(
+                    &Row::AutoSave,
+                    page,
+                    Some(page.y + AUTO_SAVE_ROW),
+                    &mut spots,
+                );
                 let reading = Rect::new(page.x, page.y + READING_ROW, page.w, 2);
                 spots.push((reading, Control::ReadingWidth));
                 let cursor = Rect::new(page.x, page.y + CURSOR_ROW, page.w, 2);
@@ -1280,21 +1396,7 @@ impl SettingsPage {
                     None => Rect::new(x, page.bottom(), w, 0),
                 };
                 let y = self.integration_row(page, AGENT_ROW, 2);
-                let start = page
-                    .right()
-                    .saturating_sub(default_agent_total(&self.custom_agents, &self.disabled));
-                let on = default_agents_on(&self.disabled);
-                let mut x = start;
-                for &(name, _) in &on {
-                    spots.push((place(y, x, (AGENT_WIDTH, 1)), Control::DefaultAgent(name)));
-                    x += AGENT_WIDTH;
-                }
-                let mut x = start + AGENT_WIDTH * on.len() as u16;
-                for (i, name) in self.custom_agents.iter().enumerate() {
-                    let wide = custom_agent_width(name);
-                    spots.push((place(y, x, (wide, 1)), Control::DefaultCustom(i)));
-                    x += wide;
-                }
+                self.choices(&Row::DefaultAgent, page, y, &mut spots);
                 let x = page.right().saturating_sub(BUTTON_WIDTH + 2);
                 for (index, block) in self.blocks().iter().enumerate() {
                     if let Some((_, _, control)) = &block.action {
@@ -1328,12 +1430,7 @@ impl SettingsPage {
                 spots.push((place(y, x, (wide, 1)), Control::AddAgent));
             }
             Section::Keyboard => {
-                let start = page.right().saturating_sub(SEGMENT_WIDTH * 3);
-                for (i, (name, _)) in KEYMAPS.iter().enumerate() {
-                    let x = start + i as u16 * SEGMENT_WIDTH;
-                    let rect = Rect::new(x, page.y + 3, SEGMENT_WIDTH, 1);
-                    spots.push((rect, Control::Keymap(name)));
-                }
+                self.choices(&Row::Keymap, page, Some(page.y + 3), &mut spots);
                 let (keys_x, source_x) = Self::key_columns(page);
                 for (y, index) in self.shortcut_rows(page) {
                     let width = source_x.saturating_sub(keys_x + 1);
@@ -1351,66 +1448,17 @@ impl SettingsPage {
 
     /// The controls of what the filter found, each on the row it's laid out at.
     fn found_controls(&self, page: Rect, spots: &mut Vec<(Rect, Control)>) {
-        let segments = |y: u16, width: u16, spots: &mut Vec<(Rect, Control)>, of: [Control; 3]| {
-            let start = page.right().saturating_sub(width * 3);
-            for (i, control) in of.into_iter().enumerate() {
-                let rect = Rect::new(start + i as u16 * width, y, width, 1);
-                spots.push((rect, control));
-            }
-        };
         let blocks = self.blocks();
         for (row, y) in self.found_layout(page) {
             match row {
-                Row::Theme => {
-                    let of = THEMES.map(|t| Control::Theme(t.0));
-                    segments(y, SEGMENT_WIDTH, spots, of);
-                }
-                Row::Height => {
-                    let of = ROW_HEIGHTS.map(|r| Control::RowHeight(r.0));
-                    segments(y, SEGMENT_WIDTH, spots, of);
-                }
-                Row::Size => {
-                    for (x, size) in Self::size_places(page) {
-                        let rect = Rect::new(x, y, SIZE_WIDTH, 1);
-                        spots.push((rect, Control::InterfaceSize(size)));
-                    }
-                }
-                Row::Side => {
-                    let start = Self::side_start(page);
-                    for (i, (name, _)) in SIDE_PANES.iter().enumerate() {
-                        let x = start + i as u16 * SEGMENT_WIDTH;
-                        let rect = Rect::new(x, y, SEGMENT_WIDTH, 1);
-                        spots.push((rect, Control::SidePane(name)));
-                    }
-                }
+                Row::Theme
+                | Row::Height
+                | Row::Size
+                | Row::Side
+                | Row::AutoSave
+                | Row::Keymap
+                | Row::DefaultAgent => self.choices(&row, page, Some(y), spots),
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
-                Row::AutoSave => {
-                    let of = AUTO_SAVES.map(|a| Control::AutoSave(a.0));
-                    segments(y, AUTO_SAVE_WIDTH, spots, of);
-                }
-                Row::Keymap => {
-                    let of = KEYMAPS.map(|k| Control::Keymap(k.0));
-                    segments(y, SEGMENT_WIDTH, spots, of);
-                }
-                Row::DefaultAgent => {
-                    let start = page
-                        .right()
-                        .saturating_sub(default_agent_total(&self.custom_agents, &self.disabled));
-                    let on = default_agents_on(&self.disabled);
-                    let mut x = start;
-                    for &(name, _) in &on {
-                        let rect = Rect::new(x, y, AGENT_WIDTH, 1);
-                        spots.push((rect, Control::DefaultAgent(name)));
-                        x += AGENT_WIDTH;
-                    }
-                    let mut x = start + AGENT_WIDTH * on.len() as u16;
-                    for (i, name) in self.custom_agents.iter().enumerate() {
-                        let wide = custom_agent_width(name);
-                        let rect = Rect::new(x, y, wide, 1);
-                        spots.push((rect, Control::DefaultCustom(i)));
-                        x += wide;
-                    }
-                }
                 Row::Server(index) => {
                     if let Some((control, width)) = self.found.server_control(index) {
                         let x = page.right().saturating_sub(width);
@@ -1444,7 +1492,7 @@ impl SettingsPage {
         let page = Self::content(area);
         let (all, shown, from) = match self.section {
             _ if self.filtering() => return None,
-            Section::Appearance => (APPEARANCE_ROWS, page.h, page.y),
+            Section::Appearance => (appearance_rows(page), page.h, page.y),
             Section::Integrations => (self.integration_rows(), page.h, page.y),
             Section::Editor => {
                 let room = page.h.saturating_sub(SERVERS_ROW);
@@ -1515,7 +1563,12 @@ impl SettingsPage {
         let page = Self::content(area);
         let focused = self.focused(area);
         let (place, all) = match self.section {
-            Section::Appearance => (focused.and_then(Self::appearance_place), APPEARANCE_ROWS),
+            Section::Appearance => (
+                focused
+                    .and_then(Self::appearance_place)
+                    .map(|(y, h)| appearance_part(page, y, h)),
+                appearance_rows(page),
+            ),
             Section::Integrations => (
                 focused.and_then(|c| self.integration_place(c)),
                 self.integration_rows(),
@@ -1550,19 +1603,6 @@ impl SettingsPage {
             .iter()
             .position(|b| b.action.as_ref().is_some_and(|(_, _, c)| *c == control))?;
         Some((Self::block_row(index), 3))
-    }
-
-    /// Where each of Interface size's choices starts on its row, at the page's right as Row
-    /// height's are, with the size it is.
-    fn size_places(page: Rect) -> Vec<(u16, u16)> {
-        let start = page
-            .right()
-            .saturating_sub(SIZE_WIDTH * INTERFACE_SIZES.len() as u16);
-        INTERFACE_SIZES
-            .iter()
-            .enumerate()
-            .map(|(i, size)| (start + i as u16 * SIZE_WIDTH, *size))
-            .collect()
     }
 
     /// Where Interface size's words end, a column short of its choices.
@@ -1632,24 +1672,56 @@ impl SettingsPage {
                     let note = "Changes apply as you click.";
                     heading(grid, at, "Appearance", note, theme);
                 }
+                if compact(page) {
+                    if let Some(y) = self.appearance_row(page, CARDS_ROW, 2) {
+                        draw_choice(
+                            grid,
+                            page,
+                            (y, page.right(), page.right()),
+                            THEME,
+                            (measure, theme),
+                        );
+                    }
+                    let choices: Vec<_> = spots
+                        .iter()
+                        .filter(|(r, _)| r.h > 0)
+                        .filter_map(|(r, c)| {
+                            let Control::Theme(name) = c else { return None };
+                            Some((
+                                *r,
+                                THEME_SHORT.iter().find(|t| t.0 == *name)?.1,
+                                values.theme == *name,
+                            ))
+                        })
+                        .collect();
+                    draw_segments(
+                        grid,
+                        &choices,
+                        (hover, theme.text.bg, measure.in_cells()),
+                        theme,
+                    );
+                }
                 if let Some(y) = self.appearance_row(page, ROW_HEIGHT_ROW, 2) {
                     let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-                    draw_text(grid, page, (y, room), ROW_HEIGHT, (measure, theme));
+                    draw_choice(grid, page, (y, room, room), ROW_HEIGHT, (measure, theme));
                 }
                 if let Some(y) = self.appearance_row(page, SIZE_ROW, 2) {
                     let rooms = (y, Self::size_room(page), page.right());
-                    draw_text_over(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                    draw_choice(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
                 }
                 if let Some(y) = self.appearance_row(page, SIDE_ROW, 2) {
                     let room = Self::side_start(page).saturating_sub(1);
                     let rooms = (y, room, page.right());
-                    draw_text_over(grid, page, rooms, SIDE_PANE, (measure, theme));
+                    draw_choice(grid, page, rooms, SIDE_PANE, (measure, theme));
                 }
                 // What's drawn is what has a place in view: a part the window has no room
                 // for has none, and comes into view as the page scrolls.
                 for (rect, control) in spots.iter().filter(|(rect, _)| rect.h > 0) {
                     match control {
                         Control::Theme(name) => {
+                            if compact(page) {
+                                continue;
+                            }
                             let on = values.theme == *name;
                             draw_card(grid, *rect, name, (on, hovered(control.clone())), theme);
                         }
@@ -1981,7 +2053,7 @@ impl SettingsPage {
             |grid: &mut Grid, y: u16, label: &dyn Fn(Control) -> Option<(String, bool)>| {
                 let row: Vec<(Rect, String, bool)> = spots
                     .iter()
-                    .filter(|(r, _)| r.y == y && r.h == 1)
+                    .filter(|(r, _)| r.y >= y && r.y < y + 3 && r.h == 1)
                     .filter_map(|(rect, control)| {
                         let (word, on) = label(control.clone())?;
                         Some((*rect, word, on))
@@ -2002,7 +2074,7 @@ impl SettingsPage {
                 Row::Theme => {
                     rule(grid, y);
                     let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-                    draw_text(grid, page, (y, room), THEME, (measure, theme));
+                    draw_choice(grid, page, (y, room, room), THEME, (measure, theme));
                     tag(grid, (THEME.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::Theme(name) => {
@@ -2029,7 +2101,7 @@ impl SettingsPage {
                 Row::AutoSave => {
                     rule(grid, y);
                     let room = page.right().saturating_sub(AUTO_SAVE_WIDTH * 3 + 1);
-                    draw_text(grid, page, (y, room), AUTO_SAVE, (measure, theme));
+                    draw_choice(grid, page, (y, room, room), AUTO_SAVE, (measure, theme));
                     tag(grid, (AUTO_SAVE.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::AutoSave(name) => {
@@ -2042,7 +2114,7 @@ impl SettingsPage {
                 Row::Height => {
                     rule(grid, y);
                     let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-                    draw_text(grid, page, (y, room), ROW_HEIGHT, (measure, theme));
+                    draw_choice(grid, page, (y, room, room), ROW_HEIGHT, (measure, theme));
                     tag(grid, (ROW_HEIGHT.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::RowHeight(name) => {
@@ -2056,7 +2128,7 @@ impl SettingsPage {
                     rule(grid, y);
                     let room = Self::size_room(page);
                     let rooms = (y, room, page.right());
-                    draw_text_over(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
+                    draw_choice(grid, page, rooms, INTERFACE_SIZE, (measure, theme));
                     tag(grid, (INTERFACE_SIZE.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::InterfaceSize(size) => {
@@ -2069,7 +2141,7 @@ impl SettingsPage {
                     rule(grid, y);
                     let room = Self::side_start(page).saturating_sub(1);
                     let rooms = (y, room, page.right());
-                    draw_text_over(grid, page, rooms, SIDE_PANE, (measure, theme));
+                    draw_choice(grid, page, rooms, SIDE_PANE, (measure, theme));
                     tag(grid, (SIDE_PANE.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::SidePane(name) => {
@@ -2082,7 +2154,7 @@ impl SettingsPage {
                 Row::Keymap => {
                     rule(grid, y);
                     let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-                    draw_text(grid, page, (y, room), KEYMAP, (measure, theme));
+                    draw_choice(grid, page, (y, room, room), KEYMAP, (measure, theme));
                     tag(grid, (KEYMAP.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::Keymap(name) => {
@@ -2097,7 +2169,7 @@ impl SettingsPage {
                     let room = page.right().saturating_sub(
                         default_agent_total(&self.custom_agents, &self.disabled) + 1,
                     );
-                    draw_text(grid, page, (y, room), DEFAULT_AGENT, (measure, theme));
+                    draw_agent_choice(grid, page, y, room, (measure, theme));
                     tag(grid, (DEFAULT_AGENT.0, bold), (y, room), section);
                     segments(grid, y, &|control| match control {
                         Control::DefaultAgent(name) => {
@@ -2232,7 +2304,13 @@ impl SettingsPage {
             theme,
         );
         let room = page.right().saturating_sub(SEGMENT_WIDTH * 3 + 1);
-        draw_text(grid, page, (page.y + 3, room), KEYMAP, (measure, theme));
+        draw_choice(
+            grid,
+            page,
+            (page.y + 3, room, room),
+            KEYMAP,
+            (measure, theme),
+        );
         let keymaps: Vec<(Rect, &str, bool)> = spots
             .iter()
             .filter_map(|(rect, control)| match control {
@@ -2423,7 +2501,7 @@ impl SettingsPage {
         let above = Bounds::cells(page.x as f32, y as f32 - 0.5, page.w as f32, 0.0);
         grid.hairline(above, theme.border);
         let room = page.right().saturating_sub(AUTO_SAVE_WIDTH * 3 + 1);
-        draw_text(grid, page, (y, room), AUTO_SAVE, (measure, theme));
+        draw_choice(grid, page, (y, room, room), AUTO_SAVE, (measure, theme));
         let saves: Vec<(Rect, &str, bool)> = spots
             .iter()
             .filter_map(|(rect, control)| match control {
@@ -2670,14 +2748,9 @@ impl SettingsPage {
             heading(grid, at, "Integrations", note, theme);
         }
         if let Some(y) = self.integration_row(page, AGENT_ROW, 2) {
-            let total = AGENT_WIDTH * default_agents_on(&self.disabled).len() as u16
-                + values
-                    .custom_agents
-                    .iter()
-                    .map(|n| custom_agent_width(n))
-                    .sum::<u16>();
+            let total = default_agent_total(&self.custom_agents, &self.disabled);
             let room = page.right().saturating_sub(total + 1);
-            draw_text(grid, page, (y, room), DEFAULT_AGENT, (measure, theme));
+            draw_agent_choice(grid, page, y, room, (measure, theme));
         }
         let agents: Vec<(Rect, &str, bool)> = spots
             .iter()
@@ -2902,9 +2975,47 @@ fn draw_text(
     draw_text_over(grid, page, (y, room, room), words, look);
 }
 
-/// The same, with the words under the name running to `under` where what's beside the name
-/// is a row tall and leaves the row under it free: Interface size's six choices left its
-/// words a third of the page.
+fn draw_agent_choice(grid: &mut Grid, page: Rect, y: u16, room: u16, look: (&dyn Measure, &Theme)) {
+    if room < page.x + 14 {
+        grid.label(
+            page.x,
+            y,
+            DEFAULT_AGENT.0,
+            Style {
+                bold: true,
+                ..look.1.text
+            },
+            page.right(),
+        );
+    } else {
+        draw_text(grid, page, (y, room), DEFAULT_AGENT, look);
+    }
+}
+
+/// A stacked track uses the note's line.
+fn draw_choice(
+    grid: &mut Grid,
+    page: Rect,
+    (y, room, under): (u16, u16, u16),
+    words: (&str, &str),
+    look: (&dyn Measure, &Theme),
+) {
+    if compact(page) {
+        grid.label(
+            page.x,
+            y,
+            words.0,
+            Style {
+                bold: true,
+                ..look.1.text
+            },
+            page.right(),
+        );
+    } else {
+        draw_text_over(grid, page, (y, room, under), words, look);
+    }
+}
+
 fn draw_text_over(
     grid: &mut Grid,
     page: Rect,
@@ -2952,6 +3063,16 @@ pub(crate) fn draw_segments(
     (hover, ground, cells): (Option<(u16, u16)>, Rgb, bool),
     theme: &Theme,
 ) {
+    if segments
+        .first()
+        .zip(segments.last())
+        .is_some_and(|(a, b)| a.0.y != b.0.y)
+    {
+        for line in segments.chunk_by(|a, b| a.0.y == b.0.y) {
+            draw_segments(grid, line, (hover, ground, cells), theme);
+        }
+        return;
+    }
     let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
         return;
     };
@@ -2988,7 +3109,29 @@ pub(crate) fn draw_segments(
             ..theme.text
         };
         let label = label.as_ref();
-        let words = format!("{label:^width$}", width = rect.w as usize);
+        let label = if usize::from(rect.w) < label.len() {
+            match label {
+                "Comfortable" => "Comfy",
+                "Terminal's" => "Native",
+                "After a pause" => "Delay",
+                "On leaving" => "Leave",
+                "Standard" => "Default",
+                _ => label,
+            }
+        } else {
+            label
+        };
+        if rect.w == 0 {
+            continue;
+        }
+        // An odd spare column belongs between neighbours. In particular,
+        // Comfortable fills its cells and needs a gap before Terminal's.
+        let width = usize::from(rect.w);
+        let words = if width == label.chars().count() + 1 {
+            format!("{label:>width$}")
+        } else {
+            format!("{label:^width$}")
+        };
         grid.put_str(rect.x, rect.y, &words, style, rect.right());
         if let Some(fill) = fill {
             // Inside the track's line, with as much of the track showing on every side.
@@ -3001,7 +3144,8 @@ pub(crate) fn draw_segments(
             grid.panel(inner, 16, Some(fill), None);
         }
         let middle = f32::from(rect.x) + f32::from(rect.w) / 2.0;
-        grid.button_words(middle, row, label, fg);
+        let size = (u32::from(rect.w) * 90 / label.chars().count().max(1) as u32).min(90);
+        grid.button_label(middle, f32::from(row), label, fg, size as u8);
     }
 }
 
@@ -3184,6 +3328,11 @@ fn draw_card(grid: &mut Grid, rect: Rect, name: &str, (on, hovered): (bool, bool
         ..theme.text
     };
     let at = x;
+    let detail = if name == "auto" && usize::from(rect.w) < detail.len() {
+        "Uses terminal"
+    } else {
+        detail
+    };
     grid.label_at(
         at,
         rect.x,
@@ -3395,6 +3544,52 @@ mod tests {
             Some(spots[0].1.clone()),
             "and it wraps"
         );
+    }
+
+    #[test]
+    fn interface_size_wraps_and_scrolls_in_a_short_split() {
+        let area = Rect::new(25, 1, 34, 17);
+        let mut settings = page(Section::Appearance);
+        let theme = Theme::default();
+        for filtered in [false, true] {
+            if filtered {
+                settings.filter.set("zoom");
+                settings.focus = None;
+            } else {
+                // Starting at the top, Tab must scroll both lines of sizes into view.
+                for _ in 0..settings.controls(area).len() {
+                    settings.step(area, 1);
+                    if settings.focused(area) == Some(Control::InterfaceSize(200)) {
+                        break;
+                    }
+                }
+            }
+            let mut grid = Grid::new(90, 22, theme.text);
+            settings.draw(
+                &mut grid,
+                area,
+                &values(),
+                (None, &cellix_render::CellMeasure),
+                &theme,
+            );
+            let mut lines = Vec::new();
+            for (r, control) in settings.controls(area) {
+                if let Control::InterfaceSize(size) = control {
+                    assert!(
+                        r.x >= area.x
+                            && r.right() <= area.right()
+                            && r.h == 1
+                            && r.bottom() <= area.bottom()
+                    );
+                    assert!(grid.row_text(r.y).contains(&format!("{size}%")));
+                    assert_eq!(settings.control_at(area, r.x, r.y), Some(control));
+                    lines.push(r.y);
+                }
+            }
+            assert_eq!(lines.len(), INTERFACE_SIZES.len());
+            lines.dedup();
+            assert_eq!(lines.len(), 2);
+        }
     }
 
     #[test]

@@ -1088,7 +1088,7 @@ fn rows_in(lines: u16, line: usize, row: usize) -> u16 {
     (lines as usize * line / row.max(1)).clamp(1, u16::MAX as usize) as u16
 }
 
-/// The sizes Settings' Interface size offers run from 80 to 150 per cent: past those a
+/// The sizes Settings' Interface size offers run from 80 to 200 per cent: past those a
 /// terminal's own zoom is the better way, and a cell of a pixel or two less is no cell.
 fn interface_size(percent: u16) -> f32 {
     f32::from(percent.clamp(50, 200)) / 100.0
@@ -2175,6 +2175,70 @@ mod tests {
             lines: 0,
             fit: false,
             files: None,
+        }
+    }
+
+    #[test]
+    fn interface_size_scales_text_and_footer_icons_together() {
+        use cellix_render::{Icon, Paint, Rasterizer, Rgb, Style, UNIT};
+        let dir = tempfile::tempdir().unwrap();
+        let mut previous = [0; 5];
+        for percent in crate::settings::INTERFACE_SIZES {
+            let display = ghostty(percent);
+            let (cw, ch) = display.grid_cell().unwrap();
+            let line = display.type_row().unwrap();
+            let mut raster = SoftwareRasterizer::new(cw, ch).unwrap().with_type_row(line);
+            let mut app = App::new(dir.path().to_owned(), display.grid_size((160, 60)));
+            app.set_measure(display.measure());
+            let (cols, rows) = app.size();
+            let mut screen = Grid::new(cols, rows, app.background());
+            app.draw(&mut screen);
+            let white = Rgb(255, 255, 255);
+            let style = Style {
+                fg: white,
+                bg: Rgb(0, 0, 0),
+                ..Style::default()
+            };
+            // Isolate each real mark from the status background and its neighbours.
+            let mut sample = Grid::new(16, 1, style);
+            sample.label(0, 0, "H", style, 3);
+            sample.put_str(3, 0, "H", style, 6);
+            for (i, wanted) in [Icon::Bell, Icon::Settings, Icon::Power]
+                .into_iter()
+                .enumerate()
+            {
+                let mut bounds = screen
+                    .paint_on_row(rows - 1)
+                    .find_map(|p| match p {
+                        Paint::Icon { icon, bounds, .. } if *icon == wanted => Some(*bounds),
+                        _ => None,
+                    })
+                    .expect("footer icon");
+                bounds.x = (6 + 3 * i as i32) * UNIT;
+                bounds.y -= i32::from(rows - 1) * UNIT;
+                sample.paint.push(Paint::Icon {
+                    bounds,
+                    icon: wanted,
+                    color: white,
+                });
+            }
+            let image = raster.row(&sample, 0);
+            let heights = std::array::from_fn::<_, 5, _>(|i| {
+                (0..ch)
+                    .filter(|y| {
+                        (3 * i * cw..3 * (i + 1) * cw)
+                            .any(|x| image.rgb[(y * image.width + x) * 3] > 100)
+                    })
+                    .count()
+            });
+            assert!(
+                heights[0].abs_diff(heights[1]) <= 2,
+                "{percent}% {heights:?}"
+            );
+            for (h, old) in heights.into_iter().zip(previous) {
+                assert!(h > old, "{percent}% {heights:?} after {previous:?}");
+            }
+            previous = heights;
         }
     }
 
