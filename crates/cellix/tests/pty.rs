@@ -8920,6 +8920,97 @@ fn desktop_sessions(dir: &Path) -> Vec<(String, String)> {
 
 #[test]
 #[cfg(unix)]
+fn desktop_picker_opens_only_the_chosen_folder() {
+    for create in [false, true] {
+        let home = project();
+        let base = home.path().canonicalize().unwrap();
+        let folder = base.join("projects").join("café tools");
+        std::fs::create_dir(base.join("projects")).unwrap();
+        if !create {
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("picked.txt"), "already here").unwrap();
+        }
+        let mut screen =
+            Screen::start_with(&base, &["--desktop-pick", "dark", "."], &[("HOME", &base)]);
+        let picker = "\x1b]777;cellix;1;picker\x1b\\";
+        wait_written(&mut screen, picker.as_bytes());
+        screen.wait_for("Folder or path to open or create");
+        screen.wait_for("~/projects");
+        assert!(!cellix_agent::socket_path(&base).exists());
+        assert!(desktop_sessions(&base).is_empty());
+        screen.send(b"proj\t");
+        screen.wait_for("~/projects/");
+        if create {
+            screen.send("café tools".as_bytes());
+            screen.wait_for("Create folder ~/projects/café tools and open it");
+            assert!(!folder.exists());
+            screen.send(b"\r");
+        } else {
+            click_on(&mut screen, "~/projects/café tools");
+        }
+        let ready = "\x1b]777;cellix;1;ready;";
+        wait_written(&mut screen, ready.as_bytes());
+        let bytes = screen.all.lock().unwrap().clone();
+        let wire = String::from_utf8_lossy(&bytes);
+        let mut path = String::new();
+        for byte in folder.to_str().unwrap().bytes() {
+            use std::fmt::Write;
+            write!(path, "{byte:02x}").unwrap();
+        }
+        let report = format!("\x1b]777;cellix;1;folder;{path}\x1b\\");
+        let at = wire.find(&report).unwrap();
+        assert!(wire.find(picker).unwrap() < at && at < wire.find(ready).unwrap());
+        assert_eq!(wire.matches("\x1b[?1049h").count(), 1);
+        assert!(folder.is_dir());
+        assert!(!folder.join(".git").exists());
+        assert!(!cellix_agent::socket_path(&base).exists());
+        let sessions = desktop_sessions(&base);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(Path::new(&sessions[0].0), folder);
+        if !create {
+            screen.wait_for("picked.txt");
+        }
+        screen.send(b"\x1b[113;8u");
+        screen.wait_exit();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_picker_lists_live_folders_once_and_cancels_without_opening_home() {
+    let home = project();
+    let base = home.path().canonicalize().unwrap();
+    let existing = base.join("active");
+    std::fs::create_dir(&existing).unwrap();
+    let mut editor =
+        Screen::start_with(&base, &["--desktop", "light", "active"], &[("HOME", &base)]);
+    wait_written(&mut editor, b"777;cellix;1;ready;");
+    let before = desktop_sessions(&base);
+    assert_eq!(before.len(), 1);
+    let mut screen =
+        Screen::start_with(&base, &["--desktop-pick", "auto", "."], &[("HOME", &base)]);
+    wait_written(&mut screen, b"\x1b]777;cellix;1;picker\x1b\\");
+    screen.wait_for("running");
+    assert_eq!(screen.contents().matches("~/active").count(), 1);
+    screen.send(b"~/cancelled");
+    screen.wait_for("Create folder ~/cancelled and open it");
+    screen.send(b"\x1b");
+    wait_written(&mut screen, b"\x1b]777;cellix;1;cancelled\x1b\\");
+    screen.wait_exit();
+    let bytes = screen.all.lock().unwrap().clone();
+    let wire = String::from_utf8_lossy(&bytes);
+    assert!(!wire.contains("777;cellix;1;folder;"));
+    assert!(!wire.contains("777;cellix;1;ready;"));
+    assert!(!base.join("cancelled").exists());
+    assert!(!base.join(".cellix").exists());
+    assert!(!cellix_agent::socket_path(&base).exists());
+    assert_eq!(desktop_sessions(&base), before);
+    editor.send(b"\x1b[44;5u");
+    editor.wait_for("Appearance");
+}
+
+#[test]
+#[cfg(unix)]
 fn desktop_discovery_finds_a_terminal_editor_without_starting_or_replacing_it() {
     let dir = project();
     assert!(desktop_sessions(dir.path()).is_empty());

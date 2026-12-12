@@ -6,7 +6,19 @@ use std::{io, sync::atomic::AtomicBool, time::Duration};
 const LOGIN: &str = "Check your connection and sign-in, then retry machine setup.";
 const INVALID: &str = "Cellix returned an invalid workspace list. Check the remote CLI version.";
 
-fn discover(machine: &Bookmark, cancel: &AtomicBool) -> Result<Vec<(String, String)>, String> {
+#[derive(Debug, PartialEq)]
+enum Discovery {
+    Console,
+    Workspaces(Vec<(String, String)>),
+}
+
+pub(super) enum Action {
+    None,
+    Edit,
+    Home,
+}
+
+fn discover(machine: &Bookmark, cancel: &AtomicBool) -> Listing {
     let cmd = folders::batch_command(machine, &bootstrap::sessions_command()).ok_or(LOGIN)?;
     // The installer allows 15s for checksums and 90s for the archive, after login.
     let (status, bytes) =
@@ -18,18 +30,25 @@ fn discover(machine: &Bookmark, cancel: &AtomicBool) -> Result<Vec<(String, Stri
                 _ => LOGIN,
             }
         })?;
-    match status.code() {
-        Some(0) => parse(&bytes),
-        Some(69) if machine.kind == Kind::Vitrine => {
-            Err("Console only. Choose Add workspace and enter a folder to sign in and set up Cellix. Automatic discovery needs SSH or Vitrine command support.".into())
-        }
-        Some(78) => Err(install_error(&bytes)),
+    classify(machine.kind, status.code(), &bytes)
+}
+
+fn classify(kind: Kind, code: Option<i32>, bytes: &[u8]) -> Listing {
+    match code {
+        Some(0) => parse(bytes).map(Discovery::Workspaces),
+        Some(69) if kind == Kind::Vitrine => Ok(Discovery::Console),
+        Some(78) => Err(install_error(bytes)),
         _ => Err(LOGIN.into()),
     }
 }
 
 fn install_error(bytes: &[u8]) -> String {
-    if bytes.ends_with(b"\x1b]777;cellix;1;unsupported\x1b\\") {
+    if bytes.ends_with(b"\x1b]777;cellix;1;unpublished\x1b\\") {
+        format!(
+            "Cellix {} isn’t available to download yet. Retry after publication.",
+            env!("CARGO_PKG_VERSION")
+        )
+    } else if bytes.ends_with(b"\x1b]777;cellix;1;unsupported\x1b\\") {
         format!(
             "Install Cellix {} manually on this machine.",
             env!("CARGO_PKG_VERSION")
@@ -81,7 +100,7 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     thread,
 };
-type Listing = Result<Vec<(String, String)>, String>;
+type Listing = Result<Discovery, String>;
 struct Request {
     cancel: Arc<AtomicBool>,
     rx: mpsc::Receiver<Listing>,
@@ -93,6 +112,7 @@ impl Drop for Request {
 }
 #[derive(Default)]
 struct Report {
+    console: bool,
     request: Option<Request>,
     rows: Vec<(Bookmark, String)>,
     error: Option<String>,
@@ -148,9 +168,11 @@ impl Catalog {
             };
             report.request = None;
             report.rows.clear();
+            report.console = false;
             match result {
                 Err(message) => report.error = Some(message),
-                Ok(rows) => {
+                Ok(Discovery::Console) => report.console = true,
+                Ok(Discovery::Workspaces(rows)) => {
                     for (path, id) in rows {
                         let mut entry = b.clone();
                         entry.directory = path;
@@ -171,58 +193,76 @@ impl Catalog {
             .map(|(_, id)| id.as_str())
     }
 
-    pub(super) fn status(&mut self, ui: &mut Ui, machine: &Bookmark) -> bool {
+    pub(super) fn status(&mut self, ui: &mut Ui, machine: &Bookmark) -> Action {
         let Some(report) = self.reports.get(&machine.machine_key()) else {
-            return ui.button("Edit machine").clicked();
-        };
-        let (text, button) = if report.request.is_some() {
-            (
-                "Checking Cellix and looking for running workspaces…".into(),
-                None,
-            )
-        } else if let Some(message) = &report.error {
-            (message.clone(), Some("Retry"))
-        } else {
-            let count = report.rows.len();
-            let noun = if count == 1 {
-                "workspace"
+            return if ui.button("Edit machine").clicked() {
+                Action::Edit
             } else {
-                "workspaces"
+                Action::None
             };
-            (
-                format!(
-                    "Cellix {}  ·  {count} running {noun}",
-                    env!("CARGO_PKG_VERSION")
-                ),
-                Some("Refresh"),
-            )
         };
+        let mut action = Action::None;
+        let mut refresh = false;
         ui.add_space(10.);
-        let (retry, edit) = egui::Frame::NONE
-            .inner_margin(10)
-            .corner_radius(8)
+        egui::Frame::NONE
+            .inner_margin(14)
+            .corner_radius(10)
             .fill(ui.visuals().window_fill())
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().interact_size.y = 30.;
-                ui.horizontal_wrapped(|ui| {
-                    if button.is_none() {
-                        ui.spinner();
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().interact_size.y = 30.;
+                    ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                    if report.request.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Checking Cellix and looking for running workspaces…");
+                        });
+                        return;
                     }
-                    ui.label(text);
-                    ui.spacing_mut().item_spacing.x = 8.;
-                    (
-                        button.is_some_and(|label| ui.button(label).clicked()),
-                        ui.button("Edit machine").clicked(),
-                    )
-                })
-                .inner
-            })
-            .inner;
-        if retry {
+                    let button = if let Some(message) = &report.error {
+                        ui.label(message);
+                        "Retry"
+                    } else if report.console {
+                        ui.strong("Vitrine console");
+                        ui.weak("Use Add workspace to browse or create folders after signing in.");
+                        "Open Cellix in Home"
+                    } else {
+                        let count = report.rows.len();
+                        let noun = if count == 1 {
+                            "workspace"
+                        } else {
+                            "workspaces"
+                        };
+                        ui.label(format!(
+                            "Cellix {}  ·  {count} running {noun}",
+                            env!("CARGO_PKG_VERSION")
+                        ));
+                        "Refresh"
+                    };
+                    ui.add_space(2.);
+                    ui.horizontal_wrapped(|ui| {
+                        let mut primary = egui::Button::new(button);
+                        if report.console {
+                            primary = primary.fill(ui.visuals().selection.bg_fill);
+                        }
+                        if ui.add(primary).clicked() {
+                            if report.console {
+                                action = Action::Home;
+                            } else {
+                                refresh = true;
+                            }
+                        }
+                        if ui.button("Edit machine").clicked() {
+                            action = Action::Edit;
+                        }
+                    });
+                });
+            });
+        if refresh {
             self.refresh(machine, ui.ctx());
         }
-        edit
+        action
     }
 }
 impl Desktop {
@@ -237,7 +277,11 @@ impl Desktop {
 
 #[cfg(feature = "visual")]
 impl Catalog {
-    pub(super) fn preview(&mut self, host: &Bookmark) {
+    pub(super) fn preview(&mut self, host: &Bookmark, console: bool) {
+        if console {
+            self.reports.entry(host.machine_key()).or_default().console = true;
+            return;
+        }
         let mut b = host.clone();
         b.directory = "/home/dev/orchard".into();
         b.name = folder_name(&b);
@@ -252,6 +296,61 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_is_a_connection_mode_and_actions_sit_below_the_message() {
+        use egui::{Pos2, RawInput, Rect, Shape, vec2};
+        assert_eq!(
+            classify(Kind::Vitrine, Some(69), b""),
+            Ok(Discovery::Console)
+        );
+        assert!(classify(Kind::Ssh, Some(69), b"").is_err());
+        let machine = Bookmark {
+            kind: Kind::Vitrine,
+            host: "Linux".into(),
+            ..Default::default()
+        };
+        for console in [true, false] {
+            let mut catalog = Catalog::default();
+            let report = catalog.reports.entry(machine.machine_key()).or_default();
+            report.console = console;
+            if !console {
+                report.error = Some("Connection interrupted. Check your connection and sign-in, then retry machine setup.".into());
+            }
+            let ctx = Context::default();
+            let mut frame = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(365., 350.))),
+                    ..Default::default()
+                },
+                |ui| {
+                    catalog.status(ui, &machine);
+                },
+            );
+            frame.textures_delta.clear();
+            let labels: BTreeMap<_, _> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => {
+                        Some((t.galley.text(), t.galley.rect.translate(t.pos.to_vec2())))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let primary = labels[if console {
+                "Open Cellix in Home"
+            } else {
+                "Retry"
+            }];
+            let edit = labels["Edit machine"];
+            let body = labels.iter().find(|(t, _)| t.len() > 40).unwrap().1;
+            assert!(primary.top() > body.bottom() && primary.right() < edit.left());
+            assert!((primary.center().y - edit.center().y).abs() <= 1.);
+            assert_eq!(labels.contains_key("Retry"), !console);
+            assert!(!labels.keys().any(|t| t.contains("SSH")));
+        }
+    }
 
     #[test]
     fn only_complete_verified_session_lists_can_be_resumed() {
@@ -311,10 +410,10 @@ mod tests {
         };
         assert_eq!(
             discover(&machine, &AtomicBool::new(false)).unwrap(),
-            [(
+            Discovery::Workspaces(vec![(
                 "/home/Dev $(false)".into(),
                 "1234567890abcdef1234567890abcdef".into()
-            )]
+            )])
         );
         bootstrap::tests::executable(
             dir.path(),

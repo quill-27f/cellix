@@ -111,6 +111,7 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
             remote: r#"exec "${SHELL:-/bin/sh}" -l"#.into(),
         },
         Kind::Vitrine => Profile::Vitrine {
+            picker: false,
             machine: b.host.clone(),
             keepalive: b.keepalive_seconds(),
             directory,
@@ -467,7 +468,11 @@ impl Desktop {
                 return;
             }
         };
-        if let Some(i) = self.tabs.iter().position(|t| t.entry.same_target(&entry)) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| !t.client.picker() && t.entry.same_target(&entry))
+        {
             self.select(i);
         } else {
             self.open_client(entry, Terminal::new(command, None));
@@ -494,7 +499,63 @@ impl Desktop {
                 .unwrap_or_default(),
             ..Default::default()
         });
-        self.picker = Some(folders::FolderPicker::new(machine));
+        if machine.kind == Kind::Vitrine {
+            self.choose_guest_folder(machine);
+        } else {
+            self.picker = Some(folders::FolderPicker::new(machine));
+        }
+    }
+
+    fn choose_guest_folder(&mut self, mut machine: Bookmark) {
+        // Use the signed-in guest's actual Cellix picker. A console has no
+        // independent directory-listing channel. Keep the same PTY through
+        // sign-in, selection and the eventual editor handshake.
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.entry.machine_key() == machine.machine_key() && tab.client.picker())
+        {
+            self.select(i);
+            return;
+        }
+        let profile = Profile::Vitrine {
+            picker: true,
+            machine: machine.host.clone(),
+            keepalive: machine.keepalive_seconds(),
+            directory: "~".into(),
+            theme: self.library.theme.argument(),
+        };
+        // Until a folder is chosen this is a temporary connection, never
+        // a saved home workspace, bookmark or restore target.
+        machine.directory.clear();
+        machine.name = "Choose folder".into();
+        self.open_client(machine, Terminal::new(profile, None));
+    }
+
+    fn accept_guest_folders(&mut self) {
+        for tab in &mut self.tabs {
+            let Some(directory) = tab.client.take_folder() else {
+                continue;
+            };
+            let mut entry = tab.entry.clone();
+            entry.directory = directory;
+            entry.name = machines::folder_name(&entry);
+            if let Some(saved) = self
+                .library
+                .bookmarks
+                .iter()
+                .find(|saved| saved.same_target(&entry))
+            {
+                entry = saved.clone();
+            } else if let Err(message) = entry
+                .validate()
+                .and_then(|_| self.library.remember(entry.clone(), None))
+            {
+                self.error = message;
+            }
+            tab.entry = entry;
+            self.previous.clear();
+        }
     }
 
     fn add_current(&mut self) {
@@ -841,6 +902,7 @@ impl eframe::App for Desktop {
         for tab in &mut self.tabs {
             tab.tick(ctx);
         }
+        self.accept_guest_folders();
         self.dismiss_finished_shells();
         self.notify(ctx);
         self.updates.poll();

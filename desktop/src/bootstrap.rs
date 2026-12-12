@@ -26,8 +26,8 @@ pub enum Purpose {
 }
 
 // All dynamic values are positional parameters. Detect the installed Vitrine's
-// capabilities in the child, outside the UI thread. A login-only transport can
-// never receive the workspace command, even when it prints a shell prompt.
+// capabilities in the child, outside the UI thread. The interactive console
+// gets no command or password arguments. Desktop waits for shell readiness.
 const VITRINE: &str = r#"
 set -eu
 v=$1
@@ -60,9 +60,11 @@ console_login() {
     fi
     exec "$v" console "$machine"
 }
-# The serial console is already a terminal. Never type a command (or a
-# password) at a guest login prompt. Other operations require an exec channel.
-if [ "$console" = yes ] && [ "$purpose" = shell ]; then console_login; fi
+# Interactive opens use the console. Background discovery and reconnects
+# pinned to a broker require a command channel and must never take it over.
+if [ "$console" = yes ]; then
+    case "$purpose" in shell|workspace) console_login ;; esac
+fi
 help=$(probe connect --help) || help=
 if [ -z "$user" ]; then
     case "$help" in
@@ -226,10 +228,15 @@ fn install_command(arguments: &str) -> String {
 
 // At a confirmed shell prompt only. Send one bounded line so the
 // login shell never interprets fragments or interpolates a folder name.
-pub fn console_line(theme: &str, directory: &str) -> Option<String> {
+pub fn console_line(theme: &str, directory: &str, picker: bool) -> Option<String> {
     use base64::Engine;
     use std::io::Write;
-    let script = command(&["--desktop"], theme, directory)?;
+    let mode = if picker {
+        "--desktop-pick"
+    } else {
+        "--desktop"
+    };
+    let script = command(&[mode], theme, directory)?;
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     gzip.write_all(script.as_bytes()).ok()?;
     let payload = base64::engine::general_purpose::STANDARD.encode(gzip.finish().ok()?);
@@ -254,8 +261,8 @@ matches() {
     help=$("$1" --help 2>/dev/null) || return 1
     printf '%s\n' "$help" | grep -F -- '--desktop-attach ' >/dev/null || return 1
     # An old CLI treats an unknown flag as a path and opens the editor.
-    if [ "$mode" = --desktop-sessions ]; then
-        printf '%s\n' "$help" | grep -F -- '--desktop-sessions' >/dev/null || return 1
+    if [ "$mode" = --desktop-sessions ] || [ "$mode" = --desktop-pick ]; then
+        printf '%s\n' "$help" | grep -F -- "$mode" >/dev/null || return 1
     fi
 }
 launch() {
@@ -285,8 +292,11 @@ install_cli() (
     asset="cellix-$target.tar.gz"
     url="https://github.com/quill-27f/cellix/releases/download/v$version"
     fetch() {
-        curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 \
-            --max-time "$2" -o "$tmp/$1" "$url/$1"
+        status=$(curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 8 \
+            --max-time "$2" -w '%{http_code}' -o "$tmp/$1" "$url/$1") || {
+            if [ "$status" = 404 ]; then fail unpublished; fi
+            fail install
+        }
     }
     printf 'Installing Cellix %s for this account…\n' "$version"
     fetch checksums.txt 15 || fail install
@@ -393,10 +403,22 @@ printf '<%s>' "$@"
         // Both channels are reachable. A saved SSH username must not override
         // console preference, or leak a command/token into the interactive PTY.
         for alias in [machine, &format!("dev@{machine}")] {
-            let (status, words) = run("both", alias, shell);
-            assert_eq!(status, Some(0));
-            assert_eq!(words, format!("<console><{machine}>"));
-            for purpose in [open, Purpose::Folders] {
+            for purpose in [open, shell] {
+                let (status, words) = run("both", alias, purpose);
+                assert_eq!(status, Some(0));
+                let marker = if matches!(purpose, Purpose::Workspace { .. }) {
+                    "\x1b]777;cellix;1;console\x1b\\"
+                } else {
+                    ""
+                };
+                assert_eq!(words, format!("{marker}<console><{machine}>"));
+            }
+            let attach = Purpose::Workspace {
+                keepalive: 15,
+                automatic: true,
+                attach: true,
+            };
+            for purpose in [attach, Purpose::Folders] {
                 let (status, words) = run("both", alias, purpose);
                 assert_eq!(status, Some(0));
                 assert!(words.starts_with("<ssh>") && words.ends_with(&format!("<{remote}>")));
@@ -453,6 +475,7 @@ printf '<%s>' "$@"
                 r#"case "$1" in
                 --version) echo "cellix $VERSION" ;;
                 --help) echo "cellix --desktop-attach TOKEN dark|light|auto FOLDER"
+                        echo "cellix --desktop-pick THEME FOLDER"
                         echo "cellix --desktop-sessions" ;;
                 --desktop-sessions) [ "$#" = 1 ] || exit 99
                                     echo '[]' ;;
@@ -555,9 +578,29 @@ printf '<%s>' "$@"
     }
 
     #[test]
+    fn console_installs_before_selecting_a_folder_and_identifies_an_unpublished_release() {
+        let line = console_line("dark", "~", true).unwrap();
+        let fixture = Fixture::new();
+        let installed = fixture.run_line(&line);
+        assert!(installed.status.success(), "{installed:?}");
+        let expected = format!("--desktop-pick\ndark\n{}\n", fixture.home.display());
+        assert!(installed.stdout.ends_with(expected.as_bytes()));
+        let missing = Fixture::new();
+        executable(missing.root.path(), "curl", "printf 404; exit 22");
+        let failure = missing.run_line(&line);
+        assert_eq!(failure.status.code(), Some(78));
+        assert!(
+            failure
+                .stdout
+                .ends_with(b"\x1b]777;cellix;1;unpublished\x1b\\")
+        );
+        assert!(!missing.cache.exists());
+    }
+
+    #[test]
     fn console_update_launches_desktop_in_the_requested_folder() {
         let fixture = Fixture::new();
-        let line = console_line("dark", "~/Alice's $(echo hello)").unwrap();
+        let line = console_line("dark", "~/Alice's $(echo hello)", false).unwrap();
         assert!(!line.chars().any(char::is_control));
         let expected = format!(
             "--desktop\ndark\n{}/Alice's $(echo hello)\n",

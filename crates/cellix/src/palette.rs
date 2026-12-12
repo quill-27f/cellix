@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cellix_input::{Command, Format, KeyEvent};
+use cellix_input::{Command, Format, Key, KeyEvent, MouseEvent};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 
 use crate::field::TextBox;
@@ -65,6 +65,12 @@ const CARET_AFTER: f32 = 0.05;
 const QUIET_DROP: f32 = 0.035;
 /// The thumb's width, in columns: 4 px, in the middle of the column it has.
 const THUMB_WIDE: f32 = 0.25;
+
+pub enum Press {
+    Pick,
+    Stay,
+    Outside,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -951,6 +957,45 @@ impl Palette {
         };
         palette.filter();
         palette
+    }
+
+    /// Step through the results or descend into a folder with Tab.
+    pub fn navigate(&mut self, key: Key) -> bool {
+        match key {
+            Key::Tab if self.folders.is_some() => {
+                if let Some(Item::Folder(_, label, note)) = self.current()
+                    && *note != crate::folders::THIS_FOLDER
+                {
+                    self.query.set(format!("{label}/"));
+                    self.refresh();
+                }
+            }
+            Key::Up => self.move_by(-1),
+            Key::Down => self.move_by(1),
+            Key::PageUp | Key::PageDown => self.page(key == Key::PageDown),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The field and group headings keep the palette open.
+    pub fn press(&mut self, screen: Rect, mouse: MouseEvent, measure: &dyn Measure) -> Press {
+        if let Some(row) = self.row_at(screen, (mouse.x, mouse.fine_y), measure) {
+            let was = self.selected;
+            self.selected = row;
+            if self.current().is_some_and(Item::divider) {
+                self.selected = was;
+                return Press::Stay;
+            }
+            return Press::Pick;
+        }
+        if !self.shown(screen).contains(mouse.x, mouse.y) {
+            return Press::Outside;
+        }
+        if mouse.y == Self::area(screen).y {
+            self.press_field(screen, mouse.fine_x, measure);
+        }
+        Press::Stay
     }
 
     /// Where the caret is in what's typed, in bytes.

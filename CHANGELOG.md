@@ -6,8 +6,10 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 
 ### Added
 - New machine saves a connection without creating a workspace. On machines that accept remote commands, Desktop checks for a matching Cellix version, installs or updates it when needed, and lists running workspaces automatically.
+- Vitrine can browse, complete and create folders in the signed-in guest console without SSH. Local, SSH and Linux connector pickers also support Tab completion and creating a folder with optional Git initialization.
 
 ### Fixed
+- Desktop keeps Vitrine setup messages and actions on separate rows. If the matching Linux package is unavailable, the message identifies the requested version and the installer command stays hidden.
 - The launcher icon has a square outline and a continuous rim along the top and bottom.
 - Closing an agent keeps its pane available in the selected layout. Files, Changes and Layouts sit together, with the Layouts icon centered on hover.
 - If an attached local session ends, use Reopen folder to join the current session or start a new one in the same tab. Retry still checks the original session.

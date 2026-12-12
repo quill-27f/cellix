@@ -312,6 +312,7 @@ pub struct Terminal {
     fresh: bool,
     recovery: Recovery,
     console: ConsolePrompt,
+    console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
     session: Option<Session>,
     screen: Term<Events>,
@@ -370,6 +371,7 @@ impl Terminal {
             fresh: false,
             recovery,
             console: Default::default(),
+            console_starting: false,
             closing_compass: None,
             screen,
             events,
@@ -399,6 +401,7 @@ impl Terminal {
                 self.session = None;
                 self.exited_cleanly = false;
                 self.console = Default::default();
+                self.console_starting = false;
                 self.closing_compass = None;
                 self.sent_theme = None;
                 self.fresh = false;
@@ -475,6 +478,12 @@ impl Terminal {
     pub fn live(&self) -> bool {
         self.fresh && self.recovery.input_enabled()
     }
+    pub(super) fn picker(&self) -> bool {
+        self.recovery.picker()
+    }
+    pub(super) fn take_folder(&mut self) -> Option<String> {
+        self.recovery.selected_folder.take()
+    }
     pub(super) fn can_reopen_folder(&self) -> bool {
         self.recovery.can_reopen_folder()
     }
@@ -520,10 +529,11 @@ impl Terminal {
 
     pub(super) fn start_console(&mut self) {
         if let Some(line) = self.recovery.console_launch() {
+            self.console_starting = true;
             self.send(line);
             self.focus = true;
         } else {
-            self.warning = Some("Choose a shorter folder path or use SSH.".into());
+            self.warning = Some("Choose a shorter folder path.".into());
         }
     }
 
@@ -595,6 +605,13 @@ impl Terminal {
                     };
                     let a = self.recovery.received(generation, &data);
                     self.act(a);
+                    if self.recovery.cancelled_picker {
+                        self.exited_cleanly = true;
+                        break;
+                    }
+                    if self.recovery.input_enabled() {
+                        self.console_starting = false;
+                    }
                     let mut visible = data.as_slice();
                     if self.recovery.state() == State::Console
                         && let Some(start) = self.console.observe(&data)
@@ -777,6 +794,20 @@ impl Terminal {
         self.focus = active;
     }
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
+        if self.console_starting
+            && matches!(self.recovery.state(), State::Connecting | State::Blocked(_))
+        {
+            // The console echoes the encoded installer. Keep it offscreen
+            // and do not forward keystrokes to the bootstrapping shell.
+            ui.centered_and_justified(|ui| {
+                ui.weak(if self.recovery.state() == State::Connecting {
+                    "Checking Cellix on the guest…"
+                } else {
+                    "Workspace setup stopped. Retry when the guest is ready."
+                });
+            });
+            return;
+        }
         let finding = self.find.is_some();
         if finding && self.focus {
             ui.horizontal_wrapped(|ui| {
@@ -1761,6 +1792,7 @@ fn a_new_vitrine_workspace_launches_once_after_shell_integration_reports_ready()
     // bootstrap line without executing it, then speaks the Cellix handshake.
     let mut term = Terminal::pending(
         Profile::Vitrine {
+            picker: false,
             machine: "Linux".into(),
             keepalive: 15,
             directory: "~/dev".into(),
@@ -1811,4 +1843,123 @@ IFS= read -r done
     assert!(logged_in);
     assert_eq!(term.identity(), Some("1234567890abcdef1234567890abcdef"));
     term.disconnect();
+}
+
+// Exercise the actual console setup and picker without touching a user's VM.
+// Replace only the console transport, keeping the PTY, CLI and renderer.
+#[cfg(all(unix, any(feature = "visual", all(test, feature = "cli-smoke"))))]
+impl Terminal {
+    pub(super) fn test_console(home: &std::path::Path) -> Self {
+        let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/debug")
+            .canonicalize()
+            .unwrap();
+        let mut term = Self::pending(
+            Profile::Vitrine {
+                picker: true,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~".into(),
+                theme: "dark".into(),
+            },
+            None,
+            true,
+        );
+        let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+            panic!("no connection")
+        };
+        let line = crate::bootstrap::console_line("dark", "~", true).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .current_dir(home)
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .args([
+                "-c",
+                r#"
+# Interactive line editors read in noncanonical mode. In canonical
+# mode Darwin's line discipline discards input after 1024 bytes.
+stty -echo -icanon min 1 time 0
+printf '\033]777;cellix;1;console\033\\\033]133;A\007guest $ \033]133;B\007'
+IFS= read -r line
+stty sane
+[ "$line" = "$1" ] || exit 2
+exec sh -c "$1"
+"#,
+                "console",
+                &line,
+            ]);
+        term.act(Some(Action::Launch {
+            generation,
+            command,
+        }));
+        term
+    }
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("development").join("orchard");
+    std::fs::create_dir_all(&project).unwrap();
+    let ctx = Context::default();
+    let mut term = Terminal::test_console(&home);
+    let mut picked = false;
+    for _ in 0..450 {
+        term.tick(&ctx);
+        if !picked && term.connection_state() == State::Picking && term.graphics.visible() {
+            assert!(term.identity().is_none());
+            term.input(b"dev\torchard\r".to_vec());
+            picked = true;
+        }
+        if term.live() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(picked && term.live(), "{}", term.diagnostics());
+    assert_eq!(term.take_folder().as_deref(), project.to_str());
+    assert!(term.identity().is_some());
+    term.disconnect();
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn cancelling_the_guest_picker_removes_the_temporary_tab_without_saving_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ctx = Context::default();
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let machine = crate::Machine {
+        name: "Workstation".into(),
+        kind: crate::Kind::Vitrine,
+        host: "Linux".into(),
+    };
+    let mut entry = machine.entry(&app.space);
+    entry.directory.clear();
+    app.library.machines.push(machine);
+    app.open_client(entry, Terminal::test_console(&home));
+    let mut cancelled = false;
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !app.tabs.is_empty() {
+        let term = &mut app.tabs[0].client;
+        term.tick(&ctx);
+        assert!(std::time::Instant::now() < end, "{}", term.diagnostics());
+        if term.connection_state() == State::Picking && !cancelled {
+            term.input(vec![27]);
+            cancelled = true;
+        }
+        app.accept_guest_folders();
+        app.dismiss_finished_shells();
+        app.save_changes();
+        assert!(app.library.tabs.is_empty() && app.library.bookmarks.is_empty());
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(cancelled);
+    let restored = crate::Library::load(&app.path).unwrap();
+    assert!(restored.tabs.is_empty() && restored.bookmarks.is_empty());
+    assert_eq!(restored.machines.len(), 1);
 }

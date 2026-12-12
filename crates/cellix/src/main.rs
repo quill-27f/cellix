@@ -177,6 +177,7 @@ fn agent(args: &[&str]) -> ExitCode {
 const USAGE: &str = "\
 Usage: cellix [--wait] [files]
   cellix --desktop dark|light|auto FOLDER
+  cellix --desktop-pick dark|light|auto FOLDER
   cellix --desktop-attach TOKEN dark|light|auto FOLDER
   cellix --desktop-sessions List live workspace folders and broker identities as JSON
 
@@ -1427,13 +1428,19 @@ fn main() -> ExitCode {
     }
     let mut options = Options::default();
     let desktop = match words.as_slice() {
-        ["--desktop", theme, folder] => Some((*theme, *folder, None)),
+        [mode @ ("--desktop" | "--desktop-pick"), theme, folder] => {
+            options.desktop_pick = *mode == "--desktop-pick";
+            Some((*theme, *folder, None))
+        }
         ["--desktop-attach", id, theme, folder]
             if id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()) =>
         {
             Some((*theme, *folder, Some(id.to_string())))
         }
-        ["--desktop" | "--desktop-attach" | "--desktop-sessions", ..] => return ExitCode::from(2),
+        [
+            "--desktop" | "--desktop-pick" | "--desktop-attach" | "--desktop-sessions",
+            ..,
+        ] => return ExitCode::from(2),
         _ => None,
     };
     let embedded = desktop.is_some();

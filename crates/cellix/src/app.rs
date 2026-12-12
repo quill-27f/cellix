@@ -9727,19 +9727,6 @@ impl App {
         match overlay {
             Overlay::Palette(mut palette) => match key.key {
                 Key::Esc => self.restore_symbol_origin(),
-                // A folder typed out in full opens even with nothing listed for it.
-                Key::Enter if palette.folders.is_some() && palette.current().is_none() => {
-                    let typed = palette.query.trim().to_string();
-                    let folder = palette.folders.as_ref().and_then(|p| p.resolve(&typed));
-                    match folder {
-                        Some(folder) => {
-                            self.workspace_request = Some(WorkspaceRequest::Open(folder));
-                        }
-                        None => self.say(format!(
-                            "There's no folder at {typed}. A path, as ~/{typed}, offers to create it"
-                        )),
-                    }
-                }
                 // What can't be made says why on its row, and the finder stays for another try.
                 Key::Enter
                     if matches!(
@@ -9749,29 +9736,12 @@ impl App {
                 {
                     self.overlay = Overlay::Palette(palette);
                 }
+                Key::Enter if palette.folders.is_some() => match palette.folder_item() {
+                    Ok(item) => self.pick(Some(item)),
+                    Err(why) => self.say(why),
+                },
                 Key::Enter => self.pick_at(palette.current().cloned(), palette.place),
-                // Tab goes into the picked folder, to pick one inside it.
-                Key::Tab if palette.folders.is_some() => {
-                    if let Some(Item::Folder(_, label, note)) = palette.current().cloned()
-                        && note != crate::folders::THIS_FOLDER
-                    {
-                        palette.query.set(format!("{label}/"));
-                        palette.refresh();
-                    }
-                    self.overlay = Overlay::Palette(palette);
-                }
-                Key::Up => {
-                    palette.move_by(-1);
-                    self.overlay = Overlay::Palette(palette);
-                    self.preview_symbol();
-                }
-                Key::Down => {
-                    palette.move_by(1);
-                    self.overlay = Overlay::Palette(palette);
-                    self.preview_symbol();
-                }
-                Key::PageUp | Key::PageDown => {
-                    palette.page(key.key == Key::PageDown);
+                key if palette.navigate(key) => {
                     self.overlay = Overlay::Palette(palette);
                     self.preview_symbol();
                 }
@@ -10732,31 +10702,20 @@ impl App {
                     editor.insert_text(&format!("\\cite{{{key}}}"));
                 }
             }
-            Some(Item::NewFolder(path, written, making)) => {
-                use crate::folders::Making;
-                if let Making::Cant(why) = making {
-                    self.say(format!("Can't create {written}: {why}"));
-                    return;
-                }
-                match crate::folders::make(&path, making == Making::Make(true)) {
-                    Ok(note) => {
-                        let path = dunce::canonicalize(&path).unwrap_or(path);
-                        self.workspace_request = Some(if making == Making::SetupHarness {
-                            WorkspaceRequest::SetupHarness(path)
+            Some(item @ (Item::Folder(..) | Item::NewFolder(..))) => {
+                match crate::folders::Chosen::open(item) {
+                    Ok(chosen) => {
+                        self.workspace_request = Some(if chosen.survey {
+                            WorkspaceRequest::SetupHarness(chosen.path)
                         } else {
-                            WorkspaceRequest::Open(path)
+                            WorkspaceRequest::Open(chosen.path)
                         });
-                        if let Some(note) = note {
+                        if let Some(note) = chosen.note {
                             self.say(note);
                         }
                     }
                     Err(why) => self.say(why),
                 }
-            }
-            Some(Item::Folder(path, _, _)) => {
-                // As the workspace will know itself, so it isn't opened twice.
-                let path = dunce::canonicalize(&path).unwrap_or(path);
-                self.workspace_request = Some(WorkspaceRequest::Open(path));
             }
             Some(Item::Symbol(symbol)) => self.go_to_symbol_place(&symbol),
             Some(Item::Task(task)) => self.run_task(task),
@@ -14276,12 +14235,8 @@ impl App {
                 })
                 .collect()
         };
-        let mut picker = crate::folders::Picker::new(root, self.home.clone(), running);
-        let items = picker.items_for("").unwrap_or_default();
-        let mut palette =
-            Palette::asking(items, "Folder or path to open or create · Tab goes into it");
-        palette.folders = Some(Box::new(picker));
-        self.overlay = Overlay::Palette(palette);
+        let picker = crate::folders::Picker::new(root, self.home.clone(), running);
+        self.overlay = Overlay::Palette(picker.palette());
     }
 
     /// Pixels in a cell, for programs that draw pictures.
@@ -20516,27 +20471,11 @@ impl App {
                 }
             }
             Overlay::Palette(mut palette) => {
-                let screen = self.palette_screen();
-                let at = (mouse.x, mouse.fine_y);
-                let row = palette.row_at(screen, at, &*self.measure);
-                let was = palette.selected;
-                palette.selected = row.unwrap_or(was);
-                match row {
-                    // A rule or a group's name isn't something to pick.
-                    Some(_) if palette.current().is_some_and(Item::divider) => {
-                        palette.selected = was;
-                        self.overlay = Overlay::Palette(palette);
-                    }
-                    Some(_) => self.pick_at(palette.current().cloned(), palette.place),
-                    // A press in the panel that isn't on a row leaves it open, and in the
-                    // field puts the caret there.
-                    None if palette.shown(screen).contains(mouse.x, mouse.y) => {
-                        if mouse.y == Palette::area(screen).y {
-                            palette.press_field(screen, mouse.fine_x, &*self.measure);
-                        }
-                        self.overlay = Overlay::Palette(palette);
-                    }
-                    None => self.restore_symbol_origin(),
+                use crate::palette::Press;
+                match palette.press(self.palette_screen(), mouse, &*self.measure) {
+                    Press::Pick => self.pick_at(palette.current().cloned(), palette.place),
+                    Press::Stay => self.overlay = Overlay::Palette(palette),
+                    Press::Outside => self.restore_symbol_origin(),
                 }
             }
             Overlay::Menu(mut menu) => {

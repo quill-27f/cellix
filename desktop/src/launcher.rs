@@ -559,11 +559,21 @@ impl Desktop {
             ui.heading("All workspaces");
             ui.add_space(6.);
             ui.weak(self.library.machine_label(machine));
-            if let Some(i) = self.library.machine_index(machine)
-                && self.remote.status(ui, machine)
-            {
-                self.edit_machine(Some(i));
-                return;
+            if let Some(i) = self.library.machine_index(machine) {
+                match self.remote.status(ui, machine) {
+                    remote_sessions::Action::Edit => {
+                        self.edit_machine(Some(i));
+                        return;
+                    }
+                    remote_sessions::Action::Home => {
+                        let mut home = machine.clone();
+                        home.directory = "~".into();
+                        home.name = machines::folder_name(&home);
+                        self.open(home, None);
+                        return;
+                    }
+                    remote_sessions::Action::None => {}
+                }
             }
         } else {
             ui.heading("Switch workspace");

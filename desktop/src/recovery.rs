@@ -21,6 +21,7 @@ pub enum Profile {
         theme: String,
     },
     Vitrine {
+        picker: bool,
         machine: String,
         keepalive: u8,
         directory: String,
@@ -64,6 +65,7 @@ pub enum Failure {
     InvalidProfile,
     Unsupported,
     Install,
+    Unpublished,
     Integrity,
     Unverified,
     Ended,
@@ -76,6 +78,7 @@ pub enum State {
     Reattaching,
     Manual,
     Console,
+    Picking,
     Connected,
     Restored,
     WaitingForNetwork,
@@ -91,6 +94,7 @@ impl State {
             Self::Reattaching => "Reattaching workspace",
             Self::Manual => "Manual connection · confirm when ready",
             Self::Console => "Waiting for shell",
+            Self::Picking => "Choose a folder",
             Self::Connected => "Connected",
             Self::Restored => "Session restored",
             Self::WaitingForNetwork => "Waiting for network",
@@ -102,6 +106,11 @@ impl State {
                 Failure::Missing => "Original session ended",
                 Failure::Mismatch => "Workspace identity changed",
                 Failure::Unsupported => "Install the matching Cellix CLI on this host",
+                Failure::Unpublished => concat!(
+                    "Cellix ",
+                    env!("CARGO_PKG_VERSION"),
+                    " isn't available to download yet. Retry after publication."
+                ),
                 Failure::Install => {
                     "Remote install failed · check GitHub access, curl, tar and sha256sum"
                 }
@@ -124,6 +133,7 @@ impl Profile {
             Some(token) if valid(token) && token != NO_BROKER => vec!["--desktop-attach", token],
             Some(_) => return None,
             None if automatic => return None,
+            None if matches!(self, Self::Vitrine { picker: true, .. }) => vec!["--desktop-pick"],
             None => vec!["--desktop"],
         };
         let theme_ok = |theme: &str| matches!(theme, "dark" | "light" | "auto");
@@ -183,6 +193,7 @@ impl Profile {
                 machine: alias,
                 directory,
                 theme,
+                ..
             } if theme_ok(theme) => {
                 let remote = bootstrap::command(&mode, theme, directory)?;
                 bootstrap::transport(
@@ -217,6 +228,27 @@ fn valid(token: &str) -> bool {
 enum Greeting {
     Ready(String),
     Console,
+    Picker,
+    Folder(String),
+    Cancelled,
+}
+
+fn chosen_folder(hex: &[u8]) -> Option<String> {
+    if !hex.len().is_multiple_of(2) || hex.len() > 8192 || !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let bytes = hex
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let path = String::from_utf8(bytes).ok()?;
+    if !path.starts_with('/')
+        || path.chars().any(char::is_control)
+        || (path != "/" && path[1..].split('/').any(|p| matches!(p, "" | "." | "..")))
+    {
+        return None;
+    }
+    Some(path)
 }
 
 #[derive(Default)]
@@ -242,7 +274,18 @@ impl Handshake {
                     _ => 0,
                 };
                 if byte == b'\\' {
-                    match self.payload.as_slice() {
+                    let payload = std::mem::take(&mut self.payload);
+                    match payload.as_slice() {
+                        b"picker" => return Some(Ok(Greeting::Picker)),
+                        b"cancelled" => return Some(Ok(Greeting::Cancelled)),
+                        b"unpublished" => return Some(Err(Failure::Unpublished)),
+                        path if path.starts_with(b"folder;") => {
+                            return Some(
+                                chosen_folder(&path[7..])
+                                    .map(Greeting::Folder)
+                                    .ok_or(Failure::Unverified),
+                            );
+                        }
                         b"console" => return Some(Ok(Greeting::Console)),
                         b"unsupported" => return Some(Err(Failure::Unsupported)),
                         b"install" => return Some(Err(Failure::Install)),
@@ -260,7 +303,7 @@ impl Handshake {
                     }
                 }
                 self.payload.clear();
-            } else if self.payload.len() < 39 {
+            } else if self.payload.len() < 8200 {
                 self.payload.push(byte);
             } else {
                 self.payload.clear();
@@ -297,6 +340,8 @@ pub struct Recovery {
     generation: u64,
     identity: Option<String>,
     handshake: Handshake,
+    pub(super) selected_folder: Option<String>,
+    pub(super) cancelled_picker: bool,
     batch_error: Option<Vec<u8>>,
     brokerless: bool,
     online: bool,
@@ -352,6 +397,8 @@ impl Recovery {
             generation: 0,
             identity,
             handshake: Handshake::default(),
+            selected_folder: None,
+            cancelled_picker: false,
             batch_error: None,
             brokerless: false,
             online: true,
@@ -385,8 +432,15 @@ impl Recovery {
         self.state.label().to_owned()
     }
 
+    pub(super) fn picker(&self) -> bool {
+        matches!(self.profile, Profile::Vitrine { picker: true, .. })
+    }
+
     pub fn input_enabled(&self) -> bool {
-        matches!(self.state, State::Connected | State::Restored)
+        matches!(
+            self.state,
+            State::Connected | State::Restored | State::Picking
+        )
     }
 
     /// The new login surface may accept interactive input. The prior
@@ -433,6 +487,7 @@ impl Recovery {
                 | State::Reattaching
                 | State::Manual
                 | State::Console
+                | State::Picking
                 | State::Connected
                 | State::Restored
         )
@@ -535,7 +590,7 @@ impl Recovery {
         if self.state != State::Console || self.identity.is_some() {
             return None;
         }
-        let mut line = bootstrap::console_line(theme, directory)?.into_bytes();
+        let mut line = bootstrap::console_line(theme, directory, self.picker())?.into_bytes();
         line.push(b'\r');
         self.handshake = Handshake::default();
         self.transition(State::Connecting);
@@ -553,11 +608,27 @@ impl Recovery {
         if generation != self.generation {
             return None;
         }
-        if self.input_enabled() {
+        if self.picker() && matches!(self.state, State::Connecting | State::Picking) {
+            // A folder choice and the new broker greeting can share a PTY read.
+            for chunk in bytes.split_inclusive(|&byte| byte == b'\\') {
+                if let Some(action) = self.receive_chunk(chunk) {
+                    return Some(action);
+                }
+            }
+            return None;
+        }
+        self.receive_chunk(bytes)
+    }
+
+    fn receive_chunk(&mut self, bytes: &[u8]) -> Option<Action> {
+        if matches!(self.state, State::Connected | State::Restored) {
             self.last_healthy = Some(timestamp());
             return None;
         }
-        if !matches!(self.state, State::Connecting | State::Reattaching) {
+        if !matches!(
+            self.state,
+            State::Connecting | State::Reattaching | State::Picking
+        ) {
             return None;
         }
         // An unattended OpenSSH job can give one short diagnostic before
@@ -570,16 +641,40 @@ impl Recovery {
             }
         }
         let token = match self.handshake.receive(bytes)? {
-            Ok(Greeting::Ready(token)) => token,
+            Ok(Greeting::Picker) if self.picker() && self.state == State::Connecting => {
+                self.deadline = None;
+                self.transition(State::Picking);
+                return None;
+            }
+            Ok(Greeting::Folder(path)) if self.state == State::Picking => {
+                let Profile::Vitrine {
+                    picker, directory, ..
+                } = &mut self.profile
+                else {
+                    return self.fail(Failure::Unverified, true);
+                };
+                *picker = false;
+                directory.clone_from(&path);
+                self.selected_folder = Some(path);
+                self.deadline = Some(Instant::now() + Duration::from_secs(60));
+                self.transition(State::Connecting);
+                return None;
+            }
+            Ok(Greeting::Cancelled) if self.state == State::Picking => {
+                self.cancelled_picker = true;
+                return self.disconnect();
+            }
+            Ok(Greeting::Ready(token)) if !self.picker() => token,
             Ok(Greeting::Console)
                 if matches!(self.profile, Profile::Vitrine { .. })
+                    && self.state == State::Connecting
                     && self.identity.is_none()
                     && self.slot.is_none() =>
             {
                 self.transition(State::Console);
                 return None;
             }
-            Ok(Greeting::Console) => return self.fail(Failure::Unverified, true),
+            Ok(_) => return self.fail(Failure::Unverified, true),
             Err(reason) => return self.fail(reason, true),
         };
         if self.identity().is_some_and(|expected| expected != token) {
@@ -769,8 +864,65 @@ mod tests {
     }
 
     #[test]
+    fn guest_folder_selection_stays_on_the_same_console_through_ready() {
+        let start = || {
+            let mut r = Recovery::new(
+                Profile::Vitrine {
+                    machine: "Linux".into(),
+                    picker: true,
+                    keepalive: 15,
+                    directory: "~".into(),
+                    theme: "dark".into(),
+                },
+                None,
+            );
+            let (g, _) = launch(r.connect());
+            r.received(g, &osc("console"));
+            assert_eq!(r.state(), State::Console);
+            r.received(g, &osc("picker"));
+            assert_eq!(r.state(), State::Console, "login is not a picker");
+            r.console_launch().unwrap();
+            r.received(g, &osc("picker"));
+            assert_eq!(r.state(), State::Picking);
+            assert!(r.input_enabled() && r.identity().is_none());
+            (r, g)
+        };
+        let path = "/home/ws/my project";
+        let hex = path
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let response = [osc(&format!("folder;{hex}")), ready()].concat();
+        for split in 0..=response.len() {
+            let (mut r, g) = start();
+            r.received(g, &response[..split]);
+            r.received(g, &response[split..]);
+            assert_eq!(r.selected_folder.as_deref(), Some(path));
+            assert_eq!(r.identity(), Some(TOKEN));
+            assert_eq!(r.state(), State::Connected);
+            assert!(
+                matches!(r.profile, Profile::Vitrine { picker: false, directory, .. } if directory == path)
+            );
+        }
+        let (mut r, g) = start();
+        assert!(matches!(
+            r.received(g, &osc("cancelled")),
+            Some(Action::Cancel { .. })
+        ));
+        assert!(r.cancelled_picker && r.selected_folder.is_none());
+        for malformed in ["no", "2f0a", "2f2e2e", "61", "2f0", "2fff"] {
+            let (mut r, g) = start();
+            r.received(g, &osc(&format!("folder;{malformed}")));
+            assert_eq!(r.state(), State::Blocked(Failure::Unverified));
+            assert!(r.selected_folder.is_none());
+        }
+    }
+
+    #[test]
     fn vitrine_console_cannot_claim_a_workspace_or_replace_a_reconnect() {
         let profile = Profile::Vitrine {
+            picker: false,
             machine: "Fedora Dev".into(),
             keepalive: 15,
             directory: "~".into(),

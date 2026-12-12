@@ -86,7 +86,31 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         }
         "search" => app.page = Page::Search,
         "settings" => app.page = Page::Settings,
-        "machine-ready" => {
+        "local-folder" => {
+            for name in ["development", "design", "documents", "projects"] {
+                std::fs::create_dir_all(dir.join(name))?;
+            }
+            app.add_workspace(Some(entry));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        "guest-picker" => {
+            for name in ["development", "design", "documents", "projects"] {
+                std::fs::create_dir_all(dir.join(name))?;
+            }
+            let mut client = Terminal::test_console(&dir);
+            settle(ctx, &mut client);
+            let host = Machine {
+                name: "Workstation".into(),
+                kind: Kind::Vitrine,
+                host: "Linux".into(),
+            };
+            let mut entry = host.entry(&app.space);
+            entry.name = "Choose folder".into();
+            entry.directory.clear();
+            app.library.machines.push(host);
+            app.open_client(entry, client);
+        }
+        "machine-ready" | "machine-console" => {
             let host = Machine {
                 name: "Workstation".into(),
                 kind: Kind::Vitrine,
@@ -94,7 +118,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             };
             let entry = host.entry(&app.space);
             app.library.machines.push(host);
-            app.remote.preview(&entry);
+            app.remote.preview(&entry, scene != "machine-ready");
             app.page = Page::Search;
             app.machine = Some(entry);
         }
@@ -270,7 +294,7 @@ if __name__ == "__main__":
         }
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
     }
-    if matches!(scene, "close" | "details" | "remove") {
+    if matches!(scene, "close" | "details" | "remove" | "local-folder") {
         // Glow reads the first presented frame. Measure the floating area
         // in a scratch context so that frame already contains the dialog.
         let scratch = Context::default();
@@ -285,7 +309,9 @@ if __name__ == "__main__":
                 ..Default::default()
             },
             |_| {
-                if scene == "remove" {
+                if scene == "local-folder" {
+                    app.picker.as_mut().unwrap().show(&scratch);
+                } else if scene == "remove" {
                     app.removal_dialog(&scratch);
                 } else {
                     app.session_dialog(&scratch);

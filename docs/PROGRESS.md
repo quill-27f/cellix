@@ -7994,3 +7994,16 @@ verify the release build and check the Homebrew installation.
 The release notes now link Desktop and CLI downloads for every build,
 including Windows. The ten generated filenames match the archive matrix
 from 0.34.5. The versioned CLI and Desktop checks passed locally.
+
+### 2026-12-12 · Choose a folder in the signed-in guest
+
+Vitrine now uses the guest Cellix folder palette on the same console through
+sign-in, completion, creation and opening. Cancelling leaves the machine saved
+without a workspace. The old transport test assumed SSH won for an interactive
+workspace when both channels were up. It now checks console preference for
+interactive opens and retains SSH coverage for pinned reconnects and discovery.
+A missing release download reports the requested version. Local and connector
+pickers support Tab and explicit creation. Checked five tour scenes and four
+Desktop screens. PTY and Desktop tests covered live folders, creation, cancel
+and an unavailable download. The guest transport was simulated. Next, verify
+the published Linux downloads and the Homebrew installation.

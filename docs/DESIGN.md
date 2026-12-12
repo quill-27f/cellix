@@ -5442,12 +5442,19 @@ details overlay the workspace. Closing the docked shell returns input to the edi
 Desktop and Cellix share text sizes, action icons, spacing and light and dark
 palettes. An appearance change also refreshes the terminal colors in agent panes.
 
-Vitrine terminals prefer the interactive console. Use Vitrine's command
-interface or SSH for unattended workspace launch, listing folders and restoring
-a broker. On a console-only guest the user signs in and Cellix opens when shell
-integration signals a fresh prompt. Otherwise choose Start Cellix at an empty prompt. Desktop sends a single bounded shell command with
-the same version and checksum checks and waits for the editor handshake. Only SSH
-can request a saved password from the operating system keychain.
+Vitrine prefers the interactive console for a terminal, a new workspace or
+a folder picker. Command execution and SSH remain available for background
+discovery, broker-specific reconnects and guests without a console. Desktop
+waits for sign-in and a fresh shell integration prompt or an explicit click at
+an empty shell prompt before sending the bounded version and checksum check.
+Only SSH can request a saved password from the operating system keychain.
+
+On Vitrine, the guest CLI draws the folder picker before opening a workspace.
+It suggests live sessions and paths, completes names and can create a folder.
+Desktop uses the same terminal from sign-in through selection and the editor
+handshake. Esc cancels the temporary connection. Home becomes a workspace
+only when chosen. Local and command-based pickers list folders separately
+and require an explicit action to create one.
 
 Retry keeps the session identity. When a local session is gone, Reopen folder
 explicitly joins the current session for the directory or starts a new one.

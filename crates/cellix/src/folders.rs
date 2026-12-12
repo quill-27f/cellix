@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::palette::Item;
+use crate::palette::{Item, Palette};
 
 /// What the row of a folder says about it.
 pub const RUNNING: &str = "running";
@@ -21,6 +21,9 @@ pub struct Picker {
     /// The project the picker was opened from.
     root: PathBuf,
     home: Option<PathBuf>,
+    /// Before a workspace opens, browse inside the starting folder. There is
+    /// no project yet whose siblings should be suggested.
+    browsing: bool,
     /// Other projects with work on this machine, and whether it's running or stopped.
     running: Vec<(PathBuf, &'static str)>,
     /// The typed folder whose contents are listed, `None` for the suggestions, and whether
@@ -37,9 +40,29 @@ impl Picker {
         Self {
             root,
             home,
+            browsing: false,
             running,
             listed: None,
         }
+    }
+
+    pub fn browsing(root: PathBuf, home: Option<PathBuf>, sessions: Vec<(String, String)>) -> Self {
+        let running = sessions
+            .into_iter()
+            .map(|(folder, _)| (PathBuf::from(folder), RUNNING))
+            .collect();
+        Self {
+            browsing: true,
+            ..Self::new(root, home, running)
+        }
+    }
+
+    pub fn palette(mut self) -> Palette {
+        let items = self.items_for("").unwrap_or_default();
+        let mut palette =
+            Palette::asking(items, "Folder or path to open or create · Tab goes into it");
+        palette.folders = Some(Box::new(self));
+        palette
     }
 
     /// The rows for what's typed, or `None` when those listed already fit it and only need
@@ -74,7 +97,7 @@ impl Picker {
             self.home.as_ref()?.join(rest)
         } else if Path::new(typed).is_absolute() {
             PathBuf::from(typed)
-        } else if typed.starts_with("./") || typed.starts_with("../") {
+        } else if self.browsing || typed.starts_with("./") || typed.starts_with("../") {
             self.root.join(typed)
         } else {
             let beside = self.root.parent().map(|p| p.join(typed));
@@ -121,24 +144,19 @@ impl Picker {
                 seen.push(path.clone());
             }
         }
-        let mut groups = Vec::new();
-        let beside = self.root.parent().map_or_else(Vec::new, |parent| {
-            subfolders(parent, false)
+        let groups = if self.browsing {
+            vec![(Some(self.root.as_path()), "")]
+        } else {
+            vec![
+                (self.root.parent(), BESIDE),
+                (self.home.as_deref(), IN_HOME),
+            ]
+        };
+        for (folder, note) in groups {
+            let Some(folder) = folder else { continue };
+            let fresh: Vec<PathBuf> = subfolders(folder, false)
                 .into_iter()
-                .map(|name| parent.join(name))
-                .collect()
-        });
-        groups.push((beside, BESIDE));
-        let home = self.home.as_ref().map_or_else(Vec::new, |home| {
-            subfolders(home, false)
-                .into_iter()
-                .map(|name| home.join(name))
-                .collect()
-        });
-        groups.push((home, IN_HOME));
-        for (paths, note) in groups {
-            let fresh: Vec<PathBuf> = paths
-                .into_iter()
+                .map(|name| folder.join(name))
                 .filter(|path| !seen.contains(path))
                 .collect();
             if fresh.is_empty() {
@@ -176,6 +194,51 @@ impl Picker {
             }
             None => path.display().to_string(),
         }
+    }
+}
+
+/// The folder to open, with the optional survey and the result of git init.
+pub struct Chosen {
+    pub path: PathBuf,
+    pub survey: bool,
+    pub note: Option<String>,
+}
+
+impl Chosen {
+    pub fn open(item: Item) -> Result<Self, String> {
+        let (path, survey, note) = match item {
+            Item::Folder(path, ..) => (path, false, None),
+            Item::NewFolder(path, written, making) => {
+                if let Making::Cant(why) = making {
+                    return Err(format!("Can't create {written}: {why}"));
+                }
+                let note = make(&path, making == Making::Make(true))?;
+                (path, making == Making::SetupHarness, note)
+            }
+            _ => return Err("Choose a folder".into()),
+        };
+        let path = dunce::canonicalize(&path)
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| format!("Workspace folder is unavailable: {}", path.display()))?;
+        Ok(Self { path, survey, note })
+    }
+}
+
+impl Palette {
+    /// A folder typed out in full opens even when it isn't listed.
+    pub fn folder_item(&self) -> Result<Item, String> {
+        if let Some(item) = self.current() {
+            return Ok(item.clone());
+        }
+        let typed = self.query.trim();
+        self.folders
+            .as_ref()
+            .and_then(|p| p.resolve(typed))
+            .map(|path| Item::Folder(path, typed.to_owned(), THIS_FOLDER))
+            .ok_or_else(|| {
+                format!("There's no folder at {typed}. A path, as ~/{typed}, offers to create it")
+            })
     }
 }
 
@@ -230,7 +293,7 @@ impl Picker {
             self.home.as_ref()?.join(rest)
         } else if Path::new(typed).is_absolute() {
             PathBuf::from(typed)
-        } else if typed.starts_with("./") || typed.starts_with("../") {
+        } else if self.browsing || typed.starts_with("./") || typed.starts_with("../") {
             self.root.join(typed)
         } else {
             self.root.parent().unwrap_or(&self.root).join(typed)

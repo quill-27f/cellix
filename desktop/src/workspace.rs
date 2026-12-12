@@ -121,7 +121,10 @@ impl Desktop {
         let active = self.current == i && ui.is_enabled();
         let terminal = &mut tab.client;
         let state = terminal.connection_state();
-        if !matches!(state, State::Connected | State::Restored | State::Manual) {
+        if !matches!(
+            state,
+            State::Connected | State::Restored | State::Manual | State::Picking
+        ) {
             let console = state == State::Console;
             let color = if console {
                 ui.visuals().text_color()
@@ -138,7 +141,14 @@ impl Desktop {
                     action_row(ui, |ui| {
                         if console {
                             ui.label("Sign in if needed. Start at an empty shell prompt.");
-                            if ui.button("Start Cellix").clicked() {
+                            if ui
+                                .button(if terminal.picker() {
+                                    "Choose folder"
+                                } else {
+                                    "Start Cellix"
+                                })
+                                .clicked()
+                            {
                                 terminal.start_console();
                             }
                         } else {

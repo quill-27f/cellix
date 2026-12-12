@@ -28,9 +28,9 @@ a folder. The workspace takes its name from the folder. The terminal icon
 opens a shell directly. When you add a machine or choose its heading, Desktop
 checks for the matching Cellix version and installs it if needed. The list
 includes live sessions discovered on that host. Select one to attach.
-Refresh repeats the check. Console-only Vitrine guests can set up Cellix when
-you open a folder after signing in. Listing other sessions on those guests
-requires a command channel.
+Refresh repeats the check. On a console-only Vitrine guest, Desktop waits for
+sign-in to check Cellix and show the guest's folders and running sessions.
+Background discovery and unattended reconnects require a command channel.
 
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
 running on this Mac, or **Linux connector** for your own executable.
@@ -40,14 +40,18 @@ a connector for a configured SSH alias can use `exec ssh -tt staging "$1"`.
 Use **Custom command** for interactive programs that do not accept a command.
 Desktop never types installation scripts into an interactive login prompt.
 
-For Vitrine, use the machine terminal to sign in directly. A terminal prefers the
-guest console, even when SSH is available. Choosing a folder starts Cellix in the
-specified folder (default `~`) using Vitrine command execution or SSH.
-If only a console is available,
-sign in. Cellix starts automatically when the shell signals a new prompt
-(OSC 133 or 633). If the prompt was already there or the shell lacks integration,
-click **Start Cellix** at an empty prompt to install or update and open the editor. The console needs `base64` and `gzip`. Folder browsing and automatic
-session recovery still require a command channel.
+For Vitrine, **+** opens the guest console when available. Sign in there.
+Desktop starts the picker when the shell signals a fresh prompt (OSC 133
+or 633). If a prompt was already visible or the shell lacks integration,
+click **Choose folder** at an empty shell prompt. The guest needs `base64`
+and `gzip`. You can browse and create folders over the console without SSH.
+
+Type a path, use the arrow keys to select a suggestion and press Tab to
+complete it. Enter opens an existing folder. Type a new name to see the
+creation options. Esc cancels without saving a workspace. The guest picker
+uses the same connection to open the selected folder. **Open Cellix in Home**
+opens the home directory directly. For a saved folder, the manual action at
+an existing prompt is **Start Cellix**.
 
 Use `user@host` or `user@machine` for a specific SSH account. After verifying
 the host, expand **SSH password** to save an optional password in the system

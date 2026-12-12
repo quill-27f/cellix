@@ -745,6 +745,30 @@ fn through_osc(
     }
 }
 
+/// Read one terminal event, withholding answers to probes from text fields.
+fn read_events(
+    osc: &mut Osc,
+    replies: &mut cellix_term::Replies<ct::Event>,
+    messages: &mut Vec<(Msg, String)>,
+) -> io::Result<(Vec<ct::Event>, bool)> {
+    let read = ct::read()?;
+    let bytes = bytes_of(&read);
+    let mut events = Vec::new();
+    // The terminal's answers first, then its clipboard's messages.
+    for event in replies.take(read, bytes.as_deref()) {
+        through_osc(osc, event, &mut events, messages);
+    }
+    let more = ct::poll(patience(osc, replies, Instant::now()))?;
+    // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
+    if !more {
+        for event in replies.release() {
+            through_osc(osc, event, &mut events, messages);
+        }
+        events.extend(osc.release());
+    }
+    Ok((events, more))
+}
+
 impl Osc {
     fn new(on: bool) -> Self {
         Self {
@@ -1106,6 +1130,74 @@ fn interface_size(percent: u16) -> f32 {
 }
 
 impl Display {
+    fn start(root: &Path, desktop: bool) -> io::Result<Self> {
+        let settings = crate::settings::Settings::load(root);
+        let smooth = settings.smooth_scroll != Some(false);
+        let rows = crate::settings::row_height_times(settings.row_height.as_deref());
+        let interface = crate::settings::interface_size_percent(settings.interface_size);
+        let mut display = Display::detect(settings.tier.as_deref(), smooth, rows, interface)?;
+        // The Rust host advertises a fixed virtual terminal lattice. Unlike a
+        // normal terminal its pixel size is independent of SSH and PTY reports.
+        if desktop && std::env::var("CELLIX_DESKTOP_PIXELS").as_deref() == Ok("1") {
+            display.placement = Some(Placement::Direct);
+            display.files = None;
+            display.cell = Some((16, 36));
+            display.pixel_mouse = true;
+            display.told_cell = true;
+            display.answers_cell = false;
+            display.bleed = Bleed::default();
+        }
+        Ok(display)
+    }
+
+    /// The harness reads both the terminal's text and the positions of its pixels.
+    fn write_screen(&self, path: &Path, grid: &Grid, foot: &[usize]) {
+        // Where its rows stand first, so whoever reads the text can press on what
+        // it says: only where rows are Cellix's own, and can stand off their places.
+        if let Some(row) = self.row() {
+            let middles = row_middles(grid.height(), row, foot);
+            let _ = std::fs::write(path.with_extension("rows"), middles);
+        }
+        // And how wide a column is, where it isn't the terminal's.
+        let cols = path.with_extension("cols");
+        match self.col() {
+            Some(col) => {
+                let _ = std::fs::write(cols, col.to_string());
+            }
+            None => {
+                let _ = std::fs::remove_file(cols);
+            }
+        }
+        // Whole or not at all: it's read while Cellix writes.
+        let fresh = path.with_extension("new");
+        if std::fs::write(&fresh, grid.text()).is_ok() {
+            let _ = std::fs::rename(&fresh, path);
+        }
+        // The words painted in pixels, a run a line with where its left and its
+        // middle are in cells: a proportional word's letters don't all land in
+        // the cells the text above reads, and a harness looking for a page's
+        // words, or placing a click on one, would miss them. Cells keep their own
+        // text above.
+        let unit = cellix_render::UNIT as f32;
+        let painted: String = grid
+            .paint
+            .iter()
+            .filter_map(|paint| match paint {
+                cellix_render::Paint::Text { x, y, text, .. } => Some(format!(
+                    "{:.3}\t{:.3}\t{}\n",
+                    *x as f32 / unit,
+                    *y as f32 / unit,
+                    text
+                )),
+                _ => None,
+            })
+            .collect();
+        let fresh = path.with_extension("paint.new");
+        if std::fs::write(&fresh, painted).is_ok() {
+            let _ = std::fs::rename(&fresh, path.with_extension("paint"));
+        }
+    }
+
     fn detect(setting: Option<&str>, smooth: bool, rows: f32, size: u16) -> io::Result<Self> {
         let forced = std::env::var("CELLIX_TIER")
             .ok()
@@ -1465,12 +1557,185 @@ fn desktop_inbox_updates_and_clears_without_repeating_prompts() {
     assert!(!wire.contains("secret") && !wire.contains('\x07'));
 }
 
+/// Show Open Workspace before starting any editor, background work or broker.
+fn desktop_pick(
+    root: PathBuf,
+    home: Option<PathBuf>,
+    theme: &str,
+) -> io::Result<Option<crate::folders::Chosen>> {
+    use crate::folders::{Chosen, Picker};
+    use crate::palette::{Press, pasted_path};
+    use crate::theme::Theme;
+
+    // Check existing brokers passively while the terminal answers its probes.
+    // A stale broker must never hold up browsing.
+    #[cfg(unix)]
+    let inventory = {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(crate::hold::desktop_sessions().unwrap_or_default());
+        });
+        receive
+    };
+    let mut display = Display::start(&root, true)?;
+    let theme = Theme::named(Some(if theme == "auto" && display.light == Some(true) {
+        "light"
+    } else {
+        theme
+    }));
+    let mut out = io::stdout();
+    let pixel_mouse = display.pixel_mouse && display.placement.is_some() && display.cell.is_some();
+    if pixel_mouse {
+        write!(out, "\x1b[?1016h")?;
+    }
+    let mut replies = cellix_term::Replies::default();
+    if let Some(owed) = cellix_term::owed() {
+        replies.owe(owed);
+    }
+    let mut osc = Osc::new(false);
+    let mut hover = None;
+    let mut error = None;
+    let mut first = true;
+    let screen_text = std::env::var_os("CELLIX_SCREEN_TEXT").map(PathBuf::from);
+    display.fit_to(size()?.1);
+    let mut backend = display.backend();
+    let mut measure = display.measure();
+    #[cfg(unix)]
+    let sessions = inventory
+        .recv_timeout(Duration::from_millis(75))
+        .unwrap_or_default();
+    #[cfg(not(unix))]
+    let sessions = Vec::new();
+    let mut palette = Picker::browsing(root, home, sessions).palette();
+    loop {
+        let lines = size()?;
+        if display.fit_to(lines.1) {
+            backend = display.backend();
+            measure = display.measure();
+        }
+        let (width, height) = display.grid_size(lines);
+        let mut grid = Grid::new(width, height, theme.text);
+        let screen = grid.area();
+        let area = palette.shown(screen);
+        grid.label(area.x + 2, 1, "Open Folder", theme.text, area.right());
+        if area.w > 30 {
+            grid.label_right(area.right() - 2, 1, "Esc cancels", theme.gutter, 85);
+        }
+        palette.draw_on(&mut grid, screen, hover, (&*measure, &theme));
+        if let Some(why) = error.as_deref() {
+            grid.label(area.x + 2, area.bottom() + 1, why, theme.text, width);
+        }
+        backend.set_lines(lines.1);
+        backend.present(&grid, &mut out)?;
+        if let Some(path) = &screen_text {
+            display.write_screen(path, &grid, &[]);
+        }
+        if first {
+            write!(out, "\x1b]777;cellix;1;picker\x1b\\")?;
+            out.flush()?;
+            first = false;
+        }
+        while !ct::poll(Duration::from_secs(1))? {
+            if STOPPED.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+        }
+        let started = Instant::now();
+        let pixels = display.grid_cell().filter(|_| pixel_mouse);
+        loop {
+            let (events, more) = read_events(&mut osc, &mut replies, &mut Vec::new())?;
+            for event in events {
+                let Some(event) = translate(event, pixels) else {
+                    continue;
+                };
+                match event {
+                    Event::Key(key)
+                        if key.key == Key::Esc
+                            || key.mods.ctrl
+                                && (matches!(key.key, Key::Char('q' | 'Q' | 'c'))
+                                    || key.mods.alt
+                                        && key.mods.shift
+                                        && matches!(key.key, Key::Char('k' | 'K'))) =>
+                    {
+                        return Ok(None);
+                    }
+                    Event::Key(key) if key.key == Key::Enter => {}
+                    Event::Key(key) => {
+                        error = None;
+                        if !palette.navigate(key.key) && palette.key(key) {
+                            palette.refresh();
+                        }
+                        continue;
+                    }
+                    Event::Paste(text) => {
+                        error = None;
+                        palette.insert(&pasted_path(&text));
+                        palette.refresh();
+                        continue;
+                    }
+                    Event::Mouse(mouse) => {
+                        hover = Some((mouse.x, mouse.fine_y));
+                        match mouse.kind {
+                            MouseKind::Left => match palette.press(screen, mouse, &*measure) {
+                                Press::Outside => return Ok(None),
+                                Press::Stay => continue,
+                                Press::Pick => {}
+                            },
+                            MouseKind::ScrollUp => {
+                                palette.wheel(-1);
+                                continue;
+                            }
+                            MouseKind::ScrollDown => {
+                                palette.wheel(1);
+                                continue;
+                            }
+                            _ => continue,
+                        }
+                    }
+                    _ => continue,
+                }
+                let chosen = match palette.folder_item().and_then(Chosen::open) {
+                    Ok(chosen) => chosen,
+                    Err(why) => {
+                        error = Some(why);
+                        continue;
+                    }
+                };
+                let Some(path) = chosen
+                    .path
+                    .to_str()
+                    .filter(|s| !s.chars().any(char::is_control))
+                else {
+                    error = Some("Choose a folder with a readable name".to_string());
+                    continue;
+                };
+                if pixel_mouse {
+                    write!(out, "\x1b[?1016l")?;
+                }
+                let mut report = String::from("\x1b]777;cellix;1;folder;");
+                for byte in path.bytes() {
+                    use std::fmt::Write;
+                    write!(report, "{byte:02x}").unwrap();
+                }
+                write!(out, "{report}\x1b\\")?;
+                out.flush()?;
+                return Ok(Some(chosen));
+            }
+            if !more || started.elapsed() >= INPUT_SLICE {
+                break;
+            }
+        }
+    }
+}
+
 /// What the command line asked for.
 #[derive(Debug, Default)]
 pub struct Options {
     pub paths: Vec<PathBuf>,
     /// Theme supplied by the desktop window, scoped to this client.
     pub desktop: Option<String>,
+    /// Ask for the project on this machine before starting its client.
+    pub desktop_pick: bool,
     /// Require the same broker on reconnect. Never start or take over another one.
     pub runtime: Option<String>,
     /// Behave as `$VISUAL`: write review comments into the file before exiting.
@@ -1488,25 +1753,28 @@ pub fn run(options: Options) -> io::Result<()> {
     let desktop = options.desktop.is_some();
     let away =
         !desktop && named.is_none() && paths.is_empty() && home.as_deref() == Some(root.as_path());
-    let settings = crate::settings::Settings::load(&root);
     let left: Left = Default::default();
     catch_stops(left.clone());
     let _session = Session::start()?;
-    let smooth = settings.smooth_scroll != Some(false);
-    let rows = crate::settings::row_height_times(settings.row_height.as_deref());
-    let interface = crate::settings::interface_size_percent(settings.interface_size);
-    let mut display = Display::detect(settings.tier.as_deref(), smooth, rows, interface)?;
-    // The Rust host advertises a fixed virtual terminal lattice. Unlike a
-    // normal terminal its pixel size is independent of SSH and PTY reports.
-    if desktop && std::env::var("CELLIX_DESKTOP_PIXELS").as_deref() == Ok("1") {
-        display.placement = Some(Placement::Direct);
-        display.files = None;
-        display.cell = Some((16, 36));
-        display.pixel_mouse = true;
-        display.told_cell = true;
-        display.answers_cell = false;
-        display.bleed = Bleed::default();
+    // The starting directory is a place to browse, never a workspace to open
+    // while waiting for the person to decide. Keep this same terminal throughout.
+    let mut root = root;
+    let mut survey = false;
+    let mut note = None;
+    if options.desktop_pick {
+        let theme = options
+            .desktop
+            .as_deref()
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let Some(chosen) = desktop_pick(root, home, theme)? else {
+            execute!(io::stdout(), Print("\x1b]777;cellix;1;cancelled\x1b\\"))?;
+            return Ok(());
+        };
+        root = chosen.path;
+        survey = chosen.survey;
+        note = chosen.note;
     }
+    let mut display = Display::start(&root, desktop)?;
     // A stop the loop can't see to clears the tiles the terminal hasn't taken as well.
     if let (Some(folder), Ok(mut left)) = (
         display.files.as_ref().and_then(TileFiles::folder),
@@ -1596,7 +1864,15 @@ pub fn run(options: Options) -> io::Result<()> {
     spaces.bar = !wait && !desktop;
     let mut desktop_inbox = DesktopInbox::default();
     let mut desktop_quit = DesktopQuit::default();
-    let mut desktop_ready = embedded.map(|(workspace, id)| {
+    let mut desktop_ready = embedded.map(|(mut workspace, id)| {
+        if survey {
+            workspace
+                .app
+                .run(cellix_input::Command::SetupProjectHarness);
+        }
+        if let Some(note) = note {
+            workspace.app.say(note);
+        }
         spaces.list.push(workspace);
         id
     });
@@ -1900,50 +2176,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 turning = next_turn(&grid, Instant::now());
                 blinking = spaces.app().next_blink(&grid);
                 if let Some(path) = &screen_text {
-                    // Where its rows stand first, so whoever reads the text can press on what
-                    // it says: only where rows are Cellix's own, and can stand off their places.
-                    if let Some(row) = display.row() {
-                        let middles = row_middles(grid.height(), row, &foot);
-                        let _ = std::fs::write(path.with_extension("rows"), middles);
-                    }
-                    // And how wide a column is, where it isn't the terminal's.
-                    let cols = path.with_extension("cols");
-                    match display.col() {
-                        Some(col) => {
-                            let _ = std::fs::write(cols, col.to_string());
-                        }
-                        None => {
-                            let _ = std::fs::remove_file(cols);
-                        }
-                    }
-                    // Whole or not at all: it's read while Cellix writes.
-                    let fresh = path.with_extension("new");
-                    if std::fs::write(&fresh, grid.text()).is_ok() {
-                        let _ = std::fs::rename(&fresh, path);
-                    }
-                    // The words painted in pixels, a run a line with where its left and its
-                    // middle are in cells: a proportional word's letters don't all land in
-                    // the cells the text above reads, and a harness looking for a page's
-                    // words, or placing a click on one, would miss them. Cells keep their own
-                    // text above.
-                    let unit = cellix_render::UNIT as f32;
-                    let painted: String = grid
-                        .paint
-                        .iter()
-                        .filter_map(|paint| match paint {
-                            cellix_render::Paint::Text { x, y, text, .. } => Some(format!(
-                                "{:.3}\t{:.3}\t{}\n",
-                                *x as f32 / unit,
-                                *y as f32 / unit,
-                                text
-                            )),
-                            _ => None,
-                        })
-                        .collect();
-                    let fresh = path.with_extension("paint.new");
-                    if std::fs::write(&fresh, painted).is_ok() {
-                        let _ = std::fs::rename(&fresh, path.with_extension("paint"));
-                    }
+                    display.write_screen(path, &grid, &foot);
                 }
                 shown = Some(grid);
                 if let Some(text) = spaces.app_mut().outgoing_clipboard.take() {
@@ -2024,21 +2257,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut messages = Vec::new();
                 loop {
                     osc.transfer_on = spaces.app().transfer_waiting();
-                    let read = ct::read()?;
-                    let bytes = bytes_of(&read);
-                    let mut events = Vec::new();
-                    // The terminal's answers first, then its clipboard's messages.
-                    for event in replies.take(read, bytes.as_deref()) {
-                        through_osc(&mut osc, event, &mut events, &mut messages);
-                    }
-                    let more = ct::poll(patience(&osc, &replies, Instant::now()))?;
-                    // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
-                    if !more {
-                        for event in replies.release() {
-                            through_osc(&mut osc, event, &mut events, &mut messages);
-                        }
-                        events.extend(osc.release());
-                    }
+                    let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
                     let mut typing = false;
                     for event in events {
                         // Anything but the wheel or a passing pointer may change what's under a scroll.

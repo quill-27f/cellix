@@ -270,6 +270,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
                     }
                     State::Disconnected => "Reconnect to continue in this tab.",
                     State::Manual => "Complete sign-in in the terminal.",
+                    State::Picking => "Choose a folder on the guest.",
                     State::Console => "Sign in, then choose Start Cellix at an empty shell prompt.",
                     State::Blocked(_) if terminal.can_reopen_folder() =>
                         "The original session is unavailable. Reopen this folder to join its current session or start a new one.",
