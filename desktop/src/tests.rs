@@ -327,3 +327,72 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
     term.disconnect();
     assert!(!term.live());
 }
+
+#[test]
+fn desktop_update_controls_preserve_the_opt_out_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("profiles.json");
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    assert!(!app.library.disable_updates);
+    app.page = Page::Settings;
+    let settings = frame(&mut app, &ctx, None);
+    assert!(settings.contains("Check and install"), "{settings}");
+    app.library.disable_updates = true;
+    app.save_changes();
+    let restarted = Desktop::load(path, &ctx).unwrap();
+    assert!(restarted.library.disable_updates);
+    assert!(!restarted.updates.busy());
+}
+
+#[test]
+fn linux_connectors_pass_one_command_and_never_type_into_an_interactive_prompt() {
+    let executable = std::env::current_exe().unwrap();
+    let mut guest = Bookmark {
+        name: "Guest".into(),
+        space: "Work".into(),
+        kind: Kind::Vitrine,
+        host: "Fedora Dev".into(),
+        directory: "~/Program files".into(),
+    };
+    guest.validate().unwrap();
+    let mut session = recovery::Recovery::new(profile(&guest, Theme::Auto), None);
+    let Some(recovery::Action::Launch { command, .. }) = session.connect() else {
+        panic!()
+    };
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args[0], "ssh");
+    assert_eq!(args[1], "Fedora Dev");
+    assert_eq!(args[2], "-tt");
+    let script = args.last().unwrap().to_str().unwrap();
+    assert!(script.contains("checksums.txt"));
+    assert!(script.ends_with(r#"'--desktop' 'auto' "$HOME"/'Program files'"#));
+    assert!(session.allows_authentication() && !session.input_enabled());
+    guest.host = "--mac-keys".into();
+    assert!(guest.validate().is_err());
+
+    guest.kind = Kind::RemoteCommand;
+    guest.host = executable.display().to_string();
+    guest.validate().unwrap();
+    let mut session = recovery::Recovery::new(profile(&guest, Theme::Auto), None);
+    let Some(recovery::Action::Launch { command, .. }) = session.connect() else {
+        panic!()
+    };
+    assert_eq!(command.get_program(), executable);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), [script]);
+    assert!(session.allows_authentication() && !session.input_enabled());
+    session.terminated(session.generation(), 255);
+    assert_eq!(
+        session.state(),
+        recovery::State::Blocked(recovery::Failure::Unverified)
+    );
+    guest.kind = Kind::Custom;
+    guest.validate().unwrap();
+    assert!(guest.directory.is_empty());
+    let mut session = recovery::Recovery::new(profile(&guest, Theme::Auto), None);
+    let Some(recovery::Action::Launch { command, .. }) = session.connect() else {
+        panic!()
+    };
+    assert_eq!(command.get_args().count(), 0);
+    assert_eq!(session.state(), recovery::State::Manual);
+}

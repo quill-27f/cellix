@@ -1554,13 +1554,13 @@ pub fn run(options: Options) -> io::Result<()> {
         use std::io::IsTerminal;
         io::stdin().is_terminal() && crate::wake::start().is_ok()
     };
+    #[cfg(not(unix))]
+    let woken = false;
     // And so does every answer a thread here hands it, the language servers' and agents'.
     if woken {
         cellix_lang::wake_with(crate::wake::poke);
         cellix_agent::wake_with(crate::wake::poke);
     }
-    #[cfg(not(unix))]
-    let woken = false;
     // Where the screen is also written as text, for the harness: its terminal gets pictures,
     // and the tour has to know a scene reached its surface before taking one of it.
     let screen_text = std::env::var_os("CELLIX_SCREEN_TEXT").map(PathBuf::from);

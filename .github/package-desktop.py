@@ -19,7 +19,7 @@ def package(cli_target, desktop_target, version, native):
         resources = root / "Contents/Resources" if mac else root
         binaries.mkdir(parents=True)
         resources.mkdir(parents=True, exist_ok=True)
-        for doc in ["LICENSE-APACHE", "LICENSE-MIT", "README.md"]:
+        for doc in ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "GUIDE.md"]:
             shutil.copyfile(doc, resources / doc)
         if Path("desktop/README.md").is_file():
             shutil.copyfile("desktop/README.md", resources / "DESKTOP.md")

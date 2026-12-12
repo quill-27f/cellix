@@ -5,7 +5,8 @@ All notable changes to Cellix. Versions follow semver; each one is on the [relea
 ## [0.34.0] - 2026-12-12
 
 ### Added
-- **[Cellix Desktop preview](https://github.com/quill-27f/cellix/blob/v0.34.0/desktop/README.md)** for macOS, Linux and Windows. Keep the included CLI with the app and install this version on SSH hosts. Desktop manages workspaces, theme and agent notifications across open local and remote sessions. Select an alert to return to its workspace.
+- **[Cellix Desktop preview](https://github.com/quill-27f/cellix/blob/v0.34.0/desktop/README.md)** for macOS, Linux and Windows. Keep the included CLI with the app. SSH, Vitrine and custom Linux connectors install the matching CLI on supported Linux hosts. Desktop manages workspaces, theme and agent notifications across open local and remote sessions. Select an alert to return to its workspace.
+- Install on macOS with `brew install --cask quill-27f/tap/cellix-desktop`. Manage automatic updates in Desktop Settings.
 - Open a shell alongside Cellix, search scrollback and copy or paste text locally or over SSH. Desktop asks before accepting clipboard writes from terminal applications.
 - Save and restore layouts, switch between built-in arrangements and move panes by dragging or using the keyboard.
 - Interface size now goes up to 200%.

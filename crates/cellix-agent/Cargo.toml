@@ -20,7 +20,7 @@ libc = "0.2.191"
 
 # Tokens come from /dev/urandom on Unix.
 [target.'cfg(not(unix))'.dependencies]
-getrandom = "0.3"
+getrandom = { version = "0.3", features = ["std"] }
 
 # Whether a socket note's Cellix is still running.
 [target.'cfg(windows)'.dependencies]

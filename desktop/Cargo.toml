@@ -9,6 +9,12 @@ publish = false
 [workspace]
 
 [dependencies]
+sha2 = "0.10"
+semver = "1"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+zip = { version = "7.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 notify-rust = "4.18"
 eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "glow", "wayland", "x11"] }
 egui = "=0.37.0"

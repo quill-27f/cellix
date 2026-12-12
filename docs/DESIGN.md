@@ -5399,3 +5399,11 @@ empty after existing tabs have been placed. Built-in layouts stay in the binary.
 Settings under Appearance lists the layouts after Side pane. Filtering for
 layout finds the same choices. Rename and Delete apply to saved layouts only.
 The radio choice applies on first opening a workspace without saved state.
+
+### Desktop version management
+
+Desktop hosts the CLI shipped with the application and checks for stable updates
+at launch. Settings can disable automatic updates. SSH, Vitrine and Linux
+connectors can provision the matching Linux CLI for the remote user. A generic
+interactive command never receives setup text. Reconnection still checks the
+original broker identity. See [the decision record](desktop/ARCHITECTURE.md).

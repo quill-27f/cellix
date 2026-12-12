@@ -318,7 +318,6 @@ impl App {
     /// project's and the person's own, each with the agent it opens in, keeping what was
     /// ticked and picked. A stage run by the lead's own helpers isn't a tab, so isn't here.
     fn read_team(&mut self) {
-        use crate::harness::workflow::Execution;
         use crate::setup_page::TeamRole;
         let Some(page) = &self.setup_page else {
             return;
@@ -356,12 +355,12 @@ impl App {
                 let id = h.head()?;
                 Some((id.to_string(), &h.revision(id).ok()?.proposal))
             });
-        #[cfg(not(unix))]
-        let approved: Option<(String, &crate::harness::Proposal)> = None;
         let mut team: Vec<TeamRole> = Vec::new();
         // The harness's roles, from their files in .cellix/roles, or as approval writes them
         // where a file has gone.
+        #[cfg(unix)]
         if let Some((revision, proposal)) = &approved {
+            use crate::harness::workflow::Execution;
             let written =
                 crate::harness_revisions::roles::files(proposal, revision, lead.as_deref());
             let workflow = proposal.strategy.workflow.as_ref();

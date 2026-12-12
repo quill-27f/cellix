@@ -1,6 +1,8 @@
 mod alerts;
+mod bootstrap;
 pub mod recovery;
 mod terminal;
+mod update;
 mod views;
 
 use cellix_desktop::{Bookmark, Kind, Library, Theme, cli};
@@ -74,6 +76,16 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
             directory,
             theme,
         },
+        Kind::Vitrine => Profile::Vitrine {
+            machine: b.host.clone(),
+            directory,
+            theme,
+        },
+        Kind::RemoteCommand => Profile::RemoteCommand {
+            executable: b.host.clone().into(),
+            directory,
+            theme,
+        },
         Kind::Shell => Profile::Shell {
             executable: shell(),
             directory: directory.into(),
@@ -91,21 +103,18 @@ fn workspace_shell(b: &Bookmark) -> Option<Profile> {
             executable: shell(),
             directory: b.directory.clone().into(),
         }),
-        Kind::Ssh => {
-            let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-            let path = match b.directory.strip_prefix("~/") {
-                Some(rest) => format!("\"$HOME\"/{}", quote(rest)),
-                None if b.directory == "~" => "\"$HOME\"".to_string(),
-                None => quote(&b.directory),
+        Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand => {
+            let path = bootstrap::remote_path(&b.directory);
+            let command = format!(r#"cd -- {path} && exec "${{SHELL:-/bin/sh}}" -l"#);
+            let (executable, args) = match b.kind {
+                Kind::Ssh => ("ssh".into(), vec!["-tt".into(), b.host.clone(), command]),
+                Kind::Vitrine => (
+                    bootstrap::vitrine(),
+                    vec!["ssh".into(), b.host.clone(), "-tt".into(), command],
+                ),
+                _ => (b.host.clone().into(), vec![command]),
             };
-            Some(Profile::Custom {
-                executable: "ssh".into(),
-                args: vec![
-                    "-tt".into(),
-                    b.host.clone(),
-                    format!("cd -- {path} && exec \"${{SHELL:-/bin/sh}}\" -l"),
-                ],
-            })
+            Some(Profile::Custom { executable, args })
         }
         _ => None,
     }
@@ -151,6 +160,7 @@ enum Page {
 }
 
 struct Desktop {
+    updates: update::Updater,
     alerts: alerts::Center,
     path: PathBuf,
     library: Library,
@@ -172,6 +182,7 @@ impl Desktop {
     fn load(path: PathBuf, ctx: &Context) -> std::io::Result<Self> {
         let library = Library::load(&path)?;
         let mut app = Self {
+            updates: update::Updater::new(),
             alerts: Default::default(),
             path,
             space: library.spaces[0].clone(),
@@ -222,6 +233,9 @@ impl Desktop {
             });
         }
         app.appearance(ctx);
+        if !cfg!(any(test, feature = "visual")) && !app.library.disable_updates {
+            app.updates.check();
+        }
         if app.library.restore {
             app.restore();
         }
@@ -239,7 +253,7 @@ impl Desktop {
     fn restore(&mut self) {
         let selected = self.library.selected;
         for (i, (b, id)) in std::mem::take(&mut self.previous).into_iter().enumerate() {
-            if matches!(b.kind, Kind::Local | Kind::Ssh)
+            if matches!(b.kind, Kind::Local | Kind::Ssh | Kind::Vitrine)
                 && id.as_deref().is_some_and(|s| {
                     s.len() == 32
                         && s.bytes().all(|c| c.is_ascii_hexdigit())
@@ -329,7 +343,7 @@ impl Desktop {
                 kind,
                 space: self.space.clone(),
                 directory: match kind {
-                    Kind::Ssh => "~".into(),
+                    Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand => "~".into(),
                     Kind::Custom => String::new(),
                     _ => directories::BaseDirs::new()
                         .map(|d| d.home_dir().display().to_string())
@@ -524,6 +538,10 @@ impl eframe::App for Desktop {
             }
         }
         self.notify(ctx);
+        self.updates.poll();
+        if self.updates.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.draw(ui);

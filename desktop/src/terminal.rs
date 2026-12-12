@@ -222,7 +222,13 @@ impl Terminal {
             pixel_height: 640,
         };
         let (screen, events) = screen(size);
-        let client = matches!(profile, Profile::Ssh { .. } | Profile::Local { .. });
+        let client = matches!(
+            profile,
+            Profile::Ssh { .. }
+                | Profile::Local { .. }
+                | Profile::Vitrine { .. }
+                | Profile::RemoteCommand { .. }
+        );
         let mut recovery = Recovery::new(profile, identity);
         let action = recovery.connect();
         let mut this = Self {
@@ -523,14 +529,14 @@ impl Terminal {
             self.recovery.confirm_custom();
         }
         if self.recovery.state() != State::Manual && self.recovery.allows_authentication() {
-            ui.label("SSH authentication · check the host before entering credentials");
+            ui.label("Remote login · check the host before entering credentials");
         }
         if self.offered.is_some() {
             ui.horizontal(|ui| {
-                if ui.button("Copy requested text to this computer").clicked() {
-                    if let Some(s) = self.offered.take() {
-                        ui.ctx().copy_text(s);
-                    }
+                if ui.button("Copy requested text to this computer").clicked()
+                    && let Some(s) = self.offered.take()
+                {
+                    ui.ctx().copy_text(s);
                 }
                 if ui.button("Dismiss").clicked() {
                     self.offered = None;
@@ -559,11 +565,11 @@ impl Terminal {
         };
         if self.size != next {
             self.screen.resize(TermSize::new(cols.into(), rows.into()));
-            if let Some(p) = &self.session {
-                if let Err(e) = p.master.resize(next) {
-                    self.warning = Some(format!("Terminal resize failed · {e}"));
-                    return;
-                }
+            if let Some(p) = &self.session
+                && let Err(e) = p.master.resize(next)
+            {
+                self.warning = Some(format!("Terminal resize failed · {e}"));
+                return;
             }
             self.size = next;
             // A one-frame native capture must wait for the CLI's actual redraw.

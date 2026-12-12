@@ -130,10 +130,12 @@ impl Desktop {
                         {
                             self.page = Page::Diagnostics;
                         }
-                        if matches!(tab.entry.kind, Kind::Local | Kind::Ssh)
-                            && ui
-                                .button(if tab.in_shell { "Cellix" } else { "Terminal" })
-                                .clicked()
+                        if matches!(
+                            tab.entry.kind,
+                            Kind::Local | Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand
+                        ) && ui
+                            .button(if tab.in_shell { "Cellix" } else { "Terminal" })
+                            .clicked()
                         {
                             tab.toggle_shell();
                         }
@@ -292,6 +294,8 @@ impl Desktop {
             for (kind, label) in [
                 (Kind::Local, "Local folder"),
                 (Kind::Ssh, "SSH connection"),
+                (Kind::Vitrine, "Vitrine"),
+                (Kind::RemoteCommand, "Linux connector"),
                 (Kind::Custom, "Custom command"),
                 (Kind::Shell, "Terminal"),
             ] {
@@ -341,6 +345,8 @@ impl Desktop {
             Kind::Ssh => "SSH connection",
             Kind::Local => "Local workspace",
             Kind::Shell => "Ordinary terminal",
+            Kind::Vitrine => "Vitrine Linux workspace",
+            Kind::RemoteCommand => "Linux connector",
             Kind::Custom => "Custom command",
         });
         ui.label("Display name");
@@ -359,7 +365,14 @@ impl Desktop {
                     "Uses your system SSH configuration. Enter credentials only in the SSH prompt.",
                 );
             }
-            Kind::Custom => {
+            Kind::Vitrine => {
+                ui.label("Running machine name or .utm path");
+                ui.text_edit_singleline(&mut draft.host);
+                ui.weak(
+                    "Uses Vitrine SSH and its guest account. The Linux guest needs an SSH server.",
+                );
+            }
+            Kind::Custom | Kind::RemoteCommand => {
                 ui.label("Executable or wrapper script");
                 ui.horizontal(|ui| {
                     ui.text_edit_singleline(&mut draft.host);
@@ -369,15 +382,22 @@ impl Desktop {
                         draft.host = file.display().to_string();
                     }
                 });
-                ui.weak("Only open trusted programs. Use a wrapper for arguments. No credentials are saved by this form.");
+                if draft.kind == Kind::RemoteCommand {
+                    ui.weak("Choose a trusted connector that opens a Linux PTY and runs its first argument as a remote shell command. For an interactive login prompt, use Custom command.");
+                } else {
+                    ui.weak("Only open trusted programs. Use a wrapper for arguments. No credentials are saved by this form.");
+                }
             }
             _ => {}
+        }
+        if matches!(draft.kind, Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand) {
+            ui.weak(format!("On Linux, Cellix installs version {} in your home folder if needed. Your system installation stays unchanged.", env!("CARGO_PKG_VERSION")));
         }
         if draft.kind != Kind::Custom {
             ui.label("Folder");
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut draft.directory);
-                if draft.kind != Kind::Ssh
+                if matches!(draft.kind, Kind::Local | Kind::Shell)
                     && ui.button("Browse").clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
@@ -454,6 +474,30 @@ impl Desktop {
             &mut self.library.notify,
             "System notifications for agent activity",
         );
+        ui.separator();
+        ui.heading("Desktop updates");
+        let mut automatic = !self.library.disable_updates;
+        if ui
+            .checkbox(&mut automatic, "Automatically update on launch")
+            .changed()
+        {
+            self.library.disable_updates = !automatic;
+            if automatic {
+                self.updates.check();
+            } else {
+                self.updates.cancel();
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(concat!("Cellix ", env!("CARGO_PKG_VERSION")));
+            if ui
+                .add_enabled(!self.updates.busy(), Button::new("Check and install"))
+                .clicked()
+            {
+                self.updates.check();
+            }
+        });
+        ui.weak(self.updates.status());
         ui.heading("Spaces");
         ui.horizontal_wrapped(|ui| {
             ui.text_edit_singleline(&mut self.new_space);

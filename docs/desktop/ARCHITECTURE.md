@@ -63,3 +63,17 @@ Ghostty with identical workloads. Check keyboard reporting, mouse,
 scrollback, IME, screen readers, fractional DPI, Retina, text and image
 clipboard, Kitty direct and placeholder graphics and real SSH separately.
 Keep this decision provisional until those gaps are measured.
+
+## Installing a matching client
+
+For SSH, Vitrine SSH and Linux connectors, launch a single quoted remote command.
+Reuse a compatible executable on PATH or install the exact desktop version
+into a per-user, per-architecture cache after checking the release digest.
+An interactive terminal is never a channel for unattended shell input.
+Installing a client does not grant permission to replace a running broker or
+replay an agent's work. Reattachment still requires the existing identity.
+
+Desktop checks the stable GitHub release on startup unless disabled in Settings.
+Keep downloads off the UI thread, reject mismatched archives and preserve
+active sessions. Desktop updates and CLI provisioning use the same release
+version. Changes to the independently installed CLI are outside this flow.

@@ -230,7 +230,10 @@ impl Desktop {
             .sources
             .retain(|s| self.tabs.iter().any(|t| t.entry.same_target(&s.entry)));
         for tab in &self.tabs {
-            if matches!(tab.entry.kind, Kind::Local | Kind::Ssh) {
+            if matches!(
+                tab.entry.kind,
+                Kind::Local | Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand
+            ) {
                 self.alerts.sync(
                     &tab.entry,
                     tab.client.alerts(),

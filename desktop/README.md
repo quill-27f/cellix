@@ -2,8 +2,6 @@
 
 Open **Cellix.app** on macOS, **cellix-desktop.exe** on Windows or
 **cellix-desktop** on Linux. Keep the matching Cellix CLI beside the executable.
-For SSH, install the same Cellix version on the remote host. The remote shell
-must be able to find it on PATH. Use a configured SSH alias for jump hosts or MFA.
 
 Install Desktop on macOS with Homebrew. The app includes its own matching CLI.
 
@@ -11,7 +9,37 @@ Install Desktop on macOS with Homebrew. The app includes its own matching CLI.
 brew install --cask quill-27f/tap/cellix-desktop
 ```
 
-### Build from source
+## Updates
+
+Desktop checks for a newer stable release at startup. Open **Settings → Desktop
+updates** to see its status, disable automatic updates or use **Check and install**.
+Reopen the app when convenient to use the new release. No session is forcibly
+restarted. A Homebrew installation uses the Cellix cask. For a standalone
+download, keep the full archive contents together in a writable location.
+The updater checks the platform, release digest and SHA-256 manifest. On macOS
+it also verifies the application signature. The preview is ad hoc signed and
+has not been notarized by Apple.
+
+## Connect a Linux workspace
+
+Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
+reachable through `vitrine ssh`, or **Linux connector** for your own executable.
+The connector receives a single shell command as its first argument. Run it on
+the remote host with a PTY and forward input and output unchanged. For example,
+a connector for a configured SSH alias can use `exec ssh -tt staging "$1"`.
+Use **Custom command** for interactive programs that do not accept a command.
+Desktop never types installation scripts into an interactive login prompt.
+
+On x86-64 and ARM64 Linux, Desktop reuses an exact match on PATH or installs
+the matching CLI in `~/.local/share/cellix/desktop/v<VERSION>/<TARGET>/`.
+It verifies the archive against the release SHA-256 checksum and checks the
+binary's version before using it. Each Desktop version has its own directory.
+Your system CLI and other versions are left alone. The remote account needs a
+writable home, curl, tar, gzip, awk, sha256sum and HTTPS access to GitHub for a
+new installation. For offline hosts, put the matching CLI on PATH beforehand.
+Other remote operating systems require a matching CLI on PATH.
+
+## Build from source
 
 Use Rust 1.95 or newer. The desktop has a separate Cargo workspace.
 Run these commands from the repository root.

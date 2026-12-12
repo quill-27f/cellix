@@ -7749,3 +7749,15 @@ Windows and Linux GUI checks remain for preview testing.
 
 Generate a macOS cask from the Intel and Apple Silicon archives alongside the CLI
 formula. Desktop installs as Cellix.app and leaves the standalone CLI intact.
+
+## 2026-12-12 · Desktop installation and release checks
+
+The first release run stopped before publishing because the Windows CLI compiled
+Unix-only route types. Added a Windows CLI check to the desktop CI matrix.
+The README now shows real macOS captures of the sample Orchard project, a shell
+and the SSH form. The detailed instructions live in GUIDE.md.
+
+SSH, Vitrine and Linux command connectors select the matching release on the host.
+Desktop Settings includes automatic updates, a manual action and a stored opt-out.
+Interactive custom commands keep their own login and launch flow. Live Vitrine,
+real WAN and upgrading from a previous desktop release still need field testing.

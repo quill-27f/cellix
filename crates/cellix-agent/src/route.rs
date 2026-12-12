@@ -12,17 +12,25 @@
 //! whoever started it says nothing it looks after is running.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, BufRead, Write};
+#[cfg(unix)]
+use std::io::{BufReader, ErrorKind};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{SharedComments, team};
+#[cfg(unix)]
+use crate::SharedComments;
+use crate::team;
 
 /// What a window sends first to attach to a broker, rather than ask it one thing.
 pub const ATTACH: &str = "attach";
@@ -593,6 +601,7 @@ impl Lock {
 }
 
 /// A window's link to its folder's broker.
+#[cfg(unix)]
 pub struct Link {
     pub(crate) runtime: String,
     stream: std::os::unix::net::UnixStream,
@@ -604,6 +613,7 @@ pub struct Link {
     pid: Option<i32>,
 }
 
+#[cfg(unix)]
 impl Link {
     /// What tells the broker this window's words.
     pub fn words(&self) -> Words {
@@ -666,6 +676,7 @@ fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<i32> {
 /// `brew upgrade` runs on for as long as anything it watches does, and one from before 0.25.4
 /// starts each agent it's asked to from that file, so each failed at once. Elsewhere the
 /// system doesn't say, and the path a program was started by stays put.
+#[cfg(unix)]
 fn outdated(pid: i32) -> bool {
     std::fs::read_link(format!("/proc/{pid}/exe"))
         .is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)"))
@@ -706,9 +717,11 @@ fn ended(pid: i32) -> bool {
 }
 
 /// Tells a window's broker what the window says of its own accord.
+#[cfg(unix)]
 #[derive(Clone)]
 pub struct Words(Arc<Mutex<std::os::unix::net::UnixStream>>);
 
+#[cfg(unix)]
 impl Words {
     pub fn tell(&self, word: Word) {
         let said = FromWindow::Word { word };
@@ -718,6 +731,7 @@ impl Words {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Link {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);

@@ -26,6 +26,8 @@ pub enum Kind {
     #[default]
     Local,
     Ssh,
+    Vitrine,
+    RemoteCommand,
     Custom,
     Shell,
 }
@@ -54,7 +56,7 @@ pub fn cli(current: Option<&Path>) -> PathBuf {
 impl Bookmark {
     pub fn destination(&self) -> &str {
         match self.kind {
-            Kind::Ssh | Kind::Custom => &self.host,
+            Kind::Ssh | Kind::Vitrine | Kind::RemoteCommand | Kind::Custom => &self.host,
             Kind::Shell => "Terminal",
             Kind::Local => "Local",
         }
@@ -101,8 +103,20 @@ impl Bookmark {
                     return Err("Enter a remote folder.".into());
                 }
             }
-            Kind::Custom => {
-                self.directory.clear();
+            Kind::Vitrine => {
+                if self.host.is_empty() || self.host.starts_with('-') {
+                    return Err("Enter a Vitrine machine name or .utm path.".into());
+                }
+                if self.directory.trim().is_empty() {
+                    return Err("Enter a folder in the Linux guest.".into());
+                }
+            }
+            Kind::Custom | Kind::RemoteCommand => {
+                if self.kind == Kind::Custom {
+                    self.directory.clear();
+                } else if self.directory.trim().is_empty() {
+                    return Err("Enter a remote folder.".into());
+                }
                 let program = Path::new(&self.host);
                 if !program.is_absolute() || !program.is_file() {
                     return Err("Choose an executable by absolute path.".into());
@@ -128,6 +142,8 @@ impl Bookmark {
 pub struct Library {
     #[serde(default = "notify_default")]
     pub notify: bool,
+    #[serde(default)]
+    pub disable_updates: bool,
     pub spaces: Vec<String>,
     pub bookmarks: Vec<Bookmark>,
     pub theme: Theme,

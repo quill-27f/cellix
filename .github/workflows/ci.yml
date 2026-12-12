@@ -47,6 +47,10 @@ jobs:
         run: cargo fmt --manifest-path desktop/Cargo.toml --all --check
       - run: cargo test --manifest-path desktop/Cargo.toml --locked
 
+      - name: Check the bundled Windows CLI
+        if: runner.os == 'Windows'
+        run: cargo check --locked -p cellix --bin cellix
+
   tex:
     # Build PDF and Export to PDF where TeX Live is the only TeX: latexmk, then plain pdflatex
     # with BibTeX and Biber passes. Tectonic isn't installed here, and the tests hide it besides.

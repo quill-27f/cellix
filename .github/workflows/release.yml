@@ -123,7 +123,7 @@ jobs:
         run: |
           for target in ${{ matrix.target }} ${{ matrix.also }}; do
             rm -rf pack && mkdir pack
-            cp target/$target/release/cellix README.md LICENSE-MIT LICENSE-APACHE pack/
+            cp target/$target/release/cellix README.md GUIDE.md LICENSE-MIT LICENSE-APACHE pack/
             tar -czf cellix-$target.tar.gz -C pack .
           done
       - name: Pack it
@@ -131,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pack | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/cellix.exe, README.md, LICENSE-MIT, LICENSE-APACHE pack/
+          Copy-Item target/${{ matrix.target }}/release/cellix.exe, README.md, GUIDE.md, LICENSE-MIT, LICENSE-APACHE pack/
           Compress-Archive -Path pack/* -DestinationPath cellix-${{ matrix.target }}.zip
       - uses: actions/setup-python@v5
         with:

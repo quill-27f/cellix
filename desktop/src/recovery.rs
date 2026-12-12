@@ -1,5 +1,6 @@
 //! One connection per workspace PTY. The UI applies every returned action,
 //! tagging output and exits with its generation. No input is stored here.
+use crate::bootstrap;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::Command;
@@ -15,6 +16,16 @@ pub enum Profile {
     },
     Ssh {
         alias: String,
+        directory: String,
+        theme: String,
+    },
+    Vitrine {
+        machine: String,
+        directory: String,
+        theme: String,
+    },
+    RemoteCommand {
+        executable: PathBuf,
         directory: String,
         theme: String,
     },
@@ -44,6 +55,8 @@ pub enum Failure {
     Mismatch,
     InvalidProfile,
     Unsupported,
+    Install,
+    Integrity,
     Unverified,
     Ended,
 }
@@ -78,7 +91,11 @@ impl State {
                 Failure::HostKey => "Check host key before reconnecting",
                 Failure::Missing => "Original workspace no longer running",
                 Failure::Mismatch => "Workspace identity changed",
-                Failure::Unsupported => "Install a compatible Cellix on the SSH host",
+                Failure::Unsupported => "Install the matching Cellix CLI on this host",
+                Failure::Install => {
+                    "Remote install failed · check GitHub access, curl, tar and sha256sum"
+                }
+                Failure::Integrity => "Remote package verification failed · installation stopped",
                 Failure::InvalidProfile => "Check connection settings",
                 Failure::Unverified => "Check connection and authentication",
                 Failure::Ended => "Session ended",
@@ -87,13 +104,9 @@ impl State {
     }
 }
 
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 impl Profile {
     fn ssh(&self) -> bool {
-        matches!(self, Self::Ssh { .. })
+        matches!(self, Self::Ssh { .. } | Self::Vitrine { .. })
     }
 
     fn command(&self, identity: Option<&str>, automatic: bool) -> Option<Command> {
@@ -127,36 +140,44 @@ impl Profile {
                 cmd.args(mode).arg(theme).arg(directory);
                 Some(cmd)
             }
+            Self::RemoteCommand {
+                executable,
+                directory,
+                theme,
+            } if !automatic && executable.is_absolute() && theme_ok(theme) => {
+                let mut cmd = Command::new(executable);
+                cmd.arg(bootstrap::command(&mode, theme, directory)?);
+                Some(cmd)
+            }
             Self::Ssh {
                 alias,
                 directory,
                 theme,
+            }
+            | Self::Vitrine {
+                machine: alias,
+                directory,
+                theme,
             } if theme_ok(theme) => {
-                if alias.is_empty()
-                    || alias.starts_with('-')
-                    || !alias
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-_.:@%+[]".contains(&c))
-                    || directory.is_empty()
-                    || directory.chars().any(char::is_control)
+                if alias.is_empty() || alias.starts_with('-') || alias.chars().any(char::is_control)
                 {
                     return None;
                 }
-                // OpenSSH sends a single string to the user's remote shell.
-                // Quote every argument independently. Only expand initial ~/.
-                let path = match directory.strip_prefix("~/") {
-                    Some(rest) => format!("\"$HOME\"/{}", quote(rest)),
-                    None if directory == "~" => "\"$HOME\"".to_owned(),
-                    None => quote(directory),
+                let remote = bootstrap::command(&mode, theme, directory)?;
+                let vitrine = matches!(self, Self::Vitrine { .. });
+                let mut cmd = if vitrine {
+                    let mut cmd = Command::new(bootstrap::vitrine());
+                    cmd.arg("ssh").arg(alias);
+                    cmd
+                } else {
+                    if !alias
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.:@%+[]".contains(&c))
+                    {
+                        return None;
+                    }
+                    Command::new("ssh")
                 };
-                let flags = mode.into_iter().map(quote).collect::<Vec<_>>().join(" ");
-                // Older CLIs treat unknown flags as filenames and may silently
-                // open a different workspace. Check compatibility before launch.
-                let remote = format!(
-                    r"cellix --help | grep -F -- '--desktop-attach ' >/dev/null && exec cellix {flags} {} {path} || printf '\033]777;cellix;1;unsupported\033\\'",
-                    quote(theme)
-                );
-                let mut cmd = Command::new("ssh");
                 cmd.args([
                     "-tt",
                     "-o",
@@ -169,7 +190,10 @@ impl Profile {
                 if automatic {
                     cmd.args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]);
                 }
-                cmd.arg(alias).arg(remote);
+                if !vitrine {
+                    cmd.arg(alias);
+                }
+                cmd.arg(remote);
                 Some(cmd)
             }
             _ => None,
@@ -214,6 +238,8 @@ impl Handshake {
                 if byte == b'\\' {
                     match self.payload.as_slice() {
                         b"unsupported" => return Some(Err(Failure::Unsupported)),
+                        b"install" => return Some(Err(Failure::Install)),
+                        b"integrity" => return Some(Err(Failure::Integrity)),
                         b"missing" => return Some(Err(Failure::Missing)),
                         b"mismatch" => return Some(Err(Failure::Mismatch)),
                         text => {
@@ -361,7 +387,7 @@ impl Recovery {
     pub fn allows_authentication(&self) -> bool {
         self.state == State::Manual
             || (self.slot.is_none()
-                && self.profile.ssh()
+                && (self.profile.ssh() || matches!(self.profile, Profile::RemoteCommand { .. }))
                 && matches!(self.state, State::Connecting | State::Reattaching))
     }
 
@@ -464,7 +490,8 @@ impl Recovery {
         // Never time out interactive MFA. Bound unattended SSH and local
         // launches in case an older CLI doesn't implement the handshake.
         if !self.input_enabled() && !self.allows_authentication() {
-            self.deadline = Some(Instant::now() + Duration::from_secs(60));
+            let seconds = if automatic { 150 } else { 60 };
+            self.deadline = Some(Instant::now() + Duration::from_secs(seconds));
         }
         Some(Action::Launch {
             generation: self.generation,
@@ -690,12 +717,9 @@ mod tests {
         let command = ssh().command(None, false).unwrap();
         assert_eq!(command.get_program(), "ssh");
         let remote = command.get_args().last().unwrap().to_str().unwrap();
-        assert!(
-            remote.starts_with("cellix --help | grep -F -- '--desktop-attach ' >/dev/null && ")
-        );
-        assert!(remote.contains(
-            r#"exec cellix '--desktop' 'auto' "$HOME"/'My '\''project'\'' $(echo bad)'"#
-        ));
+        assert!(remote.starts_with("exec sh -c "));
+        assert!(remote.contains("grep -F -- "));
+        assert!(remote.ends_with(r#"'--desktop' 'auto' "$HOME"/'My '\''project'\'' $(echo bad)'"#));
         assert!(ssh().command(None, true).is_none());
         assert!(ssh().command(Some("x"), true).is_none());
         assert!(ssh().command(Some(NO_BROKER), false).is_none());
@@ -705,26 +729,27 @@ mod tests {
     #[test]
     fn legacy_peers_cannot_receive_desktop_arguments_and_modern_peers_get_a_literal_path() {
         let command = ssh().command(Some(TOKEN), true).unwrap();
-        // Exercise the real remote shell syntax with a local stand-in for
-        // both CLI invocations. No network or user configuration is needed.
-        let remote = command
-            .get_args()
-            .last()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .replace("exec cellix ", r"exec /usr/bin/printf '%s\n' ");
+        let remote = command.get_args().last().unwrap().to_str().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        crate::bootstrap::tests::executable(
+            tools.path(),
+            "cellix",
+            r#"case "$1" in
+                --version) echo "cellix $VERSION" ;;
+                --help) echo "$HELP" ;;
+                *) printf '%s\n' "$@" ;;
+            esac"#,
+        );
+        // Ensure incompatible hosts cannot download or receive desktop flags.
+        crate::bootstrap::tests::executable(tools.path(), "uname", "echo Other");
         let run = |help: &str| {
-            let script = format!(
-                r#"cellix() {{ printf '%s\n' "$HELP"; }}
-{remote}"#
-            );
             Command::new("/bin/sh")
                 .arg("-c")
-                .arg(script)
+                .arg(remote)
                 .env_clear()
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", format!("{}:/usr/bin:/bin", tools.path().display()))
                 .env("HOME", "/test home")
+                .env("VERSION", env!("CARGO_PKG_VERSION"))
                 .env("HELP", help)
                 .output()
                 .unwrap()

@@ -346,6 +346,19 @@ pub fn request_recommendations(
     )
 }
 
+/// Scheduling needs an approved revision and must never create unpinned work.
+#[cfg(not(unix))]
+pub fn request_recommendations(
+    _root: &Path,
+    _revision: &str,
+    _ids: &[&str],
+) -> io::Result<Vec<String>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Scheduling work requires harness approvals on a Unix host.",
+    ))
+}
+
 fn apply_recommendations(
     root: &Path,
     recommendations: &[model::brief::Recommendation],
