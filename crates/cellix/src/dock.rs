@@ -2975,7 +2975,7 @@ impl Dock {
             self.active = before.or(after);
         }
         self.focused &= self.active.is_some();
-        if self.front == Front::Session && self.active.is_none() {
+        if self.front == Front::Session && self.active.is_none() && !self.splits.keeps_slots() {
             self.next_tab();
         }
     }

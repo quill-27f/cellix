@@ -47,9 +47,22 @@ impl Splits {
             }
         }
     }
+    /// A chosen layout owns its empty slots. A split made by dragging a tab
+    /// in the single-strip view lasts only as long as that tab group does.
+    pub(crate) fn keeps_slots(&self) -> bool {
+        self.layout != 0 && !self.cuts.is_empty()
+    }
     pub(crate) fn remove(&mut self, s: &Session) {
-        if let Some(g) = self.tabs.remove(&key(s)) {
-            self.collapse(g);
+        let k = key(s);
+        if let Some(g) = self.tabs.remove(&k) {
+            if self.front.get(&g) == Some(&k) {
+                self.front.remove(&g);
+            }
+            if !self.keeps_slots() {
+                self.collapse(g);
+            } else if !self.tabs.values().any(|v| *v == g) {
+                self.zoom = false;
+            }
         }
     }
     fn collapse(&mut self, g: usize) {
@@ -913,6 +926,7 @@ impl App {
             s.front.entry(g).or_insert_with(|| key(session));
         }
         self.dock.splits = s;
+        self.close_suggestions();
         self.settings_page = None;
         self.dock.open = true;
         self.dock.front = Front::Session;
@@ -946,6 +960,14 @@ impl App {
 }
 
 pub(crate) const RAIL: u16 = 38;
+
+enum HeaderAction {
+    Layouts,
+    File { name: String, dirty: bool },
+    Changes(String),
+    Files,
+}
+
 impl App {
     pub(crate) fn agents_layout(&self) -> bool {
         self.dock.splits.agents_view
@@ -966,32 +988,42 @@ impl App {
             .active
             .is_some_and(|active| self.agent_tab(id) == Some(active))
     }
-    fn layout_file(&self) -> Option<String> {
-        self.editors
-            .get(self.active())?
-            .buffer
-            .path()
-            .map(file_name_of)
+    fn layout_file(&self) -> Option<(String, bool)> {
+        let buffer = &self.editors.get(self.active())?.buffer;
+        Some((file_name_of(buffer.path()?), buffer.is_dirty()))
     }
-    fn header_buttons(&self) -> Vec<(u16, String)> {
-        let end = self.size.0;
-        let count = self.source.entries.len();
-        if end < 104 {
-            let mut items = Vec::new();
-            if let Some(name) = self.layout_file() {
-                items.push((end - 25, name));
-            }
-            items.push((end - 5, "⊞".into()));
-            return items;
+    pub(super) fn layouts_button(&self) -> Rect {
+        Rect::new(self.size.0 - ACTION_WIDTH - 2, 0, ACTION_WIDTH, 1)
+    }
+
+    /// Place actions from the right, with a column between adjacent targets.
+    /// The file takes only its displayed width, and no space at all if absent.
+    fn header_buttons(&self) -> Vec<(Rect, HeaderAction)> {
+        let menu = self.layouts_button();
+        let mut items = vec![(menu, HeaderAction::Layouts)];
+        let mut end = menu.x - 1;
+        if let Some((name, dirty)) = self.layout_file() {
+            let dot = if dirty { 2 } else { 0 };
+            let font = Font {
+                size: 91,
+                ..Font::default()
+            };
+            let name =
+                crate::context::elide_in(&name, (18 - dot) as f32, font, self.measure.as_ref());
+            let width = self.measure.width(&name, font).ceil() as u16 + dot + 2;
+            let file = Rect::new(end - width, 0, width, 1);
+            items.push((file, HeaderAction::File { name, dirty }));
+            end = file.x - 1;
         }
-        let mut items = vec![
-            (end - 48, "Files".into()),
-            (end - 40, format!("Changes {count}")),
-        ];
-        if let Some(name) = self.layout_file() {
-            items.push((end - 25, name))
+        let count = self.source.entries.len().to_string();
+        // Changes has an icon, its label, a gap and a padded count.
+        let width = 11 + count.len() as u16;
+        let changes = Rect::new(end - width, 0, width, 1);
+        let files = Rect::new(changes.x - 8, 0, 7, 1);
+        if files.x >= RAIL + 14 {
+            items.push((changes, HeaderAction::Changes(count)));
+            items.push((files, HeaderAction::Files));
         }
-        items.push((end - 5, "⊞".into()));
         items
     }
     pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
@@ -1002,10 +1034,10 @@ impl App {
             bold: true,
             ..dim
         };
-        let end = self.size.0;
+        let buttons = self.header_buttons();
         let name = file_name_of(self.workspace.root());
         let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
-        let text_end = self.header_buttons()[0].0 - 4;
+        let text_end = buttons.last().unwrap().0.x - 2;
         let suffix = if text_end >= RAIL + 28 {
             format!(" · {count} sessions")
         } else {
@@ -1030,16 +1062,17 @@ impl App {
             text_end,
             89,
         );
-        for (x, label) in self.header_buttons() {
-            match end - x {
-                48 => {
-                    grid.small_glyph((x - 2) as f32, 0, Icon::File, dim.fg, "▤", dim);
-                    grid.label_at(x as f32, x, 0, &label, dim, x + 6, 91);
+        for (cell, action) in buttons {
+            match action {
+                HeaderAction::Files => {
+                    let x = cell.x + 2;
+                    grid.small_glyph(cell.x as f32, 0, Icon::File, dim.fg, "▤", dim);
+                    grid.label_at(x as f32, x, 0, "Files", dim, cell.right(), 91);
                 }
-                40 => {
-                    grid.small_glyph((x - 2) as f32, 0, Icon::Git, dim.fg, "⎇", dim);
+                HeaderAction::Changes(count) => {
+                    let x = cell.x + 2;
+                    grid.small_glyph(cell.x as f32, 0, Icon::Git, dim.fg, "⎇", dim);
                     grid.label_at(x as f32, x, 0, "Changes", dim, x + 8, 91);
-                    let count = self.source.entries.len().to_string();
                     let chip = Style {
                         fg: theme.button_text,
                         bg: if self.measure.in_cells() {
@@ -1060,35 +1093,18 @@ impl App {
                                 ..Font::default()
                             },
                         )
-                        .clamp(1., 3.);
+                        .max(1.);
                     grid.row_chip(
                         ((x + 8) as f32 - 0.65, (x + 8) as f32 + width + 0.65),
                         0,
                         theme.accent,
                     );
-                    grid.label_at((x + 8) as f32, x + 8, 0, &count, chip, x + 12, 82);
+                    grid.label_at((x + 8) as f32, x + 8, 0, &count, chip, cell.right(), 82);
                 }
-                25 => {
-                    let dirty = self
-                        .editors
-                        .get(self.active())
-                        .is_some_and(|e| e.buffer.is_dirty());
+                HeaderAction::File { name, dirty } => {
+                    let x = cell.x + 1;
                     let at = x + if dirty { 2 } else { 0 };
-                    let stop = end - 7;
-                    let file =
-                        crate::context::elide(&label, (stop - at) as f32, self.measure.as_ref());
-                    let width = self.measure.width(
-                        &file,
-                        Font {
-                            size: 91,
-                            ..Font::default()
-                        },
-                    );
-                    grid.row_chip(
-                        ((x - 1) as f32, at as f32 + width + 1.),
-                        0,
-                        theme.row_active,
-                    );
+                    grid.row_chip((cell.x as f32, cell.right() as f32), 0, theme.row_active);
                     if dirty {
                         grid.dot(x as f32, 0, 0.65, theme.git_modified, dim);
                     }
@@ -1096,47 +1112,39 @@ impl App {
                         at as f32,
                         at,
                         0,
-                        &file,
+                        &name,
                         Style {
                             fg: theme.text.fg,
                             ..dim
                         },
-                        stop,
+                        cell.right() - 1,
                         91,
                     );
                 }
-                _ => {
-                    grid.row_chip((x as f32 - 0.55, x as f32 + 2.55), 0, theme.row_hover);
-                    grid.glyph(x as f32, 0, Icon::Table, strong.fg, &label, strong);
-                }
+                HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Table, dim),
             }
         }
     }
     pub(super) fn press_agents_header(&mut self, x: u16) {
-        let Some((at, _)) = self.header_buttons().into_iter().rev().find(|(at, _)| {
-            let width = match self.size.0 - *at {
-                48 => 6,
-                40 => 12,
-                25 => 18,
-                _ => 2,
-            };
-            x + 2 >= *at && x <= *at + width
-        }) else {
+        let Some((_, action)) = self
+            .header_buttons()
+            .into_iter()
+            .find(|(cell, _)| cell.contains(x, 0))
+        else {
             return;
         };
-        let offset = self.size.0 - at;
-        if offset == 5 {
+        if matches!(action, HeaderAction::Layouts) {
             self.layout_menu();
             return;
         }
         self.select_layout(1);
         self.dock.focused = false;
         self.review = None;
-        if offset == 48 {
+        if matches!(action, HeaderAction::Files) {
             self.show_explorer();
             self.show_sidebar = true;
         }
-        if offset == 40 {
+        if matches!(action, HeaderAction::Changes(_)) {
             self.show_explorer();
             self.run(Command::ShowSourceControl)
         }

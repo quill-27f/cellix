@@ -7963,3 +7963,15 @@ missing and old CLI versions, cached reuse, a failed checksum and discovery
 through a connector. Reviewed the machine status screen. Live guest access
 and remote logins are unverified. Console-only guests still need sign-in at
 workspace launch. Next, preserve agent slots and tighten the layout header.
+
+### 2026-12-12 · Keep selected agent layouts when a session ends
+
+The Agents header groups Files, Changes, the optional filename and Layouts
+by their visible widths. The icon shares the sidebar's centered hover chip.
+Changing layouts also clears editor completions that could eat the first
+click. Closing an agent or letting it exit keeps the selected layout and its
+empty panes, including the last one. Manual splits in the single strip still
+close with their last tab. The workspace test now clicks the displayed Files
+label because its old fixed column is empty space. The focused tests cover
+closing and restarting from an empty slot, saved dividers, narrow windows
+and header clicks. Next, check the launcher icon at small sizes.

@@ -23221,7 +23221,7 @@ impl App {
                     (name, start, area.bottom() as f32 + 0.3)
                 })
             }
-            Overlay::None if self.agents_layout() && y == 0 && x + 6 >= self.size.0 => {
+            Overlay::None if self.agents_layout() && self.layouts_button().contains(x, y) => {
                 let name = "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)";
                 Some((name, self.size.0 as f32 - wide(name) - 1., 1.2))
             }
@@ -24484,14 +24484,14 @@ impl App {
             }
         }
         if let Some(cell) = self.sidebar_hide() {
-            self.draw_sidebar_button(grid, cell, Icon::HideSidebar, theme.activity);
+            self.draw_header_icon(grid, cell, Icon::HideSidebar, theme.activity);
         }
     }
 
-    /// The sidebar's button, drawn as the side pane's is: the size of the icons at the top
+    /// An icon on the sidebar or Agents header, the size of the icons at the top
     /// right, quiet until pointed at, and then on their chip. `cell` is the columns it
     /// takes, which it stands in the middle of.
-    fn draw_sidebar_button(&self, grid: &mut Grid, cell: Rect, icon: Icon, ground: Style) {
+    fn draw_header_icon(&self, grid: &mut Grid, cell: Rect, icon: Icon, ground: Style) {
         let theme = &self.theme;
         let hovered = self.hover.is_some_and(|h| cell.contains(h.0, h.1));
         let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
@@ -24506,7 +24506,10 @@ impl App {
         } else {
             theme.activity.fg
         };
-        toolbar::draw_icon(grid, (icon, ACTION_ICON), cell, color, ground);
+        // Snap the half-height first so the two edges round around the same centre.
+        let half = cellix_render::UNIT as f32 / 2.0;
+        let side = (ACTION_ICON * half).round() / half;
+        toolbar::draw_icon(grid, (icon, side), cell, color, ground);
     }
 
     /// A count on a chip whose right edge is at `right` and whose top is `top`: the chip in
@@ -24719,7 +24722,7 @@ impl App {
         } else {
             Icon::ShowSidebar
         };
-        self.draw_sidebar_button(grid, cell, icon, self.theme.tab);
+        self.draw_header_icon(grid, cell, icon, self.theme.tab);
     }
 
     fn draw_tabs(&self, grid: &mut Grid) {
@@ -33547,6 +33550,166 @@ mod tests {
             }
             assert_eq!(a.dock.sessions.len(), 2);
         }
+    }
+
+    #[test]
+    fn agents_layout_groups_the_header_actions_and_centres_the_hover() {
+        use cellix_render::UNIT;
+
+        for width in [80, 104, 190] {
+            let (_dir, mut app) = project();
+            app.handle(Event::Resize(width, 44));
+            if width == 104 {
+                app.use_desktop("light".into());
+            }
+            app.run(Command::Layout(2));
+            let grid = screen(&app);
+            let row = grid.row_text(0);
+            let (x, y) = find(&grid, "▦");
+            assert_eq!(y, 0);
+            let (changes, _) = find(&grid, "Changes");
+            assert!((11..=13).contains(&(x - changes)), "{row}");
+            let hover_color = app.theme.row_hover;
+            let hover = |grid: &Grid| {
+                grid.paint_on_row(0).find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        fill: Some(fill),
+                        ..
+                    } if *fill == hover_color
+                        && bounds.x <= i32::from(x) * UNIT
+                        && bounds.x + bounds.w > i32::from(x) * UNIT =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+            };
+            assert!(hover(&grid).is_none());
+            assert_eq!(grid.cell(x, y).style.bg, app.theme.activity.bg);
+            app.handle(mouse(MouseKind::Move, x, y));
+            let grid = screen(&app);
+            let chip = hover(&grid).unwrap();
+            let icon = grid
+                .paint_on_row(0)
+                .find_map(|p| match p {
+                    Paint::Icon {
+                        icon: Icon::Table,
+                        bounds,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((2 * chip.x + chip.w).abs_diff(2 * icon.x + icon.w) <= 1);
+            assert!(
+                (2 * chip.y + chip.h).abs_diff(2 * icon.y + icon.h) <= 1,
+                "{chip:?} {icon:?}"
+            );
+            click(&mut app, x - 2, y);
+            assert!(app.agents_layout() && !app.overlay_is_open());
+            click(&mut app, x, y);
+            assert!(screen(&app).text().contains("LAYOUTS"));
+            key(&mut app, Key::Esc);
+            click(&mut app, changes, y);
+            assert!(!app.agents_layout());
+            assert!(app.sidebar_view == SidebarView::Source);
+        }
+    }
+
+    #[test]
+    fn agents_layout_hides_the_header_below_eighty_columns() {
+        let (_dir, mut app) = project();
+        app.run(Command::Layout(2));
+        let groups = app.group_rects();
+        assert_eq!(groups.len(), 4);
+        for width in [79, 40] {
+            app.handle(Event::Resize(width, 30));
+            assert!(app.group_rects().is_empty());
+            assert!(!screen(&app).row_text(0).contains("Changes"));
+        }
+        app.handle(Event::Resize(100, 30));
+        assert_eq!(app.group_rects(), groups);
+        assert!(screen(&app).row_text(0).contains("Changes"));
+    }
+
+    #[test]
+    fn agents_layout_fits_the_open_file_between_changes_and_layouts() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "edit");
+        for width in [80, 190] {
+            app.handle(Event::Resize(width, 44));
+            app.run(Command::Layout(2));
+            let grid = screen(&app);
+            let (file, y) = find(&grid, "alpha.txt");
+            let (menu, _) = find(&grid, "▦");
+            assert_eq!(y, 0);
+            assert_eq!(menu - file, "alpha.txt".len() as u16 + 3);
+            assert_eq!(grid.row_text(0).contains("Changes"), width == 190);
+            click(&mut app, file, y);
+            assert!(!app.agents_layout());
+            assert!(screen(&app).text().contains("edit"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chosen_layout_keeps_empty_slots_after_stopping_agents() {
+        for layout in [1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::new(dir.path().into(), (190, 44));
+            app.tab_for("Codex", "one");
+            app.tab_for("Codex", "two");
+            app.run(Command::Layout(layout));
+            let groups = app.group_rects();
+            assert_eq!(groups.len(), if layout == 1 { 2 } else { 4 });
+            for left in [1, 0] {
+                let area = app.active_group_area().unwrap();
+                let grid = screen(&app);
+                let close = (area.x..area.right())
+                    .find(|&x| grid.cell(x, area.y).symbol == "×")
+                    .unwrap();
+                click(&mut app, close, area.y);
+                assert!(screen(&app).text().contains("Stop Codex?"));
+                key(&mut app, Key::Right);
+                key(&mut app, Key::Enter);
+                assert_eq!(app.dock.sessions.len(), left);
+                assert_eq!(app.group_rects(), groups);
+                let grid = screen(&app);
+                let (x, y) = (area.x + area.w / 2, area.y + area.h / 2);
+                assert!(grid.row_text(y).contains("+ Start session"));
+                click(&mut app, x, y);
+                assert!(screen(&app).text().contains("Terminal"));
+                key(&mut app, Key::Esc);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_layout_keeps_its_divider_after_an_agent_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().into(), (190, 44));
+        app.run(Command::Layout(1));
+        let area = app.group_rects()[0].1;
+        let (x, y) = (area.x + 5, area.bottom());
+        drag(&mut app, (x, y), (x, y + 4), false);
+        let groups = app.group_rects();
+        assert_ne!(groups[0].1.bottom(), y);
+        app.save_layout("Pairing", false, false);
+        app.run(Command::Layout(3));
+        app.start_stand_in("Codex", "exit 0");
+        // An agent that exits in the first few seconds keeps its startup error.
+        app.dock.sessions[0].born -= std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !app.dock.sessions.is_empty() {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(app.group_rects(), groups);
+        assert_eq!(screen(&app).text().matches("+ Start session").count(), 2);
     }
 
     #[test]

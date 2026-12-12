@@ -5372,7 +5372,11 @@ front tab. Only the focused session receives typing. Drag a tab to the right or
 bottom edge to divide a group, or to the middle of another group to join it.
 Dragging a divider changes its percentage of the available space. Zoom shows
 one group until toggled again. Splitting a sole tab leaves room to start another
-session. Moving or closing the last tab removes its group.
+session. Moving the last tab to another group removes its old group.
+In a selected split layout, including a saved one, closing a tab or letting
+an agent exit leaves the empty group ready to start another session. The
+dividers stay in place even when the last agent exits. In the single-strip
+layout, closing the last tab of a manually created split removes that group.
 
 Workspace state records the cuts, sizes and front tabs by session host. Resume
 replaces a stopped host's identity in place. Compact windows, the pane below

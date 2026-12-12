@@ -3170,7 +3170,9 @@ mod tests {
         assert!(!bar(&spaces).contains("api-server"));
         assert!(screen(&spaces).row_text(1).contains("✓"));
         assert!(!text.contains("hidden while"));
-        click(&mut spaces, MouseKind::Left, (137, 0));
+        let row = screen(&spaces).row_text(0);
+        let files = row.split_once("Files").unwrap().0.chars().count() as u16;
+        click(&mut spaces, MouseKind::Left, (files, 0));
         assert!(!spaces.app().agents_layout());
     }
     #[test]
