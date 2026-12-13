@@ -806,8 +806,9 @@ Getting Started, in the command palette or on the empty window, is a short guide
 - **Comments** you write can be edited in place or deleted from their card.
 - **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and
   its turns, each with its prompt, what it changed, its tests and your comments. Review Turn reads
-  one turn's changes, Undo Turn takes them back (and says so when that also takes another agent's
-  later turns), and a waiting plan has Approve, Send Back and Compare. When two agents send plans,
+  one turn's changes, and Undo Turn takes back what that turn wrote and nothing else: later turns,
+  this agent's or another's, stay, and a file they changed on the same lines is left and named.
+  Right-click a turn for Undo From Here, which puts the whole folder back to before it. A waiting plan has Approve, Send Back and Compare. When two agents send plans,
   the second waits until the first is answered.
 - **Transcripts.** Open Transcript on an agent's tab shows its Claude Code or Codex transcript as a
   page: each turn, its prompt, the steps it took and the output that failed. Comment on a step and

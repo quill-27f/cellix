@@ -3067,8 +3067,14 @@ to leave it or get back (the canvas's board B, picked for the user on 2026-11-11
 strip: the task's name with
 a list of the others, then the timeline of plan versions and turns beside the chosen step. A
 turn shows its prompt, what it changed, its tests and its comments, with Review Turn (Review
-limited to that turn, read-only, since the tree has moved on) and Undo Turn (back to its
-checkpoint, itself undoable). A waiting plan has Approve, Send Back and Compare. Open Transcript
+limited to that turn, read-only, since the tree has moved on) and Undo Turn, which takes back
+what that turn wrote and nothing else (to-do #20): each file it changed between its checkpoint
+and the next goes back as it was before it, a file changed since has the turn's change taken out
+by git's three-way file merge, so later turns' lines stay, and a file whose later changes touch
+the same lines is left as it is and named. Its question says how many files go back, and that
+what came after is kept. The step's menu keeps Undo From Here, which puts the whole tree back
+to the turn's checkpoint and says whose later turns go with it. Both checkpoint the tree first,
+so either can be undone. A waiting plan has Approve, Send Back and Compare. Open Transcript
 opens the session's transcript as the transcript page does, and each turn shows how full the
 agent's context grew over it, from that transcript. The line between the two columns is a
 hairline, as the header's rule is, and stops as far short of the page's foot as it starts under

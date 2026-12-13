@@ -37,6 +37,7 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 2. Open a file while the agent works. Select a line to leave a comment, then
    [review the edits](GUIDE.md#review-what-it-did) one hunk at a time, keeping or discarding each (Undo brings a discarded one back). A comment's card sends it to your agent in one press;
    Validate and Polish, under its ⋯, work on your comments and replies, and Ctrl+Z takes back a comment action.
+   Undo Turn takes back one agent turn and keeps what came after.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 

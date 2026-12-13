@@ -11079,5 +11079,19 @@
     "title": "The reviewer's card's buttons are Send to the agent by name, Reply and Resolve, and its menu holds the rest, wide or short",
     "test": "the_reviewers_card_sends_to_the_agent_by_name_and_keeps_the_rest_in_its_menu",
     "passes": true
+  },
+  {
+    "id": "undo-turn-own-writing",
+    "milestone": 15,
+    "title": "Undo Turn on the Task page takes back what that turn wrote and keeps later turns' work; Undo From Here in the step's menu puts the whole tree back",
+    "test": "undo_turn_takes_back_only_what_that_turn_wrote",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-three-way",
+    "milestone": 15,
+    "title": "Undoing one turn reverses its change in files changed since, leaves a file whose later changes touch the same lines, and can itself be undone",
+    "test": "undoing_one_turn_keeps_what_came_after",
+    "passes": true
   }
 ]

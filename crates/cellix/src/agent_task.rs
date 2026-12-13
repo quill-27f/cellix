@@ -49,7 +49,10 @@ pub enum Hit {
     Switch(u16),
     ReviewAll,
     ReviewTurn,
+    /// Takes back what the chosen turn wrote, and keeps what came after.
     UndoTurn,
+    /// Puts the whole tree back to before the chosen turn, later turns with it.
+    UndoFromHere,
     /// A file the turn changed, to review in it.
     File(PathBuf),
     /// A test run of the turn, by its place in the turn.
@@ -1577,16 +1580,13 @@ impl TaskPage {
         let title = match step {
             Step::Turn(turn) => {
                 buttons = pen.button(buttons, y, "Review Turn", true, theme, Hit::ReviewTurn);
+                // Undo Turn takes back this turn's own writing, whatever came after; putting
+                // the whole tree back is the step menu's Undo From Here.
                 if turn.commit.is_some() {
-                    let undo = if self.turns_after() == 0 {
-                        "Undo Turn"
-                    } else {
-                        "Undo From Here"
-                    };
                     buttons = pen.button(
                         buttons.saturating_sub(BUTTON_GAP),
                         y,
-                        undo,
+                        "Undo Turn",
                         false,
                         theme,
                         Hit::UndoTurn,

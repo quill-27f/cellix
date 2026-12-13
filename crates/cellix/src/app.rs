@@ -857,6 +857,9 @@ enum Choice {
     ReceiveFile(String, PathBuf, crate::files::Conflict),
     CloseSession(usize),
     Undo(String),
+    /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
+    /// latest turn, whose writing runs to the tree now.
+    UndoTurnOnly(String, Option<String>),
     /// Remove a comment and its replies.
     DeleteComment(u32),
     /// Post All Drafts, the person having said Post.
@@ -9576,6 +9579,32 @@ impl App {
                     app.save_threads();
                 }
             }),
+            Choice::UndoTurnOnly(before, after) => {
+                let root = self.workspace.root().to_path_buf();
+                let result = cellix_review::undo_turn(&root, &before, after.as_deref());
+                self.say(match result {
+                    Ok(undone) if undone.left.is_empty() => format!(
+                        "Put back {} file{}, and saved a point to redo",
+                        undone.files,
+                        if undone.files == 1 { "" } else { "s" }
+                    ),
+                    Ok(undone) => {
+                        let names: Vec<String> =
+                            undone.left.iter().map(|p| p.display().to_string()).collect();
+                        format!(
+                            "Put back {} file{}; left {} as it is, since later work changed the same lines",
+                            undone.files,
+                            if undone.files == 1 { "" } else { "s" },
+                            names.join(", ")
+                        )
+                    }
+                    Err(e) => format!("Could not undo: {e}"),
+                });
+                if let Some(review) = &mut self.review {
+                    review.refresh();
+                }
+                self.refresh_task_page();
+            }
             Choice::Undo(commit) => {
                 let root = self.workspace.root().to_path_buf();
                 let result = restore(&root, &commit);

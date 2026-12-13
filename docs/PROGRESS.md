@@ -8325,3 +8325,14 @@ waits on the answer. The waiting hint names the same Send. The kinds' pills show
 Remote-doc cards keep their decks (37 tests describe them). Validate and Polish keep their names:
 "Check" would read as Check My Review. Tests `a_cards_buttons_say_what_the_palette_calls_them`
 (rewritten for this) and a deck unit test. Unverified: the card in a real terminal. Next: #20.
+
+## Undo one agent turn's own writing (to-do #20)
+
+Undo Turn put the whole tree back to the turn's checkpoint, taking later turns with it. It now
+takes back what that turn wrote, from its checkpoint to the next (`history::undo_turn`): a file
+untouched since goes back as it was, one changed since has the turn's change taken out with git's
+three-way file merge, and one whose later changes touch the same lines is left and named. It
+checkpoints first, so it can be undone. The step's menu keeps Undo From Here, the whole-tree
+rewind, with its warning about other agents' turns. Tests `undo_turn_takes_back_only_what_that_turn_wrote`
+and `undoing_one_turn_keeps_what_came_after`. Unverified: binary files and renames, which are
+left untouched when changed since. Next: #19.
