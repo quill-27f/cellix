@@ -8225,3 +8225,34 @@ there is nothing to reverse there. Accept and Reject of a change are edits to
 the document and use its own undo. Checked tour scenes r4, r6, r9, r10 and
 50-comments in dark and light. Unverified: code-review and paper formats are
 covered by the shared thread code, with tests on a page and a remote doc only.
+
+### 2026-12-13 · Start hosts and brokers apart from the terminal app
+
+Looked for how Ghostty's quit reached detached hosts. `launchctl print
+pid/<pid>` shows every Cellix process, broker, hosts and agents, in the
+starting app's launchd job and resource coalition, setsid or not. The 12
+December quit sent Codex's detached daemon a catchable signal in the same
+millisecond as LaunchServices' "exited including subordinate processes"
+for Ghostty. On 13 December a Dock Force Quit ended Codex's updater, but
+the daemon it had started drained and ran on. No stand-in reproduced the
+kill: a Cocoa probe app quit normally, SIGKILLed, `launchctl kill`ed or
+booted out, a plain launchd job booted out while running or after, and a
+`login` session ending all left a setsid'd child alive. Running the real
+Ghostty was refused in this session. So the coalition is the remaining
+link, not a proven cause.
+
+Hosts and the broker now start through `apart.rs`. On macOS each is a
+launchd job of its own in the GUI domain, from a property list deleted
+once loaded, with the starter's environment and open-file limits. It
+unloads its job as it ends; a sweep unloads ones killed first. Without a
+GUI domain it falls back to setsid. On Linux, with lingering on and a
+user systemd reachable, each runs in a `systemd-run --user --scope`;
+otherwise setsid, which survives logout unless KillUserProcesses is on,
+and then nothing does. `CELLIX_APART` forces a way. Windows is unchanged.
+Tests: the held program's and the broker's coalitions are their own jobs,
+not the test's, and the jobs go on Stop and on the broker's end (fails
+with `CELLIX_APART=session`). The Linux choice has unit tests only; no
+OrbStack machine with systemd was run. Unverified: a real Ghostty Quit
+with an agent running, Desktop's Keep Running then Quit, an SSH logout on
+the remote Linux machine, and macOS privacy prompts for `cellix` in
+protected folders.

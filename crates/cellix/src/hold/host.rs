@@ -2,11 +2,10 @@
 //! and a Unix socket and remembers recent output.
 
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -110,23 +109,15 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
     job.env
         .push(format!("{}={}", super::HELD_VAR, socket.display()));
     std::fs::write(&notes, serde_json::to_vec(&job)?)?;
-    let mut command = Command::new(program);
-    command
-        .arg("session-host")
-        .arg(&socket)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe, and this runs in the child before it execs.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    command.spawn()?;
+    // Apart from this window, its terminal and the app that runs it, so none of them ending
+    // takes the program with it.
+    let dir = folder.to_path_buf();
+    crate::apart::start(
+        program,
+        &[OsStr::new("session-host"), socket.as_os_str()],
+        &dir,
+        "host",
+    )?;
     let deadline = std::time::Instant::now() + START_WAIT;
     loop {
         match Held::connect(&socket) {
@@ -975,6 +966,7 @@ fn finish(socket: &Path) -> ! {
     for extension in BESIDE {
         let _ = std::fs::remove_file(socket.with_extension(extension));
     }
+    crate::apart::release();
     std::process::exit(0);
 }
 

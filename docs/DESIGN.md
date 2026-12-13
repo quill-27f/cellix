@@ -2841,6 +2841,40 @@ computers on one machine; all see its output, and the program takes the size of 
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
 
+Hosts and the folder's broker start apart from the terminal or app that started Cellix
+(`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
+when that terminal goes. On macOS every process an app starts stays in the app's launchd job and
+resource coalition, setsid or not (`launchctl print pid/<pid>` names it), and quitting Ghostty,
+normally or by Force Quit, ended agents in detached hosts and Codex's own detached daemon in the
+same millisecond as LaunchServices' "exited including subordinate processes" for Ghostty. No
+stand-in reproduced it (a Cocoa app quit or killed, its job booted out, a login session ended),
+so the coalition is the remaining link rather than a proven cause. So each host and broker is a
+launchd job of its own in the person's GUI domain: a property list made for it, loaded with
+`launchctl bootstrap gui/<uid>` and deleted at once, running the program once
+(`AbandonProcessGroup`, `ProcessType` Interactive, the starter's environment and open-file
+limits). `launchctl submit` is deprecated and keeps a job alive, restarting it when it ends; a
+spawn attribute that sets the coalition needs a private entitlement. The job's label reaches the
+process in `CELLIX_APART_LABEL`, which it clears at once, and it unloads its own job
+(`launchctl remove`) as it ends, which leaves what its program started running. One killed
+before it could is swept by the next start, a minute after it was named. With no GUI domain, as
+over SSH with nobody at the screen, it falls back to a session of its own. A job is responsible
+for itself in macOS's privacy checks, so an agent working in Documents, Desktop or Downloads may
+be asked about `cellix` where it was the terminal's grant before. Stop, Stop and Quit and Stop
+Everywhere still end hosts through their sockets, and a host that ends takes its job with it.
+
+On Linux, logind can end everything in a login session at logout (`KillUserProcesses`), setsid
+or not. With lingering on, the person's own systemd runs past their logins, so a host or broker
+starts in a transient scope under it (`systemd-run --user --scope --collect`), which logind leaves
+alone and which goes when its process does. With lingering off that systemd stops at the last
+logout and takes its scopes with it, so a session of its own is kept: it survives a logout unless
+logind kills at logout, and then nothing a person starts survives, which is why Cellix offers to
+turn lingering on over SSH. A container or a machine without a reachable user systemd also keeps a
+session of its own. `CELLIX_APART=launchd|scope|session` forces the way, as a test does. Windows
+has no host yet (`apart::start` is Unix only, and the rest compiles there); one would need
+`DETACHED_PROCESS` and `CREATE_BREAKAWAY_FROM_JOB`, since a terminal or app that runs what it
+starts in a job object set to kill on close ends it with the job, and a console window's close
+ends what is attached to it.
+
 Nothing written to a program waits for it. Keys, pastes and a terminal's replies go into a
 queue a thread of its own sends from, in order (`outbox.rs`), so a paste larger than the
 terminal's buffer into a program that isn't reading no longer freezes every frame and key
@@ -3784,8 +3818,8 @@ input channel.
 
 Cellix runs one local socket per workspace, and each integration is a thin adapter. On Unix
 the socket is held by the folder's broker, `cellix workspace-broker <folder>`, which the first
-window on the folder starts in a session of its own, as a host is started, so a hang-up or a
-dropped SSH connection that ends the window doesn't reach it (herdr's core is the model: the
+window on the folder starts apart, as a host is started (a launchd job of its own on macOS), so
+a hang-up, a dropped SSH connection or the terminal's quit that ends the window doesn't reach it (herdr's core is the model: the
 user lost an agents' conversation to a dropped connection). Windows attach to it with one
 connection each kept open (`cellix_agent::route`), and it passes what it's asked to the window
 attached last, which answers as it would on a socket of its own, and tells each window when it

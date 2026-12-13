@@ -11023,5 +11023,26 @@
     "title": "A remote doc's comment actions undo the same way and reach nothing remote",
     "test": "comment_actions_on_a_remote_doc_can_be_undone_and_reach_nothing_remote",
     "passes": true
+  },
+  {
+    "id": "host-own-launchd-job",
+    "milestone": 15,
+    "title": "On macOS a held program runs in a launchd job of Cellix's own, not the terminal's, and Stop takes the job away",
+    "test": "a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away",
+    "passes": true
+  },
+  {
+    "id": "broker-own-launchd-job",
+    "milestone": 15,
+    "title": "On macOS the folder's broker runs in a launchd job of its own and takes it away as it ends",
+    "test": "the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_ends",
+    "passes": true
+  },
+  {
+    "id": "apart-linux-scope",
+    "milestone": 15,
+    "title": "On Linux hosts start in a systemd scope only when lingering keeps the person's systemd past logout",
+    "test": "linux_takes_a_scope_only_when_the_persons_systemd_outlives_their_logins",
+    "passes": true
   }
 ]

@@ -2405,6 +2405,77 @@ fn the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches() {
     }
 }
 
+/// The folder's broker runs in a launchd job of its own, not the job of whatever started the
+/// window (here the test, standing in for the terminal app, whose quit takes every process in
+/// its job, setsid or not), and takes its job away as it ends.
+#[test]
+#[cfg(target_os = "macos")]
+fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_ends() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let socket = cellix_agent::socket_path(&root);
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let env = [("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    let deadline = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(Instant::now() < deadline, "no broker answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let wanted = format!("workspace-broker {}", root.display());
+    let found = std::process::Command::new("pgrep")
+        .args(["-f", &wanted])
+        .output()
+        .unwrap();
+    let pid: i32 = String::from_utf8_lossy(&found.stdout)
+        .lines()
+        .next()
+        .and_then(|line| line.trim().parse().ok())
+        .expect("the broker's process");
+    let job_of = |pid: i32| {
+        let printed = std::process::Command::new("/bin/launchctl")
+            .args(["print", &format!("pid/{pid}")])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&printed.stdout).to_string();
+        text.split("resource coalition = {")
+            .nth(1)
+            .and_then(|block| {
+                block
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix("name = "))
+            })
+            .map(|name| name.trim().to_string())
+            .unwrap_or_else(|| panic!("no coalition for {pid}: {text}"))
+    };
+    let broker = job_of(pid);
+    assert_ne!(broker, job_of(std::process::id() as i32));
+    assert!(broker.starts_with("dev.cellix.apart.broker."), "{broker}");
+    let loaded = |label: &str| {
+        std::process::Command::new("/bin/launchctl")
+            .args(["list", label])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(loaded(&broker));
+
+    // With no window attached and nothing running, the broker ends, and its job with it.
+    screen.close();
+    screen.wait_exit();
+    let deadline = Instant::now() + WAIT;
+    while socket.exists() || loaded(&broker) {
+        assert!(
+            Instant::now() < deadline,
+            "the broker or its job {broker} stayed"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The wheel over a full-screen program in the side pane reaches the program, as its own
 /// wheel, in the Cellix that started it and in the next one, which joins it after a hang-up
 /// with the program's mode changes long gone from what its host keeps. The stand-in starts as

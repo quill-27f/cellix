@@ -554,54 +554,18 @@ mod desk {
     }
 }
 
-/// Starts `root`'s broker in a session of its own, as a host is started, so nothing that ends
-/// this window's terminal reaches it. It answers on the folder's socket a moment later.
+/// Starts `root`'s broker apart from this window, its terminal and the app that runs it
+/// (`crate::apart`), so nothing that ends them reaches it. It answers on the folder's socket a
+/// moment later.
 #[cfg(unix)]
 pub fn launch(root: &Path) -> io::Result<()> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    let mut command = Command::new(crate::hold::own_program()?);
-    command
-        .arg("workspace-broker")
-        .arg(root)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // SAFETY: fork, _exit and setsid are async-signal-safe, and this runs in the child before
-    // it execs. The child forks again and ends at once, so the broker is no child of this
-    // window's: a thread of the window's waiting on it held the window's own end until the
-    // broker ended, seconds after a stop, on macOS. The broker is the system's to reap.
-    unsafe {
-        command.pre_exec(|| {
-            match libc::fork() {
-                -1 => return Err(io::Error::last_os_error()),
-                0 => {}
-                _ => libc::_exit(0),
-            }
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // Nothing the window had open goes with it but what it's given, nulls: a handle
-            // on a terminal the window inherited, as on the SSH session's, would keep that
-            // terminal from hanging up for as long as the broker runs.
-            let mut most = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            let most = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut most) == 0 {
-                most.rlim_cur.min(65_536) as libc::c_int
-            } else {
-                1024
-            };
-            for fd in 3..most {
-                libc::close(fd);
-            }
-            Ok(())
-        });
-    }
-    // The child between, which ends as soon as it has forked.
-    command.spawn()?.wait()?;
+    let program = crate::hold::own_program()?;
+    crate::apart::start(
+        &program,
+        &[std::ffi::OsStr::new("workspace-broker"), root.as_os_str()],
+        root,
+        "broker",
+    )?;
     Ok(())
 }
 

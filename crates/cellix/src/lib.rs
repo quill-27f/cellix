@@ -3,6 +3,7 @@
 mod above;
 mod agent_task;
 mod agents;
+pub mod apart;
 mod app;
 pub mod ask;
 mod brackets;

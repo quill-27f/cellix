@@ -1298,7 +1298,10 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["session-host", socket] => {
-            return match cellix::hold::serve(std::path::Path::new(socket)) {
+            cellix::apart::take_label();
+            let served = cellix::hold::serve(std::path::Path::new(socket));
+            cellix::apart::release();
+            return match served {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("cellix: {e}");
@@ -1307,7 +1310,10 @@ fn main() -> ExitCode {
             };
         }
         ["workspace-broker", root] => {
-            return match cellix::broker::run(std::path::Path::new(root)) {
+            cellix::apart::take_label();
+            let ran = cellix::broker::run(std::path::Path::new(root));
+            cellix::apart::release();
+            return match ran {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("cellix: {e}");

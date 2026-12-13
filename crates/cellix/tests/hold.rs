@@ -546,3 +546,74 @@ fn a_watcher_neither_sizes_the_program_nor_counts_as_seeing_it_end() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// The launchd job a process runs in, by the resource coalition launchd keeps for each job:
+/// every process an app starts stays in the app's, setsid or not. Asked of launchd, which
+/// tells the person of their own processes without root.
+#[cfg(target_os = "macos")]
+fn launchd_job_of(pid: i32) -> String {
+    let printed = std::process::Command::new("/bin/launchctl")
+        .args(["print", &format!("pid/{pid}")])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&printed.stdout);
+    let block = text
+        .split("resource coalition = {")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no coalition for {pid}: {text}"));
+    let name = block
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("name = "))
+        .unwrap_or_else(|| panic!("no coalition name for {pid}: {text}"));
+    name.trim().to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn job_loaded(label: &str) -> bool {
+    std::process::Command::new("/bin/launchctl")
+        .args(["list", label])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// A terminal's quit takes every process in the terminal's launchd job with it, setsid or
+/// not, so a held program runs in a launchd job of Cellix's own, not the job of whatever
+/// started Cellix: here the test, standing in for the terminal. Stopping it takes the job
+/// away, so none is left behind. With `CELLIX_APART=session`, as before, the program shares
+/// the test's job.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Own", "echo up; sleep 600", dir.path()));
+    let (seen, over) = attach(&held);
+    read_until(&seen, "up");
+    let pid = std::fs::read_to_string(held.socket.with_extension("pid")).unwrap();
+    let pid: i32 = pid.trim().parse().unwrap();
+    let ours = launchd_job_of(std::process::id() as i32);
+    let theirs = launchd_job_of(pid);
+    assert_ne!(
+        theirs, ours,
+        "the program shares the job of what started it"
+    );
+    assert!(
+        theirs.starts_with("dev.cellix.apart.host."),
+        "the program is in {theirs}"
+    );
+    assert!(job_loaded(&theirs));
+    // The property list it was made from lived only while launchd read it.
+    let lists = hold::sessions_base().join("launchd");
+    assert!(!lists.join(format!("{theirs}.plist")).exists());
+
+    held.kill();
+    over.recv_timeout(Duration::from_secs(5)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while job_loaded(&theirs) {
+        assert!(Instant::now() < deadline, "{theirs} was left loaded");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
