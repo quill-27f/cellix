@@ -8188,3 +8188,18 @@ of touching it. The black triangle at the window's corner is not painted by
 Cellix: the narrow tour pictures show nothing there, so it is probably the
 terminal's own window corner. Tests: three in `app/layouts.rs`; new tour scenes
 `253-layout-agents-narrow` and `-light`. Unverified: a real terminal at 1670 px.
+
+### 2026-12-13 · Review of the narrow agent layout
+
+The design review found a regression and several problems; fixed. Stacking now
+needs two columns under 40 each (`PANE_LEAST` 40), so 150 columns keeps the grid.
+The cell tier's list no longer overwrites names (state words need 28 columns of
+list; "by what needs you" gives way before the title). The status bar keeps the
+whole needs-you message (drops waits, line count, indent, encoding; "1 needs you"
+last). The gap down is the gap across, the sheet taking back the extra of a row. A
+lone tab has no "|", an unfocused pane's tab no grey line, an idle agent shows its
+dot, the pane's + and icon end where the header's layouts icon does, the list's
+quiet words keep 4.5 to 1. The program's inset is the side pane's. Not done: a gap
+under the header row above the top panes, which needs the strip's paint lowered
+with the sheet. New tour scenes 254 (long name, 150 columns light and dark) and 255
+(empty pane under a session, light and dark).

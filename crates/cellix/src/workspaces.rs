@@ -1166,12 +1166,14 @@ impl Workspaces {
             _ => false,
         };
         let mut base = theme.activity;
+        let mut ground = base.bg;
         if active || matches!(row, LayoutRow::Agent(_, a) if a.urgency == Urgency::NeedsYou) {
             let fill = if active {
                 theme.row_active
             } else {
                 theme.row_hover
             };
+            ground = fill;
             if cells {
                 base.bg = fill;
                 grid.fill(Rect::new(1, y, rail - 2, 1), base);
@@ -1183,8 +1185,9 @@ impl Workspaces {
                 None,
             );
         }
+        // The quiet words keep 4.5 to 1 on the row's own ground, a chosen row's included.
         let dim = Style {
-            fg: theme.gutter.fg,
+            fg: crate::theme::readable(theme.gutter.fg, ground, 4.5),
             ..base
         };
         let name = Style {
@@ -1225,7 +1228,25 @@ impl Workspaces {
             }
             LayoutRow::Agents => {
                 grid.label_at(2.5, 2, y, "AGENTS", heading, 11, 83);
-                grid.label_right(right, y, "by what needs you", dim, 86);
+                // The order's words give way where they would touch the title.
+                let title = measure.width(
+                    "AGENTS",
+                    Font {
+                        size: 83,
+                        bold: true,
+                        ..Font::default()
+                    },
+                );
+                let order = measure.width(
+                    "by what needs you",
+                    Font {
+                        size: 86,
+                        ..Font::default()
+                    },
+                );
+                if f32::from(right) - order >= 2.5 + title + 2.0 {
+                    grid.label_right(right, y, "by what needs you", dim, 86);
+                }
             }
             LayoutRow::Group(i) => {
                 grid.label_at(2.5, 2, y, &name_of(&self.list[*i].app), dim, right, 88);
@@ -1342,7 +1363,9 @@ impl Workspaces {
                     })
                     .unwrap_or_default();
                 // The terminal keeps the full state words for readers who can't distinguish the dots.
-                let end = if cells { right - 12 } else { right - 2 };
+                // The terminal's state words need a list wide enough to keep names beside them.
+                let words = cells && right >= 28;
+                let end = if words { right - 12 } else { right - 2 };
                 let stop = end.saturating_sub(time.len() as u16 + 1);
                 let title = crate::context::elide(&a.name, (stop - 6) as f32, measure.as_ref());
                 grid.label_at(
@@ -1357,17 +1380,24 @@ impl Workspaces {
                     stop,
                     100,
                 );
-                grid.label_right_at((right - 2) as f32, right - 12, y, &time, dim, 87);
-                grid.put_str(
-                    right - 11,
-                    y,
-                    state,
-                    Style {
-                        painted: true,
-                        ..dim
-                    },
-                    right - 1,
-                );
+                let time_cell = if cells && !words {
+                    right - 2
+                } else {
+                    right - 12
+                };
+                grid.label_right_at((right - 2) as f32, time_cell, y, &time, dim, 87);
+                if words || !cells {
+                    grid.put_str(
+                        right - 11,
+                        y,
+                        state,
+                        Style {
+                            painted: true,
+                            ..dim
+                        },
+                        right - 1,
+                    );
+                }
                 mark(grid, dot);
             }
         }
@@ -3128,6 +3158,103 @@ mod tests {
             !spaces.list[0].app.has_session(),
             "and nothing in the first"
         );
+    }
+
+    fn narrow_agents(width: u16) -> Workspaces {
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first.clone());
+        spaces.app_mut().open(&first.join("notes.txt")).unwrap();
+        spaces.handle(Event::Resize(width, 44));
+        spaces.open(second);
+        spaces.app_mut().tab_for("Codex", "s2");
+        spaces.app_mut().tab_for("Claude Code", "s1");
+        spaces
+            .app_mut()
+            .serve(event(AgentState::NeedsYou, "Allow?"));
+        spaces.app_mut().run(Command::Layout(2));
+        spaces
+    }
+
+    #[test]
+    fn narrow_agents_list_keeps_names_apart_from_what_follows() {
+        for width in [96, 100, 110] {
+            let spaces = narrow_agents(width);
+            let grid = screen(&spaces);
+            let rail = spaces.app().agents_rail();
+            let rows: Vec<String> = (0..10)
+                .map(|y| {
+                    grid.row_text(y)
+                        .chars()
+                        .take(usize::from(rail))
+                        .collect::<String>()
+                })
+                .collect();
+            let all = rows.join("\n");
+            assert!(!all.contains("AGENTSby"), "title and order touch: {all}");
+            assert!(rows.iter().any(|r| r.contains("AGENTS")), "{all}");
+            for row in rows.iter().filter(|r| r.contains("<1m")) {
+                // The time is whole, after a space, and nothing is left of a name under it.
+                assert!(row.contains(" <1m"), "{row:?}");
+                assert!(!row.contains("m<"), "{row:?}");
+                assert!(!row.contains("1mv"), "{row:?}");
+            }
+            let top = grid.row_text(0);
+            assert!(top.contains("notes.txt"), "the file's name is whole: {top}");
+        }
+    }
+
+    #[test]
+    fn narrow_status_bar_never_cuts_that_an_agent_needs_you() {
+        for (width, painted) in [
+            (120, false),
+            (96, false),
+            (80, false),
+            (70, false),
+            (96, true),
+            (120, true),
+            (80, true),
+        ] {
+            let mut spaces = narrow_agents(width);
+            if painted {
+                spaces
+                    .app_mut()
+                    .set_measure(Rc::new(cellix_render::FontMeasure::new(17, 36)));
+            }
+            // The foot is the app's own last row, over the bar of workspaces.
+            let grid = screen(&spaces);
+            let height = spaces.size().1;
+            // Painted, the cells hold the whole words whatever shows: what's said is what the
+            // bar paints.
+            let bar = (height - 3..height)
+                .map(|y| {
+                    if painted {
+                        grid.paint_on_row(y)
+                            .filter_map(|p| match p {
+                                cellix_render::Paint::Text { text, .. } => Some(text.clone()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    } else {
+                        grid.row_text(y)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!bar.contains("agen…"), "cut at {width}: {bar}");
+            assert!(
+                bar.contains("An agent needs you (1)") || bar.contains("1 needs you"),
+                "said at {width}: {bar}"
+            );
+            if width >= 96 {
+                assert!(
+                    bar.contains("An agent needs you (1)"),
+                    "whole at {width}: {bar}"
+                );
+                assert!(!bar.contains("rust-analyzer"), "{bar}");
+            }
+        }
     }
 
     #[test]

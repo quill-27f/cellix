@@ -26869,7 +26869,15 @@ impl App {
         // way to them. The bar is shared with the workspaces, the machine's name and Quit, so
         // a message has less of it than it had, and what it ends with is as often what
         // matters: the name of the file that couldn't be opened.
-        let kept = if message.is_empty() { 24 } else { usize::MAX };
+        // The words that an agent needs you are never cut: they outrank what Cellix waits
+        // on and the file's details, and give way only to a shorter wording.
+        let asking =
+            std::ptr::eq(left.as_ptr(), attention.as_ptr()) && left.len() == attention.len();
+        let kept = if message.is_empty() && !asking {
+            24
+        } else {
+            usize::MAX
+        };
         let start = self
             .status_branch()
             .map_or(self.status_start(), |(_, end)| end + 1);
@@ -26901,15 +26909,55 @@ impl App {
         let span = |words: &str| self.status_span(words);
         // What Cellix itself waits on stands before the message, and gives way to one that
         // wouldn't fit beside it.
-        let left_wide = usize::from(span(left)).min(kept) as u16;
+        let short = format!("{waiting} needs you");
+        // What is kept at the least beside it: the cursor's place, and the bar's three columns,
+        // the dot before the words, and the bell's end.
+        let least = right.first().map_or(0, |words| span(words) + 4);
+        // The dot before the words takes two columns, and a column is left over for the
+        // painted words' rounding.
+        let keeps = start + flagged + 2 + 3 + 1 + (width - end) + least;
+        let left = if asking && keeps + span(left) > width {
+            short.as_str()
+        } else {
+            left
+        };
+        let left_wide = usize::from(span(left)).min(kept) as u16 + 2 * u16::from(asking);
+        // The words after the wait start at its cells' end, a column to a letter, though
+        // they're painted narrower.
+        let step = |words: &str| {
+            if asking {
+                words.chars().count() as u16
+            } else {
+                span(words)
+            }
+        };
         let waits = self.waiting().filter(|_| !self.compact()).filter(|words| {
-            let wide = span(words) + WAIT_ROOM;
+            let wide = step(words) + WAIT_ROOM;
+            if asking {
+                // What Cellix waits on goes first: it stays only where the details beside
+                // the message stay whole too.
+                let details = span(&right.join("   "));
+                return keeps - least + details + left_wide - 2 + wide <= width;
+            }
             message.is_empty() || start + flagged + wide + left_wide < end
         });
-        let wait_wide = waits.as_ref().map_or(0, |words| span(words) + WAIT_ROOM);
+        let wait_wide = waits.as_ref().map_or(0, |words| step(words) + WAIT_ROOM);
         let used = left_wide + start + flagged + wait_wide + 3 + (width - end);
         let room = width.saturating_sub(used);
         let mut shown = right.clone();
+        if asking {
+            // The line count goes first, then the indent width, then the encoding.
+            let order: [fn(&str) -> bool; 3] = [
+                |w| w.ends_with(" lines") || w.ends_with(" line"),
+                |w| w.starts_with("Spaces") || w.starts_with("Tab Size"),
+                |w| w == "UTF-8",
+            ];
+            for drops in order {
+                if shown.len() > 1 && span(&shown.join("   ")) + 4 > room {
+                    shown.retain(|w| !drops(w));
+                }
+            }
+        }
         while shown.len() > 1 && span(&shown.join("   ")) > room {
             shown.pop();
         }

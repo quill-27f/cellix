@@ -212,16 +212,24 @@ impl App {
     pub(super) fn stacked(&self, a: Rect) -> bool {
         self.agents_layout() && a.w < 2 * PANE_LEAST + 1
     }
+    /// Columns between a pane's border and its program at either side: the side pane's
+    /// one, the border's own column, or as many as keep `PROGRAM_AIR` pixels where a
+    /// column is narrower, so the air is the same in a terminal of any cell size.
+    fn program_air(&self) -> u16 {
+        let col = self.measure.cell_pixels().map_or(0, |(w, _)| w as u16);
+        if col == 0 {
+            1
+        } else {
+            PROGRAM_AIR.div_ceil(col).max(1)
+        }
+    }
     /// Where a pane's program is drawn and sized: under the strip, and in the agents layout
-    /// a column in from the border at each side, so its rules and prompt keep clear of it.
+    /// the same air in from the border at the right as at the left, so its rules and prompt
+    /// keep clear of it.
     pub(super) fn program_rect(&self, r: Rect) -> Rect {
-        if self.agents_layout() && r.w > 2 * PROGRAM_AIR + 2 {
-            Rect::new(
-                r.x + 1 + PROGRAM_AIR,
-                r.y + 1,
-                r.w - 1 - 2 * PROGRAM_AIR,
-                r.h.saturating_sub(1),
-            )
+        let air = self.program_air();
+        if self.agents_layout() && r.w > 2 * air + 2 {
+            Rect::new(r.x + air, r.y + 1, r.w - 2 * air, r.h.saturating_sub(1))
         } else {
             Rect::new(
                 r.x + 1,
@@ -230,6 +238,20 @@ impl App {
                 r.h.saturating_sub(1),
             )
         }
+    }
+    /// Rows past a pane's last that its sheet takes: what the line between it and the pane
+    /// under it has beyond one column's width in pixels, so the gap is the same down as across.
+    fn gap_below(&self, r: Rect, groups: &[(usize, Rect)]) -> f32 {
+        let Some((col, row)) = self.measure.cell_pixels() else {
+            return 0.;
+        };
+        let under = groups
+            .iter()
+            .any(|(_, o)| o.y == r.bottom() + 1 && o.x < r.right() && r.x < o.right());
+        if !under || row == 0 {
+            return 0.;
+        }
+        (1. - col as f32 / row as f32).max(0.)
     }
     pub(super) fn active_group_area(&self) -> Option<Rect> {
         self.group_rects()
@@ -357,7 +379,8 @@ impl App {
     /// three-column cell. They stand from the row's right end, as the side pane's
     /// buttons do, so an empty pane's + takes the last place.
     fn pane_buttons(&self, g: usize, r: Rect) -> (Rect, Option<Rect>) {
-        let last = self.strip_end(r).saturating_sub(4);
+        // The icon at the right end stands where the header's layouts icon does.
+        let last = self.strip_end(r).saturating_sub(ACTION_WIDTH + 2);
         if self.visible_tab(g).is_some() {
             (
                 Rect::new(last - 3, r.y, 3, 1),
@@ -412,7 +435,15 @@ impl App {
             .then(|| Rect::new(t.right() - 3, t.y, 2, 1))
     }
 
-    fn draw_group_tab(&self, grid: &mut Grid, i: usize, t: Rect, shown: bool, focused: bool) {
+    fn draw_group_tab(
+        &self,
+        grid: &mut Grid,
+        i: usize,
+        t: Rect,
+        shown: bool,
+        focused: bool,
+        alone: bool,
+    ) {
         use crate::dock::{draw_mark_in, elide_name, icon_colour, initial, tab_icon};
         if t.w == 0 {
             return;
@@ -432,11 +463,6 @@ impl App {
         };
         if front {
             crate::dock::front_tab(grid, t, theme, measure.in_cells());
-        } else if shown {
-            grid.hairline(
-                Bounds::cells(t.x as f32, t.y as f32 + 0.97, t.w as f32, 0.),
-                theme.popup_border,
-            );
         }
         let session = &self.dock.sessions[i];
         let label = self.dock.session_label(i);
@@ -493,6 +519,23 @@ impl App {
                 next += measure.width(&percent, small) + 0.65;
             }
         }
+        let idle = mark.is_none()
+            && t.w >= 6
+            && !session.exited
+            && matches!(
+                icon,
+                Icon::AgentClaude
+                    | Icon::AgentCodex
+                    | Icon::AgentGemini
+                    | Icon::AgentOpenCode
+                    | Icon::AgentCopilot
+                    | Icon::AgentCursor
+                    | Icon::AgentKiro
+            );
+        if idle {
+            let at = next.min((end - 2) as f32);
+            grid.dot(at, t.y, crate::dock::MARK_SIZE, theme.disabled, style);
+        }
         if let Some(mark) = mark {
             let at = next.min((end - 2) as f32);
             draw_mark_in(
@@ -506,10 +549,13 @@ impl App {
         if let Some(close) = close {
             grid.small_glyph(close.x as f32, t.y, Icon::Close, theme.tab.fg, "×", style);
         }
-        grid.hairline(
-            Bounds::cells(t.right() as f32, t.y as f32 + 0.25, 0., 0.5),
-            theme.border,
-        );
+        // A lone tab has no neighbour to be told from.
+        if !alone {
+            grid.hairline(
+                Bounds::cells(t.right() as f32, t.y as f32 + 0.25, 0., 0.5),
+                theme.border,
+            );
+        }
     }
 
     pub(super) fn draw_groups(&self, grid: &mut Grid) -> bool {
@@ -521,7 +567,7 @@ impl App {
         let area = self.dock_area().unwrap();
         let agents = self.agents_layout();
         grid.fill(area, theme.activity);
-        for (g, r) in groups {
+        for &(g, r) in &groups {
             grid.fill(r, theme.sidebar);
             let shown = self.visible_tab(g);
             let focused = g == self.focus_group() && self.dock.focused;
@@ -543,6 +589,7 @@ impl App {
                 theme.border,
             );
             let tabs = self.group_tabs(g, r);
+            let tabs_alone = self.members(g).len() == 1;
             let quiet = Style {
                 fg: theme.tab.fg,
                 ..theme.sidebar
@@ -552,7 +599,7 @@ impl App {
                 grid.label(x, r.y, "⌄", quiet, x + 2);
             }
             for (i, t) in tabs {
-                self.draw_group_tab(grid, i, t, Some(i) == shown, focused);
+                self.draw_group_tab(grid, i, t, Some(i) == shown, focused, tabs_alone);
             }
             let (plus, zoom) = self.pane_buttons(g, r);
             let hover = self.hover;
@@ -648,7 +695,17 @@ impl App {
             }
             if agents {
                 let line = if focused { theme.accent } else { theme.border };
-                sheet_edge(grid, Bounds::inset(r, 0., 0.), theme.activity.bg, line);
+                // Panes stand one gap apart down as across: the row between them is more
+                // than a column is wide, so each takes back what's more.
+                let extra = self.gap_below(r, &groups);
+                if extra > 0. {
+                    grid.exact_fill(
+                        Bounds::cells(r.x as f32, r.bottom() as f32, r.w as f32, extra),
+                        theme.sidebar.bg,
+                    );
+                }
+                let sheet = Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32 + extra);
+                sheet_edge(grid, sheet, theme.activity.bg, line);
             } else {
                 if r.x > area.x {
                     grid.hairline(
@@ -1063,11 +1120,13 @@ impl App {
 /// The widest the left list goes in the agents layout, and the least it keeps.
 pub(crate) const RAIL: u16 = 38;
 const RAIL_LEAST: u16 = 26;
-/// Columns a pane keeps for its program. Two side by side need twice this, with their
-/// line: narrower, the panes stack in one column instead.
-pub(crate) const PANE_LEAST: u16 = 60;
-/// Columns of air between a pane's border and its program, at either side.
-const PROGRAM_AIR: u16 = 1;
+/// Columns a pane keeps at the least. Two side by side need twice this, with their line:
+/// narrower, the panes stack in one column instead. A grid of 55-column panes still beats
+/// strips of nine rows, where a permission prompt doesn't fit.
+pub(crate) const PANE_LEAST: u16 = 40;
+/// Pixels of air between a pane's border and its program, at either side: a column of the
+/// tour's 17 px terminal, which the side pane's terminal has.
+const PROGRAM_AIR: u16 = 16;
 
 enum HeaderAction {
     Layouts,
@@ -1483,7 +1542,7 @@ fn narrow_agents_layout_gives_room_back_and_stacks_its_panes() {
     assert_eq!(wide.agents_rail(), RAIL);
     let side: Vec<_> = wide.group_rects().iter().map(|(_, r)| r.x).collect();
     assert!(side.iter().any(|x| *x != side[0]), "two columns when wide");
-    for width in [96, 100, 110, 119] {
+    for width in [96, 100, 108] {
         let app = agents_at(width, 44);
         let rail = app.agents_rail();
         assert!(
@@ -1540,7 +1599,12 @@ fn agents_program_keeps_clear_of_the_pane_border() {
         let app = agents_at(width, 44);
         for (_, r) in app.group_rects() {
             let program = app.program_rect(r);
-            assert!(program.x >= r.x + 2, "a column in from the left border");
+            assert!(program.x > r.x, "in from the left border");
+            assert_eq!(
+                program.x - r.x,
+                r.right() - program.right(),
+                "the same air each side"
+            );
             assert!(program.right() < r.right(), "a column in from the right");
             assert_eq!(program.y, r.y + 1);
         }
@@ -1551,15 +1615,100 @@ fn agents_program_keeps_clear_of_the_pane_border() {
         for (_, r) in app.group_rects() {
             let y = r.y + 2;
             assert_eq!(
-                grid.cell(r.x + 1, y).symbol.trim(),
-                "",
-                "left air at {width}"
-            );
-            assert_eq!(
                 grid.cell(r.right() - 1, y).symbol.trim(),
                 "",
                 "right air at {width}"
             );
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_150_column_window_keeps_the_grid() {
+    let app = agents_at(150, 44);
+    let groups = app.group_rects();
+    assert_eq!(groups.len(), 4);
+    let xs: std::collections::BTreeSet<_> = groups.iter().map(|(_, r)| r.x).collect();
+    assert_eq!(xs.len(), 2, "two columns");
+    for (_, r) in groups {
+        assert!(r.w >= 50 && r.h >= 15, "a pane of {}x{} reads", r.w, r.h);
+    }
+}
+
+#[cfg(all(test, unix))]
+fn in_pixels(app: &mut App) {
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn pane_strip_has_no_lone_divider_no_grey_underline_and_an_idle_dot() {
+    let mut app = agents_at(190, 44);
+    in_pixels(&mut app);
+    let mut grid = Grid::new(190, 44, app.background());
+    app.draw(&mut grid);
+    let groups = app.group_rects();
+    let shown = groups
+        .iter()
+        .find(|(g, _)| app.visible_tab(*g).is_some())
+        .copied()
+        .unwrap();
+    let r = shown.1;
+    let unit = cellix_render::UNIT;
+    // A lone tab has no divider of its own after it.
+    let dividers = grid.paint_on_row(r.y).filter(|p| {
+        matches!(p, Paint::Hairline { bounds, .. } if bounds.w == 0 && bounds.h > 0
+            && bounds.x > i32::from(r.x) * unit && bounds.x < i32::from(r.right()) * unit)
+    });
+    assert_eq!(dividers.count(), 0, "no stray divider");
+    // The tab of a pane that isn't focused has no line under it: only the accent's, in
+    // the pane that is.
+    let lines = grid
+        .paint_on_row(r.y)
+        .filter(|p| {
+            matches!(p, Paint::Hairline { bounds, color }
+            if bounds.h == 0 && bounds.w > 0 && *color == app.theme.popup_border)
+        })
+        .count();
+    assert_eq!(lines, 0, "no grey line under a tab");
+    // An idle agent shows its dot.
+    assert!(
+        grid.paint_on_row(r.y)
+            .any(|p| matches!(p, Paint::Spinner { color, step: None, .. } if *color == app.theme.disabled)),
+        "an idle dot"
+    );
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn pane_buttons_end_where_the_headers_layout_icon_does() {
+    for width in [96, 190] {
+        let app = agents_at(width, 44);
+        let menu = app.layouts_button();
+        for (g, r) in app.group_rects() {
+            if r.right() == width {
+                let (plus, zoom) = app.pane_buttons(g, r);
+                let last = zoom.unwrap_or(plus);
+                assert_eq!(last.x, menu.x, "same cell at {width}");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn stacked_panes_keep_one_gap_down_as_across() {
+    let mut app = agents_at(96, 46);
+    in_pixels(&mut app);
+    let groups = app.group_rects();
+    let (g, r) = groups.iter().min_by_key(|(_, r)| r.y).copied().unwrap();
+    let extra = app.gap_below(r, &groups);
+    // A row is 36 px and a column 17: the sheet takes the rest of the row.
+    assert!(
+        (extra - (1. - 17. / 36.)).abs() < 0.01,
+        "{extra} for group {g}"
+    );
+    let (_, last) = groups.iter().max_by_key(|(_, r)| r.y).copied().unwrap();
+    assert_eq!(app.gap_below(last, &groups), 0.);
 }

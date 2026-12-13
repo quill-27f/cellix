@@ -5434,14 +5434,23 @@ visible. At 80 columns and 12 rows, Agents can still show four groups. The
 header hides secondary actions first. Below that size or inside Claude Code,
 Agents shows a single group with tabs. Empty groups offer Start session.
 
-Narrow windows give room back in two ways. The left list is 38 columns where there is
-room and shrinks to 30% of the window, never under 26. A pane keeps 60 columns for its
-program (`PANE_LEAST`): where the grid's width is under two panes of that and their
-line, every cut lies down in halves and the groups, with their numbers, stand in one
-column, one above another; dragging a divider does nothing there. Each pane's program
-is drawn and sized one column in from the border at both sides, so its rules and
-prompt never touch it. The strip's + and maximize button stand from the right end, and
-the tabs are cut short of them.
+Narrow windows give room back. The left list is 38 columns where there is room and
+shrinks to 30% of the window, never under 26; in the terminal's cells its state words
+("needs you") need 28, and the order's words ("by what needs you") give way where they
+would touch the title. Panes keep 40 columns at the least (`PANE_LEAST`): where the
+grid's width is under two panes of that and their line, every cut lies down in halves
+and the groups, with their numbers, stand in one column, one above another, and
+dragging a divider does nothing there. A 150-column window keeps the grid, its panes
+about 55 columns by 20 rows, since strips of nine rows hold no permission prompt.
+Panes stand one gap apart down as across, a column's width in pixels: where a row is
+taller, the sheet above takes back what is more. A pane's program is drawn, sized and
+mouse-mapped as far in from the border as the side pane's terminal is, one column (more
+where a column is under 16 px), at both sides. The strip's + and maximize button stand
+from the right end, the last where the header's layouts icon is. A lone tab has no
+divider after it, an unfocused pane's tab no line under it, and an idle agent's tab shows
+the dot its row in the list has. The status bar never cuts "An agent needs you": it drops
+what Cellix waits on, then the line count, the indent width and the encoding, and says
+"1 needs you" only where even that does not fit.
 
 Save Current Layout keeps the pane dimensions, partitions and optional starter
 programs in `~/.config/cellix/layouts.json`. It starts programs only for groups

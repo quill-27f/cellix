@@ -2175,6 +2175,8 @@ def agents_by_urgency(scratch):
                     f"count=\"$XDG_CACHE_HOME/{program}-count\"\n"
                     "n=$(cat \"$count\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$count\"\n"
                     f"case $n in\n{cases}esac\n"
+                    "if [ -n \"$TOUR_LONG\" ] && [ \"$sid\" = s-work ]; then "
+                    "title='pricing page rewrite for the enterprise plans and annual tiers'; fi\n"
                     "printf '\\033]0;%s\\007' \"$title\"\n"
                     f"printf '{said}' \"$sid\" | '{binary}' hook {named}session-start >/dev/null\n"
                     "if [ -n \"$CELLIX_LAYOUT_TOUR\" ]; then case $sid in\n"
@@ -2225,6 +2227,15 @@ def agents_by_urgency(scratch):
         ("253-layout-agents-narrow-light", [*narrow_told, *command("Layout: Agents", F1),
                                            ["until", "WORKSPACES"], ["wait", 0.6]],
          {"CELLIX_LAYOUT_TOUR": "1", "size": "96x46", "background": "eff1f5"}),
+        ("254-layout-agents-long-name", [*told, *command("Layout: Agents", F1),
+                                        ["until", "WORKSPACES"], ["wait", 0.6]],
+         {"CELLIX_LAYOUT_TOUR": "1", "TOUR_LONG": "1", "size": "190x44"}),
+        ("254-layout-agents-150", [*told, *command("Layout: Agents", F1),
+                                  ["until", "WORKSPACES"], ["wait", 0.6]],
+         {"CELLIX_LAYOUT_TOUR": "1", "size": "150x44"}),
+        ("254-layout-agents-150-light", [*told, *command("Layout: Agents", F1),
+                                        ["until", "WORKSPACES"], ["wait", 0.6]],
+         {"CELLIX_LAYOUT_TOUR": "1", "size": "150x44", "background": "eff1f5"}),
         ("m2-agents-urgency", told, {}),
         ("m2-agents-urgency-hover", [*told, ["move", *ON("docs nav", 1, 0, -1)], ["wait", 0.4]], {}),
         ("m2-agents-urgency-light", told, {"background": "eff1f5"}),
@@ -4539,6 +4550,11 @@ with tempfile.TemporaryDirectory() as made:
                                     ["until", "WORKSPACES"], ["until", "Changes"],
                                     ["move", ["▦", 0]], ["wait", 0.4]],
               size="190x44", env=in_shell(cache))
+    for name, light in (("255-layout-empty-pane", {}), ("255-layout-empty-pane-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx", dir="/tmp") as cache:
+            shoot(name, [*two_shells, *command("Layout: Agents"),
+                         ["until", "WORKSPACES"], ["until", "Changes"], ["wait", 0.4]],
+                  size="190x44", env=in_shell(cache), **light)
     layout_scene("251-layout-save", [*pair, *command("Save Current Layout"), ["keys","Review day"],["until","Start the same agents"]],size="180x48")
     layout_scene("252-layout-settings", [*command("Manage Layouts"), ["until","New workspaces start in"], ["until","Rename"], ["until","Delete"]],size="180x48")
     failing = ("printf 'test refuses_once_full ... FAILED\\n\\nthread panicked at src/queue.rs:16:9:\\n"
