@@ -25,6 +25,8 @@
 #   harness/x bump <version>   set the version everywhere; pushed to main, it releases itself
 #   harness/x notes <version>  the release notes CHANGELOG.md gives for a version
 #   harness/x reserve-name     publish the crates.io placeholder (needs cargo login)
+#   harness/x linux-keep       Keep Running on Linux under a real systemd: SSH logins and logouts
+#                              in an OrbStack machine, after building the Linux CLI in Docker
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
@@ -162,7 +164,10 @@ case $task in
     [ -f "$log" ] && { echo "recent guarded jobs:"; tail -3 "$log"; } ;;
   bump) python3 -I harness/bump.py "$@" ;;
   notes) python3 -I harness/notes.py "$@" ;;
+  linux-keep)
+    guard linux-build harness/linux/build.sh || exit $?
+    harness/linux/keep.sh "$@" ;;
   reserve-name)
     cd harness/reserve-crate && exec ../guard.sh --label reserve -- cargo publish "$@" ;;
-  *) sed -n '2,26p' "$0" | sed 's/^# *//'; exit 2 ;;
+  *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# *//'; exit 2 ;;
 esac

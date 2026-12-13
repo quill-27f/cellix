@@ -11065,5 +11065,12 @@
     "title": "A feature's test built on one system only fails a test on every system: it would be missing from the other system's log, where the gate wants it named",
     "test": "every_feature_test_is_built_on_linux_and_macos",
     "passes": true
+  },
+  {
+    "id": "lead-start-error-kept",
+    "milestone": 15,
+    "title": "A harness lead that does not start says the cause in plain words, then the start's own words and the Cellix version, on one line, so a report from another machine carries them",
+    "test": "a_failed_start_keeps_its_own_words_and_the_version_for_a_report",
+    "passes": true
   }
 ]

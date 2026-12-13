@@ -8361,3 +8361,36 @@ rename, and CI hasn't failed on it since. Run 120 times here, eight at once at a
 it passed every time. Unverified: a machine as slow as 11 December's, which couldn't be made
 again. Next: if starts are slow again, the spawn figure says so at once.
 
+
+## 2026-12-13 · Keep Running under a real systemd, and a lead's start error kept whole
+
+Linux's way of keeping hosts apart (`apart.rs`) had unit tests only. `harness/x linux-keep`
+now builds the Linux CLI in OrbStack's Docker (`harness/linux/build.sh`, through the guard)
+and runs `harness/linux/keep.sh`: in an OrbStack machine (Debian 12, systemd 252 as init) a
+user of the check's own logs in over SSH through PAM and logind, runs Cellix in a terminal on
+a folder (`harness/linux/window.py`), holds a program in its side pane with `cellix agent
+run`, and then the SSH connection drops, as when a laptop closes. All three cases did what
+the design says:
+
+- lingering on, KillUserProcesses=yes: the host ran in
+  `user@1000.service/app.slice/dev.cellix.apart.host…scope`, the window in the login's
+  `session-N.scope`; the held program lived through the logout and the next login's Cellix
+  listed it.
+- lingering off, KillUserProcesses=no (Debian's default): the host stayed in the login's
+  scope as a session of its own and lived through the logout, listed again after.
+- lingering off, KillUserProcesses=yes: it ended with the login, as the design says nothing a
+  person starts outlives that (Cellix offers to turn lingering on).
+
+Two things the first runs taught: OrbStack turns lingering back on for its own user whenever
+it runs a command as them, so the check logs in as a user of its own (`cxcheck`); and
+`loginctl terminate-session` ends every process in a login whatever logind is set to, so the
+logout is the SSH client going, not that. Each case's journal is kept beside its result.
+
+The remote machine's lead error was never seen: the person described it, and `explain` had
+replaced the start's own words with plain ones for every known cause. A failed start now ends
+with what the start said and which Cellix said it, on one line: "Cellix's workspace broker
+didn't answer. … (Cellix 0.35.1: The broker reply is unconfirmed. …)", or just "(Cellix
+0.35.1)" where the words already show them. Test:
+`a_failed_start_keeps_its_own_words_and_the_version_for_a_report`. Unverified: the remote
+machine itself, and an SSH logout on a distribution other than Debian 12. Next: match the
+error to `explain` when a report carries it.
