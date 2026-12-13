@@ -2152,6 +2152,61 @@ IFS= read -r done
     term.disconnect();
 }
 
+// A client that has announced itself and its state, then never answers a quit.
+#[cfg(all(unix, any(test, feature = "visual")))]
+impl Terminal {
+    pub(super) fn silent_client(state: &str) -> Self {
+        let mut term = Self::pending(
+            Profile::Vitrine {
+                picker: false,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~/dev".into(),
+                theme: "dark".into(),
+            },
+            None,
+            false,
+        );
+        let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+            panic!("no transport")
+        };
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"
+stty -echo -icanon min 1
+printf '\033]777;cellix;1;console\033\\Linux login: '
+IFS= read -r user
+printf '\033]633;A\007guest $ \033]633;B\007'
+IFS= read -r line
+printf '\033]777;cellix;1;ready;1234567890abcdef1234567890abcdef\033\\'
+printf '\033]777;cellix;1;inbox;[]\033\\'
+printf '\033]777;cellix;1;state;%s\033\\' "$1"
+sleep 30
+"#,
+            "stand-in",
+            state,
+        ]);
+        term.act(Some(Action::Launch {
+            generation,
+            command,
+        }));
+        let ctx = Context::default();
+        let end = std::time::Instant::now() + Duration::from_secs(8);
+        let mut logged_in = false;
+        while !(term.live() && term.client_state().is_some()) {
+            term.tick(&ctx);
+            if term.connection_state() == State::Console && !logged_in {
+                term.input(b"test\r".to_vec());
+                logged_in = true;
+            }
+            assert!(std::time::Instant::now() < end, "{}", term.diagnostics());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        term
+    }
+}
+
 // Exercise the actual console setup and picker without touching a user's VM.
 // Replace only the console transport, keeping the PTY, CLI and renderer.
 #[cfg(all(unix, any(feature = "visual", all(test, feature = "cli-smoke"))))]

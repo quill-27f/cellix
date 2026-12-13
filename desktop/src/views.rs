@@ -189,7 +189,7 @@ impl Desktop {
         }
         if keep {
             ui.label(if self.closing.scope == Scope::Window {
-                "Keep Running leaves Cellix sessions and their jobs running. Desktop reopens them, attached, at its next launch. Stop and Quit ends them."
+                "Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. Stop and Quit ends them."
             } else {
                 "Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs."
             });

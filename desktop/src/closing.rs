@@ -80,8 +80,9 @@ impl Desktop {
         self.confirm_close(ctx, keep);
     }
 
-    /// Reply to the system once the editors have answered. A workspace that
-    /// refused or never answered keeps the quit from going on.
+    /// Reply to the system once the editors have answered. Silent or lost
+    /// clients count as kept; only an editor refusing over unsaved files, which
+    /// leaves its workspace open, holds the quit back.
     pub(super) fn answer_system_quit(&mut self) {
         if self.system_quit && self.closing.targets.is_empty() {
             self.system_quit = false;
@@ -129,6 +130,16 @@ impl Desktop {
         self.advance_close(ctx);
     }
 
+    fn drop_tab(&mut self, i: usize) {
+        self.split = None;
+        let mut tab = self.tabs.remove(i);
+        tab.client.disconnect();
+        if let Some(mut shell) = tab.shell.take() {
+            shell.disconnect();
+        }
+        self.current = self.current.min(self.tabs.len().saturating_sub(1));
+    }
+
     pub(super) fn advance_close(&mut self, ctx: &Context) {
         if self.closing.targets.is_empty() {
             return;
@@ -143,6 +154,11 @@ impl Desktop {
                 self.closing = Default::default();
                 return;
             };
+            // A system quit never waits on a client that is silent or gone: the
+            // session is hosted outside Desktop, so it counts as kept. Only an
+            // explicit refusal below stops it.
+            let system = self.system_quit;
+            let limit = Duration::from_secs(if system { 3 } else { 8 });
             let tab = &mut self.tabs[i];
             if let Some(sent) = self.closing.waiting {
                 let result = tab.client.client_state().map(|s| s.quit_result);
@@ -154,9 +170,14 @@ impl Desktop {
                         return;
                     }
                     _ if !tab.client.live()
-                        || (result != Some(QuitResult::Pending)
-                            && sent.elapsed() > Duration::from_secs(8)) =>
+                        || (result != Some(QuitResult::Pending) && sent.elapsed() > limit) =>
                     {
+                        if system {
+                            self.closing.waiting = None;
+                            self.closing.targets.pop();
+                            self.drop_tab(i);
+                            continue;
+                        }
                         self.closing = Default::default();
                         self.select(i);
                         self.error = "No close confirmation from Cellix. Check the workspace before retrying.".into();
@@ -174,6 +195,10 @@ impl Desktop {
                 if self.tabs[i].client.request_quit(self.closing.keep) {
                     self.closing.waiting = Some(Instant::now());
                     ctx.request_repaint();
+                } else if system {
+                    self.closing.targets.pop();
+                    self.drop_tab(i);
+                    continue;
                 } else {
                     self.closing = Default::default();
                     self.error =
@@ -184,13 +209,7 @@ impl Desktop {
             }
             self.closing.waiting = None;
             self.closing.targets.pop();
-            self.split = None;
-            let mut tab = self.tabs.remove(i);
-            tab.client.disconnect();
-            if let Some(mut shell) = tab.shell.take() {
-                shell.disconnect();
-            }
-            self.current = self.current.min(self.tabs.len().saturating_sub(1));
+            self.drop_tab(i);
         }
         let window = self.closing.scope == Scope::Window;
         let kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
@@ -570,4 +589,36 @@ fn keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it() {
     next.save_changes();
     let stopped = Library::load(&path).unwrap();
     assert!(!stopped.kept && stopped.tabs.is_empty());
+}
+
+// A hung client must not stop the Mac logging out. Its session lives outside
+// Desktop, so after the bounded wait it counts as kept and the quit goes on.
+#[test]
+#[cfg(unix)]
+fn a_silent_client_does_not_hold_up_a_system_quit() {
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let mut tab = shell_tab(dir.path(), "orchard");
+    tab.client = Terminal::silent_client(
+        r#"{"can_keep":true,"has_jobs":true,"dirty":false,"quit_result":"idle"}"#,
+    );
+    app.tabs.push(tab);
+    app.select(0);
+    app.watch_quit(&ctx);
+    assert!(quit::request(true));
+    app.watch_quit(&ctx);
+    assert!(
+        app.closing.waiting.is_some(),
+        "the editor was asked to keep"
+    );
+    assert_eq!(app.tabs.len(), 1, "not dropped before the wait is over");
+    app.advance_close(&ctx);
+    assert_eq!(app.tabs.len(), 1);
+    app.closing.waiting = Some(Instant::now() - Duration::from_secs(60));
+    app.advance_close(&ctx);
+    assert!(app.tabs.is_empty() && app.error.is_empty(), "{}", app.error);
+    app.watch_quit(&ctx);
+    assert!(!app.system_quit, "the system got its answer");
 }

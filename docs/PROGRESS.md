@@ -8138,3 +8138,14 @@ says so. Tests cover the quit path reaching the dialog, a system quit that
 needs no person, and (with cli-smoke) a real Cellix kept, then reattached by a
 fresh Desktop with the same session. Unverified: a real Cmd+Q, Dock Quit and
 logout in the packaged app. Next, try them by hand.
+
+### 2026-12-13 · A logout never waits on a silent client; the quit dialog reviewed
+
+A system quit (logout, restart, shutdown) now waits at most 3 seconds for each
+editor, then counts a silent or lost one as kept, since its session is hosted
+outside Desktop, and lets the termination go on. Only an editor refusing over
+unsaved files stops it. A test drives a client that never answers. Rendered
+the quit and close dialog in 16 `quit-{scope}-{jobs|nokeep|idle|idlekeep}-{light|dark}`
+scenes (visual.rs). Text, buttons and air were fine; shortened the Keep Running
+line so it no longer leaves "ends them." alone on a third line. Real logout is
+still unverified.

@@ -10,17 +10,18 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .join("orchard");
     std::fs::create_dir(&dir)?;
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
-    app.library.theme = if matches!(
-        scene,
-        "settings"
-            | "details"
-            | "machine"
-            | "close"
-            | "exit"
-            | "local-agents"
-            | "guest-multi"
-            | "guest-busy"
-    ) {
+    app.library.theme = if scene.ends_with("-light")
+        || matches!(
+            scene,
+            "settings"
+                | "details"
+                | "machine"
+                | "close"
+                | "exit"
+                | "local-agents"
+                | "guest-multi"
+                | "guest-busy"
+        ) {
         Theme::Light
     } else {
         Theme::Dark
@@ -335,9 +336,62 @@ if __name__ == "__main__":
                 _ => {}
             }
         }
+        // quit-{workspace|machine|window}-{jobs|nokeep|idle|idlekeep}-{light|dark}
+        quit if quit.starts_with("quit-") => {
+            let parts: Vec<_> = quit.split('-').collect();
+            let [_, scope, work, _] = parts[..] else {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            };
+            let state = match work {
+                "jobs" => (true, true),
+                "nokeep" => (false, true),
+                "idlekeep" => (true, false),
+                _ => (false, false),
+            };
+            let json = format!(
+                r#"{{"can_keep":{},"has_jobs":{},"dirty":false,"quit_result":"idle"}}"#,
+                state.0, state.1
+            );
+            for (name, kind, host) in [
+                ("Orchard", Kind::Local, ""),
+                ("Cider press", Kind::Local, ""),
+                ("Staging server", Kind::Ssh, "staging.example.org"),
+            ] {
+                let folder = if kind == Kind::Local {
+                    let path = dir.join(name.to_lowercase().replace(' ', "-"));
+                    std::fs::create_dir_all(&path)?;
+                    path.display().to_string()
+                } else {
+                    "/srv/orchard".into()
+                };
+                app.tabs.push(Tab {
+                    entry: Bookmark {
+                        name: name.into(),
+                        space: entry.space.clone(),
+                        directory: folder,
+                        kind,
+                        host: host.into(),
+                        keepalive: None,
+                    },
+                    client: Terminal::silent_client(&json),
+                    in_shell: false,
+                    shell_focus: false,
+                    shell: None,
+                    disconnected: false,
+                });
+            }
+            app.select(0);
+            app.ask_close(match scope {
+                "window" => closing::Scope::Window,
+                "machine" => closing::Scope::Machine,
+                _ => closing::Scope::Workspace,
+            });
+        }
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
     }
-    if matches!(scene, "close" | "details" | "remove" | "local-folder") {
+    if matches!(scene, "close" | "details" | "remove" | "local-folder")
+        || scene.starts_with("quit-")
+    {
         // Glow reads the first presented frame. Measure the floating area
         // in a scratch context so that frame already contains the dialog.
         let scratch = Context::default();
