@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.35.1] - 2026-12-13
+
+### Fixed
+- The browser opens again in a Cellix window after another window on the same folder closes. The window that's left takes back the socket `terminal-browser` reaches it on within a second.
+- Cellix Desktop's notices above a workspace, such as Copy requested text to this computer, a warning, Find in terminal and the remote login line, stand in one frame with space from the top bar, from each other and from the workspace.
+
 ## [0.35.0] - 2026-12-13
 
 ### Added

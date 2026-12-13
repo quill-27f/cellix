@@ -8296,3 +8296,11 @@ answers `hello` again). Stale sockets: the tests' Cellix windows put their
 them, and a killed window can't remove its own), so `harness/x test` and
 `check` now give each run a `TMPDIR` of its own under its cache, removed at
 the end. Sockets already in the person's folder are theirs to clear. Unverified: Ghostty with Cellix Desktop.
+
+## 0.35.1 — Browser socket taken back, Desktop notice frames
+
+Two fixes from the person's use of 0.34.6 and 0.35.0: a window takes its
+terminal-browser socket back when a newer window on the folder closes, and
+Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
+keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
+Desktop case on one folder.
