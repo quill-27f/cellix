@@ -45,7 +45,7 @@ fn main() -> eframe::Result {
             .with_inner_size(if cfg!(feature = "visual") {
                 match std::env::args().nth(1).as_deref() {
                     Some("--visual=launcher" | "--visual=profile") => [938., 760.],
-                    Some("--visual=local-agents") => [1480., 920.],
+                    Some("--visual=local-agents" | "--visual=guest-editors") => [1480., 920.],
                     _ => [1024., 640.],
                 }
             } else {
@@ -105,6 +105,7 @@ fn profile(b: &Bookmark, theme: Theme) -> Profile {
             alias: b.host.clone(),
             guest: true,
             keepalive: Some(b.keepalive_seconds()),
+            directory: "~".into(),
             remote: r#"exec "${SHELL:-/bin/sh}" -l"#.into(),
         },
         Kind::Vitrine => Profile::Vitrine {
@@ -165,6 +166,7 @@ fn login_terminal(mut entry: Bookmark) -> Result<(Bookmark, Profile), String> {
             guest: entry.kind == Kind::Vitrine,
             keepalive: Some(entry.keepalive_seconds()),
             remote: login.into(),
+            directory: "~".into(),
         },
         Kind::Shell | Kind::Custom => profile(&entry, Theme::Auto),
         Kind::Local => unreachable!(),
@@ -193,6 +195,7 @@ fn workspace_shell(b: &Bookmark) -> Option<Profile> {
                     guest: b.kind == Kind::Vitrine,
                     keepalive: b.keepalive.map(|_| b.keepalive_seconds()),
                     remote: command,
+                    directory: b.directory.clone(),
                 })
             }
         }
@@ -237,7 +240,7 @@ impl Tab {
     fn toggle_shell(&mut self) {
         if let Some(command) = workspace_shell(&self.entry) {
             self.shell
-                .get_or_insert_with(|| Terminal::new(command, None));
+                .get_or_insert_with(|| self.client.alongside(command, None));
             self.in_shell = !self.in_shell;
             self.shell_focus = self.in_shell;
             self.active().focus_on_entry(true);
@@ -435,6 +438,18 @@ impl Desktop {
         self.page = Page::Session;
     }
 
+    fn connect(&self, entry: &Bookmark, profile: Profile, id: Option<String>) -> Terminal {
+        if entry.kind == Kind::Vitrine
+            && let Some(tab) = self
+                .tabs
+                .iter()
+                .find(|t| t.entry.machine_key() == entry.machine_key())
+        {
+            return tab.client.alongside(profile, id);
+        }
+        Terminal::new(profile, id)
+    }
+
     fn open(&mut self, mut b: Bookmark, id: Option<String>) {
         // Old Vitrine bookmarks used an empty folder to launch a shell.
         // Explicit terminal actions now use open_terminal instead.
@@ -452,7 +467,7 @@ impl Desktop {
         let id = id
             .or_else(|| self.running.find(&b).flatten())
             .or_else(|| self.remote.identity(&b).map(str::to_owned));
-        let client = Terminal::new(profile(&b, self.library.theme), id);
+        let client = self.connect(&b, profile(&b, self.library.theme), id);
         self.previous.clear();
         self.open_client(b, client);
     }
@@ -472,7 +487,8 @@ impl Desktop {
         {
             self.select(i);
         } else {
-            self.open_client(entry, Terminal::new(command, None));
+            let client = self.connect(&entry, command, None);
+            self.open_client(entry, client);
         }
     }
 
@@ -504,14 +520,18 @@ impl Desktop {
     }
 
     fn choose_guest_folder(&mut self, mut machine: Bookmark) {
-        // Use the signed-in guest's actual Cellix picker. A console has no
-        // independent directory-listing channel. Keep the same PTY through
-        // sign-in, selection and the eventual editor handshake.
+        // Keep the signed-in guest's picker and editor on the same child
+        // PTY. Repeated clicks while choosing focus the existing picker.
         if let Some(i) = self
             .tabs
             .iter()
             .position(|tab| tab.entry.machine_key() == machine.machine_key() && tab.client.picker())
         {
+            if self.tabs[i].client.connection_state()
+                == recovery::State::Blocked(recovery::Failure::ConsoleBusy)
+            {
+                self.tabs[i].client.retry();
+            }
             self.select(i);
             return;
         }
@@ -526,16 +546,33 @@ impl Desktop {
         // a saved home workspace, bookmark or restore target.
         machine.directory.clear();
         machine.name = "Choose folder".into();
-        self.open_client(machine, Terminal::new(profile, None));
+        let client = self.connect(&machine, profile, None);
+        self.open_client(machine, client);
     }
 
     fn accept_guest_folders(&mut self) {
-        for tab in &mut self.tabs {
-            let Some(directory) = tab.client.take_folder() else {
+        for i in (0..self.tabs.len()).rev() {
+            let Some(directory) = self.tabs[i].client.take_folder() else {
                 continue;
             };
-            let mut entry = tab.entry.clone();
+            let mut entry = self.tabs[i].entry.clone();
             entry.directory = directory;
+            // A guest may suggest a folder already open in this window.
+            // Retire only the temporary child and focus the original tab.
+            if let Some(other) = self
+                .tabs
+                .iter()
+                .position(|t| t.entry.same_target(&entry) && t.client.live())
+            {
+                self.tabs.remove(i);
+                self.split = None;
+                if self.current == i {
+                    self.select(other - usize::from(other > i));
+                } else if self.current > i {
+                    self.current -= 1;
+                }
+                continue;
+            }
             entry.name = machines::folder_name(&entry);
             if let Some(saved) = self
                 .library
@@ -550,7 +587,7 @@ impl Desktop {
             {
                 self.error = message;
             }
-            tab.entry = entry;
+            self.tabs[i].entry = entry;
             self.previous.clear();
         }
     }

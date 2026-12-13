@@ -5466,8 +5466,17 @@ username for this purpose.
 
 On Vitrine, the guest CLI draws the folder picker before opening a workspace.
 It suggests live sessions and paths, completes names and can create a folder.
-Desktop uses the same terminal from sign-in through selection and the editor
-handshake. Esc cancels the temporary connection. Home becomes a workspace
+One Vitrine console carries all the workspace terminals for that machine.
+After sign-in and the version check, a small Python 3 helper runs in the
+guest without writing files. It answers a fresh challenge before Desktop
+sends framed input. A picker keeps its own PTY through the editor handshake.
+Saved folders, broker attachments and shells get separate PTYs. Child input,
+output, resizes and exits stay on their original channel. The last close
+restores the guest terminal. An idle timeout releases it if Desktop disappears.
+A guest without the helper can still open one workspace directly. If a
+standalone terminal or a direct workspace already holds the console, Desktop
+tries a command connection or SSH when available. It leaves other console
+owners alone. Esc cancels only the temporary picker. Home becomes a workspace
 only when chosen. Local and command-based pickers list folders separately
 and require an explicit action to create one.
 

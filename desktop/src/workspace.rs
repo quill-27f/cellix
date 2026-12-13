@@ -155,7 +155,14 @@ impl Desktop {
                                 terminal.start_console();
                             }
                         } else {
-                            ui.colored_label(color, terminal.label());
+                            if state == State::Blocked(recovery::Failure::ConsoleBusy) {
+                                ui.colored_label(
+                                    color,
+                                    "Vitrine console in use. Leave the other console, then retry.",
+                                );
+                            } else {
+                                ui.colored_label(color, terminal.label());
+                            }
                             if matches!(state, State::Connecting | State::Reattaching) {
                                 ui.spinner();
                             } else {
@@ -288,7 +295,7 @@ impl Desktop {
             let name = format!(
                 "{}   ·   {}",
                 self.tabs[i].entry.name,
-                self.tabs[i].entry.destination()
+                self.library.machine_label(&self.tabs[i].entry)
             );
             let active = i == self.current;
             let (r, _) = view.allocate_exact_size(vec2(pane.width(), 28.), Sense::hover());

@@ -33,7 +33,8 @@ set -eu
 # Per-PTY challenge, never inherited by a transport or a probe.
 challenge=${CELLIX_CONSOLE_CHALLENGE:-}
 expected=${CELLIX_CONSOLE_GUEST:-}
-unset CELLIX_CONSOLE_CHALLENGE CELLIX_CONSOLE_GUEST
+occupied=${CELLIX_CONSOLE_OCCUPIED:-}
+unset CELLIX_CONSOLE_CHALLENGE CELLIX_CONSOLE_GUEST CELLIX_CONSOLE_OCCUPIED
 v=$1
 machine=$2
 user=$3
@@ -78,7 +79,7 @@ console_login() {
 }
 # Interactive opens use the console. Background discovery and reconnects
 # pinned to a broker require a command channel and must never take it over.
-if [ "$console" = yes ]; then
+if [ "$console" = yes ] && [ "$occupied" != yes ]; then
     case "$purpose" in shell|workspace) console_login ;; esac
 fi
 help=$(probe connect --help) || help=
@@ -93,11 +94,15 @@ case "$reach" in
     *ssh=1*) ssh=yes ;;
     *) if [ -n "$help" ] && ! probe ssh --help >/dev/null; then ssh=no; else ssh=yes; fi ;;
 esac
-if [ "$purpose" = shell ] && [ "$console" = unknown ] && [ -n "$help" ]; then native; fi
+if [ "$occupied" != yes ] && [ "$purpose" = shell ] && [ "$console" = unknown ] && [ -n "$help" ]; then native; fi
 if [ "$ssh" = no ]; then
     case "$purpose" in
         folders|attach) echo 'This guest needs an SSH server or a command-capable Vitrine connection.' >&2; exit 69 ;;
     esac
+    if [ "$occupied" = yes ]; then
+        echo 'A terminal or a workspace already holds this console. For sharing, start a workspace first with Python 3 available in the guest.' >&2
+        exit 69
+    fi
     if [ "$console" = yes ]; then console_login; fi
     if [ -n "$help" ]; then
         clear_askpass
@@ -221,22 +226,23 @@ pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     if directory.trim().is_empty() || directory.chars().any(char::is_control) {
         return None;
     }
+    Some(install_command(&arguments(mode, theme, directory), ""))
+}
+
+fn arguments(mode: &[&str], theme: &str, directory: &str) -> String {
     let flags = mode.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
-    Some(install_command(&format!(
-        "{flags} {} {}",
-        quote(theme),
-        remote_path(directory)
-    )))
+    format!("{flags} {} {}", quote(theme), remote_path(directory))
 }
 
 pub fn sessions_command() -> String {
-    install_command("--desktop-sessions")
+    install_command("--desktop-sessions", "")
 }
 
-fn install_command(arguments: &str) -> String {
+fn install_command(arguments: &str, console: &str) -> String {
     let script = quote(&format!(
-        "export CELLIX_DESKTOP_PIXELS={}\n{INSTALL}",
-        u8::from(cfg!(unix))
+        "export CELLIX_DESKTOP_PIXELS={}\n{}",
+        u8::from(cfg!(unix)),
+        INSTALL.replace("# console launch", console)
     ));
     let version = quote(env!("CARGO_PKG_VERSION"));
     format!("exec sh -c {script} cellix-desktop {version} {arguments}")
@@ -244,16 +250,28 @@ fn install_command(arguments: &str) -> String {
 
 // At a confirmed shell prompt only. Send one bounded line so the
 // login shell never interprets fragments or interpolates a folder name.
-pub fn console_line(theme: &str, directory: &str, picker: bool) -> Option<String> {
-    use base64::Engine;
-    use std::io::Write;
+pub fn console_line(theme: &str, directory: &str, picker: bool, challenge: &str) -> Option<String> {
     let mode = if picker {
         "--desktop-pick"
     } else {
         "--desktop"
     };
-    let script = command(&[mode], theme, directory)?;
-    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let direct = command(&[mode], theme, directory)?;
+    // Only the interactive console has to carry several PTYs. Preserve the
+    // normal single-client launch on minimal guests and for very long paths.
+    let launch = format!(
+        "if [ -t 0 ] && python3 -Ic 'import pty, termios, os; os.set_blocking' 2>/dev/null; then exec python3 -Ic {} {} \"$@\"; fi",
+        quote(include_str!("terminal/console.py")),
+        quote(challenge)
+    );
+    let script = install_command(&arguments(&[mode], theme, directory), &launch);
+    pack(&script).or_else(|| pack(&direct))
+}
+
+fn pack(script: &str) -> Option<String> {
+    use base64::Engine;
+    use std::io::Write;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     gzip.write_all(script.as_bytes()).ok()?;
     let payload = base64::engine::general_purpose::STANDARD.encode(gzip.finish().ok()?);
     let line = format!(r#"sh -c "$(printf %s '{payload}' | base64 -d | gzip -dc)""#);
@@ -285,6 +303,7 @@ launch() {
     if [ "$mode" = --desktop-sessions ]; then
         printf '\000cellix-sessions-v1\000'
     fi
+    # console launch
     exec "$@"
 }
 if command -v cellix >/dev/null 2>&1 && matches cellix; then
@@ -471,6 +490,25 @@ printf '<%s>' "$@"
                 assert!(words.contains("<-tt>"));
             }
         }
+        // A direct shell or minimal guest already occupies the only
+        // console. Fall back only if a command route exists.
+        for purpose in [open, shell] {
+            for route in ["console", "both"] {
+                let output = transport_via(machine, true, purpose, remote, &executable_path)
+                    .unwrap()
+                    .env("TEST_ROUTE", route)
+                    .env("CELLIX_CONSOLE_OCCUPIED", "yes")
+                    .output()
+                    .unwrap();
+                let words = String::from_utf8(output.stdout).unwrap();
+                if route == "both" {
+                    assert!(output.status.success() && words.starts_with("<ssh>"));
+                } else {
+                    assert_eq!(output.status.code(), Some(69));
+                    assert!(words.is_empty());
+                }
+            }
+        }
         // Both channels are reachable. A saved SSH username must not override
         // console preference, or leak a command/token into the interactive PTY.
         for alias in [machine, &format!("dev@{machine}")] {
@@ -650,7 +688,7 @@ printf '<%s>' "$@"
 
     #[test]
     fn console_installs_before_selecting_a_folder_and_identifies_an_unpublished_release() {
-        let line = console_line("dark", "~", true).unwrap();
+        let line = console_line("dark", "~", true, TOKEN).unwrap();
         let fixture = Fixture::new();
         let installed = fixture.run_line(&line);
         assert!(installed.status.success(), "{installed:?}");
@@ -671,7 +709,7 @@ printf '<%s>' "$@"
     #[test]
     fn console_update_launches_desktop_in_the_requested_folder() {
         let fixture = Fixture::new();
-        let line = console_line("dark", "~/Alice's $(echo hello)", false).unwrap();
+        let line = console_line("dark", "~/Alice's $(echo hello)", false, TOKEN).unwrap();
         assert!(!line.chars().any(char::is_control));
         let expected = format!(
             "--desktop\ndark\n{}/Alice's $(echo hello)\n",

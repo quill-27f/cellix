@@ -1,4 +1,5 @@
 //! Each view owns a PTY and a VT state machine. Bytes and replies never cross generations.
+mod console;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
 use alacritty_terminal::{
     event::{Event as Signal, EventListener, WindowSize},
@@ -32,17 +33,46 @@ enum Output {
     Data(Vec<u8>),
     Exit(i32),
 }
-struct Session {
+enum Session {
+    Direct(Pty),
+    Shared(console::Channel),
+}
+
+impl Session {
+    fn send(&self, data: Zeroizing<Vec<u8>>) -> bool {
+        match self {
+            Self::Direct(pty) => pty.input.try_send(data).is_ok(),
+            Self::Shared(channel) => channel.send('i', &data).is_ok(),
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        match self {
+            Self::Direct(pty) => pty.generation,
+            Self::Shared(channel) => channel.generation,
+        }
+    }
+
+    fn resize(&self, size: PtySize) -> Result<(), String> {
+        match self {
+            Self::Direct(pty) => pty.master.resize(size).map_err(|e| e.to_string()),
+            Self::Shared(channel) => channel.resize(size),
+        }
+    }
+}
+
+struct Pty {
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     output: Receiver<Output>,
     input: SyncSender<Zeroizing<Vec<u8>>>,
     generation: u64,
     ended: bool,
+    lease: Option<std::sync::Arc<()>>,
     wake: std::sync::Arc<std::sync::OnceLock<Context>>,
 }
 
-impl Drop for Session {
+impl Drop for Pty {
     fn drop(&mut self) {
         if !self.ended {
             let _ = self.killer.kill();
@@ -50,7 +80,7 @@ impl Drop for Session {
     }
 }
 
-impl Session {
+impl Pty {
     fn start(
         command: Command,
         generation: u64,
@@ -141,6 +171,7 @@ impl Session {
             input,
             generation,
             ended: false,
+            lease: None,
             wake,
         })
     }
@@ -313,6 +344,7 @@ pub struct Terminal {
     fresh: bool,
     recovery: Recovery,
     console: ConsolePrompt,
+    link: console::Console,
     login: Option<crate::credentials::ConsoleLogin>,
     console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
@@ -337,6 +369,15 @@ pub struct Terminal {
 impl Terminal {
     pub fn new(profile: Profile, identity: Option<String>) -> Self {
         Self::with_pixels(profile, identity, cfg!(unix))
+    }
+
+    pub(super) fn alongside(&self, profile: Profile, identity: Option<String>) -> Self {
+        let mut this = Self::pending(profile, identity, cfg!(unix));
+        this.link = self.link.clone();
+        this.recovery.sharing = this.link.active();
+        let action = this.recovery.connect();
+        this.act(action);
+        this
     }
 
     pub(super) fn with_pixels(
@@ -373,6 +414,7 @@ impl Terminal {
             fresh: false,
             recovery,
             console: Default::default(),
+            link: Default::default(),
             login: None,
             console_starting: false,
             closing_compass: None,
@@ -396,53 +438,81 @@ impl Terminal {
     }
 
     fn act(&mut self, action: Option<Action>) {
-        match action {
-            Some(Action::Launch {
+        let Some(action) = action else {
+            return;
+        };
+        let (generation, result) = match action {
+            Action::Launch {
                 generation,
                 mut command,
-            }) => {
-                self.session = None;
-                self.login = self
-                    .recovery
-                    .console_target()
-                    .and_then(|alias| crate::credentials::ConsoleLogin::arm(alias, &mut command));
-                self.exited_cleanly = false;
-                self.console = Default::default();
-                self.console_starting = false;
-                self.closing_compass = None;
-                self.sent_theme = None;
-                self.fresh = false;
-                self.inbox.partial.clear();
-                self.inbox.state = None;
-                self.offered = None;
-                self.requested_copy = None;
-                self.warning = None;
-                match Session::start(command, generation, self.size, self.pixels) {
-                    Ok(session) => {
-                        (self.screen, self.events) = screen(self.size);
-                        self.graphics = Default::default();
-                        self.parser = Processor::new();
-                        self.session = Some(session);
-                    }
-                    Err(e) => {
-                        self.warning = Some(format!("Could not open terminal · {e}"));
-                        self.recovery.exited(generation, Failure::Ended);
+            } => {
+                let mut lease = None;
+                self.login = None;
+                if let Some(alias) = self.recovery.console_target() {
+                    lease = self.link.reserve();
+                    if lease.is_some() {
+                        self.login = crate::credentials::ConsoleLogin::arm(alias, &mut command);
+                    } else {
+                        // Only the console route is exclusive. A command-capable
+                        // Vitrine or configured SSH connection may still work.
+                        command.env("CELLIX_CONSOLE_OCCUPIED", "yes");
+                        self.recovery.occupied = true;
                     }
                 }
+                (
+                    generation,
+                    Pty::start(command, generation, self.size, self.pixels).map(|mut pty| {
+                        pty.lease = lease;
+                        Session::Direct(pty)
+                    }),
+                )
             }
-            Some(Action::Cancel { generation }) => {
+            Action::Share { generation, args } => {
+                self.login = None;
+                (
+                    generation,
+                    self.link
+                        .open(generation, self.size, &args)
+                        .map(Session::Shared),
+                )
+            }
+            Action::Cancel { generation } => {
                 if self
                     .session
                     .as_ref()
-                    .is_some_and(|p| p.generation == generation)
+                    .is_some_and(|p| p.generation() == generation)
                 {
                     self.session = None;
                     self.login = None;
                 }
                 self.offered = None;
                 self.requested_copy = None;
+                return;
             }
-            None => {}
+        };
+        self.session = None;
+        self.exited_cleanly = false;
+        self.console = Default::default();
+        self.console_starting = false;
+        self.closing_compass = None;
+        self.sent_theme = None;
+        self.fresh = false;
+        self.inbox.partial.clear();
+        self.inbox.state = None;
+        self.offered = None;
+        self.requested_copy = None;
+        self.warning = None;
+        match result {
+            Ok(session) => {
+                (self.screen, self.events) = screen(self.size);
+                self.graphics = Default::default();
+                self.parser = Processor::new();
+                self.session = Some(session);
+            }
+            Err(e) => {
+                self.warning = Some(format!("Could not open terminal · {e}"));
+                self.recovery.exited(generation, Failure::Ended);
+            }
         }
     }
 
@@ -476,7 +546,7 @@ impl Terminal {
         if self
             .session
             .as_ref()
-            .is_some_and(|s| s.input.try_send(Zeroizing::new(chord.to_vec())).is_ok())
+            .is_some_and(|s| s.send(Zeroizing::new(chord.to_vec())))
         {
             self.inbox.state.as_mut().unwrap().quit_result = QuitResult::Idle;
             return true;
@@ -497,6 +567,7 @@ impl Terminal {
     }
 
     pub fn retry(&mut self) {
+        self.recovery.sharing = self.link.active();
         let a = self.recovery.retry();
         self.focus = true;
         self.act(a);
@@ -533,7 +604,7 @@ impl Terminal {
 
     pub(super) fn send(&mut self, data: Vec<u8>) {
         if let Some(p) = &self.session
-            && p.input.try_send(Zeroizing::new(data)).is_err()
+            && !p.send(Zeroizing::new(data))
         {
             self.warning = Some("Terminal busy · input was not sent".into());
         }
@@ -573,7 +644,7 @@ impl Terminal {
             && self.recovery.input_enabled()
             && let Some(p) = &self.session
         {
-            if p.input.try_send(Zeroizing::new(bytes.to_vec())).is_ok() {
+            if p.send(Zeroizing::new(bytes.to_vec())) {
                 self.requested_copy = Some(std::time::Instant::now());
             } else {
                 self.warning = Some("Terminal busy · input was not sent".into());
@@ -610,6 +681,9 @@ impl Terminal {
     }
     pub fn tick(&mut self, ctx: &Context) {
         self.light = !ctx.global_style().visuals.dark_mode;
+        if self.session.is_none() {
+            self.recovery.sharing = self.link.active();
+        }
         let action = self.recovery.tick();
         self.act(action);
         let mut drained = false;
@@ -617,9 +691,20 @@ impl Terminal {
             let Some(p) = &mut self.session else {
                 break;
             };
-            p.wake.get_or_init(|| ctx.clone());
-            let generation = p.generation;
-            match p.output.try_recv() {
+            let generation = p.generation();
+            let output = match p {
+                Session::Direct(pty) => {
+                    pty.wake.get_or_init(|| ctx.clone());
+                    pty.output.try_recv()
+                }
+                Session::Shared(channel) => {
+                    if index == 0 {
+                        channel.pump(ctx);
+                    }
+                    channel.read()
+                }
+            };
+            match output {
                 Ok(Output::Data(data)) => {
                     if let Some(login) = &mut self.login {
                         login.observe(&data);
@@ -631,6 +716,22 @@ impl Terminal {
                     };
                     let a = self.recovery.received(generation, &data);
                     self.act(a);
+                    if std::mem::take(&mut self.recovery.share_ready)
+                        && let Some(Session::Direct(pty)) = self.session.take()
+                    {
+                        match self.link.start(pty, self.size) {
+                            Ok(channel) => {
+                                self.session = Some(Session::Shared(channel));
+                                self.recovery.sharing = true;
+                            }
+                            Err(e) => {
+                                self.warning = Some(e);
+                                self.recovery.exited(generation, Failure::Ended);
+                            }
+                        }
+                        ctx.request_repaint();
+                        break;
+                    }
                     if self.recovery.cancelled_picker {
                         self.exited_cleanly = true;
                         break;
@@ -661,8 +762,18 @@ impl Terminal {
                 }
                 Ok(Output::Exit(status)) => {
                     self.login = None;
-                    self.exited_cleanly = status == 0;
-                    p.ended = true;
+                    // An interactive shell inherits the last command's status
+                    // on plain "exit". A normal child logout still closes just
+                    // that shell. The bridge reserves 127 for exec failure and
+                    // negative codes for signals or losing the transport.
+                    self.exited_cleanly = status == 0
+                        || (!self.client
+                            && matches!(p, Session::Shared(_))
+                            && status > 0
+                            && status != 127);
+                    if let Session::Direct(pty) = p {
+                        pty.ended = true;
+                    }
                     self.session = None;
                     let a = self.recovery.terminated(generation, status);
                     self.act(a);
@@ -877,11 +988,7 @@ impl Terminal {
             let mut line = Zeroizing::new(Vec::with_capacity(value.len() + 1));
             line.extend_from_slice(value.as_bytes());
             line.push(b'\r');
-            if self
-                .session
-                .as_ref()
-                .is_none_or(|s| s.input.try_send(line).is_err())
-            {
+            if self.session.as_ref().is_none_or(|s| !s.send(line)) {
                 self.login = None;
                 self.warning = Some("Console busy. Sign in manually.".into());
             }
@@ -1001,7 +1108,7 @@ impl Terminal {
         if self.size != next {
             self.screen.resize(TermSize::new(cols.into(), rows.into()));
             if let Some(p) = &self.session
-                && let Err(e) = p.master.resize(next)
+                && let Err(e) = p.resize(next)
             {
                 self.warning = Some(format!("Terminal resize failed · {e}"));
                 return;
@@ -1957,6 +2064,37 @@ IFS= read -r done
 // Replace only the console transport, keeping the PTY, CLI and renderer.
 #[cfg(all(unix, any(feature = "visual", all(test, feature = "cli-smoke"))))]
 impl Terminal {
+    #[cfg(feature = "visual")]
+    pub(super) fn busy_console() -> Self {
+        let mut term = Self::pending(
+            Profile::Vitrine {
+                picker: true,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~".into(),
+                theme: "dark".into(),
+            },
+            None,
+            true,
+        );
+        let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+            unreachable!()
+        };
+        term.recovery
+            .received(generation, b"\x1b]777;cellix;1;console\x1b\\");
+        term.recovery.received(
+            generation,
+            b"vitrine: Linux's console is already open in another vitrine console.",
+        );
+        term.recovery.terminated(generation, 1);
+        term
+    }
+
+    #[cfg(feature = "visual")]
+    pub(super) fn shared(&self) -> bool {
+        self.link.active()
+    }
+
     pub(super) fn test_console(home: &std::path::Path) -> Self {
         let bin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../target/debug")
@@ -1976,12 +2114,19 @@ impl Terminal {
         let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
             panic!("no connection")
         };
-        let line = crate::bootstrap::console_line("dark", "~", true).unwrap();
+        let line = crate::bootstrap::console_line(
+            "dark",
+            "~",
+            true,
+            term.recovery.challenge.as_deref().unwrap(),
+        )
+        .unwrap();
         let mut command = Command::new("/bin/sh");
         command
             .current_dir(home)
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("SHELL", "/bin/sh")
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .args([
                 "-c",
@@ -2072,6 +2217,140 @@ fn cancelling_the_guest_picker_removes_the_temporary_tab_without_saving_home() {
     assert_eq!(restored.machines.len(), 1);
 }
 
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn one_guest_console_keeps_two_editors_alive_across_picker_and_shell_exits() {
+    fn wait(app: &mut crate::Desktop, ctx: &Context, done: impl Fn(&crate::Desktop) -> bool) {
+        let until = std::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            for tab in &mut app.tabs {
+                tab.tick(ctx);
+            }
+            app.accept_guest_folders();
+            app.dismiss_finished_shells();
+            if done(app) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?}",
+                app.tabs
+                    .iter()
+                    .map(|t| (&t.entry.directory, t.client.diagnostics()))
+                    .collect::<Vec<_>>()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ctx = Context::default();
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let machine = crate::Machine {
+        name: "Workstation".into(),
+        kind: crate::Kind::Vitrine,
+        host: "Linux".into(),
+    };
+    let mut entry = machine.entry(&app.space);
+    entry.directory.clear();
+    entry.name = "Choose folder".into();
+    app.library.machines.push(machine);
+    app.open_client(entry.clone(), Terminal::test_console(&home));
+    for (i, name) in ["dev", "other project"].into_iter().enumerate() {
+        let project = home.join(name);
+        std::fs::create_dir(&project).unwrap();
+        if i > 0 {
+            assert!(app.tabs[0].client.link.active());
+            app.add_workspace(Some(entry.clone()));
+            app.add_workspace(Some(entry.clone()));
+            assert_eq!(app.tabs.len(), 2);
+            assert_eq!(app.current, 1);
+        }
+        wait(&mut app, &ctx, |app| {
+            let client = &app.tabs[i].client;
+            client.connection_state() == State::Picking && client.graphics.visible()
+        });
+        assert!(matches!(
+            app.tabs[i].client.session,
+            Some(Session::Shared(_))
+        ));
+        app.tabs[i].client.input(format!("{name}\r").into_bytes());
+        wait(&mut app, &ctx, |app| app.tabs[i].client.live());
+        assert_eq!(app.tabs[i].entry.directory, project.to_str().unwrap());
+    }
+    let ids: Vec<_> = app
+        .tabs
+        .iter()
+        .map(|t| t.client.identity().unwrap().to_owned())
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+    app.save_changes();
+    assert_eq!(app.library.tabs.len(), 2);
+    assert_eq!(app.library.bookmarks.len(), 2);
+    app.add_workspace(Some(entry.clone()));
+    wait(&mut app, &ctx, |app| {
+        app.tabs[2].client.connection_state() == State::Picking
+    });
+    app.tabs[2].client.input(vec![27]);
+    wait(&mut app, &ctx, |app| app.tabs.len() == 2);
+    app.add_workspace(Some(entry.clone()));
+    wait(&mut app, &ctx, |app| {
+        app.tabs[2].client.connection_state() == State::Picking
+    });
+    app.tabs[2].client.input(b"dev\r".to_vec());
+    wait(&mut app, &ctx, |app| app.tabs.len() == 2);
+    assert_eq!(app.current, 0);
+    assert_eq!(app.library.bookmarks.len(), 2);
+    app.open_terminal(entry);
+    assert!(matches!(
+        app.tabs[2].client.session,
+        Some(Session::Shared(_))
+    ));
+    app.tabs[2].client.input(b"false\rexit\r".to_vec());
+    wait(&mut app, &ctx, |app| app.tabs.len() == 2);
+    for (i, id) in ids.iter().enumerate() {
+        assert_eq!(app.tabs[i].client.identity(), Some(id.as_str()));
+        assert!(app.tabs[i].client.live());
+    }
+    app.tabs[1].toggle_shell();
+    let dock = app.tabs[1].shell.as_mut().unwrap();
+    let size = PtySize {
+        rows: 29,
+        cols: 97,
+        ..dock.size
+    };
+    dock.session.as_ref().unwrap().resize(size).unwrap();
+    dock.input(b"printf 'folder=%s\\n' \"${PWD##*/}\"; stty size\r".to_vec());
+    wait(&mut app, &ctx, |app| {
+        let dock = app.tabs[1].shell.as_ref().unwrap();
+        let text: String = dock
+            .screen
+            .renderable_content()
+            .display_iter
+            .map(|c| c.cell.c)
+            .collect();
+        text.contains("folder=other project") && text.contains("29 97")
+    });
+    app.tabs[1]
+        .shell
+        .as_mut()
+        .unwrap()
+        .input(b"exit\r".to_vec());
+    wait(&mut app, &ctx, |app| app.tabs[1].shell.is_none());
+    app.tabs[0].client.disconnect();
+    app.tabs[1].client.set_compass(true);
+    wait(&mut app, &ctx, |app| {
+        app.tabs[1].client.compass_state() == Some(true)
+    });
+    app.tabs[0].client.retry();
+    wait(&mut app, &ctx, |app| {
+        app.tabs[0].client.connection_state() == State::Restored
+    });
+    assert_eq!(app.tabs[0].client.identity(), Some(ids[0].as_str()));
+    assert_eq!(app.tabs[1].client.compass_state(), Some(true));
+}
+
 // Stand-in for a guest console with a real TTY and echo disabled at the
 // password prompt. This never launches Vitrine or uses the system vault.
 #[cfg(all(unix, any(test, feature = "visual")))]
@@ -2083,6 +2362,7 @@ impl Terminal {
                 guest: true,
                 keepalive: None,
                 remote: "shell".into(),
+                directory: "~".into(),
             }
         } else {
             Profile::Vitrine {

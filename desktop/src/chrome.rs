@@ -11,6 +11,7 @@ pub(super) enum Icon {
     Plus,
     Settings,
     Terminal,
+    Folder,
     Code,
     Laptop,
     Server,
@@ -87,6 +88,17 @@ pub(super) fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
             frame(-7., -6., 14., 12.);
             line(&[(-4., -3.), (-1., 0.), (-4., 3.)]);
             line(&[(0., 3.), (4., 3.)]);
+        }
+        Icon::Folder => {
+            line(&[
+                (-7., 5.),
+                (-7., -5.),
+                (-2., -5.),
+                (0., -3.),
+                (7., -3.),
+                (7., 5.),
+                (-7., 5.),
+            ]);
         }
         Icon::Code => {
             line(&[(-4., -4.), (-8., 0.), (-4., 4.)]);
@@ -890,9 +902,15 @@ impl Desktop {
                     for (b, index) in entries {
                         let active = index == Some(self.current) && self.page == Page::Session;
                         let shell = index.is_some_and(|i| self.tabs[i].in_shell) || standalone(&b);
+                        let picker = index.is_some_and(|i| self.tabs[i].client.picker());
                         let (status, color) = if let Some(i) = index {
                             let terminal = self.tabs[i].active();
-                            let status = terminal.label();
+                            let status = if terminal.connection_state() == recovery::State::Picking
+                            {
+                                "Connected".to_owned()
+                            } else {
+                                terminal.label()
+                            };
                             let color = if terminal.live() || status == "Connected" {
                                 Color32::from_rgb(140, 196, 164)
                             } else {
@@ -924,7 +942,13 @@ impl Desktop {
                         draw(
                             ui,
                             r.left_center() + vec2(17., 0.),
-                            if shell { Icon::Terminal } else { Icon::Code },
+                            if picker {
+                                Icon::Folder
+                            } else if shell {
+                                Icon::Terminal
+                            } else {
+                                Icon::Code
+                            },
                             if active { accent(ui) } else { muted },
                         );
                         let mut text = r;

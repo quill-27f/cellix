@@ -8027,3 +8027,13 @@ and shells. The same visual check then showed Codex, Claude Code and a
 custom runner. An isolated PTY test reattached to a running agent after a
 terminal hangup and started another from a fresh Desktop workspace. The
 test used stand-ins. Next, check a real conversation after reopening Desktop.
+
+### 2026-12-13 · Open multiple workspaces over one Vitrine console
+
+Desktop now keeps the signed-in connection and starts a guest PTY per
+picker, editor and shell. A busy external console gets a specific message.
+The guarded Desktop suite used the 0.34.6 CLI with a simulated guest and
+verified two live folders, picker cancellation, duplicate selection, shell
+exit, dock location and resize, and reattachment while the second editor
+responded. The helper uses guest Python 3. Next, check a real Vitrine Linux
+guest with SSH disabled, including suspend and resume.

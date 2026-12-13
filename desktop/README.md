@@ -58,6 +58,18 @@ or 633). If a prompt was already visible or the shell lacks integration,
 click **Choose folder** at an empty shell prompt. The guest needs `base64`
 and `gzip`. You can browse and create folders over the console without SSH.
 
+To work in several folders on the same Vitrine machine, open a workspace
+first, then click **+** again. With Python 3.7 or later in the guest,
+Desktop shares the signed-in console. Each folder gets a separate editor.
+You can also open a terminal, cancel a picker or close one workspace while
+the others keep running. Nothing extra is installed for sharing.
+
+Vitrine allows one console per machine. A standalone login terminal opened
+first, an older Desktop session or a guest without Python can hold that
+console exclusively. Desktop can use a separate command connection or SSH
+if available. Otherwise, leave the other console and retry once it is free.
+Save any work before closing an existing editor.
+
 Type a path, use the arrow keys to select a suggestion and press Tab to
 complete it. Enter opens an existing folder. Type a new name to see the
 creation options. Esc cancels without saving a workspace. The guest picker

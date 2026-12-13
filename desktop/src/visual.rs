@@ -12,7 +12,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
     app.library.theme = if matches!(
         scene,
-        "settings" | "details" | "machine" | "close" | "exit" | "local-agents"
+        "settings"
+            | "details"
+            | "machine"
+            | "close"
+            | "exit"
+            | "local-agents"
+            | "guest-multi"
+            | "guest-busy"
     ) {
         Theme::Light
     } else {
@@ -96,12 +103,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.add_workspace(Some(entry));
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        "console-login" | "guest-picker" => {
+        "console-login" | "guest-picker" | "guest-multi" | "guest-busy" | "guest-editors" => {
             for name in ["development", "design", "documents", "projects"] {
                 std::fs::create_dir_all(dir.join(name))?;
             }
             let mut client = if scene == "console-login" {
                 Terminal::login_fixture("fixture-preview", false)
+            } else if scene == "guest-busy" {
+                Terminal::busy_console()
             } else {
                 Terminal::test_console(&dir)
             };
@@ -115,7 +124,25 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             entry.name = "Choose folder".into();
             entry.directory.clear();
             app.library.machines.push(host);
-            app.open_client(entry, client);
+            app.open_client(entry.clone(), client);
+            if matches!(scene, "guest-multi" | "guest-editors") {
+                let first = &mut app.tabs[0].client;
+                first.send(b"development\r".to_vec());
+                settle(ctx, first);
+                assert!(first.shared() && first.live());
+                app.accept_guest_folders();
+                app.add_workspace(Some(entry));
+                let next = &mut app.tabs[1].client;
+                settle(ctx, next);
+                assert_eq!(next.connection_state(), recovery::State::Picking);
+                if scene == "guest-editors" {
+                    next.send(b"design\r".to_vec());
+                    settle(ctx, next);
+                    assert!(next.live());
+                    app.accept_guest_folders();
+                    app.toggle_split();
+                }
+            }
         }
         "machine-ready" | "machine-console" => {
             let host = Machine {

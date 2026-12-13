@@ -32,6 +32,7 @@ pub enum Profile {
         guest: bool,
         keepalive: Option<u8>,
         remote: String,
+        directory: String,
     },
     RemoteCommand {
         executable: PathBuf,
@@ -51,6 +52,8 @@ pub enum Profile {
 pub enum Action {
     /// Use a fresh terminal and PTY. Drop any pending keyboard and paste events.
     Launch { generation: u64, command: Command },
+    /// Open a new child in this machine's signed-in guest.
+    Share { generation: u64, args: Vec<String> },
     /// Close and reap only this generation's PTY child.
     Cancel { generation: u64 },
 }
@@ -59,6 +62,7 @@ pub enum Action {
 pub enum Failure {
     Network,
     Authentication,
+    ConsoleBusy,
     HostKey,
     Missing,
     Mismatch,
@@ -101,6 +105,7 @@ impl State {
             Self::Retrying => "Connection interrupted · retrying",
             Self::Blocked(reason) => match reason {
                 Failure::Network => "Transport interrupted",
+                Failure::ConsoleBusy => "Console in use",
                 Failure::Authentication => "Sign in to reconnect",
                 Failure::HostKey => "Check host key before reconnecting",
                 Failure::Missing => "Original session ended",
@@ -186,14 +191,46 @@ impl Profile {
         matches!(self, Self::Ssh { .. } | Self::Vitrine { .. })
     }
 
-    fn command(&self, identity: Option<&str>, automatic: bool) -> Option<Command> {
-        let mode = match identity {
+    fn mode<'a>(&self, identity: Option<&'a str>, automatic: bool) -> Option<Vec<&'a str>> {
+        Some(match identity {
             Some(token) if valid(token) && token != NO_BROKER => vec!["--desktop-attach", token],
             Some(_) => return None,
             None if automatic => return None,
             None if matches!(self, Self::Vitrine { picker: true, .. }) => vec!["--desktop-pick"],
             None => vec!["--desktop"],
+        })
+    }
+
+    fn shared_args(&self, identity: Option<&str>, automatic: bool) -> Option<Vec<String>> {
+        let args = match self {
+            Self::Vitrine {
+                theme, directory, ..
+            } if matches!(theme.as_str(), "dark" | "light" | "auto") => {
+                let mut args: Vec<String> = self
+                    .mode(identity, automatic)?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                args.push(theme.clone());
+                args.push(directory.clone());
+                args
+            }
+            Self::RemoteShell {
+                guest: true,
+                directory,
+                ..
+            } if identity.is_none() => vec!["shell".into(), directory.clone()],
+            _ => return None,
         };
+        let path = args.last()?;
+        if path.trim().is_empty() || path.len() > 4096 || path.chars().any(char::is_control) {
+            return None;
+        }
+        Some(args)
+    }
+
+    fn command(&self, identity: Option<&str>, automatic: bool) -> Option<Command> {
+        let mode = self.mode(identity, automatic)?;
         let theme_ok = |theme: &str| matches!(theme, "dark" | "light" | "auto");
         match self {
             Self::Shell {
@@ -232,6 +269,7 @@ impl Profile {
                 guest,
                 keepalive,
                 remote,
+                ..
             } if identity.is_none() => bootstrap::transport(
                 alias,
                 *guest,
@@ -270,6 +308,7 @@ impl Profile {
     }
 }
 
+const BUSY: &[u8] = b"console is already open in another vitrine console";
 const NO_BROKER: &str = "00000000000000000000000000000000";
 const PREFIX: &[u8] = b"\x1b]777;cellix;1;";
 
@@ -285,6 +324,7 @@ fn valid(token: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum Greeting {
     Ready(String),
+    Share(String),
     Console,
     Picker,
     Folder(String),
@@ -351,6 +391,12 @@ impl Handshake {
                         b"missing" => return Some(Err(Failure::Missing)),
                         b"mismatch" => return Some(Err(Failure::Mismatch)),
                         text => {
+                            if let Some(bytes) = text.strip_prefix(b"share;")
+                                && let Ok(token) = std::str::from_utf8(bytes)
+                                && valid(token)
+                            {
+                                return Some(Ok(Greeting::Share(token.to_owned())));
+                            }
                             if let Some(bytes) = text.strip_prefix(b"ready;")
                                 && let Ok(token) = std::str::from_utf8(bytes)
                                 && valid(token)
@@ -398,6 +444,11 @@ pub struct Recovery {
     generation: u64,
     identity: Option<String>,
     handshake: Handshake,
+    pub(super) sharing: bool,
+    pub(super) occupied: bool,
+    pub(super) share_ready: bool,
+    pub(super) challenge: Option<String>,
+    busy_match: usize,
     pub(super) selected_folder: Option<String>,
     pub(super) cancelled_picker: bool,
     batch_error: Option<Vec<u8>>,
@@ -455,6 +506,11 @@ impl Recovery {
             generation: 0,
             identity,
             handshake: Handshake::default(),
+            sharing: false,
+            occupied: false,
+            share_ready: false,
+            challenge: None,
+            busy_match: 0,
             selected_folder: None,
             cancelled_picker: false,
             batch_error: None,
@@ -515,7 +571,8 @@ impl Recovery {
     /// workspace stays frozen and receives no paste or queued keystrokes.
     pub fn allows_authentication(&self) -> bool {
         matches!(self.state, State::Manual | State::Console)
-            || (self.slot.is_none()
+            || (!self.sharing
+                && self.slot.is_none()
                 && (self.profile.ssh() || matches!(self.profile, Profile::RemoteCommand { .. }))
                 && matches!(self.state, State::Connecting | State::Reattaching))
     }
@@ -615,7 +672,20 @@ impl Recovery {
             self.transition(State::WaitingForNetwork);
             return None;
         }
-        let Some(command) = self.profile.command(self.identity(), automatic) else {
+        let generation = self.generation + 1;
+        let action = if self.sharing {
+            self.profile
+                .shared_args(self.identity(), automatic)
+                .map(|args| Action::Share { generation, args })
+        } else {
+            self.profile
+                .command(self.identity(), automatic)
+                .map(|command| Action::Launch {
+                    generation,
+                    command,
+                })
+        };
+        let Some(action) = action else {
             self.transition(State::Blocked(Failure::InvalidProfile));
             return None;
         };
@@ -627,7 +697,20 @@ impl Recovery {
             }
             self.retries += 1;
         }
-        self.generation += 1;
+        self.generation = generation;
+        self.busy_match = 0;
+        self.occupied = false;
+        self.share_ready = false;
+        self.challenge = None;
+        if !self.sharing
+            && matches!(self.profile, Profile::Vitrine { .. })
+            && self.identity.is_none()
+        {
+            let mut random = [0; 16];
+            if getrandom::fill(&mut random).is_ok() {
+                self.challenge = Some(format!("{:032x}", u128::from_le_bytes(random)));
+            }
+        }
         self.handshake = Handshake::default();
         self.batch_error = automatic.then(Vec::new);
         self.transition(match self.profile {
@@ -638,14 +721,11 @@ impl Recovery {
         });
         // Never time out interactive MFA. Bound unattended SSH and local
         // launches in case an older CLI doesn't implement the handshake.
-        if !self.input_enabled() && !self.allows_authentication() {
+        if !self.input_enabled() && (self.sharing || !self.allows_authentication()) {
             let seconds = if automatic { 150 } else { 60 };
             self.deadline = Some(Instant::now() + Duration::from_secs(seconds));
         }
-        Some(Action::Launch {
-            generation: self.generation,
-            command,
-        })
+        Some(action)
     }
 
     pub fn console_launch(&mut self) -> Option<Vec<u8>> {
@@ -658,7 +738,9 @@ impl Recovery {
         if self.state != State::Console || self.identity.is_some() {
             return None;
         }
-        let mut line = bootstrap::console_line(theme, directory, self.picker())?.into_bytes();
+        let challenge = self.challenge.as_deref()?;
+        let mut line =
+            bootstrap::console_line(theme, directory, self.picker(), challenge)?.into_bytes();
         line.push(b'\r');
         self.handshake = Handshake::default();
         self.transition(State::Connecting);
@@ -675,6 +757,20 @@ impl Recovery {
     pub fn received(&mut self, generation: u64, bytes: &[u8]) -> Option<Action> {
         if generation != self.generation {
             return None;
+        }
+        // Vitrine writes this before opening the console. Match only a fixed
+        // diagnostic, even across reads. Never buffer a user's login text.
+        if !self.sharing && self.console_target().is_some() && self.busy_match < BUSY.len() {
+            for &b in bytes {
+                if b == BUSY[self.busy_match] {
+                    self.busy_match += 1;
+                    if self.busy_match == BUSY.len() {
+                        break;
+                    }
+                } else {
+                    self.busy_match = usize::from(b == BUSY[0]);
+                }
+            }
         }
         if self.picker() && matches!(self.state, State::Connecting | State::Picking) {
             // A folder choice and the new broker greeting can share a PTY read.
@@ -709,6 +805,13 @@ impl Recovery {
             }
         }
         let token = match self.handshake.receive(bytes)? {
+            Ok(Greeting::Share(token))
+                if self.state == State::Connecting && self.challenge.as_ref() == Some(&token) =>
+            {
+                self.challenge = None;
+                self.share_ready = true;
+                return None;
+            }
             Ok(Greeting::Picker) if self.picker() && self.state == State::Connecting => {
                 self.deadline = None;
                 self.transition(State::Picking);
@@ -770,31 +873,34 @@ impl Recovery {
     pub fn terminated(&mut self, generation: u64, status: i32) -> Option<Action> {
         // The CLI reports a lost broker with exit 78 after its ready
         // handshake. The original process may have gone with its terminal.
-        let reason = if status == 78
-            && self.input_enabled()
-            && matches!(self.profile, Profile::Local { .. })
-        {
-            Failure::Missing
-        } else if status == 0 {
-            Failure::Ended
-        } else if status == 255 && self.profile.ssh() {
-            if self.input_enabled() {
-                Failure::Network
-            } else {
-                let reason = self
-                    .batch_error
-                    .as_deref()
-                    .map(batch_failure)
-                    .unwrap_or(Failure::Unverified);
-                if !self.online && reason == Failure::Unverified {
+        let reason =
+            if (self.busy_match == BUSY.len() && status != 0) || (self.occupied && status == 69) {
+                Failure::ConsoleBusy
+            } else if status == 78
+                && self.input_enabled()
+                && matches!(self.profile, Profile::Local { .. })
+            {
+                Failure::Missing
+            } else if status == 0 {
+                Failure::Ended
+            } else if status == 255 && self.profile.ssh() {
+                if self.input_enabled() {
                     Failure::Network
                 } else {
-                    reason
+                    let reason = self
+                        .batch_error
+                        .as_deref()
+                        .map(batch_failure)
+                        .unwrap_or(Failure::Unverified);
+                    if !self.online && reason == Failure::Unverified {
+                        Failure::Network
+                    } else {
+                        reason
+                    }
                 }
-            }
-        } else {
-            Failure::Unverified
-        };
+            } else {
+                Failure::Unverified
+            };
         self.exited(generation, reason)
     }
 
@@ -1016,6 +1122,65 @@ mod tests {
             assert_eq!(r.state(), State::Blocked(Failure::Unverified));
             assert!(r.selected_folder.is_none());
         }
+    }
+
+    #[test]
+    fn busy_console_reports_the_owner_conflict_without_recording_login_output() {
+        let diagnostic = b"vitrine: Linux's console is already open in another vitrine console. Only one at a time";
+        for split in 0..=diagnostic.len() {
+            let mut r = Recovery::new(
+                Profile::Vitrine {
+                    picker: true,
+                    machine: "Linux".into(),
+                    keepalive: 15,
+                    directory: "~".into(),
+                    theme: "dark".into(),
+                },
+                None,
+            );
+            let (g, _) = launch(r.connect());
+            r.received(g, &osc("console"));
+            r.received(g, &diagnostic[..split]);
+            r.received(g, &diagnostic[split..]);
+            r.terminated(g, 1);
+            assert_eq!(r.state(), State::Blocked(Failure::ConsoleBusy));
+            assert!(!r.diagnostics().contains("Linux"));
+            let (next, _) = launch(r.retry());
+            r.received(g, diagnostic);
+            r.terminated(next, 1);
+            assert_eq!(r.state(), State::Blocked(Failure::Unverified));
+        }
+    }
+
+    #[test]
+    fn shared_console_must_answer_the_current_challenge_and_never_grants_editor_access() {
+        let mut r = Recovery::new(
+            Profile::Vitrine {
+                picker: true,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~".into(),
+                theme: "dark".into(),
+            },
+            None,
+        );
+        let (g, _) = launch(r.connect());
+        r.received(g, &osc("console"));
+        let old = r.challenge.clone().unwrap();
+        r.console_launch().unwrap();
+        r.disconnect();
+        let (next, _) = launch(r.connect());
+        r.received(next, &osc("console"));
+        r.console_launch().unwrap();
+        r.received(next, &osc(&format!("share;{old}")));
+        assert!(!r.share_ready && !r.input_enabled());
+        let (next, _) = launch(r.retry());
+        r.received(next, &osc("console"));
+        r.console_launch().unwrap();
+        for byte in osc(&format!("share;{}", r.challenge.as_deref().unwrap())) {
+            r.received(next, &[byte]);
+        }
+        assert!(r.share_ready && !r.input_enabled() && r.identity().is_none());
     }
 
     #[test]

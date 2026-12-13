@@ -63,7 +63,12 @@ impl Desktop {
             return;
         }
         while let Some(entry) = self.closing.targets.last() {
-            let Some(i) = self.tabs.iter().position(|t| t.entry.same_target(entry)) else {
+            // The temporary guest picker and machine shell both have an
+            // empty directory. Closing one must never target the other.
+            let Some(i) = self.tabs.iter().position(|t| {
+                t.entry.same_target(entry)
+                    && (!entry.directory.is_empty() || t.entry.name == entry.name)
+            }) else {
                 self.closing = Default::default();
                 return;
             };
