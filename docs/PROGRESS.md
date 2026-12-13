@@ -8053,3 +8053,18 @@ platform (was 32 on macOS) and action tiles are 24 high, so a highlight keeps 6 
 and below, and the unread dot lies inside the bar. A test covers both. AppKit's traffic lights
 stay 16 points down, 2 above the bar's new centre; eframe has no way to move them. Looked at
 workspace (light and dark), notifications, launcher.
+### 2026-12-13 · Dragging a divider in Desktop keeps up with the pointer
+
+Cause: a macOS pty hands over about 1 KB per read, so one full Cellix frame
+(300 KB for a resize or a divider move in pixel mode) is some 300 messages, and
+Desktop took 32 messages a frame. A frame therefore took about 10 UI frames to
+arrive, Cellix sat blocked writing it, and slow-frames.log showed `present`
+at 100 to 200 ms with draw at 0. Measured with the packaged CLI through
+`Terminal` at 1400 by 800 points, release build: 303 reads averaging 1021 bytes,
+13 UI frames (about 215 ms) to take in one resize, now 3 frames (about 50 ms).
+Decoding and painting were not the cost: 46 full-width tiles feed in 3 ms.
+Fix: the UI takes in output for up to 8 ms a frame instead of 32 messages, and
+the reader queue holds 1024 messages instead of 64. Test:
+`one_tick_takes_in_a_whole_frame_of_small_reads` counts ticks, not time.
+Unverified: a real hand drag in the packaged app, and GPU texture upload for
+tiles, which the headless runs skip.

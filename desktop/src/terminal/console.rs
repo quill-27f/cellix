@@ -152,16 +152,22 @@ impl Bridge {
         if self.failed {
             return;
         }
-        // Drain all tabs, including hidden ones. Apply backpressure to the
-        // physical reader if one child produces many small writes.
-        for index in 0..32 {
-            if self.queues.values().any(|q| q.len() >= 128) {
+        // Drain all tabs, including hidden ones, for up to a share of the frame,
+        // as a local terminal does. Apply backpressure to the physical reader if
+        // one child produces many small writes.
+        let started = Instant::now();
+        let mut first = true;
+        loop {
+            if self.queues.values().any(|q| q.len() >= 128)
+                || started.elapsed() > super::DRAIN_BUDGET
+            {
                 ctx.request_repaint();
                 break;
             }
             match self.pty.output.try_recv() {
                 Ok(Output::Data(data)) => {
-                    if index == 0 {
+                    if first {
+                        first = false;
                         ctx.request_repaint();
                     }
                     if self.receive(&data).is_none() {

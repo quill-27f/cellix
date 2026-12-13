@@ -22,6 +22,12 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// Output messages held between the reader thread and the UI. A pty read is about
+/// a kilobyte on macOS, so this is a megabyte or so, never the 64 KiB it was.
+const OUTPUT_QUEUE: usize = 1024;
+/// How long one frame may spend taking in output before it paints what it has.
+const DRAIN_BUDGET: Duration = Duration::from_millis(8);
+
 struct Events(Sender<Signal>);
 impl EventListener for Events {
     fn send_event(&self, event: Signal) {
@@ -126,7 +132,7 @@ impl Pty {
         let mut child = pty.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pty.slave);
         let killer = child.clone_killer();
-        let (send, output) = mpsc::sync_channel(64);
+        let (send, output) = mpsc::sync_channel(OUTPUT_QUEUE);
         let (input, receive) = mpsc::sync_channel::<Zeroizing<Vec<u8>>>(128);
         thread::spawn(move || {
             for data in receive {
@@ -687,7 +693,8 @@ impl Terminal {
         let action = self.recovery.tick();
         self.act(action);
         let mut drained = false;
-        for index in 0..32 {
+        let started = std::time::Instant::now();
+        loop {
             let Some(p) = &mut self.session else {
                 break;
             };
@@ -756,8 +763,12 @@ impl Terminal {
                         self.fresh |= self.inbox.at != before;
                     }
                     self.respond(ctx);
-                    if index == 31 {
+                    // A pty hands over about a kilobyte per read, so one full
+                    // Cellix frame is hundreds of messages. Take them all, up to
+                    // a share of the frame, and come straight back for the rest.
+                    if started.elapsed() > DRAIN_BUDGET {
                         ctx.request_repaint();
+                        break;
                     }
                 }
                 Ok(Output::Exit(status)) => {
@@ -1648,6 +1659,46 @@ mod tests {
         t.find = Some("w.rld".into());
         t.search(true);
         assert!(!t.found);
+    }
+
+    /// A pty hands over about a kilobyte per read, so a Cellix frame is hundreds of
+    /// messages. The UI used to take 32 a frame, which held a divider drag a second
+    /// behind the pointer: one tick must now take a whole frame's worth.
+    #[cfg(unix)]
+    #[test]
+    fn one_tick_takes_in_a_whole_frame_of_small_reads() {
+        let mut t = Terminal::new(
+            Profile::Custom {
+                executable: "/bin/sh".into(),
+                args: vec!["-c".into(), "sleep 30".into()],
+            },
+            None,
+        );
+        let ctx = Context::default();
+        let (send, receive) = mpsc::sync_channel(OUTPUT_QUEUE);
+        t.session.as_mut().unwrap().output = receive;
+        for n in 0..300 {
+            send.send(Output::Data(format!("row {n}\r\n").into_bytes()))
+                .unwrap();
+        }
+        send.send(Output::Data(b"END-OF-FRAME".to_vec())).unwrap();
+        let mut ticks = 0;
+        let text = |t: &Terminal| -> String {
+            t.screen
+                .renderable_content()
+                .display_iter
+                .map(|c| c.cell.c)
+                .collect()
+        };
+        while !text(&t).contains("END-OF-FRAME") && ticks < 20 {
+            t.tick(&ctx);
+            ticks += 1;
+        }
+        t.disconnect();
+        assert!(
+            ticks <= 3,
+            "301 messages took {ticks} ticks; 32 a tick would take 10"
+        );
     }
 }
 
