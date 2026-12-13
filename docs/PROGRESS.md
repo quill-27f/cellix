@@ -8318,6 +8318,17 @@ attention colour; a scout check over 60 days old says the rows may be behind. Ro
 dataset and protocol are left out and counted. The model for the paper check, the scout's
 suggestions and the ledger lands here too (pure functions over the files, unit-tested), shown
 by the commits after. Tests: the Research view's scoreboard, production's verdict both ways,
-the bar moved and the stale check, and the model's own. Tour scenes 300 and 302 are new.
-Unverified: a real project with many datasets (the board keeps twelve rows). Next: the paper
+the bar moved and the stale check, and the model's own. Unverified: a real project with many datasets (the board keeps twelve rows). Next: the paper
 check.
+
+## Paper-worthiness check
+
+To-do #52. Research's "Paper-worthy?" checks the files on the deciding rows (primary targets,
+else the runs' primary metrics): past the best published row, the seeds asked for in
+`runs/targets.json` (3), a 95% t-interval for the difference that excludes zero (paired by seed
+with a baseline run where every seed has one, else against the bar's number, and it says
+which), ahead on two datasets, an ablation, and the deciding run's config with its commit or
+command. The verdict lists what's missing: "Not yet: 1 more seed on Beauty and one more
+dataset." The Brief gains a Scoreboard finding with each row's lead verdict, a moved bar and
+what a paper still needs. Tests: the view's checklist, the interval, the Brief's finding.
+Unverified: the wording on a project that passes every point. Next: the literature scout.

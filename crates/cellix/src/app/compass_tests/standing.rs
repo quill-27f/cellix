@@ -213,6 +213,30 @@ fn the_scoreboard_says_whether_the_best_run_beats_production() {
     assert!(!grid.text().contains("Beats production"));
 }
 
+/// Whether the results carry a paper: a verdict naming what's missing, and each point of
+/// the checklist with its mark and what the files show.
+#[test]
+fn the_research_view_says_whether_the_results_carry_a_paper() {
+    let (_dir, mut app) = opened((170, 90));
+    let grid = scrolled_to(&mut app, "Paper-worthy?");
+    let text = grid.text();
+    for words in [
+        "Not yet: a result past HSTU on Beauty, 1 more seed on Beauty",
+        "✗ Beats the best published result",
+        "✗ Repeated over 3 seeds",
+        "Short of 3 seeds: 1 more seed on Beauty.",
+        "✗ An interval for the difference that excludes zero",
+        "✗ Holds on 2 datasets",
+        "Ahead on Sports only.",
+        "✓ Ablations",
+        "✓ Reproducible from the repository",
+        "not whether the",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert_eq!(colour_of(&grid, "✓ Ablations"), app.theme().git_added);
+}
+
 /// A newer paper past the row a target was set against flags the bar as moved, in the
 /// attention colour, so a win isn't claimed against an old table; a leaderboard nobody has
 /// checked in months says so too.

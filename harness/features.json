@@ -11081,6 +11081,27 @@
     "passes": true
   },
   {
+    "id": "compass-paper-check",
+    "milestone": 15,
+    "title": "The Research view's paper check says what the results files support and what's missing: published row beaten, seeds, an interval excluding zero, datasets, ablations, reproducibility",
+    "test": "the_research_view_says_whether_the_results_carry_a_paper",
+    "passes": true
+  },
+  {
+    "id": "compass-paper-check-interval",
+    "milestone": 15,
+    "title": "The paper check's interval is a 95% t-interval over the differences",
+    "test": "an_interval_is_a_t_interval_over_the_differences",
+    "passes": true
+  },
+  {
+    "id": "compass-brief-scoreboard",
+    "milestone": 15,
+    "title": "The Brief's Scoreboard finding says each row's lead verdict, a bar that moved and what a paper still needs",
+    "test": "the_brief_says_where_the_research_stands",
+    "passes": true
+  },
+  {
     "id": "compass-stale-leaderboard",
     "milestone": 15,
     "title": "A newer published result past the row a target was set against flags the bar as moved, and a leaderboard unchecked for 60 days says so",

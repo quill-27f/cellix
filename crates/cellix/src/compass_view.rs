@@ -3456,6 +3456,10 @@ fn research(
     }
     r = standing::scoreboard(pen, research, (x, r, right));
     r += 1;
+    if research.paper_check.is_some() {
+        r = standing::paper_check(pen, research, (x, r, right));
+        r += 1;
+    }
     r = results_table(pen, page, project, research, (x, r, right));
     r += 1;
     r = paper_sections(pen, research, (x, r, right));

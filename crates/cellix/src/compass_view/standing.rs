@@ -262,3 +262,49 @@ fn takeaway(
     }
     r
 }
+
+/// Whether the results would carry a paper: the verdict, then each point with its mark.
+pub(super) fn paper_check(
+    pen: &mut Pen,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let Some(check) = &research.paper_check else {
+        return r;
+    };
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let reading = right.min(x + READING);
+    let mut r = r;
+    pen.words((x, r), "Paper-worthy?", (text, true, 100), right);
+    r += 1;
+    let color = if check.ready { theme.git_added } else { text };
+    r += pen.para((x, r), &check.verdict, (color, 100), reading);
+    r += 1;
+    // Each point its mark and name, and what the files show under the name.
+    for (n, item) in check.items.iter().enumerate() {
+        // A row between points, so each line of what the files show reads with its own.
+        if n > 0 {
+            r += 1;
+        }
+        let (mark, color) = match item.met {
+            Some(true) => ("✓", theme.git_added),
+            Some(false) => ("✗", theme.attention),
+            None => ("?", quiet),
+        };
+        pen.words((x, r), mark, (color, true, 100), x + 2);
+        pen.words((x + 2, r), &item.name, (text, false, 100), reading);
+        r += 1;
+        r += pen.para((x + 2, r), &item.said, (quiet, NOTE), reading);
+    }
+    r += 1;
+    r += pen.para(
+        (x, r),
+        "Checked against the results files only: it says what they support, not whether the \
+         science holds.",
+        (quiet, NOTE),
+        reading,
+    );
+    r
+}

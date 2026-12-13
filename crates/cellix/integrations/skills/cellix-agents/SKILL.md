@@ -173,6 +173,9 @@ paper's Table 1, the manuscript's sections and its figures. Each run writes its 
   "date": "2026-12-01", "dataset": "Beauty", "evaluation_protocol": "leave-one-out",
   "metrics": {"NDCG@10": 0.035}}`. A run of the serving system measured here is
   `"role": "production"` in its results file, and stands before the reported row.
+- For the paper check, a run says its `"seed"`; an ablation is `"role": "ablation"` with
+  `"ablation"` naming what it leaves out; and the run that decides keeps its `config.json`
+  (or `"config_file"`) beside its results and records the `"commit"` or `"command"` it ran.
 - When the manuscript in `paper/` no longer matches the work, say so, naming the section:
   `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 

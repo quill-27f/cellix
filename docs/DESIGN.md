@@ -4346,6 +4346,18 @@ says how many.
   the best run finished, is above everything that was there before, the row says so in the
   attention colour: a win isn't claimed against an old table. The scout's `checked` date over
   60 days old says the published rows may be behind the field.
+- **The paper check**, on the deciding rows (primary targets', else the runs' primary
+  metrics', else all): beats the best published row; the deciding method repeated over the
+  seeds asked for (distinct `seed`s); a 95% t-interval for the difference that excludes zero
+  (paired by seed with a baseline run here where every seed has one, else against the bar's
+  single number, said which); ahead on the datasets asked for; an ablation (`"role":
+  "ablation"`); and the deciding run's config beside its results with its `commit` or
+  `command`. Each point is met, not met or unknown, with what the files show and the files;
+  the verdict lists what's missing ("Not yet: 1 more seed on Beauty and one more dataset.").
+  It checks the files, not the science, and says so.
+
+The Brief has a **Scoreboard** finding from the same: each row's lead verdict, a bar that
+moved, and what a paper still needs.
 
 ### The plan then and now
 

@@ -1679,6 +1679,32 @@ mod tests {
         );
     }
 
+    /// The Brief, the page a project opens on, says the same in its Scoreboard finding.
+    #[test]
+    fn the_brief_says_where_the_research_stands() {
+        let dir = study();
+        let tracked = super::super::Tracked::new(dir.path(), super::super::Kind::Research);
+        let project = super::super::read(&tracked, 1_800_000_000_000);
+        let brief = super::super::brief::read(&project);
+        let finding = brief
+            .findings
+            .iter()
+            .find(|f| f.title == "Scoreboard")
+            .unwrap_or_else(|| panic!("{:#?}", brief.findings));
+        for words in [
+            "Beats production on NDCG@10 by 0.0051",
+            "The bar moved: HSTU",
+            "A paper still needs a result past HSTU on Beauty",
+        ] {
+            assert!(
+                finding.detail.contains(words),
+                "{words:?}: {}",
+                finding.detail
+            );
+        }
+        assert!(finding.evidence.contains(&"runs/targets.json".to_string()));
+    }
+
     #[test]
     fn rows_without_a_dataset_or_protocol_are_left_out_and_said_so() {
         let dir = tempfile::tempdir().unwrap();
