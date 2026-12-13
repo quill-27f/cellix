@@ -11002,5 +11002,26 @@
     "title": "A reply on a remote doc has both as a draft and Validate alone once posted, which says why",
     "test": "a_reply_to_a_remote_comment_has_both_while_a_draft_and_validate_alone_once_posted",
     "passes": true
+  },
+  {
+    "id": "comment-undo",
+    "milestone": 15,
+    "title": "Dismiss, Resolve, Delete and Use This on a comment can be undone by the pane's Undo or Ctrl+Z, newest first",
+    "test": "comment_actions_can_be_undone_by_press_and_by_ctrl_z_newest_first",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-focus",
+    "milestone": 15,
+    "title": "Ctrl+Z is the document's once the document has the keyboard",
+    "test": "ctrl_z_is_the_documents_once_the_document_has_the_keyboard",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-remote",
+    "milestone": 15,
+    "title": "A remote doc's comment actions undo the same way and reach nothing remote",
+    "test": "comment_actions_on_a_remote_doc_can_be_undone_and_reach_nothing_remote",
+    "passes": true
   }
 ]

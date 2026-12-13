@@ -159,6 +159,8 @@ pub enum Hit {
     /// Has the agent say whether the reviewer's comment holds up, or takes what it said away.
     Validate(u32, Option<usize>),
     DismissValidation(u32, Option<usize>),
+    /// From the top of the pane: puts back what the last action there changed.
+    Undo,
     /// Opens the doc a comment is on, in the browser.
     OpenInDoc(u32),
     /// From the top of the pane: Validate or Polish every comment of the reviewer's that has
@@ -204,6 +206,7 @@ const POSTED_REPLY_NOTE: &str = "Polish is for a draft: a posted reply is the do
 const POLISH_ALL: &str = "Polish All";
 const POST_ALL: &str = "Post All Drafts";
 const STOP: &str = "Stop";
+const UNDO: &str = "Undo";
 
 fn yours(thread: &Thread) -> bool {
     thread.author.is_empty() && thread.suggested_by.is_empty()
@@ -840,6 +843,8 @@ enum Line {
     /// While one of them goes: how far it's got, "Validating 3 of 7", and Stop till it's
     /// pressed.
     BulkRun(String, bool),
+    /// At the very top: what the last action did, and Undo.
+    Undone(String),
     Gap,
 }
 
@@ -1969,6 +1974,8 @@ pub struct View<'a> {
     /// Validate All, Polish All or Post All Drafts under way: what it's doing, how many it's
     /// started of how many, and whether Stop is still to press.
     pub bulk: Option<(&'static str, usize, usize, bool)>,
+    /// What the last action that can be undone did, while Undo is offered.
+    pub undo: Option<&'a str>,
 }
 
 /// A list's rows as they were last laid out, with a mark of all they were laid out from.
@@ -2028,6 +2035,7 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
         .hash(&mut hasher);
     view.suggestions.hash(&mut hasher);
     view.bulk.hash(&mut hasher);
+    view.undo.hash(&mut hasher);
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
         let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
@@ -2163,6 +2171,7 @@ impl Default for View<'_> {
             validate: None,
             polish: None,
             bulk: None,
+            undo: None,
         }
     }
 }
@@ -3195,6 +3204,10 @@ fn lay_out(
 ) -> Vec<Line> {
     let grouped = view.grouped;
     let mut out = vec![Line::Gap];
+    if let Some(said) = view.undo {
+        out.push(Line::Undone(said.to_string()));
+        out.push(Line::Gap);
+    }
     // How wide the list's head is: from a card's left edge to its right.
     let head_width = width + 2.0 * crate::measures::card_inset(measure);
     // A hint under the head is set small, and wraps where small words reach its end: measured
@@ -3679,7 +3692,12 @@ fn bulk_row(area: Rect, labels: &[&'static str], measure: &dyn Measure) -> Vec<P
 
 /// Stop, at the row's end where the cards end, as (cells, start column).
 fn bulk_stop(area: Rect, view: View, measure: &dyn Measure) -> (String, u16) {
-    let cells = button_cells(STOP, measure);
+    end_button(STOP, area, view, measure)
+}
+
+/// A button of the head's row at its end, where the cards end.
+fn end_button(label: &str, area: Rect, view: View, measure: &dyn Measure) -> (String, u16) {
+    let cells = button_cells(label, measure);
     let (end, _) = head_end(area, view);
     let x = end.saturating_sub(cells.chars().count() as u16);
     (cells, x)
@@ -4167,6 +4185,10 @@ pub fn hit(
         Line::BulkRun(_, true) => {
             let (cells, at) = bulk_stop(area, view, measure);
             (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::StopAll)
+        }
+        Line::Undone(_) => {
+            let (cells, at) = end_button(UNDO, area, view, measure);
+            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Undo)
         }
         Line::Deliver(count) => {
             let (cells, at) = deliver_button(area, (*count, shown.2), view, measure);
@@ -5388,6 +5410,27 @@ pub fn draw(
                     grid.button(x, y, &cells, STOP, fill, style);
                     grid.nudge_since(from, head_end(area, view).1);
                 }
+            }
+            Line::Undone(said) => {
+                // What was done and the key that undoes it, small, with Undo at the row's end.
+                let start = head(area);
+                let (cells, x) = end_button(UNDO, area, view, measure);
+                let said = format!("{said} (Ctrl+Z)");
+                let room = x.saturating_sub(1).min(right);
+                grid.label_at(f32::from(start), start, y, &said, body, room, SMALL);
+                let from = grid.painted_so_far();
+                let width = cells.chars().count() as u16;
+                let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                let fill = theme.secondary(body.bg, on_it);
+                let ground = Bounds::cells(f32::from(x), f32::from(y), f32::from(width), 1.0);
+                grid.panel(ground, 0, Some(body.bg), None);
+                let style = Style {
+                    bg: if measure.in_cells() { fill } else { body.bg },
+                    fg: theme.text.fg,
+                    ..body
+                };
+                grid.button(x, y, &cells, UNDO, fill, style);
+                grid.nudge_since(from, head_end(area, view).1);
             }
             Line::Deliver(count) => {
                 // Quiet, as Check My Review over it is. As high in its row as

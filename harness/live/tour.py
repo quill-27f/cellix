@@ -2111,9 +2111,16 @@ def remote_scenes(scratch):
                                         ["until", "Validating"], ["wait", 0.8]], "hang", {"is": "draft"}),
         # Post All Drafts asks first.
         # The reviewer's own replies to Priya's comment: a draft with Polish's words under it,
-        # and a posted one, which has Validate alone and says why.
+        # and a posted one, which has Validate alone and says why. Then Use This on a draft's
+        # words, and the pane's row that undoes it.
         ("r9-remote-reply", comments, "ok", {"is": "draft"}),
         ("r9-remote-reply-light", comments, "ok", {"is": "draft"}),
+        ("r10-remote-undo", [*comments, ["click", *ON("Polish")], ["until", "Use This"],
+                             ["click", *ON("Use This")], ["until", "Undo"], ["wait", 0.8]],
+         "ok", {"is": "draft"}),
+        ("r10-remote-undo-light", [*comments, ["click", *ON("Polish")], ["until", "Use This"],
+                                   ["click", *ON("Use This")], ["until", "Undo"], ["wait", 0.8]],
+         "ok", {"is": "draft"}),
         ("r8-remote-post-all", [*comments, ["click", *ON("Post All")],
                                 ["until", "comments to the doc?"], ["wait", 0.6]], "ok", {"is": "draft"}),
         ("r8-remote-post-all-light", [*comments, ["click", *ON("Post All")],

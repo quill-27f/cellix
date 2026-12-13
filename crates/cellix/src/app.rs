@@ -73,6 +73,7 @@ mod available;
 mod blink;
 mod brief;
 mod checks;
+mod comment_undo;
 mod compass_ui;
 mod focus;
 mod gitops;
@@ -2042,6 +2043,8 @@ pub struct App {
     remote: remote::Remotes,
     /// Validate and Polish under way on comments, and what failed.
     checks: checks::Checks,
+    /// The last comment actions that can be undone, and whether the comments have Ctrl+Z.
+    comment_undo: comment_undo::CommentUndo,
     /// The prompts typed in to go on their own, by `cellix_agent::prompt_key`: one comment
     /// asked about from its card. The prompt hook asks, and hands that prompt nothing else.
     alone: Vec<u64>,
@@ -2241,6 +2244,7 @@ impl App {
             side_limit: crate::ask::TIME_LIMIT,
             remote: remote::Remotes::default(),
             checks: checks::Checks::default(),
+            comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
             pending_review: None,
             neovim_z: false,
@@ -6111,6 +6115,7 @@ impl App {
         );
         if !passive {
             self.message.borrow_mut().clear();
+            self.note_comment_focus(&event);
         }
         let event = self.on_sidebar_heading(event);
         self.follow_rest(&event);
@@ -7134,6 +7139,21 @@ impl App {
     }
 
     fn finish_draft(&mut self, draft: Draft) {
+        // Changed words are the one thing a Send loses, so it can be undone.
+        match draft.thread {
+            Some(id) if draft.editing => {
+                let what = if draft.reply.is_some() {
+                    "Reply edited"
+                } else {
+                    "Comment edited"
+                };
+                self.undoable(what, &[id], |app| app.finish_draft_now(draft));
+            }
+            _ => self.finish_draft_now(draft),
+        }
+    }
+
+    fn finish_draft_now(&mut self, draft: Draft) {
         let text = draft.text.trim().to_string();
         let pick = self.pdf_pick.take();
         if text.is_empty() {
@@ -9510,8 +9530,8 @@ impl App {
             Choice::SaveReview(path) => self.write_review(&path),
             Choice::DeleteRole(path) => self.delete_role(&path),
             Choice::EndReview(slug) => self.end_review(&slug),
-            Choice::DeleteReply(id, n) => {
-                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id)
+            Choice::DeleteReply(id, n) => self.undoable("Reply deleted", &[id], |app| {
+                if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id)
                     && n < thread.replies.len()
                 {
                     thread.replies.remove(n);
@@ -9521,11 +9541,10 @@ impl App {
                     if let Some(told) = thread.told.filter(|told| n < *told) {
                         thread.told = Some(told - 1);
                     }
-                    self.forget_reply_checks(id);
-                    self.save_threads();
-                    self.say("Reply deleted");
+                    app.forget_reply_checks(id);
+                    app.save_threads();
                 }
-            }
+            }),
             Choice::PostAll => self.start_bulk(checks::BulkJob::Post),
             Choice::RemoveAgent(index) => {
                 if index < self.settings.agents.len() {
@@ -9545,17 +9564,16 @@ impl App {
                     self.say(format!("{} removed from your agents", removed.name));
                 }
             }
-            Choice::DeleteComment(id) => {
-                if let Some(at) = self.threads.iter().position(|t| t.id == id) {
-                    let thread = self.threads.remove(at);
-                    if let Ok(mut comments) = self.comments.lock() {
+            Choice::DeleteComment(id) => self.undoable("Comment deleted", &[id], |app| {
+                if let Some(at) = app.threads.iter().position(|t| t.id == id) {
+                    let thread = app.threads.remove(at);
+                    if let Ok(mut comments) = app.comments.lock() {
                         comments.retain(|c| !(c.file == thread.file && c.text == thread.text));
                     }
-                    self.forget_checks(id);
-                    self.save_threads();
-                    self.say("Comment deleted");
+                    app.forget_checks(id);
+                    app.save_threads();
                 }
-            }
+            }),
             Choice::Undo(commit) => {
                 let root = self.workspace.root().to_path_buf();
                 let result = restore(&root, &commit);
@@ -11407,6 +11425,11 @@ impl App {
     }
 
     pub fn run(&mut self, command: Command) {
+        // Ctrl+Z with the comments in hand undoes their last action, not the document's.
+        if command == Command::Undo && self.comments_have_undo() {
+            self.undo_comment();
+            return;
+        }
         if self.desktop_command(command) {
             self.say("Switch workspaces in Cellix Desktop");
             return;
@@ -16694,6 +16717,7 @@ impl App {
             validate: Some(&self.checks.validate),
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
+            undo: self.undo_notice(),
         }
     }
 
@@ -17430,9 +17454,22 @@ impl App {
             // Asked first: nothing posts till Post is pressed on the question.
             ThreadHit::PostAll => self.ask_post_all(),
             ThreadHit::StopAll => self.stop_bulk(),
-            ThreadHit::DismissValidation(id, reply) => self.dismiss_validation(id, reply),
-            ThreadHit::UsePolish(id, reply) => self.use_polish(id, reply),
-            ThreadHit::KeepMine(id, reply) => self.keep_mine(id, reply),
+            ThreadHit::DismissValidation(id, reply) => {
+                let what = "Validation dismissed";
+                self.undoable(what, &[id], |app| app.dismiss_validation(id, reply))
+            }
+            ThreadHit::UsePolish(id, reply) => {
+                let what = if reply.is_some() {
+                    "Reply words replaced"
+                } else {
+                    "Comment words replaced"
+                };
+                self.undoable(what, &[id], |app| app.use_polish(id, reply))
+            }
+            ThreadHit::KeepMine(id, reply) => {
+                self.undoable("Polish dismissed", &[id], |app| app.keep_mine(id, reply))
+            }
+            ThreadHit::Undo => self.undo_comment(),
             ThreadHit::OpenInDoc(id) => self.open_comment_in_doc(id),
             // A web address, or a picture's name where the picture itself can't stand on the
             // card.
@@ -17576,25 +17613,25 @@ impl App {
             }
             ThreadHit::Keep(id) => self.keep_suggestion(id),
             ThreadHit::Dismiss(id) => self.dismiss_suggestion(id),
-            ThreadHit::Resolve(id) => {
-                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
+            ThreadHit::Resolve(id) => self.undoable("Comment resolved", &[id], |app| {
+                if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id) {
                     thread.resolved = true;
                     // A comment on code waits to go with the review; resolved, it doesn't.
-                    if let Ok(mut comments) = self.comments.lock() {
+                    if let Ok(mut comments) = app.comments.lock() {
                         let about = |q: &String| *q == thread.quote || *q == thread.selection;
                         comments.retain(|c| {
                             !(c.file == thread.file && c.text == thread.text && about(&c.quote))
                         });
                     }
                 }
-                self.save_threads();
-            }
-            ThreadHit::Reopen(id) => {
-                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
+                app.save_threads();
+            }),
+            ThreadHit::Reopen(id) => self.undoable("Comment reopened", &[id], |app| {
+                if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id) {
                     thread.resolved = false;
                 }
-                self.save_threads();
-            }
+                app.save_threads();
+            }),
             ThreadHit::ToggleResolved => self.show_resolved = !self.show_resolved,
             // Not done: a reply saying so, begun for the reviewer to say why, which goes to the
             // agent as any reply does.
@@ -17620,14 +17657,20 @@ impl App {
             ThreadHit::ResolveAddressed => {
                 let shown: Vec<u32> = self.shown_threads().0.iter().map(|t| t.id).collect();
                 let mut count = 0;
-                for thread in self.threads.iter_mut().filter(|t| shown.contains(&t.id)) {
-                    if thread.addressed_by().is_some() {
-                        thread.resolved = true;
-                        count += 1;
+                let what = "Addressed comments resolved";
+                self.undoable(what, &shown, |app| {
+                    for thread in app.threads.iter_mut().filter(|t| shown.contains(&t.id)) {
+                        if thread.addressed_by().is_some() {
+                            thread.resolved = true;
+                            count += 1;
+                        }
                     }
-                }
-                self.save_threads();
-                self.say(format!("Resolved {} addressed", comments_counted(count)));
+                    app.save_threads();
+                });
+                self.say(format!(
+                    "Resolved {} addressed \u{b7} Undo (Ctrl+Z)",
+                    comments_counted(count)
+                ));
             }
             ThreadHit::Changes(id) => {
                 self.comment_changes = (self.comment_changes != Some(id)).then_some(id);

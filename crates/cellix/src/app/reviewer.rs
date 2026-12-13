@@ -115,6 +115,10 @@ impl App {
     /// theirs do: one on code with the review, one on a document as a thread no agent has had.
     /// A kept one on a document was left as told, so it never went.
     pub(super) fn keep_suggestion(&mut self, id: u32) {
+        self.undoable("Suggestion kept", &[id], |app| app.keep_suggestion_now(id));
+    }
+
+    fn keep_suggestion_now(&mut self, id: u32) {
         let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) else {
             return;
         };
@@ -134,14 +138,15 @@ impl App {
             comments.push(comment);
         }
         self.save_threads();
-        self.say("Kept as your comment");
     }
 
     pub(super) fn dismiss_suggestion(&mut self, id: u32) {
-        if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-            thread.resolved = true;
-        }
-        self.save_threads();
+        self.undoable("Suggestion dismissed", &[id], |app| {
+            if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id) {
+                thread.resolved = true;
+            }
+            app.save_threads();
+        });
     }
 }
 

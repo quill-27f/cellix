@@ -8204,6 +8204,7 @@ under the header row above the top panes, which needs the strip's paint lowered
 with the sheet. New tour scenes 254 (long name, 150 columns light and dark) and 255
 (empty pane under a session, light and dark).
 ### 2026-12-13 · Validate and Polish on replies
+### 2026-12-13 · Validate and Polish on replies, and undo for comment actions
 
 A reply of the reviewer's had neither action: the buttons lived on a comment's
 card only, and a reply drew a row only while it was an unposted remote draft.
@@ -8214,6 +8215,13 @@ its stance. Use This changes the reply's words as Edit's Save does. A posted
 remote reply keeps Validate alone and says why: no tool here edits a posted
 reply, so Polish is for drafts. Other people's replies have neither.
 
-Checked tour scenes r9 in dark and light.
-Unverified: code-review and paper formats share the thread code; tests cover a
-page and a remote doc only.
+Comment actions that lose something (Dismiss and Keep on a suggestion, Resolve,
+Reopen, Delete on a comment or reply, Edit's Save, Use This, Keep Mine,
+Validate's Dismiss, Resolve Addressed) are now undoable: a row at the top of the
+Comments pane and the status bar say what happened, Undo or Ctrl+Z puts it back
+exactly, newest first, twenty deep. Ctrl+Z is the comments' only until a key or
+press goes to the document. Nothing in these reaches a remote doc's service, so
+there is nothing to reverse there. Accept and Reject of a change are edits to
+the document and use its own undo. Checked tour scenes r4, r6, r9, r10 and
+50-comments in dark and light. Unverified: code-review and paper formats are
+covered by the shared thread code, with tests on a page and a remote doc only.

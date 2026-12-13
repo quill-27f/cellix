@@ -2833,3 +2833,197 @@ fn a_reply_to_a_remote_comment_has_both_while_a_draft_and_validate_alone_once_po
     );
     assert_eq!(runs(dir.path()), 4);
 }
+
+fn ctrl_z(app: &mut App) {
+    app.handle(Event::Key(KeyEvent::ctrl('z')));
+}
+
+/// Presses the Undo in the Comments pane's top row.
+fn press_undo(app: &mut App) {
+    let grid = screen(app);
+    let (x, y) = find(&grid, "Undo");
+    click(app, x + 1, y);
+}
+
+/// Presses `words` in the dialog that has just asked, on the row of its buttons, the one that
+/// also says Cancel.
+fn confirm(app: &mut App, title: &str, words: &str) {
+    let grid = screen(app);
+    let (_, top) = find(&grid, title);
+    let y = (top + 1..grid.height())
+        .find(|y| {
+            let row = grid.row_text(*y);
+            row.contains(words) && row.contains("Cancel")
+        })
+        .unwrap_or_else(|| panic!("no {words:?} in the dialog:\n{}", grid.text()));
+    let row = grid.row_text(y);
+    let at = row.find(words).unwrap();
+    click(app, row[..at].chars().count() as u16 + 1, y);
+}
+
+/// A comment action that loses something can be undone, on a page of the project: the pane's
+/// top row and the status bar say what happened and offer Undo, a press on it or Ctrl+Z puts
+/// the comment back exactly as it was, and two actions undo newest first. Covered: dismissing
+/// a suggestion, Resolve, Delete and Polish's Use This. The document's own undo isn't asked.
+#[test]
+fn comment_actions_can_be_undone_by_press_and_by_ctrl_z_newest_first() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    let path = dir.path().join("plan.md");
+    fs::write(&path, DOC).unwrap();
+    app.open(&path).unwrap();
+    let first = "Where is a slow consumer noticed?";
+    let second = "Which week exactly?";
+    comment(&mut app, "slow consumer", first);
+    comment(&mut app, "holiday week", second);
+    app.dock.open = true;
+    app.dock.show_comments();
+    let before = app.threads.clone();
+    let doc_before = app.editor_mut().unwrap().buffer.text();
+
+    // Resolve, then undone by a press on Undo.
+    press_on_card(&mut app, first, "Resolve");
+    assert!(thread_saying(&app, first).resolved);
+    let text = screen(&app).text();
+    assert!(text.contains("Comment resolved (Ctrl+Z)"), "{text}");
+    assert!(app.message.borrow().contains("Undo (Ctrl+Z)"));
+    press_undo(&mut app);
+    assert_eq!(app.threads, before, "exactly as it was");
+
+    // Two Resolves undo newest first, by Ctrl+Z.
+    press_on_card(&mut app, first, "Resolve");
+    press_on_card(&mut app, second, "Resolve");
+    ctrl_z(&mut app);
+    assert!(!thread_saying(&app, second).resolved);
+    assert!(thread_saying(&app, first).resolved, "the older one stays");
+    ctrl_z(&mut app);
+    assert_eq!(app.threads, before);
+
+    // Delete asks first, then can be undone: its order and words are as they were.
+    press_on_card(&mut app, first, "Delete");
+    confirm(&mut app, "Delete this comment?", "Delete");
+    assert!(app.threads.iter().all(|t| t.text != first));
+    assert!(screen(&app).text().contains("Comment deleted"));
+    ctrl_z(&mut app);
+    assert_eq!(app.threads, before, "back in its place");
+
+    // Use This replaces the words; undone, they and the suggestion are back.
+    let short = "Where is a slow one found?";
+    answers(dir.path(), 1, &printed(short));
+    press_on_card(&mut app, first, "Polish");
+    shows(&mut app, "Use This");
+    let polished = app.threads.clone();
+    press_on_card(&mut app, "Polished", "Use This");
+    assert_eq!(thread_saying(&app, short).text, short);
+    press_on_card(&mut app, second, "Resolve");
+    ctrl_z(&mut app);
+    assert!(!thread_saying(&app, second).resolved);
+    ctrl_z(&mut app);
+    assert_eq!(app.threads, polished, "words and Polish's words are back");
+
+    // A suggestion dismissed by mistake.
+    let fields = r#""id":90,"file":"plan.md","line":3,"text":"Add a paragraph on shedding","quote":"slow consumer","suggested_by":"Claude""#;
+    app.threads
+        .push(serde_json::from_str(&format!("{{{fields}}}")).unwrap());
+    press_on_card(&mut app, "Add a paragraph on shedding", "Dismiss");
+    assert!(thread_saying(&app, "Add a paragraph on shedding").resolved);
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Suggestion dismissed (Ctrl+Z)")
+    );
+    press_undo(&mut app);
+    let back = thread_saying(&app, "Add a paragraph on shedding");
+    assert!(!back.resolved, "back, as a suggestion");
+    assert_eq!(back.suggested_by, "Claude");
+    assert_eq!(app.threads.len(), 3);
+
+    // The document's own text and undo were never touched.
+    assert_eq!(app.editor_mut().unwrap().buffer.text(), doc_before);
+    assert_eq!(runs(dir.path()), 1);
+}
+
+/// Once a key or a press goes to the document, Ctrl+Z is the document's again.
+#[test]
+fn ctrl_z_is_the_documents_once_the_document_has_the_keyboard() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    let path = dir.path().join("plan.md");
+    fs::write(&path, DOC).unwrap();
+    app.open(&path).unwrap();
+    let words = "Where is a slow consumer noticed?";
+    comment(&mut app, "slow consumer", words);
+    app.dock.open = true;
+    app.dock.show_comments();
+    press_on_card(&mut app, words, "Resolve");
+    assert!(thread_saying(&app, words).resolved);
+    // A key into the document.
+    key(&mut app, Key::Down);
+    ctrl_z(&mut app);
+    assert!(
+        thread_saying(&app, words).resolved,
+        "the comment's undo isn't taken"
+    );
+}
+
+/// On a remote doc the same: Use This on a draft, Validate's Dismiss and Delete on a draft are
+/// each undone in reverse order, by Ctrl+Z and by the press. Nothing here reaches the doc's
+/// service, so the stand-in is run only for Polish and Validate, never to undo.
+#[test]
+fn comment_actions_on_a_remote_doc_can_be_undone_and_reach_nothing_remote() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    let long = "I think the number should be linked, because the doc says three times and I \
+                can't tell which week it is meant for.";
+    comment(&mut app, "holiday week", long);
+    let drafted = app.threads.clone();
+
+    // Polish, then Use This.
+    let short = "Can we link the number?";
+    answers(dir.path(), 2, &printed(short));
+    press_on_card(&mut app, "Draft, not posted yet", "Polish");
+    shows(&mut app, "Use This");
+    let polished = app.threads.clone();
+    press_on_card(&mut app, "Polished", "Use This");
+    assert_eq!(state_of(&app, short), Some(Sent::Draft));
+    assert!(screen(&app).text().contains("Comment words replaced"));
+
+    // Validate, then Dismiss what it said.
+    answers(
+        dir.path(),
+        3,
+        &printed("Holds up (Clarity): nothing says which week."),
+    );
+    press_on_card(&mut app, short, "Validate");
+    shows(&mut app, "Holds up");
+    let validated = app.threads.clone();
+    press_on_card(&mut app, "Holds up", "Dismiss");
+    assert!(thread_saying(&app, short).validation.is_none());
+
+    // Delete the draft: asked first.
+    press_on_card(&mut app, short, "Delete");
+    confirm(&mut app, "Delete this comment?", "Delete");
+    assert!(app.threads.iter().all(|t| t.text != short));
+
+    // Newest first: the delete, then the dismissal, then Use This.
+    press_undo(&mut app);
+    assert_eq!(app.threads, {
+        let mut kept = validated.clone();
+        for t in kept.iter_mut().filter(|t| t.text == short) {
+            t.validation = None;
+        }
+        kept
+    });
+    ctrl_z(&mut app);
+    assert_eq!(app.threads, validated, "what Validate said is back");
+    ctrl_z(&mut app);
+    assert_eq!(app.threads, polished, "the draft's own words are back");
+    assert_eq!(
+        state_of(&app, long),
+        Some(Sent::Draft),
+        "still a draft, never posted"
+    );
+    assert_ne!(app.threads, drafted, "Polish's words are still offered");
+    assert_eq!(runs(dir.path()), 3, "nothing but Polish and Validate ran");
+}
