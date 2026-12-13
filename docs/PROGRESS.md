@@ -8328,3 +8328,10 @@ so a message typed in a terminal Cellix does not host is not shown, and chips ca
 dropping a picture from outside the terminal still arrives as a pasted path. Unverified: the tour and
 ui-expert review of the new surfaces, real VS Code folders on Windows, dragging in a real terminal.
 Next: run `TOUR_ONLY` on the welcome, agents and narrow scenes and have ui-expert look.
+
+## 2026-12-13 · PRODUCT-REVIEW to-do P0 races checked
+
+Both P0 rows (the row menu's stale index, Save overwriting an agent's rename) were already fixed in
+the code with a test each; `docs/PRODUCT-REVIEW.md` now says so and names the tests. Nothing else
+needed fixing. Not tested separately: a restart between two writes, which a new to-do no longer has
+(its description is part of one log line). To-do 44.
