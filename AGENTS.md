@@ -55,6 +55,12 @@ and most of an hour: it's for a change to what every surface shares, such as the
 measures, the grid or the fonts. Then have the `ui-expert` agent review those pictures, and
 fix what it finds. Tests have repeatedly passed on things that looked wrong.
 
+**A feature's test exists on Linux and macOS alike.** CI's Linux check and the Mac's verify
+each want every passing feature's test named in their log. A test for one system is a
+wrapper built everywhere, `#[cfg_attr(not(target_os = "macos"), ignore = "why")]`, that
+calls the body under `#[cfg(target_os = "macos")]`. `every_feature_test_is_built_on_linux_and_macos`
+fails on one that isn't.
+
 **Every feature must work on the cell tier.** All UI draws to the `Grid`. Backends only
 present it, so a feature never talks to a backend directly.
 

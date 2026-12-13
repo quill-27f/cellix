@@ -11058,5 +11058,12 @@
     "title": "The socket's check-and-rebind rebinds only when no file is there and leaves another window's",
     "test": "a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows",
     "passes": true
+  },
+  {
+    "id": "os-only-tests-wrapped",
+    "milestone": 15,
+    "title": "A feature's test built on one system only fails a test on every system: it would be missing from the other system's log, where the gate wants it named",
+    "test": "every_feature_test_is_built_on_linux_and_macos",
+    "passes": true
   }
 ]

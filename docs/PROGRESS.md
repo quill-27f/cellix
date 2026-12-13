@@ -8304,3 +8304,17 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+## 2026-12-13 · A lint for tests built on one system only
+
+0.35.0's Linux check failed on two launchd tests that every Mac gate passed: they were
+compiled only on macOS, so Linux's log never named them. A test,
+`every_feature_test_is_built_on_linux_and_macos` (`crates/cellix/tests/os_tests.rs`), now
+reads every test in `crates/` with the `#[cfg]`s over it (its own, its inline modules', its
+file's `#![cfg]` and the `mod` declarations that bring the file in, `#[path]` included),
+evaluates them for Linux and macOS, and fails on a passing feature's test either would leave
+out, naming the file, line and predicates. It runs in every `cargo test`, so verify and CI
+both have it. It checks itself first on made-up files (a bare macOS test, a wrapped one,
+modules and files gated each way, a test defined once per system), so a reader that found
+nothing can't pass. Put back on 0.35.0's `hold.rs`, it fails on the launchd test. AGENTS.md
+says how to wrap one. Unverified: cfgs on features (`feature = "…"`) count as on. Next: none.
