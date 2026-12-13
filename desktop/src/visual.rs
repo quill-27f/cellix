@@ -64,6 +64,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             space: entry.space.clone(),
         });
     }
+    // notices-{shell|cellix}-{light|dark}: that scene with the offered-copy
+    // row and a warning showing above the terminal.
+    let notices = scene.starts_with("notices-");
+    let scene = if notices {
+        scene.split('-').nth(1).unwrap_or(scene)
+    } else {
+        scene
+    };
     match scene {
         "recovery" => {
             app.library.bookmarks[0] = entry.clone();
@@ -246,6 +254,9 @@ if __name__ == "__main__":
                 disconnected: false,
             });
             app.select(0);
+            if notices {
+                app.tabs[0].client.show_notices();
+            }
             match scene {
                 "compass" => {
                     // Show the machine switcher using a second isolated local CLI.

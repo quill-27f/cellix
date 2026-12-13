@@ -8271,3 +8271,14 @@ running, Desktop's Cmd+Q and Dock Quit in the packaged app, a real Vitrine
 guest without SSH, an SSH logout on Linux with and without lingering, and the
 harness start on the remote machine. Next, those checks on the installed
 release.
+
+## Desktop notice rows share one banner
+
+The offered-copy, warning, Find, interactive-session and remote-login rows above the
+terminal sat flush under the top bar with no margin. They now share one banner frame
+(panel fill, 1 px line, 9 px corners, 10/8 px inner margin, 10 px inset from the pane
+edges, buttons 28 px tall with centred words). BANNER_GAP is 8 px above the first row,
+between rows and below the last; a Cellix client keeps its 8 px CLIENT_GAP instead of
+adding a second. Test `notice_rows_keep_eight_pixels_from_the_bar_and_the_grid` covers
+plain terminal and client. Scenes `notices-{shell,cellix}-{light,dark}` were read in
+light and dark. Unverified: Find and remote-login rows by eye. Next: none.

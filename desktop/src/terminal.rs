@@ -1010,12 +1010,12 @@ impl Terminal {
     }
 
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
-        if self.connection_state() == State::Connected
-            && let Some(login) = &self.login
-            && self
-                .login_line()
-                .is_some_and(|line| login.button(&line).is_some())
-        {
+        let login_row = self.connection_state() == State::Connected
+            && self.login.as_ref().is_some_and(|login| {
+                self.login_line()
+                    .is_some_and(|line| login.button(&line).is_some())
+            });
+        if login_row {
             egui::Frame::NONE.inner_margin(10.).show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 30.;
                 ui.horizontal_wrapped(|ui| self.login_action(ui));
@@ -1036,8 +1036,24 @@ impl Terminal {
             return;
         }
         let finding = self.find.is_some();
+        let dark = ui.visuals().dark_mode;
+        // Notices share one look and one gap: BANNER_GAP above the first (the
+        // login row brings its own margin), between each pair, and below the
+        // last, unless a Cellix client's CLIENT_GAP already gives that space.
+        // Notices set their own gaps, so item spacing must not add to them.
+        let row_gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+        let mut banners = 0;
+        let mut banner = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+            ui.add_space(if banners > 0 || !login_row {
+                BANNER_GAP
+            } else {
+                0.
+            });
+            banners += 1;
+            banner_frame(ui, dark, add);
+        };
         if finding && self.focus {
-            ui.horizontal_wrapped(|ui| {
+            banner(ui, &mut |ui| {
                 ui.label("Find in terminal");
                 let field = ui.text_edit_singleline(self.find.as_mut().unwrap());
                 if ui.is_enabled() && !field.has_focus() {
@@ -1063,10 +1079,12 @@ impl Terminal {
             });
         }
 
-        if self.recovery.state() == State::Manual
-            && ui.button("Use this interactive session").clicked()
-        {
-            self.recovery.confirm_custom();
+        if self.recovery.state() == State::Manual {
+            banner(ui, &mut |ui| {
+                if ui.button("Use this interactive session").clicked() {
+                    self.recovery.confirm_custom();
+                }
+            });
         }
         if matches!(
             self.recovery.state(),
@@ -1074,10 +1092,12 @@ impl Terminal {
         ) && self.recovery.allows_authentication()
             && self.console.scanned == 0
         {
-            ui.label("Remote login · check the host before entering credentials");
+            banner(ui, &mut |ui| {
+                ui.label("Remote login · check the host before entering credentials");
+            });
         }
         if self.offered.is_some() {
-            ui.horizontal(|ui| {
+            banner(ui, &mut |ui| {
                 if ui.button("Copy requested text to this computer").clicked()
                     && let Some(s) = self.offered.take()
                 {
@@ -1089,16 +1109,20 @@ impl Terminal {
             });
         }
         if let Some(message) = self.warning.clone() {
-            ui.horizontal(|ui| {
-                ui.label(message);
+            banner(ui, &mut |ui| {
+                ui.label(message.as_str());
                 if ui.button("Dismiss").clicked() {
                     self.warning = None;
                 }
             });
         }
+        if banners > 0 && !(self.client && self.recovery.state() != State::Console) {
+            ui.add_space(BANNER_GAP);
+        }
         let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        ui.spacing_mut().item_spacing.y = row_gap;
         let rect = if self.client && self.recovery.state() != State::Console {
             // Cellix's own top row would touch Desktop's bar; a real terminal's
             // window padding gives this gap, so Desktop does too, in the colour
@@ -1544,6 +1568,33 @@ fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
     Some(code.as_bytes().to_vec())
 }
 
+/// Space around a notice row, so it clears the bar above and the grid below.
+const BANNER_GAP: f32 = 8.;
+
+/// One notice row: a panel-coloured box inset from the pane's edges, its
+/// words and buttons on one centred line.
+fn banner_frame(ui: &mut Ui, dark: bool, add: &mut dyn FnMut(&mut Ui)) {
+    let fill = if dark {
+        Color32::from_rgb(34, 36, 43)
+    } else {
+        ui.visuals().panel_fill
+    };
+    egui::Frame::NONE
+        .fill(fill)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(9)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .outer_margin(egui::Margin::symmetric(10, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().interact_size.y = 28.;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding = vec2(12., 4.);
+                add(ui)
+            });
+        });
+}
+
 /// Space above a Cellix client's grid, so it clears the bar over it.
 const CLIENT_GAP: f32 = 8.;
 
@@ -1803,6 +1854,71 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
     assert_eq!(copied.as_deref(), Some("desktop selection proof"));
     assert!(term.offered.is_none());
     term.disconnect();
+}
+
+#[test]
+#[cfg(unix)]
+fn notice_rows_keep_eight_pixels_from_the_bar_and_the_grid() {
+    let ctx = Context::default();
+    let top = 50.;
+    for client in [false, true] {
+        let mut term = if client {
+            Terminal::silent_client(
+                r#"{"can_keep":true,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+            )
+        } else {
+            Terminal::new(
+                Profile::Shell {
+                    executable: "/bin/sh".into(),
+                    directory: std::env::temp_dir(),
+                },
+                None,
+            )
+        };
+        for (offered, warning) in [(true, false), (false, true), (true, true)] {
+            term.offered = offered.then(|| "text".to_string());
+            term.warning = warning.then(|| "Terminal busy".to_string());
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., top), vec2(900., 600.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+            out.textures_delta.clear();
+            let mut rects: Vec<Rect> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            rects.sort_by(|a, b| b.height().total_cmp(&a.height()));
+            let grid = rects[0];
+            let mut banners: Vec<Rect> = rects
+                .iter()
+                .copied()
+                .filter(|r| r.height() < 80. && r.width() > 300. && r.width() < 900.)
+                .collect();
+            banners.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+            assert_eq!(banners.len(), offered as usize + warning as usize);
+            assert!(banners[0].min.y >= top + 8., "{client}: {banners:?}");
+            if let [a, b] = banners[..] {
+                assert!((b.min.y - a.max.y - BANNER_GAP).abs() < 0.01, "{banners:?}");
+            }
+            // The grid's own space (client gap or window padding) counts too.
+            let area = if client {
+                client_area(grid)
+            } else {
+                grid.shrink2(vec2(10., 6.))
+            };
+            let last = banners.last().unwrap();
+            assert!(
+                area.min.y >= last.max.y + 8. - 0.01,
+                "{client}: {area:?} {last:?}"
+            );
+        }
+        term.disconnect();
+    }
 }
 
 #[test]
@@ -2167,6 +2283,13 @@ IFS= read -r done
 // A client that has announced itself and its state, then never answers a quit.
 #[cfg(all(unix, any(test, feature = "visual")))]
 impl Terminal {
+    /// Raise the offered-copy row and a warning, for the scene pictures.
+    #[cfg(feature = "visual")]
+    pub(super) fn show_notices(&mut self) {
+        self.offered = Some("cd ~/dev/orchard".into());
+        self.warning = Some("Terminal busy · input was not sent".into());
+    }
+
     pub(super) fn silent_client(state: &str) -> Self {
         let mut term = Self::pending(
             Profile::Vitrine {
