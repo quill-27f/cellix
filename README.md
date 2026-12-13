@@ -40,6 +40,11 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 
+The first screen walks you through it: open a folder, start an agent (each one found on your
+machine has a Start row), comment, set up a harness and track projects in Compass, and offers to import
+your VS Code keybindings and settings. Drag a file from the Explorer onto an agent's tab to give it as
+context.
+
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 

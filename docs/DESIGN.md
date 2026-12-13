@@ -1201,6 +1201,21 @@ file open, it says to click a file on the left, or in the compact layout, to pic
 agents panel says how working beside an agent
 goes before offering to start one. The first start says how to move between the two sides. Every
 panel says what would fill it. Getting Started is a real page, so reading it shows what a page does.
+The empty window also carries a walkthrough whose steps are buttons (open a folder, start an agent,
+comment, set up a harness, track in Compass), a one-press Start for each agent found on the machine,
+and, where VS Code's user folder exists, an Import VS Code Settings row that stands until it has run.
+An empty folder's Explorer offers New Document and Start an Agent. Icons without words are named by a
+tip under the pointer, the bar's Workspaces, Compass and bell included; the layouts button has its own
+icon (`Icon::Layout`) so it is not read as the document's table. The Agents tab's How it works shows
+whether or not agents are listed: above the list when none are, at its foot otherwise.
+
+A page of the app's own (Review, Settings, Project setup, Compass) lays out compact under 90
+columns, as a file does under 70, so its sidebar is a drawer behind the button at the start of the
+tabs and the page has the window.
+
+A file dragged from the Explorer onto an agent's tab or screen is typed to it as `@path`; what is sent
+to an agent while it works is shown as queued chips over its screen, from what Cellix saw typed, and
+is forgotten when the agent stops working.
 
 ## Documents
 

@@ -318,6 +318,8 @@ pub enum Command {
     RestartKernel,
     /// Opens the guide to getting started.
     ShowGuide,
+    /// Brings VS Code's settings and keybindings across.
+    ImportVsCode,
     /// Makes the document-review exercise fresh and opens it as a workspace.
     TryReview,
     /// Opens the document in front's Notes entry, one per document, kept outside it.

@@ -1289,7 +1289,7 @@ impl App {
                         91,
                     );
                 }
-                HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Table, dim),
+                HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Layout, dim),
             }
         }
     }

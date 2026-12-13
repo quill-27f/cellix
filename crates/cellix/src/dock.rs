@@ -455,6 +455,12 @@ pub struct Session {
     pub reported: Option<String>,
     /// What its agent is doing, as its hooks last said: its tab's mark.
     pub doing: Doing,
+    /// What the person has typed at its prompt and not sent, as far as keys show it: what
+    /// goes in `queued` if they send it while the agent is at work.
+    draft_line: String,
+    /// Messages sent while its agent was working, which it takes up when its turn ends: shown
+    /// as chips over the pane while they wait. Only what Cellix saw typed and sent.
+    queued: Vec<String>,
     /// Its agent finished a turn while its tab wasn't in front: a dot until it's looked at.
     pub done_unseen: bool,
     /// A card asks the person on its behalf, Allow or Deny another agent's start, and it
@@ -880,6 +886,8 @@ impl Session {
             registered: None,
             reported: None,
             doing: Doing::Idle,
+            draft_line: String::new(),
+            queued: Vec::new(),
             done_unseen: false,
             card: false,
             member: None,
@@ -1696,6 +1704,7 @@ impl Session {
     pub fn key(&mut self, key: KeyEvent) {
         self.pressed = Some(std::time::Instant::now());
         self.typed.key(key);
+        self.track_line(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
         // A shell's line editor understands Meta-b/f even when it has no binding
         // for modified cursor keys. Leave those keys intact in agents and TUIs.
@@ -1724,10 +1733,59 @@ impl Session {
         self.write(&bytes);
     }
 
+    /// Follows the line being typed at an agent's prompt, and what's sent while it works.
+    fn track_line(&mut self, key: KeyEvent) {
+        if !self.agent() {
+            return;
+        }
+        let plain = !key.mods.ctrl && !key.mods.alt;
+        match key.key {
+            Key::Enter if plain && !key.mods.shift => {
+                let line = std::mem::take(&mut self.draft_line);
+                let line = line.trim();
+                if self.doing == Doing::Working && !line.is_empty() {
+                    self.queued.push(line.to_string());
+                } else {
+                    // Sent to an agent at rest: it takes the message up at once.
+                    self.queued.clear();
+                }
+            }
+            Key::Char('c' | 'C' | 'u' | 'U') if key.mods.ctrl => self.draft_line.clear(),
+            Key::Esc => {}
+            Key::Backspace => {
+                self.draft_line.pop();
+            }
+            Key::Char(c) if plain => self.draft_line.push(c),
+            _ => {}
+        }
+    }
+
+    /// What its agent is doing now. Once it stops working it has taken up what was queued.
+    pub fn set_doing(&mut self, doing: Doing) {
+        if doing != Doing::Working {
+            self.queued.clear();
+        }
+        self.doing = doing;
+    }
+
+    /// The messages that wait for its agent's turn to end, oldest first: none once it isn't
+    /// working, since it has taken them up by then.
+    pub fn queued(&self) -> &[String] {
+        if self.doing == Doing::Working {
+            &self.queued
+        } else {
+            &[]
+        }
+    }
+
     /// What the person pasted.
     pub fn paste(&mut self, text: &str) {
         self.pressed = Some(std::time::Instant::now());
         self.typed.pasted(text);
+        if self.agent() {
+            let line = text.lines().next().unwrap_or_default();
+            self.draft_line.extend(line.chars().take(PASTE_COUNTED));
+        }
         self.put(text);
     }
 

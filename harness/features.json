@@ -11058,5 +11058,82 @@
     "title": "The socket's check-and-rebind rebinds only when no file is there and leaves another window's",
     "test": "a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows",
     "passes": true
+  },
+  {
+    "id": "welcome-walkthrough",
+    "milestone": 15,
+    "title": "The welcome page's Get started walkthrough has a button for each step: open a folder, start an agent, comment, set up a harness, track in Compass",
+    "test": "the_welcome_walkthrough_has_a_button_for_each_step_and_they_work",
+    "passes": true
+  },
+  {
+    "id": "welcome-agent-start-rows",
+    "milestone": 15,
+    "title": "Each agent found on the machine gets a one-press Start row on the welcome page",
+    "test": "an_agent_found_on_the_machine_gets_a_row_that_starts_it",
+    "passes": true
+  },
+  {
+    "id": "empty-folder-next-press",
+    "milestone": 15,
+    "title": "An empty folder's sidebar says so and offers New Document and Start an Agent as rows that act",
+    "test": "an_empty_folders_sidebar_says_what_to_press_next",
+    "passes": true
+  },
+  {
+    "id": "layout-icon-own",
+    "milestone": 15,
+    "title": "The layouts button has an icon of its own and nothing at the top right reads as the document's table",
+    "test": "the_layouts_button_has_an_icon_of_its_own_and_is_not_the_tables",
+    "passes": true
+  },
+  {
+    "id": "bar-icons-named",
+    "milestone": 15,
+    "title": "The bar's Workspaces and bell icons are named under the pointer",
+    "test": "the_bars_workspaces_and_bell_icons_are_named_under_the_pointer",
+    "passes": true
+  },
+  {
+    "id": "how-it-works-always",
+    "milestone": 15,
+    "title": "The Agents tab shows How it works with agents listed as well as with none",
+    "test": "the_agents_list_shows_only_agents_with_a_tab_here",
+    "passes": true
+  },
+  {
+    "id": "agent-queued-chips",
+    "milestone": 15,
+    "title": "Messages sent while an agent works stand as Queued chips over its screen until its turn ends",
+    "test": "messages_sent_while_an_agent_works_stand_as_chips_until_its_turn_ends",
+    "passes": true
+  },
+  {
+    "id": "file-drop-on-agent-tab",
+    "milestone": 15,
+    "title": "A file dragged from the Explorer onto an agent's tab is given to it as @path context",
+    "test": "a_file_dragged_from_the_explorer_onto_an_agents_tab_is_given_to_it_as_context",
+    "passes": true
+  },
+  {
+    "id": "pages-hide-sidebar-narrow",
+    "milestone": 15,
+    "title": "Under 90 columns a page of the app's own hides the sidebar behind its button as a file does under 70",
+    "test": "pages_hide_the_sidebar_in_a_narrow_window_and_keep_it_in_a_wide_one",
+    "passes": true
+  },
+  {
+    "id": "vscode-import-welcome",
+    "milestone": 15,
+    "title": "The welcome page offers VS Code's settings and keybindings and the press brings them across",
+    "test": "the_welcome_page_offers_vs_codes_settings_and_the_press_brings_them_across",
+    "passes": true
+  },
+  {
+    "id": "vscode-keybindings-map",
+    "milestone": 15,
+    "title": "VS Code keybindings map to the commands that do the same and skip chords, when-conditions and unknown commands",
+    "test": "keybindings_map_to_the_commands_that_do_the_same_and_skip_the_rest",
+    "passes": true
   }
 ]

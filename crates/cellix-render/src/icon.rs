@@ -150,6 +150,10 @@ pub enum Icon {
     /// Lucide's panel-left-open: the pane at the left hidden, and the button that shows it,
     /// its chevron pointing out of the outlined part.
     ShowPaneLeft = 105,
+    /// Lucide's layout-template: a window with a band across its top and two panes under it,
+    /// a wide one and a narrow one. The side pane's layouts, which `Table` (a grid of equal
+    /// cells) read as.
+    Layout = 106,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -351,6 +355,7 @@ fn half_stroke(icon: Icon) -> f32 {
         | Icon::ListTodo
         | Icon::Compass
         | Icon::Workspaces
+        | Icon::Layout
         | Icon::ReplaceAll => 0.9,
         Icon::Agents | Icon::Terminal => 1.05,
         Icon::AgentClaude => 1.3,
@@ -653,6 +658,9 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             (21.5, 16.0),
             4.0,
         )),
+        Icon::Layout => rounded(p, (3.0, 4.0), (21.0, 20.0), 2.5)
+            .min(segment(p, (3.0, 10.0), (21.0, 10.0)))
+            .min(segment(p, (14.0, 10.0), (14.0, 20.0))),
         Icon::Table => rounded(p, (3.0, 4.5), (21.0, 19.5), 2.5)
             .min(segment(p, (3.0, 9.5), (21.0, 9.5)))
             .min(segment(p, (3.0, 14.5), (21.0, 14.5)))
@@ -1259,6 +1267,7 @@ mod tests {
             Icon::ListTodo,
             Icon::Compass,
             Icon::Workspaces,
+            Icon::Layout,
             Icon::Trash,
         ] {
             let dots = (0..50)

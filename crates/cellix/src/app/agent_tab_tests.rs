@@ -373,7 +373,8 @@ fn the_agents_list_shows_only_agents_with_a_tab_here() {
     assert!(text.contains("WORKING"), "{text}");
     assert!(!text.contains("NEEDS YOU"), "{text}");
     assert!(!text.contains("IDLE"), "{text}");
-    assert!(!text.contains("HOW IT WORKS"), "{text}");
+    // With an agent listed, how it works still stands at the foot.
+    assert!(text.contains("HOW IT WORKS"), "{text}");
     assert!(!text.contains("An agent needs you"), "{text}");
     // Its row brings its tab forward.
     let heading = (0..grid.height())

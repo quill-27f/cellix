@@ -4173,9 +4173,20 @@ fn a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs() {
     );
     assert!(app.compass_page.is_some(), "with the page still in front");
 
+    // Under 90 columns a page hides the sidebar behind its button, as a file does under 70.
+    let app = open((super::COMPACT_WIDTH + 2, 40));
+    assert!(
+        app.sidebar_area().is_none(),
+        "a page at 72 columns has no sidebar"
+    );
+    assert!(
+        tabs_start_with(&app, Icon::ShowSidebar),
+        "the way to it is the button at the start of the tabs"
+    );
+
     // Narrow, the sidebar showing: Hide Sidebar ends its views' row, which has room for
     // it now Settings is on the bar at the foot, and hides it.
-    let mut app = open((super::COMPACT_WIDTH + 2, 40));
+    let mut app = open((super::PAGE_COMPACT_WIDTH + 2, 40));
     assert!(app.sidebar_area().is_some(), "shown");
     assert!(
         !tabs_start_with(&app, Icon::HideSidebar),

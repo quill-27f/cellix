@@ -8304,3 +8304,27 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+## 2026-12-13 · First run, icon names, agent input, narrow pages, VS Code import
+
+To-dos 69, 70, 73, 74 and 76, in one change since they share `app.rs`.
+
+The welcome page has a Get started walkthrough whose steps are buttons (open a folder, start an
+agent, comment, set up a harness, track in Compass), a one-press Start row for each agent found
+on the machine, and Import VS Code Settings where VS Code's folder exists (palette: Preferences:
+Import VS Code Settings and Keybindings). An empty folder's Explorer says so and offers New
+Document and Start an Agent. The layouts button has its own icon, the bar's Workspaces, Compass and
+bell icons are named under the pointer, and the Agents tab's How it works shows with agents listed
+too (at the foot). Pages (Review, Settings, Project setup, Compass) lay out compact under 90
+columns. A file pressed in the Explorer and dropped on an agent's tab or screen is typed to it as
+`@path`, and messages sent while an agent works show as Queued chips over its screen.
+
+Changed tests, because the requirement changed: `a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs`
+now checks the 72-column page has no sidebar and runs its hide-and-show steps at 92 columns; the
+two agents-panel tests expect How it works with agents listed or docked; two layouts tests look for the
+new layouts glyph; the Kiro and Copilot/Cursor PTY tests skip the welcome page's own "Start ..." row when they pick the agent to click. Not done: the other icon-only controls without a tip (the sidebar and pane headers
+beyond those listed) were not audited one by one; the queued chips come from the keys Cellix saw typed,
+so a message typed in a terminal Cellix does not host is not shown, and chips cannot be cancelled;
+dropping a picture from outside the terminal still arrives as a pasted path. Unverified: the tour and
+ui-expert review of the new surfaces, real VS Code folders on Windows, dragging in a real terminal.
+Next: run `TOUR_ONLY` on the welcome, agents and narrow scenes and have ui-expert look.
