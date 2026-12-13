@@ -56,6 +56,9 @@ pub struct Asked {
 pub struct Listener {
     path: PathBuf,
     made: (u64, u64),
+    sender: crate::wake::Sender<Asked>,
+    /// When the file was last looked for.
+    checked: std::time::Instant,
     pub calls: Receiver<Asked>,
 }
 
@@ -63,6 +66,23 @@ pub struct Listener {
 /// every window on the folder, so programs a window before this one started still find it.
 pub fn path_for(root: &Path) -> PathBuf {
     cellix_agent::socket_path(root).with_extension("browser.sock")
+}
+
+/// How often a window looks for its socket's file.
+const RECHECK: Duration = Duration::from_secs(1);
+
+/// Binds `path` and answers on it from a thread, sending what's asked to `sender`.
+fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<(u64, u64)> {
+    let listener = UnixListener::bind(path)?;
+    let made = stamp(path)?;
+    let sender = sender.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let sender = sender.clone();
+            std::thread::spawn(move || answer(stream, &sender));
+        }
+    });
+    Ok(made)
 }
 
 /// What identifies a file once made, so only the socket this made is taken away.
@@ -77,20 +97,37 @@ impl Listener {
     /// the one in front of the person.
     pub fn bind(path: &Path) -> io::Result<Self> {
         let _ = std::fs::remove_file(path);
-        let listener = UnixListener::bind(path)?;
-        let made = stamp(path)?;
         let (sender, calls) = crate::wake::channel();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let sender = sender.clone();
-                std::thread::spawn(move || answer(stream, &sender));
-            }
-        });
+        let made = serve(path, &sender)?;
         Ok(Self {
             path: path.to_path_buf(),
             made,
+            sender,
+            checked: std::time::Instant::now(),
             calls,
         })
+    }
+
+    /// Takes the socket back when its file is gone: another window on the folder opened, took
+    /// it over, and closed, which removed it from under this one. A file there that isn't
+    /// this window's is another window's, in front of this one, and is left. One
+    /// `symlink_metadata` every `RECHECK`, never a connection. Whether it rebound.
+    pub fn restore(&mut self) -> bool {
+        if self.checked.elapsed() < RECHECK {
+            return false;
+        }
+        self.checked = std::time::Instant::now();
+        match std::fs::symlink_metadata(&self.path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => return false,
+        }
+        match serve(&self.path, &self.sender) {
+            Ok(made) => {
+                self.made = made;
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -218,6 +255,36 @@ pub fn opens_a_page(command: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows() {
+        let dir = std::env::temp_dir().join(format!("cellix-bs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("x.browser.sock");
+        let hello = |path: &Path| -> bool {
+            let Ok(mut stream) = UnixStream::connect(path) else {
+                return false;
+            };
+            writeln!(stream, r#"{{"id":1,"method":"hello"}}"#).unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line.contains("result")
+        };
+        let mut first = Listener::bind(&path).unwrap();
+        let second = Listener::bind(&path).unwrap();
+        // The newer window has it; the older leaves it be.
+        first.checked -= RECHECK * 2;
+        assert!(!first.restore());
+        drop(second);
+        assert!(!path.exists());
+        assert!(!first.restore(), "not before the next look");
+        first.checked -= RECHECK * 2;
+        assert!(first.restore());
+        assert!(hello(&path));
+        drop(first);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_terminal_browser_opening_a_page_runs_in_the_pane() {

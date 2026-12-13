@@ -12204,6 +12204,9 @@ impl App {
     /// Answers what terminal-browser asked of the side pane.
     #[cfg(unix)]
     fn poll_browser_socket(&mut self) -> bool {
+        if let Some(listener) = &mut self.browser_socket {
+            listener.restore();
+        }
         let asked: Vec<_> = match &self.browser_socket {
             Some(listener) => listener.calls.try_iter().collect(),
             None => return false,

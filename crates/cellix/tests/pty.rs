@@ -9689,3 +9689,83 @@ fn desktop_quit_flushes_the_result_before_the_pty_closes() {
         screen.wait_exit();
     }
 }
+
+/// Two windows on one folder share one terminal-browser socket path, and the newer takes it.
+/// When the newer closes it takes the file away, and the older, still running, must have it
+/// back within moments: a `hello` on it is answered. Run in a temp folder of its own, so the
+/// person's sockets aren't touched.
+#[test]
+#[cfg(unix)]
+fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::net::UnixStream;
+    let dir = project();
+    let temp = tempfile::Builder::new()
+        .prefix("cxb")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let own = temp.path().join("tmp");
+    std::fs::create_dir(&own).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env = [("TMPDIR", own.as_path())];
+    // The socket's file, once there: the only `*.browser.sock` in this run's temp folder.
+    let socket = || -> Option<std::path::PathBuf> {
+        let folder = std::fs::read_dir(&own)
+            .ok()?
+            .flatten()
+            .find(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.starts_with("cellix-") && !name.contains("tiles")
+            })?
+            .path();
+        std::fs::read_dir(folder)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.to_string_lossy().ends_with(".browser.sock"))
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let until = Instant::now() + WAIT;
+        while !done() {
+            assert!(Instant::now() < until, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let hello = |path: &Path| -> bool {
+        let Ok(mut stream) = UnixStream::connect(path) else {
+            return false;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        if writeln!(stream, r#"{{"id":1,"method":"hello"}}"#).is_err() {
+            return false;
+        }
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).is_ok() && line.contains("cellix")
+    };
+    let inode = |path: &Path| std::fs::symlink_metadata(path).map(|meta| meta.ino()).ok();
+
+    let mut first = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    first.wait_for("hello from a file");
+    wait("the first window's socket", &|| socket().is_some());
+    let path = socket().unwrap();
+    let firsts = inode(&path).unwrap();
+    assert!(hello(&path), "the first window answers");
+
+    let mut second = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    second.wait_for("hello from a file");
+    wait("the second window to take the socket", &|| {
+        inode(&path).is_some_and(|ino| ino != firsts)
+    });
+    assert!(hello(&path), "the second window answers");
+
+    second.send(b"\x11"); // Ctrl+Q
+    second.wait_exit();
+    // The newer window's closing took the file away; the older one gives it back.
+    let started = Instant::now();
+    wait("the first window to take its socket back", &|| hello(&path));
+    eprintln!("socket back after {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(10));
+    first.send(b"\x11");
+    first.wait_exit();
+}

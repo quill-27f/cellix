@@ -38,6 +38,9 @@ guard() { label=$1; shift; harness/guard.sh --label "$label" -- "$@"; }
 own_cache() {
   cache=$(mktemp -d /tmp/cxc.XXXXXX) || exit 2
   export XDG_CACHE_HOME=$cache
+  # Agent and browser sockets live in $TMPDIR/cellix-<uid>. A run's go under its own folder and
+  # leave with it, not among the person's own (eighty stale ones had built up there).
+  export TMPDIR=$cache
   trap 'pkill -f "session-host $cache/" 2>/dev/null; rm -rf "$cache"' EXIT
 }
 

@@ -11044,5 +11044,19 @@
     "title": "On Linux hosts start in a systemd scope only when lingering keeps the person's systemd past logout",
     "test": "linux_takes_a_scope_only_when_the_persons_systemd_outlives_their_logins",
     "passes": true
+  },
+  {
+    "id": "browser-socket-restored",
+    "milestone": 15,
+    "title": "A window whose terminal-browser socket file was removed by a newer window closing takes it back within seconds",
+    "test": "pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes",
+    "passes": true
+  },
+  {
+    "id": "browser-socket-restore-unit",
+    "milestone": 15,
+    "title": "The socket's check-and-rebind rebinds only when no file is there and leaves another window's",
+    "test": "a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows",
+    "passes": true
   }
 ]

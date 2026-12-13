@@ -8282,3 +8282,17 @@ between rows and below the last; a Cellix client keeps its 8 px CLIENT_GAP inste
 adding a second. Test `notice_rows_keep_eight_pixels_from_the_bar_and_the_grid` covers
 plain terminal and client. Scenes `notices-{shell,cellix}-{light,dark}` were read in
 light and dark. Unverified: Find and remote-login rows by eye. Next: none.
+## Browser socket taken back
+
+terminal-browser's socket path is one per folder, and the newest window binds
+over it. When that window closed it removed the file, and an older window on
+the folder still held the socket open with no file: terminal-browser said
+nothing was listening. A window now looks for its file once a second from its
+poll (one `symlink_metadata`, no connection) and rebinds when nothing is
+there; another window's file is left. Tests: a unit test of the check and
+rebind, and a PTY test with two real windows (the second closes, the first
+answers `hello` again). Stale sockets: the tests' Cellix windows put their
+`cellix-<uid>` sockets in the person's own `$TMPDIR` (one test run leaves
+them, and a killed window can't remove its own), so `harness/x test` and
+`check` now give each run a `TMPDIR` of its own under its cache, removed at
+the end. Sockets already in the person's folder are theirs to clear. Unverified: Ghostty with Cellix Desktop.

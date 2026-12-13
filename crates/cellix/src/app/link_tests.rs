@@ -664,8 +664,8 @@ fn a_wrapped_path_in_a_chat_opens_whole() {
         "ready",
     );
     let grid = screen(&app);
-    let (_, start) = find(&grid, "notes/deeper");
-    let (x, end) = find(&grid, "let.md");
+    let (_, start) = find(&grid, "Read(");
+    let (x, end) = find(&grid, ".md)");
     assert_ne!(start, end, "the path wraps: {shown}");
     let ctrl = Mods {
         ctrl: true,
