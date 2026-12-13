@@ -21335,7 +21335,9 @@ impl App {
             MenuAction::EndReview(slug) => self.ask_end_review(slug),
             MenuAction::ReviewWorktree(path) => self.review = Some(self.new_review(path)),
             MenuAction::RemoveWorktree(path) => self.ask_remove_worktree(path),
-            MenuAction::StartRole(program, prompt) => self.start_role(program, &prompt),
+            MenuAction::StartRole(stem, program, prompt) => {
+                self.start_listed_role(&stem, program, &prompt);
+            }
             MenuAction::NewRole(source) => self.new_role(source),
             MenuAction::EditRole(path) => self.edit_role(&path),
             MenuAction::CopyRole {

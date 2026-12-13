@@ -92,7 +92,11 @@ impl App {
             let (icon, color) = program.map_or((Icon::File, theme.disabled), |p| {
                 crate::agents::mark(p, theme)
             });
-            let action = MenuAction::StartRole(program.unwrap_or_default(), role.prompt.clone());
+            let action = MenuAction::StartRole(
+                role.stem.clone(),
+                program.unwrap_or_default(),
+                role.prompt.clone(),
+            );
             let item = MenuItem::new(role.name.clone(), action).detail(role.description.clone());
             items.push(if usable {
                 item.icon(icon, color)
@@ -136,6 +140,30 @@ impl App {
             }
         }
         self.start_session(name, &launch, &env, &root);
+    }
+
+    /// Starts a role the person picked, from the + menu or the Agents tab. The approved
+    /// harness's lead role is kept as Team keeps its own tabs: Manage harness then knows a lead
+    /// the person opened by hand as the lead, and gives it work, rather than offer to open
+    /// another. Other roles stay the person's own tabs, as before.
+    pub(super) fn start_listed_role(&mut self, stem: &str, program: &'static str, prompt: &str) {
+        let count = self.dock.sessions.len();
+        self.start_role(program, prompt);
+        #[cfg(unix)]
+        let lead = crate::harness_revisions::summary(self.workspace.root())
+            .and_then(|s| s.lead_stem)
+            .is_some_and(|lead| lead == stem);
+        #[cfg(not(unix))]
+        let lead = false;
+        if lead
+            && self.dock.sessions.len() > count
+            && let Some(session) = self.dock.sessions.last()
+        {
+            let serial = session.serial();
+            self.agents
+                .team_tabs
+                .push((stem.to_string(), serial, program));
+        }
     }
 }
 

@@ -612,13 +612,14 @@ pub(crate) fn subscription_program(root: &Path, cli: Cli) -> io::Result<NativePr
         ],
         Cli::Gemini => return Err(io::Error::other("unsupported native lead")),
     };
+    // Named, never its value, so the person knows which to unset.
     let conflict = overrides
         .iter()
-        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
-    if conflict {
-        return Err(io::Error::other(
-            "provider credential or endpoint override conflicts with subscription-only launch",
-        ));
+        .find(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
+    if let Some(key) = conflict {
+        return Err(io::Error::other(format!(
+            "{key} is set: provider credential or endpoint override conflicts with subscription-only launch",
+        )));
     }
     let native = resolve(cli, root)?;
     let excluded = project_ancestor(root).unwrap_or(root);

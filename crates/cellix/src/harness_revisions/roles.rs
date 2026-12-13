@@ -253,6 +253,22 @@ pub fn first_turn(root: &Path, revision: &str) -> io::Result<String> {
         out.push_str("\n\n");
         out.push_str(&find_work(revision));
     }
+    // A lead sent a review to the reviewer's session by message, which refused it as not
+    // assigned, then asked the person to let it start a helper of its own instead (13 December
+    // 2026): a stage of another role's goes there through the harness.
+    let separate = (approved.proposal.strategy.workflow.iter())
+        .flat_map(|w| &w.roles)
+        .any(|r| r.execution == Execution::SeparateSession);
+    if separate {
+        out.push_str(
+            "\nA stage of another role's, such as a review, reaches that role's session through \
+             the harness, never by message: finish your part with `cellix harness native \
+             finish`, and say the next stage is ready for the person to assign in Manage \
+             harness; Cellix then tells you here to hand it on. A role's session takes only \
+             work assigned to it, so don't send it work yourself or start helpers to do a \
+             harness stage.\n",
+        );
+    }
     out.push_str("\nStart now: run `cellix harness native inbox`.");
     Ok(out)
 }

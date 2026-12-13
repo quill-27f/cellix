@@ -190,9 +190,20 @@ impl App {
         let live = |s: &&crate::dock::Session| !s.exited && s.member.is_some();
         let kind = |s: &crate::dock::Session| s.member.as_ref().map(|m| m.kind.clone());
         let lead = manage.lead.clone();
+        // The broker's lead first, then one opened by hand from the lead's role.
+        let lead_stem = page.team.iter().find(|r| r.lead).map(|r| r.stem.clone());
+        let from_role = |s: &crate::dock::Session| {
+            (self.agents.team_tabs.iter())
+                .any(|(stem, serial, _)| Some(stem) == lead_stem.as_ref() && *serial == s.serial())
+        };
         let leader = (self.dock.sessions.iter().filter(live))
             .filter(|s| lead.is_some() && kind(s) == lead)
-            .max_by_key(|s| s.called().is_some_and(|n| n.starts_with("harness-lead-")))
+            .max_by_key(|s| {
+                (
+                    s.called().is_some_and(|n| n.starts_with("harness-lead-")),
+                    from_role(s),
+                )
+            })
             .and_then(|s| s.called().map(str::to_string));
         let Some(leader) = leader else {
             let lead = lead.as_deref().map_or("the lead", setup::agent_name);
@@ -467,10 +478,12 @@ impl App {
         let tabs = &self.agents.team_tabs;
         let mut changed = false;
         for role in &mut page.team {
-            let running = if role.lead {
-                sessions.iter().any(|s| {
-                    !s.exited && s.called().is_some_and(|id| id.starts_with("harness-lead-"))
-                })
+            // The lead as the broker opens it, or one the person opened by hand from its role.
+            let harness_lead = |s: &crate::dock::Session| {
+                !s.exited && s.called().is_some_and(|id| id.starts_with("harness-lead-"))
+            };
+            let running = if role.lead && sessions.iter().any(harness_lead) {
+                true
             } else {
                 tabs.iter().any(|(stem, serial, _)| {
                     *stem == role.stem
@@ -510,32 +523,82 @@ impl App {
 
     /// Opens every role ticked that isn't open yet: the lead as the approved harness's lead,
     /// through the broker as Approve starts it, and the others in tabs of the side pane with
-    /// their files' words. Says what it opened. The work is still the person's to assign.
+    /// their files' words. With the lead among them it starts first, and the others open only
+    /// once it has: a reviewer opened beside a lead that didn't start waited on work nobody
+    /// could give it (the person, 13 December 2026). Says what it opened, under the button.
+    /// The work is still the person's to assign.
     fn open_team(&mut self) {
-        let Some(page) = &self.setup_page else {
+        let Some(page) = &mut self.setup_page else {
             return;
         };
+        if page.lead_start.is_some() {
+            page.team_note = Some(("The lead is still starting.".into(), false));
+            return;
+        }
         let root = page.root.clone();
         let revision = page.manage.as_ref().map(|m| m.revision.clone());
         let picked: Vec<_> = (page.team.iter())
             .filter(|r| r.ticked && !r.running)
             .cloned()
             .collect();
+        let lead = picked.iter().find(|r| r.lead).and_then(|role| {
+            let cli = role.agent.and_then(crate::ask::Cli::from_setting)?;
+            Some((revision.clone()?, cli))
+        });
+        // A lead whose agent isn't installed is said to be missing with the others.
+        let others: Vec<_> = (picked.into_iter())
+            .filter(|r| !r.lead || r.agent.is_none())
+            .collect();
+        #[cfg(unix)]
+        if let Some((revision, cli)) = lead {
+            let said = format!(
+                "Starting {} as the lead…{}",
+                setup::agent_name(cli.program()),
+                if others.is_empty() {
+                    ""
+                } else {
+                    " The other roles open once it has started."
+                }
+            );
+            let (send, heard) = crate::wake::channel();
+            #[cfg(test)]
+            let home = crate::settings::TEST_HOME.with(|h| h.borrow().clone());
+            std::thread::spawn(move || {
+                #[cfg(test)]
+                crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = home);
+                use crate::harness_revisions::lead_start;
+                // A lead that ended is opened again, and a start whose check never finished is
+                // started over; one still open is left as it is.
+                let restart = lead_start::inspect(&root).ok().is_some_and(|v| {
+                    v["launch"]["termination_confirmed"].as_bool() == Some(true)
+                        || v["launch"]["state"].as_str() == Some("checking")
+                });
+                let started = lead_start::request(&root, &revision, cli, restart);
+                let _ = send.send(started.map_err(|e| lead_start::explain(&e.to_string(), cli)));
+            });
+            page.lead_start = Some(heard);
+            page.after_lead = others;
+            page.team_note = Some((said, false));
+            return;
+        }
+        #[cfg(not(unix))]
+        let _ = (lead, &root);
+        self.open_roles(others, String::new());
+    }
+
+    /// Opens `roles` in tabs of the side pane with their files' words, and says under Team's
+    /// button what it opened, after `before`.
+    fn open_roles(&mut self, roles: Vec<crate::setup_page::TeamRole>, before: String) {
         let mut opened = Vec::new();
         let mut missing = Vec::new();
-        let mut lead = None;
-        for role in picked {
+        for role in roles {
             let Some(program) = role.agent else {
                 missing.push(role.name.clone());
                 continue;
             };
-            if role.lead {
-                lead = revision.clone().zip(crate::ask::Cli::from_setting(program));
-                continue;
-            }
-            let before = self.dock.sessions.len();
+            let count = self.dock.sessions.len();
             self.start_role(program, &role.prompt);
-            if self.dock.sessions.len() > before
+            if self.dock.sessions.len() > count
                 && let Some(session) = self.dock.sessions.last()
             {
                 self.agents
@@ -544,37 +607,10 @@ impl App {
                 opened.push(format!("{} in {}", role.name, setup::agent_name(program)));
             }
         }
-        let mut said = match opened.as_slice() {
-            [] => String::new(),
-            names => format!("Opened {}.", names.join(", ")),
-        };
-        #[cfg(unix)]
-        if let Some((revision, cli)) = lead {
-            said.push_str(&format!(
-                " Starting {} as the lead…",
-                setup::agent_name(cli.program())
-            ));
-            let (send, heard) = crate::wake::channel();
-            #[cfg(test)]
-            let home = crate::settings::TEST_HOME.with(|h| h.borrow().clone());
-            let at = root.clone();
-            std::thread::spawn(move || {
-                #[cfg(test)]
-                crate::settings::TEST_HOME.with(|h| *h.borrow_mut() = home);
-                use crate::harness_revisions::lead_start;
-                // A lead that ended is opened again; one still open is left as it is.
-                let ended = lead_start::inspect(&at)
-                    .ok()
-                    .is_some_and(|v| v["launch"]["termination_confirmed"].as_bool() == Some(true));
-                let started = lead_start::request(&at, &revision, cli, ended);
-                let _ = send.send(started.map_err(|e| e.to_string()));
-            });
-            if let Some(page) = &mut self.setup_page {
-                page.lead_start = Some(heard);
-            }
+        let mut said = before;
+        if !opened.is_empty() {
+            said.push_str(&format!(" Opened {}.", opened.join(", ")));
         }
-        #[cfg(not(unix))]
-        let _ = (lead, &root);
         if !missing.is_empty() {
             said.push_str(&format!(
                 " Install Claude Code or Codex to open {}.",
@@ -583,7 +619,8 @@ impl App {
         }
         self.see_team_running();
         if let Some(page) = &mut self.setup_page {
-            page.note = Some((said.trim().to_string(), !missing.is_empty()));
+            let said = said.trim();
+            page.team_note = (!said.is_empty()).then(|| (said.to_string(), !missing.is_empty()));
         }
     }
 
@@ -1379,7 +1416,9 @@ impl App {
                             let started = crate::harness_revisions::lead_start::request(
                                 &root, &revision, cli, false,
                             );
-                            let _ = send.send(started.map_err(|e| e.to_string()));
+                            let _ = send.send(started.map_err(|e| {
+                                crate::harness_revisions::lead_start::explain(&e.to_string(), cli)
+                            }));
                         });
                         page.lead_start = Some(heard);
                     }
@@ -1437,15 +1476,32 @@ impl App {
             && let Ok(started) = heard.try_recv()
         {
             page.lead_start = None;
-            let managing = page.step == Step::Manage;
-            page.note = Some(match (started, managing) {
-                (Ok(said), false) => (format!("Approved. {}", said.trim()), false),
-                (Err(why), false) => (format!("Approved, but the lead didn't start: {why}"), true),
-                (Ok(said), true) => (said.trim().to_string(), false),
-                (Err(why), true) => (format!("The lead didn't start: {why}"), true),
-            });
+            let after = std::mem::take(&mut page.after_lead);
+            match (started, page.step == Step::Manage) {
+                (Ok(said), false) => {
+                    page.note = Some((format!("Approved. {}", said.trim()), false));
+                }
+                (Err(why), false) => {
+                    page.note = Some((format!("Approved, but the lead didn't start. {why}"), true));
+                }
+                // Team's press: the roles held for the lead open now it has started.
+                (Ok(_), true) => self.open_roles(after, "Started the lead.".into()),
+                (Err(why), true) => {
+                    let held = if after.is_empty() {
+                        String::new()
+                    } else {
+                        let names: Vec<&str> = after.iter().map(|r| r.name.as_str()).collect();
+                        format!(", so {} wasn't opened.", names.join(", "))
+                    };
+                    let held = if held.is_empty() { ".".into() } else { held };
+                    page.team_note = Some((format!("The lead didn't start{held} {why}"), true));
+                }
+            }
             changed = true;
         }
+        let Some(page) = &mut self.setup_page else {
+            return changed;
+        };
         if page.step == Step::Manage && self.see_team_running() {
             changed = true;
         }

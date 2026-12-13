@@ -911,11 +911,84 @@ fn manage_harness_opens_the_ticked_roles_with_one_press() {
         2,
         "no tab of Team's own for the lead"
     );
-    let note = &app.setup_page.as_ref().unwrap().note;
+    let note = &app.setup_page.as_ref().unwrap().team_note;
     assert!(
         note.as_ref().is_some_and(|(n, _)| n.contains("lead")),
         "{note:?}"
     );
+}
+
+/// Waits for the broker's answer to starting the lead.
+#[cfg(unix)]
+fn lead_answered(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while app.setup_page.as_ref().unwrap().lead_start.is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the broker never answered"
+        );
+        app.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// With the lead ticked, Team starts it first and opens the other roles only once it has: a
+/// lead that doesn't start leaves the reviewer unopened, rather than waiting on work nobody
+/// can give it (the person, 13 December 2026: the lead failed, the reviewer started). Under
+/// the button, where it was pressed, it says the lead didn't start, why, and what to do; the
+/// button stays to try again. Here no broker serves the folder, which is what's said.
+#[cfg(unix)]
+#[test]
+fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "[Open 2 sessions]");
+    let text = screen(&app).text();
+    assert!(text.contains("Starting Claude Code as the lead"), "{text}");
+    let said = app
+        .setup_page
+        .as_ref()
+        .unwrap()
+        .team_note
+        .clone()
+        .unwrap()
+        .0;
+    assert!(
+        said.ends_with("The other roles open once it has started."),
+        "{said}"
+    );
+    assert!(
+        app.dock.sessions.is_empty(),
+        "nothing opens before the lead"
+    );
+    // Pressed again while it starts, nothing more is started.
+    press(&mut app, "[Open 2 sessions]");
+    assert!(screen(&app).text().contains("The lead is still starting."));
+    lead_answered(&mut app);
+    assert!(
+        app.dock.sessions.is_empty(),
+        "the reviewer wasn't opened without its lead"
+    );
+    let (said, problem) = app.setup_page.as_ref().unwrap().team_note.clone().unwrap();
+    assert!(problem, "said as a problem");
+    for words in [
+        "The lead didn't start, so Reviewer wasn't opened.",
+        "workspace broker didn't answer",
+        "then press Open again.",
+    ] {
+        assert!(said.contains(words), "{words:?} missing: {said}");
+    }
+    // Under Team's button, where it was pressed, not at the page's top.
+    let grid = screen(&app);
+    let (_, button) = place(&grid, "[Open 2 sessions]");
+    let (_, said) = place(&grid, "The lead didn't start");
+    assert!(said > button + 1, "a row under the button: {}", grid.text());
 }
 
 /// With nothing pinned and nothing out, To assign says where the next work comes from: the

@@ -56,12 +56,125 @@ fn eligible(history: &History, revision: &str, cli: Cli) -> io::Result<()> {
             "the selected provider differs from the approved lead preference",
         ));
     }
-    if proposal.strategy.has_model_pin() {
+    Ok(())
+}
+
+/// Whether this start can open the lead: one whose model the harness pins it can't check, so
+/// that lead is opened by hand. Who leads is recorded before this, so a lead opened by hand
+/// is given work all the same: with nobody recorded, Manage harness sent the person back to
+/// a start that could only refuse.
+fn startable(history: &History, revision: &str) -> io::Result<()> {
+    if history
+        .revision(revision)?
+        .proposal
+        .strategy
+        .has_model_pin()
+    {
         return Err(invalid(
             "this start path cannot verify the approved model pin; open the exact native configuration manually",
         ));
     }
     Ok(())
+}
+
+/// Why the lead didn't start, as the person reads it where they asked for it: the cause in
+/// plain words and what to do next, from the error a start gave.
+pub fn explain(why: &str, cli: Cli) -> String {
+    let program = cli.program();
+    let agent = crate::harness_setup::agent_name(program);
+    let again = "then press Open again.";
+    let by_hand = format!(
+        "Or open the lead by hand, from the Project lead role in the Agents tab: the harness \
+         records {agent} as its lead either way, so work you assign reaches it."
+    );
+    if why.contains("override conflicts with subscription-only launch") {
+        let key = why
+            .split_once(" is set")
+            .map_or("An API key or endpoint variable", |(key, _)| key);
+        return format!(
+            "{key} is set where Cellix runs, and Cellix starts the harness lead only on your \
+             {agent} subscription sign-in, never on an API key, token or other endpoint. Unset \
+             it in the shell you open Cellix from and open Cellix again, {again} {by_hand}"
+        );
+    }
+    if why.contains("subscription login was not confirmed") {
+        let check = match cli {
+            Cli::Codex => "`codex login status` must say ChatGPT",
+            _ => "`claude auth status` must say claude.ai",
+        };
+        return format!(
+            "{agent} isn't signed in with a subscription on this machine ({check}), and Cellix \
+             starts the harness lead only on that sign-in. Sign in from {program} itself, \
+             {again} {by_hand}"
+        );
+    }
+    if why.contains("native_cli_unavailable") {
+        return format!(
+            "Cellix couldn't find {program} on the PATH it was opened with, outside this \
+             project. Install it or put it on that PATH and open Cellix again, {again}"
+        );
+    }
+    if why.contains("native_config_location_untrusted") {
+        return format!(
+            "{agent}'s settings folder is inside this project, where the project's own files \
+             could change how its lead runs. Keep HOME and {agent}'s settings outside the \
+             project, {again}"
+        );
+    }
+    if why.contains("model pin") {
+        return format!(
+            "The approved harness pins {agent}'s model, which this start can't check. Open the \
+             lead by hand, from the Project lead role in the Agents tab, with that model: the \
+             harness records {agent} as its lead, so work you assign reaches it."
+        );
+    }
+    if why.contains("harness paused") {
+        return format!("The harness is paused. Resume it under Work above, {again}");
+    }
+    if why.contains("disabled in Cellix settings") {
+        return format!("{agent} is turned off in Cellix's settings. Turn it on, {again}");
+    }
+    if why.contains("marked unavailable") {
+        return format!(
+            "{agent} is marked unavailable for this harness. Mark it available under Who \
+             leads, {again}"
+        );
+    }
+    if why.contains("differs from the current project lead")
+        || why.contains("differs from the approved lead preference")
+        || why.contains("existing launch is for")
+    {
+        return format!(
+            "The harness's lead is another agent than {agent}. Move the lead under Who leads, \
+             {again}"
+        );
+    }
+    if why.contains("already open")
+        || why.contains("termination is unconfirmed")
+        || why.contains("Launch of harness-lead")
+        || why.contains("Preflight for harness-lead")
+    {
+        return format!(
+            "A lead from an earlier start may still be running. Find its harness-lead tab in \
+             the Agents tab: use it, or close it and {again}"
+        );
+    }
+    if why.contains("broker is unavailable") || why.contains("broker reply is unconfirmed") {
+        return format!(
+            "Cellix's workspace broker didn't answer. Close this workspace and open it again, \
+             {again}"
+        );
+    }
+    // A probe's own code, one word in snake case: what running the program to read its
+    // sign-in came to.
+    let raw = !why.is_empty() && why.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if raw {
+        return format!(
+            "Cellix couldn't read {agent}'s sign-in. Check that {program} runs here and is \
+             signed in with a subscription, {again} ({why})"
+        );
+    }
+    format!("{}. Fix that, {again}", why.trim_end_matches('.'))
 }
 
 pub(super) fn validate(record: &History) -> io::Result<()> {
@@ -199,6 +312,7 @@ pub fn inspect(root: &Path) -> io::Result<serde_json::Value> {
 pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Result<String> {
     let observed = History::read(root)?;
     eligible(&observed, revision, cli)?;
+    // Who leads is recorded before anything that would stop only this start.
     if let Some(expected_sequence) = super::leadership::initial_sequence(&observed, cli.program())?
     {
         use super::leadership::{Action, Request};
@@ -215,6 +329,7 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
             },
         )?;
     }
+    startable(&observed, revision)?;
     let mut random = [0; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
     let token = format!("{:x}", Sha256::digest(random));
@@ -222,6 +337,7 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
     let boot = boot_id();
     update(root, |record| {
         eligible(record, revision, cli)?;
+        startable(record, revision)?;
         let mut attempt = 1;
         if let Some(receipt) = record.lead_starts.get(revision) {
             attempt = receipt
@@ -421,6 +537,7 @@ pub(crate) fn transition(
         }
         if matches!(to, State::Checking | State::Opening) {
             eligible(record, revision, receipt.provider)?;
+            startable(record, revision)?;
             if to == State::Opening {
                 enabled(root, receipt.provider)?;
             }
@@ -461,4 +578,48 @@ pub(crate) fn opened(root: &Path, revision: &str, token: &str, socket: &Path) ->
         receipt.state = State::Opened;
         Ok(true)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each way a start fails is said as its cause and the next step: the variable that's set
+    /// by name, a broker that didn't answer as that (it read as an earlier lead still running,
+    /// from its word "unconfirmed"), a probe's code with what was being read, and anything
+    /// else as it came, with how to try again.
+    #[test]
+    fn a_failed_start_says_its_cause_and_the_next_step() {
+        let said = explain(
+            "CLAUDE_CODE_OAUTH_TOKEN is set: provider credential or endpoint override conflicts \
+             with subscription-only launch",
+            Cli::Claude,
+        );
+        assert!(
+            said.starts_with("CLAUDE_CODE_OAUTH_TOKEN is set where Cellix runs"),
+            "{said}"
+        );
+        assert!(said.contains("Unset it"), "{said}");
+        let said = explain(
+            "The broker reply is unconfirmed. Inspect the Agents panel or repeat setup to check \
+             the durable launch receipt.",
+            Cli::Codex,
+        );
+        assert!(said.contains("workspace broker didn't answer"), "{said}");
+        let said = explain(
+            "Launch of harness-lead-0123456789ab is unconfirmed. Inspect the existing session.",
+            Cli::Claude,
+        );
+        assert!(said.contains("may still be running"), "{said}");
+        let said = explain("native_output_unavailable", Cli::Codex);
+        assert!(
+            said.starts_with("Cellix couldn't read Codex's sign-in. Check that codex runs")
+                && said.ends_with("(native_output_unavailable)"),
+            "{said}"
+        );
+        let said = explain("a native subscription login was not confirmed", Cli::Codex);
+        assert!(said.contains("`codex login status`"), "{said}");
+        let said = explain("something new.", Cli::Claude);
+        assert_eq!(said, "something new. Fix that, then press Open again.");
+    }
 }

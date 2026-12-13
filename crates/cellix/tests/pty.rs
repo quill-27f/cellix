@@ -8821,6 +8821,273 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     }
 }
 
+/// Team's Open with the lead ticked starts the lead first. Here Claude Code isn't signed in
+/// with a subscription, so the lead doesn't start: Team says so under its button, with why and
+/// what to do, and the reviewer isn't opened beside a lead that isn't there (the person, 13
+/// December 2026: the lead failed with an error, the reviewer started, and the lead they
+/// started by hand couldn't get reviews to it). Signed in, the same press again starts the
+/// lead and then the reviewer, and the lead's review reaches the harness's reviewer: its
+/// implementation, assigned in To assign, is pulled and finished from the lead's own process,
+/// and the review stage then given out goes to the reviewer through the lead, in the
+/// reviewer's inbox. The agents are stand-ins that run what the test gives them.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() {
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join("README.md"), "# Scale\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // Short, for the hosts' sockets.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    // Each stand-in says it opened, then runs the script the test leaves for it, from its own
+    // process, as an agent runs `cellix` from its tab.
+    let runs = |who: &str| {
+        format!(
+            "echo \"$CELLIX_NAME\" >> \"$HOME/{who}-opened\"\n\
+             while :; do\n\
+               if [ -e \"$HOME/{who}.sh\" ]; then\n\
+                 mv \"$HOME/{who}.sh\" \"$HOME/{who}.run\"\n\
+                 sh \"$HOME/{who}.run\" > \"$HOME/{who}.tmp\" 2>&1\n\
+                 echo \"exit=$?\" >> \"$HOME/{who}.tmp\"\n\
+                 mv \"$HOME/{who}.tmp\" \"$HOME/{who}.out\"\n\
+               fi\n\
+               sleep 0.1\n\
+             done\n"
+        )
+    };
+    let claude = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = auth ] && [ \"$2\" = status ]; then\n\
+           if [ -e \"$HOME/subscribed\" ]; then\n\
+             printf '%s\\n' '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}}'\n\
+           else\n\
+             printf '%s\\n' '{{\"loggedIn\":true,\"authMethod\":\"api_key\"}}'\n\
+           fi\n\
+           exit 0\n\
+         fi\n{}",
+        runs("lead")
+    );
+    let codex = format!("#!/bin/sh\n{}", runs("reviewer"));
+    for (program, script) in [("claude", claude), ("codex", codex)] {
+        let file = tools.path().join(program);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cellix = Path::new(bin).parent().unwrap();
+    let path = std::env::join_paths([
+        tools.path(),
+        cellix,
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])
+    .unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut env = vec![
+        ("HOME", home.path()),
+        ("PATH", path.as_path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("XDG_CONFIG_HOME", home.path()),
+        ("CELLIX_NAME", Path::new("")),
+        ("CELLIX_AGENT", Path::new("")),
+        ("CELLIX_HELD", Path::new("")),
+        ("CLAUDE_CONFIG_DIR", Path::new("")),
+    ];
+    // Nothing of the machine's own sign-in reaches the lead's check.
+    for key in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_GATEWAY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "ANTHROPIC_BEDROCK_BASE_URL",
+        "ANTHROPIC_VERTEX_BASE_URL",
+        "ANTHROPIC_FOUNDRY_BASE_URL",
+    ] {
+        env.push((key, Path::new("")));
+    }
+    let cli = |args: &[&str]| {
+        let mut command = Command::new(bin);
+        command.arg("harness").args(args).current_dir(&root);
+        for (key, value) in &env {
+            if value.as_os_str().is_empty() {
+                command.env_remove(key);
+            } else {
+                command.env(key, value);
+            }
+        }
+        command.output().unwrap()
+    };
+    let json = |args: &[&str]| {
+        let out = cli(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let confirm = |args: &[&str], word: &str| {
+        let mut words = vec!["harness"];
+        words.extend_from_slice(args);
+        let mut screen = Screen::start_with(&root, &words, &env);
+        screen.wait_for(&format!("Type {word}"));
+        screen.send(format!("{word}\r").as_bytes());
+        assert!(screen.wait_end().success(), "{words:?}");
+    };
+    // A lead in Claude Code and a reviewer in Codex, as its role prefers.
+    let mut proposal =
+        cellix::harness::preview("Check the scale", &["engineering"], &[], Some("claude")).unwrap();
+    cellix::harness_setup::apply(
+        &mut proposal,
+        cellix::harness_setup::Change::Workflow("independent-review".into()),
+    )
+    .unwrap();
+    let workflow = proposal.strategy.workflow.as_mut().unwrap();
+    let reviewer = workflow.roles.iter_mut().find(|r| r.id == "reviewer");
+    reviewer.unwrap().preferred_providers = vec!["codex".into()];
+    cellix::harness::save(&root, &proposal).unwrap();
+    confirm(&["approve"], "approve");
+    let revision = json(&["revisions"])["head"].as_str().unwrap().to_string();
+
+    let mut screen = Screen::start_at(
+        &root,
+        &[],
+        &env,
+        (Colour::default(), Answers::default()),
+        (110, 52),
+    );
+    screen.wait_for("README.md");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Manage project");
+    screen.wait_for("Harness: Manage project");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for("TEAM");
+    screen.wait_for("☑ Reviewer");
+    let opened = |who: &str| std::fs::read_to_string(home.path().join(format!("{who}-opened")));
+
+    // Not signed in with a subscription: the lead doesn't start, and nor does the reviewer.
+    click_on(&mut screen, "[Open 2 sessions]");
+    screen.wait_for("The lead didn't start");
+    screen.wait_for("signed in with a subscription");
+    assert!(opened("lead").is_err(), "no lead");
+    assert!(opened("reviewer").is_err(), "no reviewer without its lead");
+    assert!(screen.contents().contains("[Open 2 sessions]"));
+
+    // Signed in, the same press starts the lead, then the reviewer.
+    std::fs::write(home.path().join("subscribed"), "").unwrap();
+    click_on(&mut screen, "[Open 2 sessions]");
+    screen.wait_for("Started the lead.");
+    screen.wait_for("Opened Reviewer in Codex.");
+    let until = Instant::now() + WAIT;
+    let (lead, reviewer) = loop {
+        if let (Ok(lead), Ok(reviewer)) = (opened("lead"), opened("reviewer")) {
+            break (lead.trim().to_string(), reviewer.trim().to_string());
+        }
+        assert!(Instant::now() < until, "the lead and reviewer never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(lead, format!("harness-lead-{}", &revision[..12]));
+    assert!(reviewer.starts_with("codex"), "{reviewer}");
+
+    // A work package with its implementation and its review, pinned and linked as the lead
+    // and the person set them up.
+    let todo = |text: &str| {
+        let id = cellix_review::todos::add(&root, text, "you", "you", None, "").unwrap();
+        json(&["pin", &id, &revision]);
+        id
+    };
+    let parent = todo("Calibrate the scale");
+    let implement = todo("Implement the calibration");
+    let review = todo("Review the calibration");
+    for (stage, task) in [("implement", &implement), ("review", &review)] {
+        confirm(&["workflow", "link", &parent, stage, task], "link");
+    }
+    // Clicks `words` on the row that shows `row`.
+    let click_in_row = |screen: &mut Screen, row: &str, words: &str| {
+        let deadline = Instant::now() + WAIT;
+        let (x, y) = loop {
+            let contents = screen.contents();
+            let found = contents.lines().enumerate().find_map(|(y, line)| {
+                line.contains(row)
+                    .then(|| line.find(words).map(|at| (line[..at].chars().count(), y)))
+                    .flatten()
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{words:?} by {row:?}:\n{contents}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let (x, y) = (x + 2, y + 1);
+        screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    };
+    // The lead's implementation, given to it.
+    click_in_row(&mut screen, "Implement the calibration", "[Assign…]");
+    screen.wait_for("[Assign]");
+    click_on(&mut screen, "[Assign]");
+    screen.wait_for("Gave “Implement the calibration”");
+    // The lead pulls it and finishes it, from its own process.
+    let run = |who: &str, script: &str| -> String {
+        let out = home.path().join(format!("{who}.out"));
+        let _ = std::fs::remove_file(&out);
+        std::fs::write(home.path().join(format!("{who}.sh")), script).unwrap();
+        let until = Instant::now() + WAIT;
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&out) {
+                return text;
+            }
+            assert!(Instant::now() < until, "{who} never ran {script}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    std::fs::write(root.join("calibration.txt"), "offset 0.2\n").unwrap();
+    let did = run(
+        "lead",
+        &format!(
+            "set -e\ncellix harness native pull {implement} 1\n\
+             cellix harness native ack {implement} 1\n\
+             cellix harness native finish {implement} 1 --summary 'Calibrated' \
+             --artifact calibration.txt\n"
+        ),
+    );
+    assert!(did.ends_with("exit=0\n"), "{did}");
+    assert_eq!(json(&["native", "show", &implement])["state"], "reported");
+
+    // The review is ready, and goes to the reviewer through the lead.
+    click_in_row(&mut screen, "Review the calibration", "[Assign…]");
+    screen.wait_for("[Assign]");
+    click_on(&mut screen, "[Assign]");
+    screen.wait_for("Gave “Review the calibration”");
+    let shown = json(&["native", "show", &review]);
+    assert_eq!(shown["leader"]["name"], lead.as_str(), "{shown}");
+    assert_eq!(shown["worker"]["name"], reviewer.as_str(), "{shown}");
+    assert_eq!(shown["worker"]["provider"], "codex", "{shown}");
+    assert_eq!(shown["state"], "delegated", "{shown}");
+    // In the reviewer's inbox, for it to pull.
+    let inbox = run("reviewer", "cellix harness native inbox\n");
+    assert!(inbox.ends_with("exit=0\n"), "{inbox}");
+    assert!(inbox.contains(&review), "{inbox}");
+    assert!(
+        inbox.contains("\"next\":\"pull\"") || inbox.contains("\"next\": \"pull\""),
+        "{inbox}"
+    );
+}
+
 /// The Brief's Schedule work, in the app, makes the recommendation a to-do pinned to the
 /// approved revision and opens Manage harness on it under To assign, to give out with a
 /// press: no terminal tab asks to type confirm, as `cellix harness schedule-brief` does.

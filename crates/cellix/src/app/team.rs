@@ -1222,6 +1222,79 @@ mod tests {
         assert!(!terminal.exited, "still running");
     }
 
+    /// An agent's ask to start another, made while the person is elsewhere, waits for them as
+    /// long as it takes. Past the 90 seconds its call waits, the card, the Notifications entry
+    /// and the workspace's tile, which is what the bar shows of a workspace behind the one in
+    /// front, still say it needs them; the call hears that it does and not to ask again, and
+    /// asking again is the same card. Allowed late, the agent starts and the one that asked is
+    /// told in its tab; said no to late, it's told that. From the person, 13 December 2026:
+    /// the lead's ask timed out unseen, and every review it wanted stayed blocked.
+    #[test]
+    #[cfg(unix)]
+    fn an_ask_unanswered_past_its_wait_stays_and_can_be_allowed_later() {
+        use super::super::TileState;
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let review = run(dir.path(), "codex-rev", "codex", Some("Review the diff"));
+        let asked = call(&mut app, &lead, review.clone());
+        unanswered(&mut app, &asked, Duration::from_millis(100));
+        // Its 90 seconds pass with the person in another workspace.
+        for waiting in app.team.asking.iter_mut() {
+            waiting.until = Instant::now();
+        }
+        let heard = answered(&mut app, &asked);
+        assert_eq!(heard.code, code::DENIED, "{heard:?}");
+        for words in ["hasn't answered yet", "The ask stays", "tells you here"] {
+            assert!(heard.error.contains(words), "{words:?}: {heard:?}");
+        }
+        assert!(heard.error.contains("Don't ask again"), "{heard:?}");
+        // Still asked, wherever the person is: the card, Notifications and the tile.
+        for _ in 0..5 {
+            app.poll();
+        }
+        assert!(screen(&app).text().contains("wants to start"));
+        let waits = (app.inbox.items.iter()).find(|w| w.key == "start:codex-rev");
+        assert!(waits.is_some_and(|w| w.kind.needs_you()), "{waits:?}");
+        assert_eq!(app.tile_state(), TileState::NeedsYou);
+        assert!(app.member_index("codex-rev").is_none(), "nothing started");
+        // Asked again: the same card, and the call hears it at once.
+        let again = call(&mut app, &lead, review);
+        let heard = answered(&mut app, &again);
+        assert!(heard.error.contains("hasn't answered yet"), "{heard:?}");
+        assert_eq!(app.team.asking.len(), 1, "one card");
+        // Allowed now: it starts, and the lead is told in its tab.
+        let at = find(&screen(&app), "[Allow]");
+        click(&mut app, at);
+        let deadline = Instant::now() + BACKGROUND;
+        while app.member_index("codex-rev").is_none() {
+            assert!(Instant::now() < deadline, "it never started");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        shows_in(
+            &mut app,
+            "claude-1",
+            "The person allowed starting Codex as codex-rev",
+        );
+        assert!(!app.inbox.items.iter().any(|w| w.key == "start:codex-rev"));
+        // Said no to late, the lead hears that too.
+        let other = call(&mut app, &lead, run(dir.path(), "codex-two", "codex", None));
+        for waiting in app.team.asking.iter_mut() {
+            waiting.until = Instant::now();
+        }
+        answered(&mut app, &other);
+        let at = find(&screen(&app), "[Deny]");
+        click(&mut app, at);
+        shows_in(
+            &mut app,
+            "claude-1",
+            "The person said no to starting Codex as codex-two",
+        );
+        assert!(app.member_index("codex-two").is_none());
+        assert_ne!(app.tile_state(), TileState::NeedsYou);
+    }
+
     /// With the side pane filling the window, the card asking whether an agent may start
     /// another still shows over it, and its buttons answer it. From the user: the card "stayed
     /// behind where the right pane was full screen", in sight only once the pane was restored,

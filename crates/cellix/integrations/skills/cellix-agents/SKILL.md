@@ -19,7 +19,9 @@ cellix agent run --name review codex "Review src/x.rs only. Read-only; start no 
 - Put the task in `run`: it's typed in once the agent says it's ready. `run` prints JSON; if
   `task_sent` is false, the task wasn't typed: read the agent before sending it.
 - The first time an agent starts another in a folder, Cellix asks the person. If they say no
-  (exit 5), don't try again; tell your user.
+  (exit 5), don't try again; tell your user. If they haven't answered in 90 seconds (also exit
+  5), the ask stays in front of them: don't ask again. Cellix starts the agent if they allow
+  it later, and tells you here either way.
 - A helper is your child: it ends when you do, unless started with `--outlive-parent`. Don't
   let helpers start agents of their own unless you assign that.
 

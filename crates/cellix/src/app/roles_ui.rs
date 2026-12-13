@@ -62,7 +62,7 @@ impl App {
             return;
         };
         match self.agents.role_program(&role) {
-            (Some(program), true) => self.start_role(program, &role.prompt),
+            (Some(program), true) => self.start_listed_role(&role.stem, program, &role.prompt),
             _ => self.say(format!(
                 "{}'s agent isn't installed: Settings › Integrations says how",
                 role.name

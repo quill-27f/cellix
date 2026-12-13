@@ -2571,6 +2571,7 @@ def compass_scenes(scratch):
              "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
+             "296-manage-harness-lead-failed",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2714,7 +2715,8 @@ def compass_scenes(scratch):
                                               "263-manage-harness-pause-ask", "264-manage-harness-72",
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
-                                              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72"}:
+                                              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
+                                              "296-manage-harness-lead-failed"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2830,6 +2832,20 @@ def approved_brief_scene(scratch, brief):
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
+    # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
+    # doesn't start, and Team says so under its button with what to do; the Tester, ticked
+    # beside it, isn't opened without it.
+    failing = f"{scratch}/lead-fails-bin"
+    os.makedirs(failing, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{failing}/{program}", "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(f"{failing}/{program}", 0o755)
+    shoot("296-manage-harness-lead-failed",
+          [*manage, ["click", *ON("Tester")], ["until", "Open 2 sessions"],
+           ["click", *ON("Open 2 sessions")], ["until", "The lead didn't start"], ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
+          expect="The lead didn't start")
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
     ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]

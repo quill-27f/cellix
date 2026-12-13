@@ -3247,7 +3247,14 @@ own hooks; a program with none is working until it ends.
   way. `run` waits 90 s for an answer and says what happened. While the card
   waits, the asking agent waits on the person, and its tab says so with the needs-you dot, as
   its row in the Agents list, its workspace's chip and the bell do: it turned, and the chip
-  said "working" (0.11.0's release review, 170).
+  said "working" (0.11.0's release review, 170). The card outlives the call (decided 13
+  December 2026: a lead's ask went unseen for its 90 s while the person was in another
+  workspace, vanished, and left its reviews blocked with nothing to show it had asked): at
+  90 s `run` exits 5 saying the ask stays with the person and not to ask again, and the card,
+  its Notifications entry and the needs-you marks stay until the person answers or the agent
+  that asked ends. Asking again is the same card. An answer given after the call returned is
+  typed into the agent that asked as a note from Cellix, the agent started as it would have
+  been, or that nothing was.
 - `send` pastes, bracketed where the program asked for that, and enters 200 ms later. It waits
   while the person types in that agent: 3 s after their last key, and with a prompt they've
   begun, until they send or clear it, at most 60 s after their last key. While the agent is
@@ -3794,8 +3801,9 @@ hooks' events are answered and taken in there, on sessions that watch each agent
 agents keep starting, messaging and waiting for each other with no window attached. It starts
 what a run asks itself, and windows show it (`Note::Joined`). What only the person can do stays
 with the windows: the card asking whether an agent may start comes to each window and its
-answer goes back (`Word::Consent`; with none attached the start waits its 90 seconds and is
-refused, unless agents here may always start others), and each window tells it how the person
+answer goes back (`Word::Consent`; with none attached the start's call waits its 90 seconds
+and hears that it's still asked, and the card waits for the next window, unless agents here
+may always start others), and each window tells it how the person
 is typing in each agent (`Word::Typed`), so a message waits while they type; with no window,
 nobody is. A window attached to a broker keeps its own team only for what it shows
 (`Team::remote`). Hooks' events still reach the window too.
@@ -5241,9 +5249,19 @@ pick for the role's mark and next launch. Changing the pick leaves role files an
 sessions alone. The lead's row in both places follows the approved harness's lead:
 moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
 the lead through the broker as Approve starts it (`lead_start::request`, again after one that
-ended), the others with `start_role` and their files' words. A role already open says it's
-running instead (the lead by its `harness-lead-` tab, the others by the tabs Team opened,
-`Agents::team_tabs`), so a press never opens one twice. Opening sessions assigns nothing:
+ended, or over one whose check never finished), the others with `start_role` and their files'
+words. With the lead ticked it starts first, and the others open only once it has (decided 13
+December 2026: the lead failed to start and the reviewer opened anyway, to wait on work
+nobody could give it). What the press came to is said under its button, where it was
+pressed, not at the page's top, out of sight with Team in view: a lead that didn't start says
+which roles weren't opened, the cause in plain words and the next step
+(`lead_start::explain`: the credential variable that's set, by name, the sign-in that isn't a
+subscription, the program not on the PATH), and the same button tries again. Who leads is
+recorded before anything that stops only this start (a model pin it can't check), so a lead
+opened by hand from the lead's role is given work all the same. A role already open says it's
+running instead (the lead by its `harness-lead-` tab or a tab opened from the lead's role in the
+Agents tab or the +, the others by the tabs Team opened, `Agents::team_tabs`),
+so a press never opens one twice, and Assign gives work to the lead's tab in that order. Opening sessions assigns nothing:
 work is still the person's to give out. But the lead finds it (asked for 8 December 2026: the
 team opened with nothing pinned, the reviewer said its inbox was empty, and the lead sat in a
 blank tab, which read as the harness not starting): the broker opens the lead with its role as

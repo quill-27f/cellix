@@ -8099,3 +8099,23 @@ Desktop as it attaches. PTY tests cover that quit, Desktop joining a
 terminal's Codex, and resuming it after its host is killed. Two Codex tabs
 in one folder can be matched the wrong way round. Next, decide whether
 hosts should start outside the terminal app's process family.
+### 2026-12-13 · A lead that doesn't start, and asks that time out unseen
+
+From a report on a remote Linux machine: Start harness failed for the lead but
+opened the Codex reviewer; the lead started by hand couldn't get reviews to it;
+its ask to start a helper timed out after 90 s unseen. Team's Open now starts the
+lead first and opens the other roles only once it has. A failure is said under
+the button, with the cause in plain words and the next step
+(`lead_start::explain`: the credential variable set, by name; a sign-in that
+isn't a subscription; the program not on the PATH), and the same button retries,
+superseding a check that never finished. Who leads is recorded before the model
+pin check, and a lead opened from the lead's role counts as the lead in Team and
+in Assign. The lead's first turn says a review reaches the reviewer through To
+assign, not by message. A consent ask now outlives its call: the agent hears at
+90 s that it's still asked, the card, Notifications and needs-you marks stay,
+asking again is the same card, and a late answer is typed into the agent that
+asked. Tests: `a_lead_that_does_not_start_leaves_the_other_roles_unopened`,
+`an_ask_unanswered_past_its_wait_stays_and_can_be_allowed_later` and the PTY
+`a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer`.
+Unverified: the remote machine's actual lead error and Cellix version. Next,
+match the user's error text to `explain` once they send it.

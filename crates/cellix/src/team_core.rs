@@ -34,7 +34,10 @@ const SETTLED: Duration = Duration::from_millis(800);
 /// How long a program has, once a message is entered, to say it took it before what it said
 /// last counts again.
 pub(crate) const TAKING: Duration = Duration::from_secs(5);
-/// How long a start waits for the person to say yes.
+/// How long a start's call waits for the person to say yes. The ask itself stays until they
+/// answer it, and the agent that asked is told what they chose: one gone at 90 seconds left
+/// the agent's work blocked, with nothing to show the person it had asked (the person, 13
+/// December 2026).
 pub(crate) const CONSENT_WAIT: Duration = Duration::from_secs(90);
 /// Lines of a screen `read` gives when not told how many.
 const SCREEN_LINES: usize = 60;
@@ -189,6 +192,9 @@ pub(crate) struct Pending {
     pub(crate) step: Step,
     /// A note Cellix types into a parent of its own accord, which nobody waits on.
     note: bool,
+    /// An ask the person didn't answer while its call waited: the call has been answered, and
+    /// what they choose is typed into the agent that asked.
+    pub(crate) late: bool,
 }
 
 impl Pending {
@@ -399,6 +405,23 @@ impl Team {
                     "{} started {} ({what}){which}",
                     start.by, start.name
                 ));
+                // Its call was answered long ago: the agent that asked hears it here.
+                if pending.late
+                    && let Some(caller) = pending.caller.clone()
+                {
+                    let task = if start.task.is_some() {
+                        ", with the task you gave it"
+                    } else {
+                        ""
+                    };
+                    let name = &start.name;
+                    let text = format!(
+                        "The person allowed starting {what} as {name}, which you asked for \
+                         earlier; it's starting now{task}. Wait for it with cellix agent wait \
+                         {name}, or send it work with cellix agent send {name}."
+                    );
+                    self.tell(caller, text);
+                }
                 // The work went in with the start itself, as its last argument: there's no
                 // being ready to wait for, and nothing to type.
                 if start.task_arg {
@@ -432,12 +455,22 @@ impl Team {
         caller: Option<String>,
     ) {
         let (reply, _) = std::sync::mpsc::channel();
+        // Asked again, as a window that comes is told what still asks, it's the same card, in
+        // its place: the broker answers only the card in front.
+        let same = |p: &Pending| matches!(&p.step, Step::Consent(s) if s.name == start.name);
+        if let Some(shown) = self.asking.iter_mut().find(|p| same(p)) {
+            shown.caller = caller;
+            shown.step = Step::Consent(start);
+            self.mark_cards(sessions);
+            return;
+        }
         self.asking.push_back(Pending {
             caller,
             reply,
             until: Instant::now() + CONSENT_WAIT,
             step: Step::Consent(start),
             note: false,
+            late: false,
         });
         self.mark_cards(sessions);
     }
@@ -487,6 +520,16 @@ impl Team {
             );
             answer(&asked.reply, Answer::fail(code::DENIED, error));
             let name = start.name.clone();
+            if asked.late
+                && let Some(caller) = &asked.caller
+            {
+                let text = format!(
+                    "The person said no to starting {} as {name}, which you asked for earlier; \
+                     nothing was started.",
+                    start.what()
+                );
+                self.tell(caller.clone(), text);
+            }
             self.say(format!("{name} wasn't started"));
             return;
         }
@@ -533,6 +576,20 @@ fn alert_of(name: &str, doing: &Doing) -> Option<String> {
         Doing::Exited => Some(format!("{name} exited. Read: {read}")),
         _ => None,
     }
+}
+
+/// What a call to start `start` hears while the person hasn't answered: the ask stays, and
+/// what they choose is typed into the agent that asked.
+fn still_asking(start: &Start) -> String {
+    format!(
+        "the person hasn't answered yet whether {} may start as {}. The ask stays in Cellix, \
+         where it shows as needing them, and nothing starts until they answer: if they allow \
+         it, Cellix starts it and tells you here, and if they say no, Cellix tells you that. \
+         Don't ask again; tell your user it waits for them in Cellix, and go on with what \
+         doesn't need it",
+        start.what(),
+        start.name
+    )
 }
 
 fn answer(reply: &Sender<String>, answer: Answer) {
@@ -817,6 +874,7 @@ impl Team {
             until,
             step,
             note: false,
+            late: false,
         };
         match call {
             Call::Ls => answer(&reply, Answer::ok(self.team_list(sessions))),
@@ -946,6 +1004,21 @@ impl Team {
                     None => from.agent,
                 };
                 if agent_asks && !self.always {
+                    // Asked again while the first still waits on the person: the same card,
+                    // whose answer is typed into the agent, and both calls hear so.
+                    let same = |p: &Pending| {
+                        p.caller == caller
+                            && matches!(&p.step, Step::Consent(s) if s.name == start.name)
+                    };
+                    if let Some(asked) = self.asking.iter_mut().find(|p| same(p)) {
+                        let error = still_asking(&start);
+                        if !asked.late {
+                            answer(&asked.reply, Answer::fail(code::DENIED, error.clone()));
+                            asked.late = true;
+                        }
+                        answer(&reply, Answer::fail(code::DENIED, error));
+                        return;
+                    }
                     // It waits with what else waits for the person, so it reaches them as a
                     // notification when Cellix isn't in front, or this workspace isn't.
                     let parent = caller_index(sessions, &from).map(|i| sessions[i].name.clone());
@@ -1519,10 +1592,10 @@ impl Team {
                 .get(&member.name)
                 .is_some_and(|(count, _)| *count > told)
         });
-        !self.pending.is_empty()
-            || !self.asking.is_empty()
-            || sessions.iter().any(prompted)
-            || untold
+        // A card waits on a press, which wakes the loop: only a call still waiting on one is
+        // timed, as the broker that holds it times it.
+        let timed = !self.remote && self.asking.iter().any(|p| !p.late);
+        !self.pending.is_empty() || timed || sessions.iter().any(prompted) || untold
     }
 
     /// Each tab says it needs the person while a card asks them on its behalf, Allow or Deny
@@ -1573,26 +1646,34 @@ impl Team {
         }
         self.end_orphans(sessions);
         self.tell_parents(sessions);
-        // A card that went unanswered says so, and the next one shows.
+        // A card unanswered while its call waited stays for the person to answer, and the call
+        // hears that it does and that the agent will be told; one whose agent has gone goes.
         let mut changed = false;
-        while self
-            .asking
-            .front()
-            .is_some_and(|p| Instant::now() >= p.until)
-        {
-            let late = self.asking.pop_front().expect("one at the front");
-            if let Step::Consent(start) = &late.step {
-                let key = format!("start:{}", start.name);
-                self.effects.push(Effect::Answered(key));
+        let gone = |p: &Pending| {
+            p.caller
+                .as_deref()
+                .is_some_and(|name| member_index(sessions, name).is_none_or(|i| sessions[i].exited))
+        };
+        let mut kept = VecDeque::new();
+        for mut asked in std::mem::take(&mut self.asking) {
+            let Step::Consent(start) = &asked.step else {
+                continue;
+            };
+            if gone(&asked) {
+                self.effects
+                    .push(Effect::Answered(format!("start:{}", start.name)));
+                changed = true;
+                continue;
             }
-            let error = format!(
-                "the person didn't answer whether it may start in {} seconds, so nothing was \
-                 started; ask them",
-                CONSENT_WAIT.as_secs()
-            );
-            answer(&late.reply, Answer::fail(code::DENIED, error));
-            changed = true;
+            if !asked.late && Instant::now() >= asked.until {
+                let error = still_asking(start);
+                answer(&asked.reply, Answer::fail(code::DENIED, error));
+                asked.late = true;
+                changed = true;
+            }
+            kept.push_back(asked);
         }
+        self.asking = kept;
         self.mark_cards(sessions);
         if self.pending.is_empty() {
             return changed;
@@ -1603,6 +1684,26 @@ impl Team {
         pending.append(&mut self.pending);
         self.pending = pending;
         changed
+    }
+
+    /// Types `text` into the agent called `name` as a note from Cellix, once the person isn't
+    /// typing in it, as a parent hears of its children; nobody waits on it.
+    fn tell(&mut self, name: String, text: String) {
+        let (reply, _) = std::sync::mpsc::channel();
+        self.pending.push(Pending {
+            caller: None,
+            reply,
+            until: Instant::now() + CONSENT_WAIT,
+            note: true,
+            late: false,
+            step: Step::Message {
+                name,
+                text: team::note(&text),
+                force: false,
+                typed: None,
+                then: Then::Reply(Value::Null),
+            },
+        });
     }
 
     /// Types what each parent hasn't heard of its children into it, as one note: when it
@@ -1662,6 +1763,7 @@ impl Team {
                 reply,
                 until: Instant::now() + TAKING,
                 note: true,
+                late: false,
                 step: Step::Message {
                     name: parent,
                     text: notes.join("\n"),

@@ -366,6 +366,11 @@ pub struct Page {
     pub seen: Seen,
     /// What starting the lead came to, once the broker answers.
     pub lead_start: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// The roles Team opens once the lead has started, and none if it doesn't: a reviewer
+    /// with no lead to give it work sat waiting on nothing (the person, 13 December 2026).
+    pub after_lead: Vec<TeamRole>,
+    /// What Team's last press came to, under its button, where it was pressed.
+    pub team_note: Option<(String, bool)>,
     /// Manage harness's view of the approved harness.
     pub manage: Option<Manage>,
     /// When Manage harness last read it, to see work the lead pins as it pins it.
@@ -406,6 +411,8 @@ impl Page {
             scanner: None,
             seen,
             lead_start: None,
+            after_lead: Vec::new(),
+            team_note: None,
             manage_read: None,
             manage: None,
             ask: None,
@@ -2895,7 +2902,18 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
     } else {
         "Tick a role to open it."
     };
-    let rows = pen.para((x, r), words, (quiet, NOTE), stop);
+    let mut rows = pen.para((x, r), words, (quiet, NOTE), stop);
+    // What the last press came to, where it was pressed: the note at the page's top is out
+    // of sight with Team in view.
+    if let Some((said, problem)) = &page.team_note {
+        let fg = if *problem {
+            pen.theme.error
+        } else {
+            pen.theme.git_added
+        };
+        // A row apart from the hint and the button, so it reads as what the press came to.
+        rows += 1 + pen.para((x, r + rows + 1), said, (fg, NOTE), right);
+    }
     r + rows + 1
 }
 

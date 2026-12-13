@@ -147,8 +147,9 @@ pub enum Action {
     PaneNew,
     /// Starts a program in the side pane: an agent, or a terminal (`agents::SHELL.1`).
     Start(String),
-    /// Starts an agent with a role's prompt as its first.
-    StartRole(&'static str, String),
+    /// Starts an agent with a role's prompt as its first: the role's file name without
+    /// `.md`, the program and the prompt.
+    StartRole(String, &'static str, String),
     /// Writes a new role from a template where it's kept, and opens it.
     NewRole(crate::roles::Source),
     /// Opens a role's file to edit.

@@ -7,8 +7,9 @@
 //! It runs the folder's agents' team (`team_core`): their calls to start, message, read and
 //! wait for each other are answered here, on sessions that watch each agent's host beside the
 //! person's Cellix, so agents keep talking with no window attached. What only a person can
-//! answer, whether an agent may start another, goes to the windows; with none, the start
-//! waits as long as it would for an answer, and is refused.
+//! answer, whether an agent may start another, goes to the windows; with none, the start's
+//! call waits as long as it would for an answer and hears it's still asked, and the ask waits
+//! for the next window.
 
 use std::io;
 use std::path::Path;
