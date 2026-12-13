@@ -223,7 +223,7 @@ fn action(ui: &mut Ui, icon: Icon, label: &str, tip: &str, selected: bool) -> eg
     } else {
         38. + text.size().x
     };
-    let (rect, resp) = tile(ui, vec2(width, 30.), tip, selected);
+    let (rect, resp) = tile(ui, vec2(width, TILE_H), tip, selected);
     draw(
         ui,
         rect.left_center() + vec2(15., 0.),
@@ -252,17 +252,22 @@ fn caption(ui: &Ui, rect: Rect, offset: egui::Vec2, text: &str, size: f32, ink: 
     )
 }
 
+/// The top bar's height, and the height of the action tiles in it: a tile
+/// keeps (BAR_H - TILE_H) / 2 = 6 points clear above and below.
+const BAR_H: f32 = 36.;
+const TILE_H: f32 = 24.;
+
 // AppKit centers its traffic lights 16 points from the top. Leave the same
 // space beyond the last action as around the native controls.
 fn title_bar(ui: &Ui, id: &'static str, fill: Color32) -> egui::Panel {
     let mac = ui.ctx().os().is_mac();
-    let mut inset = egui::Margin::symmetric(6, if mac { 1 } else { 3 });
+    let mut inset = egui::Margin::symmetric(6, 0);
     if mac {
         inset.right = 16;
     }
     egui::Panel::top(id)
         .resizable(false)
-        .exact_size(if mac { 32. } else { 36. })
+        .exact_size(BAR_H)
         .frame(egui::Frame::NONE.fill(fill).inner_margin(inset))
 }
 
@@ -1205,14 +1210,15 @@ fn mac_window_title_and_actions_share_the_native_controls_axis() {
         frame.textures_delta.clear();
         let text = |name| {
             frame.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.pos.y < 32. && t.galley.text() == name => {
+                egui::Shape::Text(t) if t.pos.y < BAR_H && t.galley.text() == name => {
                     Some(Rect::from_min_size(t.pos, t.galley.size()))
                 }
                 _ => None,
             })
         };
         let title = text("Orchard").expect("visible workspace title");
-        assert!((title.center().y - 16.).abs() <= 1.);
+        // The bar's own centre; AppKit's lights sit 16 points down, 2 above it.
+        assert!((title.center().y - BAR_H / 2.).abs() <= 1.);
         if width > 1000. {
             let group = title.union(text("Local").unwrap());
             assert!((group.center().x - width / 2.).abs() <= 1.);
@@ -1220,9 +1226,44 @@ fn mac_window_title_and_actions_share_the_native_controls_axis() {
             assert!(title.left() >= 150. && title.right() <= width - 260.);
         }
         let gear = frame.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Circle(c) if c.radius == 5.6 && c.center.y < 32. => Some(c.center),
+            egui::Shape::Circle(c) if c.radius == 5.6 && c.center.y < BAR_H => Some(c.center),
             _ => None,
         });
-        assert_eq!(gear, Some(egui::pos2(width - 31., 16.)));
+        assert_eq!(gear, Some(egui::pos2(width - 31., 17.5)));
+    }
+}
+
+#[test]
+fn a_selected_top_bar_button_and_its_badge_sit_inside_the_bar_with_space_around() {
+    for mac in [true, false] {
+        let ctx = Context::default();
+        ctx.set_os(if mac {
+            egui::os::OperatingSystem::Mac
+        } else {
+            egui::os::OperatingSystem::Windows
+        });
+        let mut found = None;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 400.))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let bar = title_bar(ui, "t", Color32::WHITE).show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let r = action(ui, Icon::Bell, "", "Notifications", true);
+                    found = Some(r.rect);
+                });
+            });
+            let tile = found.unwrap();
+            let bar = bar.response.rect;
+            assert!(tile.top() - bar.top() >= 5., "{tile:?} in {bar:?}");
+            assert!(bar.bottom() - tile.bottom() >= 5., "{tile:?} in {bar:?}");
+            assert!((tile.top() - bar.top() - (bar.bottom() - tile.bottom())).abs() <= 1.);
+            // The unread dot is drawn at the tile's top right, 6 points in, radius 3.
+            let dot = tile.right_top() + vec2(-6., 6.);
+            assert!(dot.y - 3. >= bar.top() && dot.y + 3. <= bar.bottom());
+        });
+        out.textures_delta.clear();
+        assert!(found.is_some());
     }
 }

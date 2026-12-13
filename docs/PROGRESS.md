@@ -8045,3 +8045,11 @@ background so light, dark and custom themes blend. Rows, pixel size and mouse ma
 the shrunk rect. Looked at the dark `cellix` and light `exit` scenes. Left, right and bottom
 edges unchanged. Unverified: custom themes by eye. Desktop's clippy has two older
 `chunks_exact` lints unrelated to this.
+
+## 2026-12-13 · Taller Desktop top bar
+
+The selected bell's highlight filled the bar's full height. The bar is now 36 points on every
+platform (was 32 on macOS) and action tiles are 24 high, so a highlight keeps 6 points above
+and below, and the unread dot lies inside the bar. A test covers both. AppKit's traffic lights
+stay 16 points down, 2 above the bar's new centre; eframe has no way to move them. Looked at
+workspace (light and dark), notifications, launcher.
