@@ -141,8 +141,7 @@ fn text(
     let description = match (is_lead, ids.as_slice()) {
         (true, []) => "leads the approved harness".to_string(),
         (true, ids) => format!("leads the harness: {}", ids.join(", ")),
-        (false, [one]) => format!("harness stage: {one}"),
-        (false, ids) => format!("harness stages: {}", ids.join(", ")),
+        (false, ids) => format!("does the harness's {}", ids.join(" and ")),
     };
     let mut out = String::from("---\n");
     if let Some(agent) = agent {
@@ -359,7 +358,7 @@ mod tests {
         let (_, reviewer) = &files[1];
         assert!(reviewer.contains("\nname: Reviewer\n"), "{reviewer}");
         assert!(
-            reviewer.contains("description: harness stage: review\n"),
+            reviewer.contains("description: does the harness's review\n"),
             "{reviewer}"
         );
         assert!(reviewer.contains("a session of your own"), "{reviewer}");

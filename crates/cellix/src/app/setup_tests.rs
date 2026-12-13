@@ -277,7 +277,10 @@ fn a_saved_draft_reopens_on_the_review_and_an_approved_one_only_shows() {
     crate::harness_setup::activate(&root, &history, proposal).unwrap();
     app.run(Command::SetupProjectHarness);
     let text = screen(&app).text();
-    assert!(text.contains("Approved at revision"), "{text}");
+    assert!(
+        text.contains("Approved. Change it in Manage harness."),
+        "{text}"
+    );
     assert!(text.contains("[Manage harness]"), "{text}");
     for gone in ["[Approve]", "[Save draft]", "[Edit]", "Start the lead"] {
         assert!(
@@ -663,7 +666,11 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
 
     // Open its review: the approved harness, to read.
     press(&mut app, "Open its review");
-    assert!(screen(&app).text().contains("Approved at revision"));
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Approved. Change it in Manage harness.")
+    );
     // And the palette's command opens Manage harness here too.
     app.run(Command::ManageProjectHarness);
     assert!(screen(&app).text().contains("Manage invoice-import"));
@@ -1223,7 +1230,7 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     );
     assert!(!text.contains(&name), "{name}: {text}");
     assert!(
-        text.contains("The Tester tab takes it from its harness inbox"),
+        text.contains("The Tester tab is told to start on it."),
         "{text}"
     );
     assert!(!text.contains("Why"), "no reason to give: {text}");
@@ -1334,6 +1341,77 @@ fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
     let (_, said) = place(&grid, "Not assigned");
     assert!(said > second, "under To assign's rows:\n{}", grid.text());
     assert!(!grid.text().contains("Give “"), "{}", grid.text());
+}
+
+/// Manage harness says what it means in the person's words (to-do #60, 13 December 2026):
+/// when the harness was approved, not its revision's hash; an agent nobody reported on as
+/// availability unknown; how many to-dos are done, not "pinned to-dos"; and Assign's question
+/// says the tab is told to start, with no "harness inbox".
+#[cfg(unix)]
+#[test]
+fn manage_harness_says_things_in_plain_words() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "☐ Tester");
+    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    click(&mut app, (x + 1, y));
+    press(&mut app, "[Open 1 session]");
+    press(&mut app, "[Assign…]");
+    let text = screen(&app).text();
+    for words in [
+        "approved today",
+        "availability unknown",
+        "Done",
+        "0 of 1",
+        "The Tester tab is told to start on it.",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    for gone in [
+        "approved at revision",
+        &revision[..12],
+        "not reported",
+        "pinned to-dos",
+        "harness inbox",
+    ] {
+        assert!(!text.contains(gone), "{gone:?} shown:\n{text}");
+    }
 }
 
 #[cfg(unix)]

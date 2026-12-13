@@ -5266,7 +5266,11 @@ whether work runs (or is paused, by whom and why), taken from the sessions as we
 record (decided 13 December 2026: "Running" in green showed with no lead open and after the
 lead didn't start): "Not started: open the lead", "Starting the lead…", "Lead failed to
 start", "Working on #2" from the work given out and not reported, "Paused by you", and
-"Running" only with the lead open and nothing out. Then who leads and the first fallback lead,
+"Running" only with the lead open and nothing out. It speaks in
+plain words (since 13 December 2026, to-do #60): when the revision was approved, from its
+first coordination record, not its hash; "availability unknown", not "not reported"; "Done 0
+of 1", not "pinned to-dos"; no probe codes in what a failed start says. Then who leads and
+the first fallback lead,
 each agent the harness can use with its reported availability and the last reason given, and
 the approved revision's evaluation: reviews assigned, passed, with changes asked and waiting,
 pinned to-dos accepted, cost per accepted outcome, and the evaluation's suggestions.

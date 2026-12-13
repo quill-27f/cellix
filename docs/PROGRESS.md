@@ -8424,3 +8424,22 @@ is cut short beside the agent's name and the button; Pause… stands beside "Not
 started" with nothing running; the title's tag repeats the State row; the foot's
 focused button has a ring Pause's doesn't. To-do #61's "Now" block is the place for
 the first three. Next: #60's remaining plain words, then #58, #61, #71, #75.
+
+### 2026-12-13 · Plain words in the harness (to-do #60)
+
+A usability walk listed what Manage harness said that the person couldn't use:
+"approved at revision ada24c52c130", "not reported", "pinned to-dos",
+"(native_output_unavailable)", "harness stage: review", and "harness inbox" in the
+Assign question. Now: "Single lead · approved today" (or a date; from the
+revision's first coordination record, made as approval records who leads; with
+none, just "approved"); the approved Review says "Approved. Change it in Manage
+harness."; an agent nobody reported on is "availability unknown"; How it's going
+says "Done 0 of 1"; a failed lead start gives no probe code; Assign's question
+ends "The Tester tab is told to start on it."; a role approval writes describes
+itself as "does the harness's review". The tab names came with the previous
+change. Test: `manage_harness_says_things_in_plain_words`, and the updated
+`lead_start` explain test. Unverified: Desktop's pixel view. Left: the revision
+hash still shows in the CLI and the Review's own details, where it identifies the
+record. A role file written before is no longer "as approval wrote it", so
+Remove keeps it as the person's (true since the previous change too). Next:
+#62, #71, #75, #61, #58.

@@ -11100,5 +11100,12 @@
     "title": "Assign's question and what it came to name the tab as the person knows it, the Project lead tab or a role's tab, never the broker's session name",
     "test": "manage_harness_asks_who_takes_the_work_pinned_to_it",
     "passes": true
+  },
+  {
+    "id": "harness-plain-words",
+    "milestone": 15,
+    "title": "Manage harness says when it was approved, availability unknown, how many to-dos are done and that a tab is told to start, with no revision hash, harness inbox or probe code",
+    "test": "manage_harness_says_things_in_plain_words",
+    "passes": true
   }
 ]

@@ -108,8 +108,8 @@ pub enum Origin {
     Saved(Proposal),
     /// An agent's proposal, and the draft that was saved when it was offered, if any.
     Offered { saved: Option<Proposal> },
-    /// Approved as it's saved, at this revision: shown, not changed here.
-    Approved { revision: String },
+    /// Approved as it's saved: shown, not changed here.
+    Approved,
 }
 
 /// A text box on the page.
@@ -198,6 +198,8 @@ pub struct Manage {
     pub work: Vec<Work>,
     /// Work given out and not reported yet, by its to-do's number ("#2").
     pub out: Vec<String>,
+    /// When the revision was approved, in seconds, where the record says.
+    pub approved_at: Option<u64>,
 }
 
 /// A to-do pinned to the approved harness that nobody has, and the stage it's at, as
@@ -463,7 +465,7 @@ impl Page {
 
     /// Whether the Review only shows: an approved harness changes in Manage harness.
     pub fn read_only(&self) -> bool {
-        matches!(self.origin, Origin::Approved { .. })
+        matches!(self.origin, Origin::Approved)
     }
 
     /// The kinds of work the answers ask for, as the catalog names them.
@@ -531,7 +533,7 @@ impl Page {
             }
             Origin::Saved(_) => "Changes not saved",
             Origin::Offered { .. } => "Proposed by Harness Architect",
-            Origin::Approved { .. } => "Approved",
+            Origin::Approved => "Approved",
         }
     }
 
@@ -2144,10 +2146,8 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r += 1;
     let second = pen.second();
     let said = match &page.origin {
-        Origin::Approved { revision } => format!(
-            "Approved at revision {}. Change it in Manage harness.",
-            &revision[..revision.len().min(12)]
-        ),
+        // Its revision's hash told the person nothing (13 December 2026).
+        Origin::Approved => "Approved. Change it in Manage harness.".to_string(),
         Origin::Offered { .. } => {
             "Each choice says why. Change any of them; your answer wins.".into()
         }
@@ -2533,12 +2533,16 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let mut r = 2;
     let open = "Open its review";
     let link = pen.ghost_words(open).ceil() as u16 + 1;
-    let revision = &m.revision[..m.revision.len().min(12)];
-    // Narrow, the revision itself is what's kept.
+    // When it was approved, not its revision's hash, which told the person nothing (13
+    // December 2026); the review behind the link has it. Narrow, the date is what's kept.
+    let approved = m.approved_at.map_or_else(
+        || "approved".to_string(),
+        |at| format!("approved {}", when(at)),
+    );
     let said = if right - x < NARROW {
-        format!("Revision {revision}")
+        sentence(&approved)
     } else {
-        format!("{} · approved at revision {revision}", m.workflow)
+        format!("{} · {approved}", m.workflow)
     };
     pen.words(
         (x, r),
@@ -2672,7 +2676,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         let (words, colour) = match a.available {
             Some(true) => ("available", green),
             Some(false) => ("unavailable", pen.theme.error),
-            None => ("not reported", quiet),
+            None => ("availability unknown", quiet),
         };
         let start = status.max(cell + 1);
         let from = (f32::from(start), start);
@@ -2730,8 +2734,8 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         );
     }
     r = at + 1;
-    let at = label(pen, (x, r), "Accepted", stacked);
-    let words = format!("{} of {} pinned to-dos", m.accepted, m.pinned);
+    let at = label(pen, (x, r), "Done", stacked);
+    let words = format!("{} of {}", m.accepted, m.pinned);
     pen.words((value, at), &words, (fg, false, 100), right);
     r = at + 1;
     let at = label(pen, (x, r), "Cost", stacked);
@@ -3138,12 +3142,12 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             };
             let hands = if worker == leader {
                 format!(
-                    "{} takes it from its harness inbox and is told to start.",
+                    "{} is told to start on it.",
                     sentence(lead_tab)
                 )
             } else {
                 format!(
-                    "{} hands it on and {work_tab} takes it from its inbox.",
+                    "{} hands it on to {work_tab}, told to start on it.",
                     sentence(lead_tab)
                 )
             };

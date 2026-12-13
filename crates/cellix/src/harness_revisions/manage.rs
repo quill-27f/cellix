@@ -104,6 +104,13 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         suggestions,
         work: work(root, &history, &id),
         out: out(root, &history),
+        // When it was approved, as near as the record says: its first coordination, made as
+        // approval records who leads. A revision hash told the person nothing (13 December 2026).
+        approved_at: (history.coordination.iter())
+            .map(|receipt| receipt.recorded_request())
+            .filter(|(request, _)| request.approved_revision == id)
+            .map(|(_, at)| at)
+            .min(),
     })
 }
 

@@ -35,9 +35,7 @@ impl App {
                 #[cfg(not(unix))]
                 let approved: Option<String> = None;
                 match approved {
-                    Some(revision) => {
-                        SetupPage::reviewing(&root, saved, Origin::Approved { revision })
-                    }
+                    Some(_) => SetupPage::reviewing(&root, saved, Origin::Approved),
                     None => {
                         let shown = setup::copy(&saved);
                         SetupPage::reviewing(&root, shown, Origin::Saved(saved))
@@ -1447,7 +1445,7 @@ impl App {
                     format!("Saved the changes to {FILE_NAME}.")
                 }
             }
-            Origin::Approved { .. } => return Ok(String::new()),
+            Origin::Approved => return Ok(String::new()),
         };
         page.origin = Origin::Saved(setup::copy(proposal));
         Ok(said)
@@ -1494,9 +1492,7 @@ impl App {
                     .find(|p| installed.iter().any(|i| i == p))
                     .map(str::to_string)
             });
-            page.origin = Origin::Approved {
-                revision: revision.clone(),
-            };
+            page.origin = Origin::Approved;
             page.focus = None;
             let mut said = format!("Approved. Compass tracks {}.", page.name);
             // Its roles, as every approval writes them: what's there already is kept.
