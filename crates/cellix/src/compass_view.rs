@@ -9,6 +9,7 @@
 //! rule and the marks are painted shapes in the same places.
 
 mod brief;
+mod standing;
 use brief::project_brief;
 
 use std::collections::HashMap;
@@ -3453,6 +3454,8 @@ fn research(
     if !research.out_of_date.is_empty() {
         r += 1;
     }
+    r = standing::scoreboard(pen, research, (x, r, right));
+    r += 1;
     r = results_table(pen, page, project, research, (x, r, right));
     r += 1;
     r = paper_sections(pen, research, (x, r, right));

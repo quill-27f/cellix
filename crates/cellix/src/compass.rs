@@ -133,7 +133,7 @@ pub fn catch_up_prompt(since: Option<&str>) -> String {
     let guide = guide();
     let steps = guide.find(CATCH_UP_HEADING).map_or("", |start| {
         let rest = &guide[start + CATCH_UP_HEADING.len()..];
-        let end = rest.find("\n## ").unwrap_or(rest.len());
+        let end = section_end(rest);
         let rest = &rest[..end];
         // From its first step: what leads up to them is said for the skill's reader.
         rest[rest.find("1. ").unwrap_or(0)..].trim()
@@ -154,6 +154,15 @@ pub fn catch_up_prompt(since: Option<&str>) -> String {
     }
     prompt.push('\n');
     prompt
+}
+
+/// Where a section of the skill ends: at the next heading of its level or above.
+fn section_end(rest: &str) -> usize {
+    [rest.find("\n## "), rest.find("\n### ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len())
 }
 
 /// Now, in milliseconds since the epoch, as the read model's times are.

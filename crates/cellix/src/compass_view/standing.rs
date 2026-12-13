@@ -1,0 +1,264 @@
+//! Where a research project stands against what it planned and what it competes with: the
+//! scoreboard (best so far against the target, the best published result and production),
+//! whether the results would carry a paper, what the literature scout suggests trying next,
+//! and the ledger of ideas tried. All of it is worked out in `compass::scoreboard` from the
+//! project's files; this only lays it out.
+use super::*;
+use cellix_review::compass::scoreboard::{Bar, ScoreRow, number};
+
+/// A value column on the scoreboard, in cells.
+const COLUMN: u16 = 17;
+/// The bars, in the order the columns stand.
+const BARS: [(&str, Option<Bar>); 4] = [
+    ("Best so far", None),
+    ("Target", Some(Bar::Target)),
+    ("Best published", Some(Bar::Published)),
+    ("Production", Some(Bar::Production)),
+];
+/// After this many days without a look, the published rows may be behind the field.
+const STALE_DAYS: u64 = 60;
+
+/// The runs' numbers in order as a line of bars, the latest last.
+fn sparkline(values: &[f64], lower_better: bool) -> String {
+    const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let (lo, hi) = values
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+    values
+        .iter()
+        .map(|v| {
+            let share = if hi > lo { (v - lo) / (hi - lo) } else { 0.5 };
+            // Up is better, whichever way the metric goes.
+            let share = if lower_better { 1.0 - share } else { share };
+            BLOCKS[((share * 7.0).round() as usize).min(7)]
+        })
+        .collect()
+}
+
+fn signed(value: f64) -> String {
+    if value >= 0.0 {
+        format!("+{}", number(value))
+    } else {
+        format!("−{}", number(-value))
+    }
+}
+
+/// A line that says something's wrong with the numbers, after the attention dot.
+fn warn(pen: &mut Pen, (x, r, right): (u16, u16, u16), said: &str) -> u16 {
+    let theme = pen.theme;
+    if let Some(y) = pen.y(r) {
+        let style = pen.style(theme.attention, false);
+        if let Some(grid) = pen.grid.as_deref_mut() {
+            grid.dot(
+                f32::from(x) - 0.1,
+                y,
+                crate::measures::WAIT_SPIN,
+                theme.attention,
+                style,
+            );
+        }
+    }
+    pen.para((x + 2, r), said, (theme.attention, NOTE), right)
+}
+
+/// The scoreboard: a row of numbers for each metric, dataset and protocol, the gap to each
+/// bar under it, and what it comes to in a sentence.
+pub(super) fn scoreboard(
+    pen: &mut Pen,
+    research: &Research,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let text = theme.text.fg;
+    let board = &research.scoreboard;
+    let reading = right.min(x + READING);
+    let mut r = r;
+    pen.words((x, r), "Scoreboard", (text, true, 100), right);
+    r += 1;
+    if board.rows.is_empty() {
+        // One paragraph: why there's nothing, and what would make a row.
+        let mut said = String::from("Nothing to compare yet.");
+        for note in &board.notes {
+            said.push(' ');
+            said.push_str(note);
+        }
+        said.push_str(
+            " A run and a reference row stand side by side when they name the same dataset \
+             and evaluation_protocol.",
+        );
+        r += pen.para((x, r), &said, (quiet, NOTE), reading);
+        return r;
+    }
+    let labels: Vec<String> = board
+        .rows
+        .iter()
+        .map(|row| {
+            let arrow = if row.lower_is_better { " ↓" } else { "" };
+            format!("{}{arrow} · {} · {}", row.metric, row.dataset, row.protocol)
+        })
+        .collect();
+    let longest = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16;
+    let room = right.saturating_sub(x);
+    let label_w = (longest + 3).clamp(20, 44);
+    // Where the page is too narrow for the label beside the numbers, it goes over them.
+    let stacked = room < label_w + 4 * COLUMN;
+    let first = if stacked { x } else { x + label_w };
+    let columns: Vec<u16> = (0..4).map(|i| first + i * COLUMN).collect();
+    // The columns' names, once.
+    for (i, (name, _)) in BARS.iter().enumerate() {
+        pen.words((columns[i], r), name, (quiet, true, 85), right);
+    }
+    pen.rule((x, r), right, 1.0);
+    r += 1;
+    for (n, (row, label)) in board.rows.iter().zip(&labels).enumerate() {
+        // Each metric's block apart from the one above by a rule through the row between.
+        if n > 0 {
+            pen.rule((x, r), right, 0.5);
+        }
+        r += 1;
+        pen.words(
+            (x, r),
+            label,
+            (text, true, 100),
+            if stacked { right } else { first - 2 },
+        );
+        if stacked {
+            r += 1;
+        }
+        let marks = [
+            row.best.as_ref().map(|m| (m.value, m.name.clone())),
+            row.target.as_ref().map(|t| {
+                let from = t
+                    .against
+                    .as_ref()
+                    .map_or_else(|| "Planned".to_string(), |a| format!("Set from {a}"));
+                (t.value, from)
+            }),
+            row.published.as_ref().map(|m| (m.value, m.name.clone())),
+            row.production.as_ref().map(|m| (m.value, m.name.clone())),
+        ];
+        for (i, mark) in marks.iter().enumerate() {
+            let end = (columns[i] + COLUMN - 2).min(right);
+            match mark {
+                Some((value, name)) => {
+                    pen.words((columns[i], r), &number(*value), (text, i == 0, 100), end);
+                    if !name.is_empty() {
+                        pen.words((columns[i], r + 1), name, (quiet, false, NOTE), end);
+                    }
+                }
+                None => {
+                    pen.words((columns[i], r), "—", (quiet, false, 100), end);
+                }
+            }
+            // The gap from the best so far to this bar.
+            if let Some(bar) = BARS[i].1
+                && let Some(verdict) = row.verdict(bar)
+            {
+                let (said, color) = if verdict.beats {
+                    (format!("✓ {}", signed(verdict.ahead)), theme.git_added)
+                } else {
+                    (format!("✗ {}", signed(verdict.ahead)), theme.attention)
+                };
+                pen.words((columns[i], r + 2), &said, (color, false, NOTE), end);
+            }
+        }
+        if !stacked && row.trend.len() > 1 {
+            let line = sparkline(&row.trend, row.lower_is_better);
+            pen.words(
+                (x, r + 1),
+                &format!("Runs {line}"),
+                (quiet, false, NOTE),
+                first - 2,
+            );
+        }
+        r += 3;
+        r = takeaway(pen, research, row, (x, r, reading));
+    }
+    r += 1;
+    for note in &board.notes {
+        r += pen.para((x, r), note, (quiet, NOTE), reading);
+    }
+    // A leaderboard read long ago may be behind the field.
+    let now = crate::compass::now_ms();
+    let has_published = research
+        .reference
+        .iter()
+        .any(|r| r.kind == cellix_review::compass::scoreboard::ReferenceKind::Published);
+    match board.checked {
+        Some(at) if now.saturating_sub(at) > STALE_DAYS * DAY => {
+            r += warn(
+                pen,
+                (x, r, reading),
+                &format!(
+                    "The published rows were last checked {} days ago: newer results may have \
+                     raised the bar. Scout the literature reads what came since.",
+                    now.saturating_sub(at) / DAY
+                ),
+            );
+        }
+        None if has_published => {
+            r += pen.para(
+                (x, r),
+                "The published rows haven't been checked against newer papers. Scout the \
+                 literature does that.",
+                (quiet, NOTE),
+                reading,
+            );
+        }
+        _ => {}
+    }
+    r
+}
+
+/// Under a scoreboard row: whether it's better than production, said first; a bar that
+/// moved; and a run still going.
+fn takeaway(
+    pen: &mut Pen,
+    _research: &Research,
+    row: &ScoreRow,
+    (x, r, right): (u16, u16, u16),
+) -> u16 {
+    let theme = pen.theme;
+    let quiet = theme.secondary_words();
+    let mut r = r;
+    let lead = row
+        .verdict(Bar::Production)
+        .or(row.verdict(Bar::Published))
+        .or(row.verdict(Bar::Target));
+    if let Some(verdict) = lead {
+        // The mark says which way it went; the sentence is read in the text's colour.
+        let (mark, color) = if verdict.beats {
+            ("✓", theme.git_added)
+        } else {
+            ("✗", theme.attention)
+        };
+        pen.words((x, r), mark, (color, true, NOTE), x + 2);
+        r += pen.para((x + 2, r), &verdict.said, (theme.text.fg, NOTE), right);
+    } else if row.best.is_none() {
+        r += pen.para(
+            (x + 2, r),
+            &format!("No finished run of yours on {} yet.", row.dataset),
+            (quiet, NOTE),
+            right,
+        );
+    }
+    if let Some(moved) = &row.bar_moved {
+        r += warn(pen, (x, r, right), moved);
+    }
+    if let Some(live) = &row.live {
+        r += pen.para(
+            (x + 2, r),
+            &format!(
+                "Running now: {} at {} so far, not final.",
+                live.name,
+                number(live.value)
+            ),
+            (theme.keyword, NOTE),
+            right,
+        );
+    }
+    r
+}

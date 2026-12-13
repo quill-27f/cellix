@@ -8304,3 +8304,20 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+## Research scoreboard: target, published, production, and a bar that moved
+
+To-dos #50, #51 and #54, for "are we able to beat them". `compass::scoreboard` (new) reads
+`runs/targets.json` and sets, per metric, dataset and protocol, the best finished run of the
+project's own against the target, the best published row and production, with the gap to each,
+the runs' trend, and a run still going as live, never the best. Production is a reference row
+of its own kind (`"kind": "production"`), or a run measured here (`"role": "production"`), and
+the row's first sentence says whether the best run beats it. A newer paper past the row the
+target was set against, or added since the target or the best run, flags "The bar moved" in the
+attention colour; a scout check over 60 days old says the rows may be behind. Rows without a
+dataset and protocol are left out and counted. The model for the paper check, the scout's
+suggestions and the ledger lands here too (pure functions over the files, unit-tested), shown
+by the commits after. Tests: the Research view's scoreboard, production's verdict both ways,
+the bar moved and the stale check, and the model's own. Tour scenes 300 and 302 are new.
+Unverified: a real project with many datasets (the board keeps twelve rows). Next: the paper
+check.

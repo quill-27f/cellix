@@ -160,6 +160,19 @@ paper's Table 1, the manuscript's sections and its figures. Each run writes its 
   wherever it's the same) and `"primary_metric"` (the metric that decides). A reference row
   carries the `dataset` and `evaluation_protocol` it was measured under. Only rows with the
   same dataset and protocol are compared; set these only where the files or logs say so.
+- The scoreboard sets the best finished run against what was planned, the best published
+  row and production. What each metric should reach goes in `runs/targets.json`, set by the
+  person or from their plan, never made up:
+  `{"seeds": 3, "datasets": 2, "targets": [{"metric": "NDCG@10", "dataset": "Beauty",
+  "protocol": "leave-one-out", "value": 0.040, "against": "TIGER", "primary": true,
+  "set": "2026-11-01", "why": "Past TIGER by a clear margin"}]}`. `against` names the
+  published row the target was set from; `seeds` and `datasets` are what the paper check
+  asks for.
+- The system now serving is a reference row of its own kind, with where its number was
+  read: `{"name": "Serving ranker", "kind": "production", "source": "Serving dashboard",
+  "date": "2026-12-01", "dataset": "Beauty", "evaluation_protocol": "leave-one-out",
+  "metrics": {"NDCG@10": 0.035}}`. A run of the serving system measured here is
+  `"role": "production"` in its results file, and stands before the reported row.
 - When the manuscript in `paper/` no longer matches the work, say so, naming the section:
   `cellix compass note --kind paper "Method still says IDs have four numbers"`.
 

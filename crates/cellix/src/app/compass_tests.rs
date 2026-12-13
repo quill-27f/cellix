@@ -4235,3 +4235,6 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
     assert_eq!(spaces.list.len(), 1);
     assert!(spaces.app().compass_page.is_some());
 }
+
+#[cfg(test)]
+mod standing;

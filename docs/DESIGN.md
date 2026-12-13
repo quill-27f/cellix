@@ -4315,6 +4315,38 @@ An agent in a research project is told at SessionStart, after the Compass paragr
 of a run's results file and of the published rows, and to say with `--kind paper` which
 section no longer matches the work; the skill has the same with an example.
 
+### Where research stands: can we beat them
+
+Asked for on 13 December 2026: "what are the latest numbers we planned against the baseline,
+are we able to beat them, do we have paper-worthy results, or better numbers against the prod
+baseline, with clear suggestions like try this from paper X to beat X, Y, Z". All of it is
+worked out in `compass::scoreboard` from the project's files, on Compass's thread, and carried
+by `cellix compass --json`; nothing is guessed, and a comparison is only ever between rows
+naming the same `dataset` and `evaluation_protocol`. Rows that don't are left out, and a note
+says how many.
+
+- **Targets.** `runs/targets.json`: `{seeds, datasets, targets: [{metric, dataset, protocol,
+  value, against?, primary?, set?, why}]}`, or the bare list. `against` names the published
+  row the target was set from; `seeds` (3) and `datasets` (2) are what the paper check asks.
+- **Production** is a reference row of its own kind (`"kind": "production"`, or
+  `"production": true`), apart from published rows; a run of the serving system measured here
+  (`"role": "production"`) stands before the reported row, said "Production, measured here".
+  Reference rows also take `date` (or `year`), `added` (when the scout or a person added it)
+  and `link`.
+- **The scoreboard**, a row per metric, dataset and protocol: each target's first, then each
+  run's primary metric, then each metric a finished run of the project's own shares with a
+  reference row (twelve at most). Each row has the best finished run of the project's own
+  (not baselines, production or ablations), a run still going as *live* (never the best), the
+  target, the best published row with a source, production, the finished runs' numbers in
+  order (the trend), and a verdict against each bar: beats it or not, by how much, in a
+  sentence. Under the row, the production verdict is said first, the "better than
+  production" answer.
+- **The bar moved.** Where the target names the row it was set against and a better published
+  row is there now, or (without one) a published row added after the target was set, or after
+  the best run finished, is above everything that was there before, the row says so in the
+  attention colour: a win isn't claimed against an old table. The scout's `checked` date over
+  60 days old says the published rows may be behind the field.
+
 ### The plan then and now
 
 `drift(&project, since) -> Option<Drift>` compares the project's plan file, the first of
@@ -4435,7 +4467,12 @@ on its tab close it, as Settings'.
   it looks for.
 - Research, a fourth view a research project's page has and a product's never does, with its
   row under This project in the sidebar ("2 of 3 runs"), as board 6 has it. First whatever says
-  the paper is behind the work, in the attention colour. Then Table 1, as a paper's: a header
+  the paper is behind the work, in the attention colour. Then where the research stands
+  (above): the Scoreboard, a row of numbers under the bars' names with the gap to each under
+  it (✓ in green, ✗ in the attention colour) and the runs' trend as a line of bars; Paper-
+  worthy?, its verdict and each point with its mark; Try next, the scout's suggestions each
+  with Plan a run, and Scout the literature (Scout again) at the heading's right; and Ideas
+  tried, each idea's outcome as a chip. Then Table 1, as a paper's: a header
   of the model, a column for each metric that fits (the reference file's order first; a lower-
   is-better one marked ↓; those that don't fit are named in the last column's header and shown
   in the detail) and where each row is from, under a line; the published rows, under "From the
