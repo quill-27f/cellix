@@ -25,6 +25,11 @@
 #   harness/x bump <version>   set the version everywhere; pushed to main, it releases itself
 #   harness/x notes <version>  the release notes CHANGELOG.md gives for a version
 #   harness/x reserve-name     publish the crates.io placeholder (needs cargo login)
+#   harness/x hand [check...]  the checks a person made by hand, on real Ghostty and the packaged
+#                              Desktop (HAND_DESKTOP, else /Applications/Cellix.app) with the
+#                              CLI built here (HAND_CELLIX for another): windows open and take
+#                              focus, so only when asked, before a release; target/hand has
+#                              the report and pictures
 #   harness/x linux-keep       Keep Running on Linux under a real systemd: SSH logins and logouts
 #                              in an OrbStack machine, after building the Linux CLI in Docker
 set -u
@@ -164,6 +169,14 @@ case $task in
     [ -f "$log" ] && { echo "recent guarded jobs:"; tail -3 "$log"; } ;;
   bump) python3 -I harness/bump.py "$@" ;;
   notes) python3 -I harness/notes.py "$@" ;;
+  hand)
+    cli=${HAND_CELLIX:-}
+    if [ -z "$cli" ]; then
+      guard build cargo build -q -p cellix || exit $?
+      cli=$root/target/debug/cellix
+    fi
+    harness/guard.sh --gpu --label hand --timeout 1500 -- python3 -I harness/live/hand.py \
+      "$cli" "${HAND_DESKTOP:-/Applications/Cellix.app}" "$root/target/hand" "$@" ;;
   linux-keep)
     guard linux-build harness/linux/build.sh || exit $?
     harness/linux/keep.sh "$@" ;;

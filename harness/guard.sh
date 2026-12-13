@@ -188,7 +188,20 @@ stop_tree() {
 peak=0
 jobs=0
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
-trap 'rm -rf "$lock"' EXIT
+gpu_lock=""
+trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
+# One job with windows at a time, whatever the slots: GPU memory is the machine's, so a second
+# one's windows counted against the first's budget and stopped it (137), and both take focus.
+if [ "$gpu" = 1 ]; then
+  until mkdir "$state/gpu.lock" 2>/dev/null; do
+    holder=$(cat "$state/gpu.lock/pid" 2>/dev/null)
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/gpu.lock"; continue; fi
+    [ "$SECONDS" -lt "$wait_s" ] || { echo "guard: another job held the windows for ${wait_s}s" >&2; exit 75; }
+    sleep 2
+  done
+  gpu_lock=$state/gpu.lock
+  echo $$ > "$gpu_lock/pid"
+fi
 trap '[ -n "${child:-}" ] && stop_tree; exit 130' INT TERM
 admit || { record "$1" 75 "not admitted"; exit 75; }
 load_start=$(load1)

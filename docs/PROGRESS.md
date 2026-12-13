@@ -8394,3 +8394,42 @@ didn't answer. … (Cellix 0.35.1: The broker reply is unconfirmed. …)", or ju
 `a_failed_start_keeps_its_own_words_and_the_version_for_a_report`. Unverified: the remote
 machine itself, and an SSH logout on a distribution other than Debian 12. Next: match the
 error to `explain` when a report carries it.
+
+## 2026-12-14 · The hand checks, run by the harness
+
+Nearly every entry ended "Unverified: a real Ghostty / the packaged Desktop". `harness/x hand
+[check…]` now makes those checks on the real apps, before a release and only when asked: it
+opens windows, which take focus. `harness/live/hand.py` drives them with
+`harness/live/drive.swift` (built on first use): the accessibility tree to find and press what
+a window says, keys posted to the app's own process, held mouse drags, the Dock's Quit, window
+pictures. macOS lets only a process the person trusts do that, so when the one running isn't
+(an agent's shell isn't), it runs itself again in a Ghostty window of its own, which is where
+the person gave Ghostty Accessibility and Screen Recording, and reports from there. Every
+check has a project, home, cache and TMPDIR of its own under /tmp; nothing of the person's is
+read or changed.
+
+- `ghostty-force-quit`: Cellix in a Ghostty started as the Dock starts one, a program held in
+  its side pane by `cellix agent run`, Ghostty SIGKILLed: the program lives, and a fresh
+  Cellix on the folder shows it. Passed.
+- `ghostty-quit`: the same through Cmd+Q, which takes the app's whole process family. Passed.
+- `browser-socket`: two Ghostty windows on one folder; the newer quits by Cmd+Q and the older
+  answers terminal-browser's `hello` again, 1.8 s later. Passed.
+- `desktop-keep-running`: the packaged Desktop with a workspace of the check's own; Cmd+Q
+  asks, Keep Running leaves the program running and `kept` in desktop.json, the next launch
+  reattaches it, Stop and Quit ends it.
+- `desktop-drag`: two workspaces split; a held drag of the divider must leave it where the
+  pointer let go.
+
+The two Desktop checks said NOT RUN: the screen was locked through this session, so no app's
+windows could be seen or pressed (the check says so rather than fail). They are written to
+the code's accessibility labels ("Keep Running", "Stop and Quit", "Toggle split", the
+bookmark's name) and are unverified until run at an unlocked screen. A first version posted
+Cmd+Q to whatever app was in front, which macOS doesn't let a background process change, so
+keys now go to the app's own process.
+
+The guard now runs one `--gpu` job at a time across slots: GPU memory is the machine's, and
+a second job's windows had counted against the first's budget and stopped it (137). Its GPU
+reading is still system-wide, so other work's windows can stop a hand run; the run in Ghostty
+reports to `target/hand/report.txt` even then. Notices are pictured by Desktop's scenes (next
+entry). Unverified: both Desktop checks, and a CI runner with a screen (none here). Next: run
+`harness/x hand` at an unlocked screen before the next release.

@@ -61,6 +61,12 @@ wrapper built everywhere, `#[cfg_attr(not(target_os = "macos"), ignore = "why")]
 calls the body under `#[cfg(target_os = "macos")]`. `every_feature_test_is_built_on_linux_and_macos`
 fails on one that isn't.
 
+**Before a release, run the hand checks.** `harness/x hand` drives a real Ghostty and the
+packaged Desktop through what a person checked by hand: Force Quit and Cmd+Q with an agent
+running, the terminal-browser socket with two windows, Desktop's Keep Running and reopening,
+and a divider drag. It opens windows, so it runs only when asked, needs the screen unlocked,
+and writes `target/hand/report.txt`.
+
 **Every feature must work on the cell tier.** All UI draws to the `Grid`. Backends only
 present it, so a feature never talks to a backend directly.
 
