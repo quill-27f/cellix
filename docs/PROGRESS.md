@@ -8304,3 +8304,38 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+### 2026-12-13 · To assign in the order work was made, and Assign's answer where it was pressed
+
+The person, in adpilot: the lead pinned #1 (merge M8.6) and #2 (build M8.7, which
+needs #1), said "Assign #1 first", and Assign "did nothing". The harness record
+shows #2 bound to the lead three minutes after that answer, and #1 never bound.
+To assign listed pins in their id order (`History::pins` is a BTreeMap), so #2's
+id, `2e550b04f0`, stood above #1's, `ff6f8ec83c0`, and the top row gave out #2,
+which the lead wouldn't start before #1. #1 then couldn't go out beside it: the
+revision allows one at a time, the scheduler refused with "project native
+concurrency conflict", and that was said in red at the page's top while the press
+was at To assign. To assign now lists work by the to-do's number and shows it
+("#1 Merge…"); what an Assign came to, given out or refused, is said under its
+rows and the question in the foot goes, scrolled into view (the PTY test's short
+window first showed the press doing nothing at all: the note was laid below the
+last row shown); and a refusal for work already out names
+it and says to tell the lead in its tab instead ("Not assigned: #1 “…” is out,
+and this harness takes no more at once.").
+
+And the given-out work has to start: the person said assigning a to-do must have
+the session start on it right away. Assign types a note into the lead's tab, but
+a message waits while the person types in that tab (in the screenshot they were
+writing to the lead), and one still waiting after 120 s was dropped with nobody
+told. The note now says to start on it now, waits up to ten minutes, and its
+answer is heard: under To assign, "Told harness-lead-… to start on it.", or that
+telling it didn't reach it, why, and to tell it in its tab to run `cellix harness
+native inbox`. Tests:
+`to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to`
+(App, with adpilot's ids); the PTY
+`a_pinned_to_do_is_given_to_the_lead_from_manage_harness` now sees the lead told
+to start and the page say so, then pins a second to-do and sees the refusal; tour
+scene 297 shows the note. In adpilot, `cellix harness native reconcile
+2e550b04f0 "assigned before #1"` lets #2 go. Unverified: the tell that doesn't
+reach the tab (no test types into the tab for ten minutes), and Desktop's pixel
+view of the note.

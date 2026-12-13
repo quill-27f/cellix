@@ -75,7 +75,7 @@ pub enum State {
 }
 
 impl State {
-    fn active(self) -> bool {
+    pub(crate) fn active(self) -> bool {
         !matches!(self, Self::Reported | Self::Released)
     }
 }

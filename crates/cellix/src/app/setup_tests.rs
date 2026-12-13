@@ -1123,6 +1123,108 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     );
 }
 
+/// To assign lists the pinned work in the order it was made, each with its number, as the lead
+/// names it, and says what Assign came to under its rows, where it was pressed. The person, 13
+/// December 2026: the lead made #1 and #2, said "Assign #1 first", and the top row's Assign…
+/// gave out #2, which waits on #1: the pins are kept by id, and #2's sorted first. #1 then
+/// couldn't go out beside it, said only at the page's top. Assign read as doing nothing. The
+/// to-dos here have that project's ids.
+#[cfg(unix)]
+#[test]
+fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    for (id, text) in [
+        ("ff6f8ec83c0", "Merge the finished milestone"),
+        ("2e550b04f0", "Build the next milestone"),
+    ] {
+        let new = cellix_review::todos::New {
+            text,
+            owner: "Claude Code",
+            source: "agent:Claude Code",
+            parent: None,
+            active: "",
+            description: "",
+            comment: None,
+            priority: Default::default(),
+        };
+        cellix_review::todos::add_as(&root, id, new).unwrap();
+        crate::harness_revisions::pin(&root, id, &revision).unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let grid = screen(&app);
+    let (_, first) = place(&grid, "#1 Merge the finished milestone");
+    let (_, second) = place(&grid, "#2 Build the next milestone");
+    assert_eq!(second, first + 1, "in the order made:\n{}", grid.text());
+    let (x, y) = on_row(&grid, "#1 Merge", "[Assign…]");
+    // Nobody leads yet: said under the rows, not at the page's top.
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let (_, said) = place(&grid, "Open the lead from Team first");
+    assert!(said > second, "under To assign's rows:\n{}", grid.text());
+    assert!(app.setup_page.as_ref().unwrap().note.is_none());
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "☐ Tester");
+    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    click(&mut app, (x + 1, y));
+    press(&mut app, "[Open 1 session]");
+    let name = app.dock.sessions[0].called().unwrap().to_string();
+    // The top row's Assign… asks about #1, the work it stands beside.
+    let (x, y) = on_row(&screen(&app), "#1 Merge", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    let text = screen(&app).text();
+    assert!(
+        text.contains(&format!(
+            "Give “Merge the finished milestone” to the lead, {name}?"
+        )),
+        "{text}"
+    );
+    // Refused (the stand-in isn't a session the broker holds): the question goes, and why is
+    // said under the rows, as a problem.
+    press(&mut app, "[Assign]");
+    let page = app.setup_page.as_ref().unwrap();
+    assert!(page.ask.is_none(), "the question went");
+    let (said, problem) = page.work_note.clone().unwrap();
+    assert!(problem && said.starts_with("Not assigned"), "{said}");
+    let grid = screen(&app);
+    let (_, second) = place(&grid, "#2 Build the next milestone");
+    let (_, said) = place(&grid, "Not assigned");
+    assert!(said > second, "under To assign's rows:\n{}", grid.text());
+    assert!(!grid.text().contains("Give “"), "{}", grid.text());
+}
+
 #[cfg(unix)]
 #[test]
 fn manage_changes_the_agents_role_marks_and_next_launch_only() {

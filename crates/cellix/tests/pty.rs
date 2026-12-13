@@ -8888,7 +8888,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     let until = Instant::now() + WAIT;
     loop {
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
-        if text.contains("“Calibrate the scale” is assigned to you in the harness")
+        if text.contains("“Calibrate the scale” is assigned to you in the harness: start on it now")
             && text.contains("cellix harness native inbox")
         {
             break;
@@ -8896,6 +8896,30 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         assert!(Instant::now() < until, "the lead wasn't told: {text:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // And the page says it was told, under To assign: a tell that never reached the tab was
+    // dropped unseen, and the work sat in the inbox (13 December 2026).
+    screen.wait_for("Told");
+    // A second to-do can't go out to the same session beside the first, which this harness
+    // allows one at a time: said under To assign in plain words, naming what's out and what
+    // to do instead (the scheduler's "native concurrency limit" at the page's top read as
+    // Assign doing nothing, 13 December 2026).
+    let added = Command::new(bin)
+        .args(["todo", "add", "Weigh the sample"])
+        .envs(env)
+        .env("CELLIX_AGENT", "Claude Code")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(added.status.success());
+    let number = String::from_utf8_lossy(&added.stdout).trim().to_string();
+    json(&["pin", &number, &revision]);
+    screen.wait_for(&format!("#{number} Weigh the sample"));
+    click_on(&mut screen, "[Assign…]");
+    screen.wait_for("Give “Weigh the sample” to the lead");
+    click_on(&mut screen, "[Assign]");
+    // Scrolled into view under the rows, in this short window too.
+    screen.wait_for("Not assigned: #1 “Calibrate the scale” is out");
+    screen.wait_for("takes no more at once");
 }
 
 /// Team's Open with the lead ticked starts the lead first. Here Claude Code isn't signed in
@@ -9146,7 +9170,8 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
     assert_eq!(json(&["native", "show", &implement])["state"], "reported");
 
     // The review is ready, and goes to the reviewer through the lead.
-    click_in_row(&mut screen, "Review the calibration", "[Assign…]");
+    // Its number before it leaves the title cut short at this width.
+    click_in_row(&mut screen, "#3 Review the calib", "[Assign…]");
     screen.wait_for("[Assign]");
     click_on(&mut screen, "[Assign]");
     screen.wait_for("Gave “Review the calibration”");

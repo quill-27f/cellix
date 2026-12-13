@@ -203,6 +203,9 @@ pub struct Manage {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Work {
     pub task: String,
+    /// Its number in the workspace's to-dos, `#12`, as the lead names it; None for a pin
+    /// whose to-do isn't in the list.
+    pub number: Option<u64>,
     pub title: String,
     /// The workflow's stage and the role whose it is; None for work the lead does itself.
     pub stage: Option<String>,
@@ -371,6 +374,12 @@ pub struct Page {
     pub after_lead: Vec<TeamRole>,
     /// What Team's last press came to, under its button, where it was pressed.
     pub team_note: Option<(String, bool)>,
+    /// What To assign's last press came to, under its rows, where it was pressed: said at
+    /// the page's top, a refusal went unseen and Assign read as doing nothing (the person, 13
+    /// December 2026).
+    pub work_note: Option<(String, bool)>,
+    /// The lead told of work given out, and its answer to come.
+    pub telling: Option<(String, std::sync::mpsc::Receiver<String>)>,
     /// Manage harness's view of the approved harness.
     pub manage: Option<Manage>,
     /// When Manage harness last read it, to see work the lead pins as it pins it.
@@ -413,6 +422,8 @@ impl Page {
             lead_start: None,
             after_lead: Vec::new(),
             team_note: None,
+            work_note: None,
+            telling: None,
             manage_read: None,
             manage: None,
             ask: None,
@@ -552,6 +563,8 @@ pub struct Laid {
     pub places: Vec<(u16, Hit)>,
     /// The foot's controls, which stay where they are.
     pub foot: Vec<Hit>,
+    /// The rows To assign's note takes on the page, first and last, to scroll it into view.
+    pub noted: Option<(u16, u16)>,
 }
 
 impl Laid {
@@ -605,6 +618,8 @@ struct Pen<'g> {
     top: u16,
     spots: Vec<(Rect, Hit)>,
     places: Vec<(u16, Hit)>,
+    /// The rows To assign's note takes on the page, first and last.
+    noted: Option<(u16, u16)>,
 }
 
 impl Pen<'_> {
@@ -1272,6 +1287,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         top: page.top,
         spots: Vec::new(),
         places: Vec::new(),
+        noted: None,
     };
     let width = match page.step {
         Step::Review | Step::Manage => REVIEW_WIDTH,
@@ -1313,6 +1329,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         shown,
         places: pen.places,
         foot,
+        noted: pen.noted,
     }
 }
 
@@ -2922,6 +2939,11 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
 /// work comes from: the lead finds it. Nothing while work is out. Gives the row after it.
 fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     if m.work.is_empty() {
+        // What the last press came to stays where it was pressed, the work it gave out gone.
+        if page.work_note.is_some() {
+            pen.heading((x, r), "To assign", right);
+            return r + work_note(pen, page, (x, right), r) + 1;
+        }
         // Work pinned and not accepted yet is out with an agent: nothing to say here.
         if m.pinned > m.accepted || m.paused.is_some() {
             return r;
@@ -2984,15 +3006,30 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
                 stop.saturating_sub(who.chars().count() as u16)
             }
         };
-        pen.words(
-            (x, r),
-            &work.title,
-            (fg, false, 100),
-            who_at.saturating_sub(2),
-        );
+        // Its number first, as the lead names it ("#1 first").
+        let title = match work.number {
+            Some(n) => format!("#{n} {}", work.title),
+            None => work.title.clone(),
+        };
+        pen.words((x, r), &title, (fg, false, 100), who_at.saturating_sub(2));
         r += 1;
     }
-    r + 1
+    r + work_note(pen, page, (x, right), r) + 1
+}
+
+/// What To assign's last press came to, a row under its rows: the rows it took.
+fn work_note(pen: &mut Pen, page: &Page, (x, right): (u16, u16), r: u16) -> u16 {
+    let Some((said, problem)) = &page.work_note else {
+        return 0;
+    };
+    let fg = if *problem {
+        pen.theme.error
+    } else {
+        pen.theme.git_added
+    };
+    let rows = pen.para((x, r + 1), said, (fg, NOTE), right);
+    pen.noted = Some((r + 1, r + rows));
+    1 + rows
 }
 
 /// What Manage harness asks before a change: the question, what it does, the words for its

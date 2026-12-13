@@ -129,12 +129,12 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
         let Ok(step) = super::stages::eligible(root, history, task) else {
             continue;
         };
-        let title = (log.items.iter())
-            .find(|item| item.id == *task)
-            .map_or_else(|| pin.outcome.clone(), |item| item.text.clone());
+        let item = log.items.iter().find(|item| item.id == *task);
+        let title = item.map_or_else(|| pin.outcome.clone(), |item| item.text.clone());
         let role = step.as_ref().map(|s| s.role);
         found.push(Work {
             task: task.clone(),
+            number: item.map(|item| item.number),
             title,
             stage: step.as_ref().map(|s| s.stage.to_string()),
             role: role.map(|r| r.id.clone()),
@@ -148,6 +148,9 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
                 .unwrap_or_default(),
         });
     }
+    // In the order they were made, as their numbers say: the pins are kept by id, and the
+    // lead's "#1 first" had To assign's top row be #2 (the person, 13 December 2026).
+    found.sort_by_key(|work| (work.number.is_none(), work.number));
     found
 }
 
@@ -179,8 +182,8 @@ pub fn assign(
         operator_declared_capabilities: declared,
     };
     let grant = scheduler::prepare(root, &work.task, a.clone(), b.clone(), constraints)
-        .map_err(|e| format!("Not assigned: {e}."))?;
-    scheduler::schedule(root, grant, a, b).map_err(|e| format!("Not assigned: {e}."))?;
+        .map_err(|e| not_assigned(root, &e))?;
+    scheduler::schedule(root, grant, a, b).map_err(|e| not_assigned(root, &e))?;
     Ok(if leader.called() == worker.called() {
         format!(
             "Gave “{}” to {}: it's in its harness inbox.",
@@ -195,6 +198,39 @@ pub fn assign(
             leader.called().unwrap_or("the lead")
         )
     })
+}
+
+/// Why work wasn't given out, in the person's words: a harness that takes no more at once
+/// names the work that's out, and that the lead can be told what to do instead. The
+/// scheduler's "project native concurrency limit reached" told the person nothing they could
+/// act on (13 December 2026).
+fn not_assigned(root: &Path, error: &std::io::Error) -> String {
+    let said = error.to_string();
+    if !said.contains("native concurrency") {
+        return format!("Not assigned: {said}.");
+    }
+    let history = History::read(root).ok();
+    let log = super::work_log(root).ok();
+    let out: Vec<String> = (history.iter())
+        .flat_map(|h| h.bindings.iter())
+        .filter(|(_, entries)| entries.last().is_some_and(|b| b.state.active()))
+        .map(|(task, _)| {
+            let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == *task);
+            match item {
+                Some(item) => format!("#{} “{}”", item.number, item.text),
+                None => format!("“{task}”"),
+            }
+        })
+        .collect();
+    let what = if out.is_empty() {
+        "Other work is out".to_string()
+    } else {
+        format!("{} is out", out.join(" and "))
+    };
+    format!(
+        "Not assigned: {what}, and this harness takes no more at once. Tell the lead what to \
+         do in its tab, or assign this once that's done."
+    )
 }
 
 /// Records `ask` with `reason`, against what `manage` read. Says what was done.

@@ -2611,7 +2611,7 @@ def compass_scenes(scratch):
              "263-manage-harness-pause-ask", "264-manage-harness-72", "265-manage-harness-ask-72",
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
-             "296-manage-harness-lead-failed",
+             "296-manage-harness-lead-failed", "297-manage-harness-assigned",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2756,7 +2756,7 @@ def compass_scenes(scratch):
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
-                                              "296-manage-harness-lead-failed"}:
+                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -2872,6 +2872,16 @@ def approved_brief_scene(scratch, brief):
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
+    # Its button pressed: the to-do goes to the lead's stand-in, the question goes, and what it
+    # came to is said under To assign, where it was pressed. The scenes after this one don't
+    # need the to-do.
+    shoot("297-manage-harness-assigned",
+          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
+           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
+           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+           ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          expect="Gave “Reconcile")
     # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
     # doesn't start, and Team says so under its button with what to do; the Tester, ticked
     # beside it, isn't opened without it.

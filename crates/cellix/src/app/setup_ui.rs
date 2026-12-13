@@ -120,6 +120,7 @@ impl App {
         } = &ask
         {
             self.assign_work(work, leader, worker);
+            self.reveal_work_note();
             return;
         }
         #[cfg(unix)]
@@ -183,7 +184,7 @@ impl App {
         if !manage.lead_recorded {
             let said = "Open the lead from Team first: starting it records who leads, who gives the work out.";
             if let Some(page) = &mut self.setup_page {
-                page.note = Some((said.into(), true));
+                page.work_note = Some((said.into(), true));
             }
             return;
         }
@@ -209,7 +210,7 @@ impl App {
             let lead = lead.as_deref().map_or("the lead", setup::agent_name);
             let said = format!("Open the lead first: {lead}, ticked in Team, then Open.");
             if let Some(page) = &mut self.setup_page {
-                page.note = Some((said, true));
+                page.work_note = Some((said, true));
             }
             return;
         };
@@ -241,7 +242,7 @@ impl App {
                         .map_or("its role".into(), crate::roles::title);
                     let said = format!("Open the {role} first, in Team, then assign it.");
                     if let Some(page) = &mut self.setup_page {
-                        page.note = Some((said, true));
+                        page.work_note = Some((said, true));
                     }
                     return;
                 }
@@ -255,9 +256,25 @@ impl App {
                 leader,
                 worker,
             });
-            page.note = None;
+            page.work_note = None;
             page.focus = Some(SetupHit::Confirm);
         }
+    }
+
+    /// Scrolls To assign's note into view, as little as does: below the page's last row in a
+    /// short window, a refusal went unseen and Assign read as doing nothing.
+    fn reveal_work_note(&mut self) {
+        let Some(laid) = self.setup_laid() else {
+            return;
+        };
+        let (Some((from, to)), Some(page)) = (laid.noted, &mut self.setup_page) else {
+            return;
+        };
+        let shown = laid.shown.max(1);
+        if to + 1 > page.top + shown {
+            page.top = (to + 1).saturating_sub(shown).min(from);
+        }
+        page.top = page.top.min(from).min(page_view::most(&laid));
     }
 
     /// Gives the work out with the sessions the foot named, if they're still here; says what
@@ -288,30 +305,39 @@ impl App {
                 }
                 page.ask = None;
                 page.focus = None;
-                page.note = Some((said, false));
+                page.work_note = Some((said, false));
                 self.tell_assigned(&work.title, leader, worker);
             }
-            Err(why) => page.note = Some((why, true)),
+            // The question goes: what it came to is said where it was pressed.
+            Err(why) => {
+                page.ask = None;
+                page.focus = None;
+                page.work_note = Some((why, true));
+            }
         }
     }
 
-    /// Tells the lead's tab that work was given out, as a message from Cellix: it looks at its
-    /// inbox now, rather than the next time it happens to, and hands work for a session of its
-    /// own on to it with word that it's there.
+    /// Tells the lead's tab that work was given out, as a message from Cellix, so it starts on
+    /// it now, rather than the next time it happens to look, and hands work for a session of
+    /// its own on to it with word that it's there. What came of telling it is heard in
+    /// `poll_setup` and said under To assign: a message waits while the person types in that
+    /// tab, and one that waited past its time was dropped unseen, so assigned work sat in an
+    /// inbox nobody looked at (13 December 2026).
     fn tell_assigned(&mut self, title: &str, leader: &str, worker: &str) {
         let text = if leader == worker {
             format!(
-                "“{title}” is assigned to you in the harness. Run `cellix harness native inbox` \
-                 and take it."
+                "“{title}” is assigned to you in the harness: start on it now. Run `cellix \
+                 harness native inbox` and take it, as its next action says."
             )
         } else {
             format!(
-                "“{title}” is assigned in the harness, to {worker} through you. Run `cellix \
-                 harness native inbox` and hand it on as it says, then tell {worker} with \
-                 `cellix agent send {worker} \"Work is in your harness inbox\"`."
+                "“{title}” is assigned in the harness, to {worker} through you: hand it on now. \
+                 Run `cellix harness native inbox` and hand it on as it says, then tell {worker} \
+                 with `cellix agent send {worker} \"Work is in your harness inbox: start on it \
+                 now\"`."
             )
         };
-        let (reply, _) = std::sync::mpsc::channel();
+        let (reply, heard) = std::sync::mpsc::channel();
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
             call: cellix_agent::team::Call::Send {
@@ -319,10 +345,60 @@ impl App {
                 text: cellix_agent::team::note(&text),
                 wait: false,
                 force: false,
-                timeout: 120,
+                // Long enough for the person to finish what they're typing in its tab.
+                timeout: 600,
             },
         };
         self.agent_call(asked, reply);
+        if let Some(page) = &mut self.setup_page {
+            page.telling = Some((leader.to_string(), heard));
+        }
+    }
+
+    /// Hears whether the lead's tab was told of work given out: says so under To assign, or,
+    /// where it wasn't, that the work is in its inbox and to tell it in its tab. True when it
+    /// heard.
+    fn hear_told(&mut self) -> bool {
+        use cellix_agent::team::{Answer, code};
+        let Some(page) = &mut self.setup_page else {
+            return false;
+        };
+        let Some((leader, heard)) = &page.telling else {
+            return false;
+        };
+        let answer = match heard.try_recv() {
+            Ok(line) => serde_json::from_str::<Answer>(&line).unwrap_or_else(|_| Answer {
+                code: code::FAILED,
+                out: serde_json::Value::Null,
+                error: "its answer couldn't be read".into(),
+            }),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Answer {
+                code: code::FAILED,
+                out: serde_json::Value::Null,
+                error: "nothing answered".into(),
+            },
+        };
+        let leader = leader.clone();
+        page.telling = None;
+        let said = page
+            .work_note
+            .take()
+            .map(|(said, _)| said)
+            .unwrap_or_default();
+        page.work_note = Some(if answer.code == code::OK {
+            (format!("{said} Told {leader} to start on it."), false)
+        } else {
+            let why = answer.error.trim().trim_end_matches('.');
+            (
+                format!(
+                    "{said} Telling {leader} didn't reach it ({why}): tell it in its tab to run \
+                     `cellix harness native inbox`."
+                ),
+                true,
+            )
+        });
+        true
     }
 
     /// Reads Manage harness's Team: the approved workflow's roles, the lead first, then the
@@ -1091,7 +1167,10 @@ impl App {
             }
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
-            SetupHit::Assign(task) => self.ask_assign(&task),
+            SetupHit::Assign(task) => {
+                self.ask_assign(&task);
+                self.reveal_work_note();
+            }
             SetupHit::StartOver => self.ask_manage(Ask::StartOver),
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {
@@ -1503,6 +1582,9 @@ impl App {
             return changed;
         };
         if page.step == Step::Manage && self.see_team_running() {
+            changed = true;
+        }
+        if self.hear_told() {
             changed = true;
         }
         #[cfg(unix)]
