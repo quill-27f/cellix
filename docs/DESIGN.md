@@ -4735,7 +4735,11 @@ SHA-256 of the versioned, sorted-key JSON encoding of the workspace identity, pa
 revision and validated proposal. History preserves each approved contract and strategy.
 
 `cellix harness pin TODO REVISION_ID` pins the stable To-do ID, its outcome and its
-description to the current approved revision. Each pin retains the digest and byte length
+description to the current approved revision. `--after TODO`, once for each, records the to-dos it
+waits on (`Pin::waits_on`, the same dependencies a Brief recommendation brings): the
+scheduler gives it out only once each is accepted, and To assign lists it after them, marked
+"after #1", and says what it waits on in place of asking (decided 13 December 2026, to-do
+#62: in adpilot #2 needed #1 only in the lead's words, and went out first). Each pin retains the digest and byte length
 of the journal observed during binding. Replay checks that history still matches and the
 same item survived subsequent removals, list replacements and group clearing. The To-do log owns current
 task state. Repeating the same binding is safe. `harness brief` includes the pinned

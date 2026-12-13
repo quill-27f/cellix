@@ -162,6 +162,16 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
         found.push(Work {
             task: task.clone(),
             number: item.map(|item| item.number),
+            after: (pin.waits_on().iter())
+                .filter(|id| {
+                    !super::outcomes::currently_accepted(root, history, id).unwrap_or(false)
+                })
+                .map(|id| {
+                    (log.items.iter())
+                        .find(|i| i.id == **id)
+                        .map_or_else(|| id.to_string(), |i| format!("#{}", i.number))
+                })
+                .collect(),
             title,
             stage: step.as_ref().map(|s| s.stage.to_string()),
             role: role.map(|r| r.id.clone()),
@@ -176,9 +186,25 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
         });
     }
     // In the order they were made, as their numbers say: the pins are kept by id, and the
-    // lead's "#1 first" had To assign's top row be #2 (the person, 13 December 2026).
+    // lead's "#1 first" had To assign's top row be #2 (the person, 13 December 2026). Then
+    // what waits on another listed here goes after it.
     found.sort_by_key(|work| (work.number.is_none(), work.number));
-    found
+    after_what_it_waits_on(found)
+}
+
+/// `work` with each piece after the listed ones it waits on, otherwise as it was.
+fn after_what_it_waits_on(mut work: Vec<Work>) -> Vec<Work> {
+    let mut ordered: Vec<Work> = Vec::new();
+    while !work.is_empty() {
+        let label = |w: &Work| w.number.map(|n| format!("#{n}"));
+        let pending: Vec<String> = work.iter().filter_map(label).collect();
+        // The first whose waits are all placed, or, in a loop, the first.
+        let at = (work.iter())
+            .position(|w| w.after.iter().all(|a| !pending.contains(a)))
+            .unwrap_or(0);
+        ordered.push(work.remove(at));
+    }
+    ordered
 }
 
 /// Gives `work` out as `cellix harness native schedule` does once it's confirmed: the lead's

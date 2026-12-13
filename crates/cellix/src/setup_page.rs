@@ -211,6 +211,8 @@ pub struct Work {
     /// whose to-do isn't in the list.
     pub number: Option<u64>,
     pub title: String,
+    /// The to-dos it waits on that aren't done yet, by number ("#1"): it can't go out first.
+    pub after: Vec<String>,
     /// The workflow's stage and the role whose it is; None for work the lead does itself.
     pub stage: Option<String>,
     pub role: Option<String>,
@@ -3048,10 +3050,14 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
             }
         };
         // Its number first, as the lead names it ("#1 first").
-        let title = match work.number {
+        let mut title = match work.number {
             Some(n) => format!("#{n} {}", work.title),
             None => work.title.clone(),
         };
+        // What it waits on, so it isn't given out first.
+        if !work.after.is_empty() {
+            title = format!("{title} · after {}", work.after.join(", "));
+        }
         pen.words((x, r), &title, (fg, false, 100), who_at.saturating_sub(2));
         r += 1;
     }

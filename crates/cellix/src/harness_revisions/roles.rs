@@ -229,8 +229,9 @@ fn lead_words(revision: &str) -> String {
          To-dos are optional, for tracking and for the person to assign. To keep one, add it \
          with `cellix todo add \"what\"`, which prints its number, say what done looks like with \
          `cellix todo describe N \"…\"`, and pin it to this harness with \
-         `cellix harness pin N {revision}`; it then shows in Manage harness for the person to \
-         assign. Don't hold back work they asked you for until a to-do is assigned.\n\n"
+         `cellix harness pin N {revision}`, adding `--after M` for each to-do it needs done first; \
+         it then shows in Manage harness for the person to assign, in that order. Don't hold \
+         back work they asked you for until a to-do is assigned.\n\n"
     )
 }
 

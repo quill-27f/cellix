@@ -675,7 +675,14 @@ fn read_work_log(file: File) -> io::Result<WorkLog> {
 }
 
 pub fn pin(root: &Path, key: &str, revision: &str) -> io::Result<String> {
-    pin_work(root, key, revision, None)
+    pin_work(root, key, revision, None, &[])
+}
+
+/// Pins work that waits on other to-dos, by their numbers or ids: it can't be given out until
+/// each is accepted, and To assign says so ("after #1"). In adpilot the lead said #2 needed #1
+/// only in words, and #2 went out first (13 December 2026).
+pub fn pin_after(root: &Path, key: &str, revision: &str, after: &[&str]) -> io::Result<String> {
+    pin_work(root, key, revision, None, after)
 }
 
 /// Attach the exact recommendation the operator requested to its existing To-do.
@@ -687,7 +694,7 @@ pub(crate) fn pin_recommendation(
     recommendation: &cellix_review::compass::brief::Recommendation,
 ) -> io::Result<String> {
     let id = format!("brief-{}", recommendation.id);
-    pin_work(root, &id, revision, Some(recommendation))
+    pin_work(root, &id, revision, Some(recommendation), &[])
 }
 
 fn pin_work(
@@ -695,6 +702,7 @@ fn pin_work(
     key: &str,
     revision: &str,
     recommendation: Option<&cellix_review::compass::brief::Recommendation>,
+    after: &[&str],
 ) -> io::Result<String> {
     if key.trim_start_matches('#').trim().is_empty() {
         return Err(invalid("give a To-do number or ID"));
@@ -702,6 +710,17 @@ fn pin_work(
     let list = work_log(root)?;
     let chosen =
         todos::find(&list.items, key).ok_or_else(|| invalid("no unique matching To-do"))?;
+    let mut waits_on = Vec::new();
+    for key in after {
+        let item = todos::find(&list.items, key)
+            .ok_or_else(|| invalid(format!("no unique To-do matches {key}")))?;
+        if item.id == chosen.id {
+            return Err(invalid("a To-do can't wait on itself"));
+        }
+        if !waits_on.contains(&item.id) {
+            waits_on.push(item.id.clone());
+        }
+    }
     if let Some(rec) = recommendation {
         if chosen.id != key
             || chosen.source != "compass-brief"
@@ -735,9 +754,7 @@ fn pin_work(
         task_criteria: recommendation
             .map(|r| r.acceptance.clone())
             .unwrap_or_default(),
-        task_dependencies: recommendation
-            .map(|r| r.dependencies.clone())
-            .unwrap_or_default(),
+        task_dependencies: recommendation.map_or(waits_on, |r| r.dependencies.clone()),
         journal_bytes: list.bytes.len(),
         journal_sha256: format!("{:x}", Sha256::digest(&list.bytes)),
     };
@@ -815,6 +832,11 @@ pub fn preflight(root: &Path, id: &str) -> io::Result<Preflight> {
 }
 
 impl Pin {
+    /// The to-dos, by id, this work waits on: each accepted before it's given out.
+    pub fn waits_on(&self) -> &[String] {
+        &self.task_dependencies
+    }
+
     /// Who has taken pinned to-do `item` from the harness since it was pinned, where it isn't
     /// `worker`: nobody when its owner is the person, `worker`, or still the one it had when
     /// it was pinned. That one is who made it (`cellix todo add` names the agent that runs

@@ -180,6 +180,21 @@ impl App {
         let Some(work) = manage.work.iter().find(|w| w.task == task).cloned() else {
             return;
         };
+        // Work that waits on another isn't given out before it (in adpilot #2 went out
+        // before the #1 it needed, 13 December 2026).
+        if !work.after.is_empty() {
+            let this = work
+                .number
+                .map_or_else(|| "This".to_string(), |n| format!("#{n}"));
+            let said = format!(
+                "{this} waits on {}, not done yet. Assign that first, or tell the lead in its tab.",
+                work.after.join(" and ")
+            );
+            if let Some(page) = &mut self.setup_page {
+                page.work_note = Some((said, true));
+            }
+            return;
+        }
         if !manage.lead_recorded {
             let said = "Open the lead from Team first: starting it records who leads, who gives the work out.";
             if let Some(page) = &mut self.setup_page {

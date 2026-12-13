@@ -1414,6 +1414,74 @@ fn manage_harness_says_things_in_plain_words() {
     }
 }
 
+/// Work pinned to wait on another to-do (`cellix harness pin N REV --after M`) is listed after
+/// it, says so ("after #2"), and isn't given out first: Assign… says what it waits on instead
+/// of asking (to-do #62; in adpilot #2 went out before the #1 it needed, 13 December 2026).
+#[cfg(unix)]
+#[test]
+fn to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let build =
+        cellix_review::todos::add(&root, "Build the next milestone", "you", "you", None, "")
+            .unwrap();
+    let merge = cellix_review::todos::add(
+        &root,
+        "Merge the finished milestone",
+        "you",
+        "you",
+        None,
+        "",
+    )
+    .unwrap();
+    // #1 needs #2 done first.
+    crate::harness_revisions::pin_after(&root, &build, &revision, &["2"]).unwrap();
+    crate::harness_revisions::pin(&root, &merge, &revision).unwrap();
+    // Waiting on itself, or on a to-do there isn't, is refused.
+    assert!(crate::harness_revisions::pin_after(&root, &merge, &revision, &["2"]).is_err());
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::ManageProjectHarness);
+    let grid = screen(&app);
+    let (_, first) = place(&grid, "#2 Merge the finished milestone");
+    let (_, second) = place(&grid, "#1 Build the next milestone · after #2");
+    assert_eq!(
+        second,
+        first + 1,
+        "after what it waits on:\n{}",
+        grid.text()
+    );
+    let (x, y) = on_row(&grid, "#1 Build", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    let page = app.setup_page.as_ref().unwrap();
+    assert!(page.ask.is_none(), "not asked about");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("#1 waits on #2, not done yet. Assign that first"),
+        "{text}"
+    );
+    // What it waits on goes on as before.
+    let (x, y) = on_row(&screen(&app), "#2 Merge", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Open the lead from Team first"),
+        "{}",
+        screen(&app).text()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn manage_changes_the_agents_role_marks_and_next_launch_only() {

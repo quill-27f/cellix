@@ -403,7 +403,9 @@ and the To-do with its stable ID and current state.
 
 On Unix, `cellix harness approve` reviews the saved proposal and records an immutable local
 revision. Copy its full revision ID to `cellix harness pin '#1' REVISION_ID`. That To-do's
-brief will keep the reviewed contract and strategy across subsequent edits. Inspect the
+brief will keep the reviewed contract and strategy across subsequent edits. Add `--after N`
+for each to-do it needs done first: Manage harness lists it after them, marked "after #N",
+and won't give it out until they're accepted. Inspect the
 history with `cellix harness revisions` or read a full snapshot with `cellix harness revision ID`.
 With the workspace broker running, `cellix harness preflight TODO_ID` reports the execution
 blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation

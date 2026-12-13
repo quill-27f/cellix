@@ -8443,3 +8443,17 @@ hash still shows in the CLI and the Review's own details, where it identifies th
 record. A role file written before is no longer "as approval wrote it", so
 Remove keeps it as the person's (true since the previous change too). Next:
 #62, #71, #75, #61, #58.
+
+### 2026-12-13 · To assign puts work after what it waits on (to-do #62)
+
+In adpilot the lead said #2 needed #1 only in words, and #2 went out first.
+Work can now say what it waits on: `cellix harness pin N REV --after M` records
+each to-do on the pin (the dependencies a Brief recommendation already carried),
+and the scheduler already refuses it until each is accepted. To assign lists it
+after what it waits on, marked "#1 Build … · after #2", and its Assign… says
+"#1 waits on #2, not done yet. Assign that first, or tell the lead in its tab."
+in place of asking. The lead's role says to add `--after` when one to-do needs
+another. Numbers on the rows came with the first change. Test:
+`to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then`.
+Unverified: a real lead using `--after`. Not done: a way to say what work waits on
+from the page itself; it comes from the lead or the CLI.
