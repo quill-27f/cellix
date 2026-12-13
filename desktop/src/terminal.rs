@@ -1037,20 +1037,34 @@ impl Terminal {
         }
         let finding = self.find.is_some();
         let dark = ui.visuals().dark_mode;
+        let client = self.client && self.recovery.state() != State::Console;
+        let (font, cell) = workspace_metrics(ui, font_size);
         // Notices share one look and one gap: BANNER_GAP above the first (the
         // login row brings its own margin), between each pair, and below the
         // last, unless a Cellix client's CLIENT_GAP already gives that space.
+        // Their sides line up with the grid's under them.
         // Notices set their own gaps, so item spacing must not add to them.
         let row_gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+        // A client's notices end where Cellix's sheets do, inside the grid's
+        // right edge; a shell's where its text does.
+        let inset = if client {
+            let side = client_margin(ui.available_width(), cell.x);
+            (side, side + CELLIX_SHEET_INSET)
+        } else {
+            (SHELL_PAD.x, SHELL_PAD.x)
+        };
         let mut banners = 0;
         let mut banner = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
-            ui.add_space(if banners > 0 || !login_row {
+            let gap = if banners > 0 || !login_row {
                 BANNER_GAP
             } else {
                 0.
-            });
+            };
+            // On a whole point, so its top and bottom lines stay crisp.
+            let top = ui.cursor().min.y + gap;
+            ui.add_space(gap + top.ceil() - top);
             banners += 1;
-            banner_frame(ui, dark, add);
+            banner_frame(ui, dark, inset, add);
         };
         if finding && self.focus {
             banner(ui, &mut |ui| {
@@ -1081,7 +1095,8 @@ impl Terminal {
 
         if self.recovery.state() == State::Manual {
             banner(ui, &mut |ui| {
-                if ui.button("Use this interactive session").clicked() {
+                let message = "Custom command · confirm once it's ready";
+                if notice(ui, message, &["Use this interactive session"]).is_some() {
                     self.recovery.confirm_custom();
                 }
             });
@@ -1096,49 +1111,59 @@ impl Terminal {
                 ui.label("Remote login · check the host before entering credentials");
             });
         }
-        if self.offered.is_some() {
-            banner(ui, &mut |ui| {
-                if ui.button("Copy requested text to this computer").clicked()
-                    && let Some(s) = self.offered.take()
-                {
-                    ui.ctx().copy_text(s);
-                }
-                if ui.button("Dismiss").clicked() {
-                    self.offered = None;
-                }
-            });
+        if let Some(message) = self.offered.as_deref().map(|t| offered_message(client, t)) {
+            banner(
+                ui,
+                &mut |ui| match notice(ui, &message, &["Copy", "Dismiss"]) {
+                    Some(0) => {
+                        if let Some(s) = self.offered.take() {
+                            ui.ctx().copy_text(s);
+                        }
+                    }
+                    Some(_) => self.offered = None,
+                    None => {}
+                },
+            );
         }
         if let Some(message) = self.warning.clone() {
             banner(ui, &mut |ui| {
-                ui.label(message.as_str());
-                if ui.button("Dismiss").clicked() {
+                if notice(ui, &message, &["Dismiss"]).is_some() {
                     self.warning = None;
                 }
             });
         }
-        if banners > 0 && !(self.client && self.recovery.state() != State::Console) {
+        if banners > 0 && !client {
             ui.add_space(BANNER_GAP);
         }
-        let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         ui.spacing_mut().item_spacing.y = row_gap;
-        let rect = if self.client && self.recovery.state() != State::Console {
-            // Cellix's own top row would touch Desktop's bar; a real terminal's
-            // window padding gives this gap, so Desktop does too, in the colour
-            // Cellix paints in the grid's first cell.
-            let gap = client_area(outer);
-            ui.painter().rect_filled(outer, 0., self.edge_colour());
-            gap
+        let area = if client {
+            // A real terminal's window padding keeps Cellix off the window's
+            // edges, so Desktop keeps it CLIENT_GAP off every edge, in
+            // Desktop's own ground, which is the frame Cellix paints round
+            // its panes in either theme.
+            ui.painter().rect_filled(outer, 0., ui.visuals().panel_fill);
+            client_area(outer, cell)
         } else if size.x < 80. || size.y < 48. {
             outer
         } else {
             ui.painter()
                 .rect_filled(outer, 0., palette(257, self.light));
-            outer.shrink2(vec2(10., 6.))
+            outer.shrink2(SHELL_PAD)
         };
-        let cols = (rect.width() / cell.x).clamp(2., 1000.) as u16;
-        let rows = (rect.height() / cell.y).clamp(1., 500.) as u16;
+        let cols = (area.width() / cell.x).clamp(2., 1000.) as u16;
+        let rows = (area.height() / cell.y).clamp(1., 500.) as u16;
+        // A client's grid is exactly its cells, so nothing of the terminal's
+        // own ground shows round what Cellix paints.
+        let rect = if client {
+            Rect::from_min_size(
+                area.min,
+                vec2(f32::from(cols) * cell.x, f32::from(rows) * cell.y).min(area.size()),
+            )
+        } else {
+            area
+        };
         let next = PtySize {
             rows,
             cols,
@@ -1431,8 +1456,13 @@ impl Terminal {
 
 // The graphical client renders 16 by 36 physical pixels per cell at 2x.
 // Fit the same JetBrains Mono advance in the dock, including at fractional zoom.
+/// A terminal cell's size in points at font `size`.
+pub(super) fn cell_size(size: f32) -> egui::Vec2 {
+    vec2(8., 18.) * (size.clamp(8., 64.) / 15.)
+}
+
 fn workspace_metrics(ui: &Ui, size: f32) -> (egui::FontId, egui::Vec2) {
-    let cell = vec2(8., 18.) * (size.clamp(8., 64.) / 15.);
+    let cell = cell_size(size);
     let probe = egui::FontId::monospace(30.);
     let width = ui.fonts_mut(|f| f.glyph_width(&probe, 'M')).max(1.);
     (egui::FontId::monospace(cell.x * probe.size / width), cell)
@@ -1571,53 +1601,131 @@ fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
 /// Space around a notice row, so it clears the bar above and the grid below.
 const BANNER_GAP: f32 = 8.;
 
-/// One notice row: a panel-coloured box inset from the pane's edges, its
-/// words and buttons on one centred line.
-fn banner_frame(ui: &mut Ui, dark: bool, add: &mut dyn FnMut(&mut Ui)) {
+/// Height of a notice's buttons: the top bar's tile height, so a notice row
+/// keeps the bar's rhythm.
+const BANNER_BUTTON_H: f32 = 24.;
+
+/// Padding inside a notice's sides: 16 points, so its words start where
+/// Cellix's first column of icons and headings does under it.
+const BANNER_PAD: i8 = 16;
+
+/// How far inside its grid's right edge Cellix ends its sheets (measured: 6
+/// points), so a notice over a client ends where the sheet under it does.
+const CELLIX_SHEET_INSET: f32 = 6.;
+
+/// One notice row: a sheet-coloured box whose sides line up with what's under
+/// it (`inset` from the pane's left and right), its contents on one centred line.
+fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(&mut Ui)) {
     let fill = if dark {
         Color32::from_rgb(34, 36, 43)
     } else {
-        ui.visuals().panel_fill
+        ui.visuals().window_fill
     };
     egui::Frame::NONE
         .fill(fill)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(9)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .outer_margin(egui::Margin::symmetric(10, 0))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(BANNER_PAD, 8))
+        .outer_margin(egui::Margin {
+            left: inset.0 as i8,
+            right: inset.1 as i8,
+            ..Default::default()
+        })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().interact_size.y = 28.;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().button_padding = vec2(12., 4.);
-                add(ui)
-            });
+            ui.spacing_mut().interact_size.y = BANNER_BUTTON_H;
+            ui.spacing_mut().button_padding = vec2(12., 3.);
+            ui.horizontal(|ui| add(ui));
         });
 }
 
-/// Space above a Cellix client's grid, so it clears the bar over it.
-const CLIENT_GAP: f32 = 8.;
-
-fn client_area(outer: Rect) -> Rect {
-    let mut r = outer;
-    r.min.y = (outer.min.y + CLIENT_GAP).min(outer.max.y);
-    r
+/// A notice's words, cut short to fit, then its actions at the row's end, as
+/// VS Code's banners read. With more than one action, the first is the
+/// filled, primary one. Returns the index of the action pressed.
+fn notice(ui: &mut Ui, message: &str, actions: &[&str]) -> Option<usize> {
+    let mut pressed = None;
+    egui::Sides::new().shrink_left().truncate().show(
+        ui,
+        |ui| ui.label(message),
+        |ui| {
+            // Laid out from the right: the last action first, so they read in order.
+            for (i, action) in actions.iter().enumerate().rev() {
+                let button = if i == 0 && actions.len() > 1 {
+                    egui::Button::new(
+                        egui::RichText::new(*action)
+                            .color(ui.visuals().panel_fill)
+                            .strong(),
+                    )
+                    .fill(ui.visuals().hyperlink_color)
+                    .stroke(egui::Stroke::NONE)
+                } else {
+                    egui::Button::new(*action)
+                };
+                if ui.add(button).clicked() {
+                    pressed = Some(i);
+                }
+            }
+        },
+    );
+    pressed
 }
 
-impl Terminal {
-    /// The background Cellix paints at the grid's top-left, so the gap blends in
-    /// on every theme.
-    fn edge_colour(&self) -> Color32 {
-        let cell = &self.screen.grid()[alacritty_terminal::index::Point::new(
-            alacritty_terminal::index::Line(0),
-            alacritty_terminal::index::Column(0),
-        )];
-        let mut bg = color(cell.bg, self.light);
-        if cell.flags.contains(Flags::INVERSE) {
-            bg = color(cell.fg, self.light);
-        }
-        bg
-    }
+/// What a clipboard-write notice says: who asked and the start of the text.
+fn offered_message(client: bool, text: &str) -> String {
+    const SHOWN: usize = 40;
+    let first: String = text
+        .trim()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(SHOWN)
+        .collect();
+    let cut = text.trim().chars().count() > first.chars().count();
+    let who = if client {
+        "Cellix"
+    } else {
+        "A program in this terminal"
+    };
+    format!(
+        "{who} asked to copy “{first}{}” to this computer's clipboard",
+        if cut { "…" } else { "" }
+    )
+}
+
+/// Padding round a plain shell's grid, in the terminal's own ground.
+const SHELL_PAD: egui::Vec2 = vec2(10., 6.);
+
+/// Space Desktop keeps round a Cellix client on every side, as a terminal's
+/// window padding does, so its panes clear the bar and the sidebar.
+const CLIENT_GAP: f32 = 8.;
+
+/// How far a client's grid stands from each side, `len` points apart:
+/// CLIENT_GAP, and half of what whole cells of `unit` leave over, so it stands
+/// centred (Ghostty's window-padding-balance), in whole points to stay on pixels.
+fn client_margin(len: f32, unit: f32) -> f32 {
+    let inner = (len - 2. * CLIENT_GAP).max(0.);
+    CLIENT_GAP + (inner % unit.max(1.) / 2.).floor()
+}
+
+/// What whole rows of `cell_y` leave over in a client `height` points tall,
+/// in whole points. It goes under the grid, where Cellix's status row stands
+/// on the frame and nothing has an edge; the sidebar's foot rises by as much
+/// to stay level with that row.
+pub(super) fn client_spare(height: f32, cell_y: f32) -> f32 {
+    ((height - 2. * CLIENT_GAP).max(0.) % cell_y.max(1.)).floor()
+}
+
+/// The rect a client's grid takes in `outer`: CLIENT_GAP above, an even
+/// margin each side, and CLIENT_GAP plus `client_spare` under it.
+fn client_area(outer: Rect, cell: egui::Vec2) -> Rect {
+    // From a whole point, so Cellix's tiles land on whole pixels at any scale.
+    let start = outer.min.ceil();
+    let side = client_margin(outer.max.x - start.x, cell.x);
+    let bottom = CLIENT_GAP + client_spare(outer.max.y - start.y, cell.y);
+    let min = (start + vec2(side, CLIENT_GAP)).min(outer.max);
+    Rect::from_min_max(min, (outer.max - vec2(side, bottom)).max(min))
 }
 
 fn color(c: Color, light: bool) -> Color32 {
@@ -1758,15 +1866,51 @@ mod tests {
 }
 
 #[test]
-fn client_grid_starts_below_the_bar_and_row_zero_is_still_row_zero() {
-    let outer = Rect::from_min_size(pos2(0., 40.), vec2(800., 500.));
-    let area = client_area(outer);
-    assert!(area.min.y - outer.min.y >= 8.);
-    assert_eq!(area.max, outer.max);
-    // The input mapping takes the same rect: a click on the first row lands on row 0.
+fn client_grid_keeps_even_sides_and_its_status_row_level_with_the_sidebar_foot() {
     let cell = vec2(8., 18.);
-    let row = ((area.min.y + 2. - area.top()) / cell.y) as usize;
-    assert_eq!(row, 0);
+    for size in [vec2(800., 500.), vec2(803., 517.), vec2(1287., 1264.)] {
+        let outer = Rect::from_min_size(pos2(253., 36.), size);
+        let area = client_area(outer, cell);
+        let (left, right) = (area.min.x - outer.min.x, outer.max.x - area.max.x);
+        let top = area.min.y - outer.min.y;
+        // At least CLIENT_GAP everywhere, in whole points, and never as much
+        // as a whole cell more.
+        let bottom = outer.max.y - area.max.y;
+        for (gap, unit) in [(left, cell.x), (right, cell.x), (bottom, cell.y)] {
+            assert!(
+                gap >= CLIENT_GAP && gap < CLIENT_GAP + unit,
+                "{size:?}: {area:?}"
+            );
+            assert_eq!(gap, gap.round(), "whole points: {area:?}");
+        }
+        // The top is CLIENT_GAP whatever the height, the sides match, and what
+        // rows leave over is under the grid, as the sidebar's foot reckons it.
+        assert_eq!(top, CLIENT_GAP, "{size:?}: {area:?}");
+        assert_eq!(left, right, "{area:?}");
+        assert_eq!(
+            bottom,
+            CLIENT_GAP + client_spare(size.y, cell.y),
+            "{area:?}"
+        );
+        // Whole cells fill what's left but for rounding.
+        let cols = (area.width() / cell.x).floor();
+        assert!(area.width() - cols * cell.x < 2., "{area:?}");
+        let rows = (area.height() / cell.y).floor();
+        assert!(area.height() - rows * cell.y < 1., "{area:?}");
+    }
+}
+
+#[test]
+fn a_clipboard_notice_says_who_asked_and_what() {
+    assert_eq!(
+        offered_message(true, "cd ~/dev/orchard"),
+        "Cellix asked to copy “cd ~/dev/orchard” to this computer's clipboard"
+    );
+    let long = offered_message(false, &format!("{}\nsecond line", "x".repeat(60)));
+    assert!(long.starts_with("A program in this terminal asked to copy “xxxx"));
+    assert!(long.contains(&format!("{}…”", "x".repeat(40))), "{long}");
+    assert!(offered_message(false, "two\nlines").contains("“two…”"));
+    assert!(!offered_message(false, "a\x1b[31mb").contains('\x1b'));
 }
 
 #[test]
@@ -1789,18 +1933,19 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
     let ctx = Context::default();
     let mut pressed = false;
     for width in [1024., 850., 1050.] {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600. + 2. * CLIENT_GAP));
+        // `show` hands events the grid's own rect, inside the margin round a client.
+        // Cellix's last tile reaches a column past it, under the clip.
+        let area = client_area(screen, vec2(8., 18.));
         let mut rendered = false;
         for _ in 0..180 {
             term.tick(&ctx);
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    vec2(width, 600. + CLIENT_GAP),
-                )),
+                screen_rect: Some(screen),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
-            if term.live() && term.graphics.visible() && out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| (v.pos.x-width).abs()<9.))) {
+            if term.live() && term.graphics.visible() && out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v| (v.pos.x-area.max.x).abs()<12.))) {
                 rendered=true;
             }
             out.textures_delta.clear();
@@ -1812,16 +1957,11 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         assert!(rendered, "{width}: {}", term.diagnostics());
         if !pressed {
             // The first file row follows the toolbar and the workspace heading.
-            // `show` hands events the grid's own rect, below the gap over a client.
-            let area = client_area(Rect::from_min_size(
-                egui::Pos2::ZERO,
-                vec2(width, 600. + CLIENT_GAP),
-            ));
             for down in [true, false] {
                 term.event(
                     &ctx,
                     Event::PointerButton {
-                        pos: pos2(63., 84. + CLIENT_GAP),
+                        pos: area.min + vec2(63., 84.),
                         button: PointerButton::Primary,
                         pressed: down,
                         modifiers: Modifiers::NONE,
@@ -1858,7 +1998,7 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
 
 #[test]
 #[cfg(unix)]
-fn notice_rows_keep_eight_pixels_from_the_bar_and_the_grid() {
+fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
     let ctx = Context::default();
     let top = 50.;
     for client in [false, true] {
@@ -1907,15 +2047,52 @@ fn notice_rows_keep_eight_pixels_from_the_bar_and_the_grid() {
             }
             // The grid's own space (client gap or window padding) counts too.
             let area = if client {
-                client_area(grid)
+                client_area(grid, vec2(8., 18.))
             } else {
-                grid.shrink2(vec2(10., 6.))
+                grid.shrink2(SHELL_PAD)
             };
             let last = banners.last().unwrap();
             assert!(
                 area.min.y >= last.max.y + 8. - 0.01,
                 "{client}: {area:?} {last:?}"
             );
+            // Each notice's left side lines up with the grid's under it, its
+            // right with the grid's or, over a client, with Cellix's sheets.
+            let right = area.max.x - if client { CELLIX_SHEET_INSET } else { 0. };
+            for b in &banners {
+                assert!(
+                    (b.min.x - area.min.x).abs() < 0.01 && (b.max.x - right).abs() < 0.01,
+                    "{client}: {b:?} {area:?}"
+                );
+            }
+            // A notice says what it's about before its actions.
+            let words: Vec<(f32, String)> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.pos.y < last.max.y => {
+                        Some((t.pos.x, t.galley.text().to_string()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let at = |what: &str| {
+                words
+                    .iter()
+                    .find(|(_, t)| t.starts_with(what))
+                    .unwrap_or_else(|| panic!("{what}: {words:?}"))
+                    .0
+            };
+            if offered {
+                let asked = if client { "Cellix asked" } else { "A program" };
+                assert!(
+                    at(asked) < at("Copy") && at("Copy") < at("Dismiss"),
+                    "{words:?}"
+                );
+            }
+            if warning {
+                assert!(at("Terminal busy") < at("Dismiss"), "{words:?}");
+            }
         }
         term.disconnect();
     }

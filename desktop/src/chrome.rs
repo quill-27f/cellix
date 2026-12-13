@@ -257,6 +257,23 @@ fn caption(ui: &Ui, rect: Rect, offset: egui::Vec2, text: &str, size: f32, ink: 
 const BAR_H: f32 = 36.;
 const TILE_H: f32 = 24.;
 
+/// The sidebar's margin, which its foot stands on.
+const SIDEBAR_MARGIN: f32 = 10.;
+
+/// How far the sidebar's foot row (New machine) stands over its margin, so its
+/// words share a baseline with a Cellix client's status row. That row stands
+/// on the grid's foot, CLIENT_GAP (8) and what whole rows leave over
+/// (`terminal::client_spare`) above the window's. At Cellix's default row
+/// height its words' baseline is 21.5 points over the grid's foot less 8, as
+/// New machine's is with this lift and no spare (measured in the `cellix`
+/// scene); the foot rises with the spare.
+const FOOT_LIFT: f32 = 4.;
+
+/// How far over the window's foot the middle of the sidebar's foot row stands
+/// with no spare under a client's rows.
+#[cfg(test)]
+const FOOT_MIDDLE: f32 = SIDEBAR_MARGIN + FOOT_LIFT + TILE_H / 2.;
+
 // AppKit centers its traffic lights 16 points from the top. Leave the same
 // space beyond the last action as around the native controls.
 fn title_bar(ui: &Ui, id: &'static str, fill: Color32) -> egui::Panel {
@@ -471,7 +488,7 @@ impl Desktop {
                 } else {
                     ui.visuals().panel_fill
                 })
-                .inner_margin(10);
+                .inner_margin(SIDEBAR_MARGIN);
             egui::Panel::left("machines")
                 .default_size(253.)
                 .min_size(210.)
@@ -996,14 +1013,24 @@ impl Desktop {
                     }
                 }
             });
-        ui.separator();
-        if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
-            if self.page == Page::Edit && matches!(self.machine_form, Some(machines::Form::New)) {
-                self.back();
-            } else {
-                self.edit_machine(None);
+        // The foot stands level with a Cellix client's status row whatever the
+        // list holds: FOOT_LIFT over the sidebar's margin, and as much again as
+        // whole rows leave over under a client as tall as the sidebar.
+        let content = ui.max_rect().height() + 2. * SIDEBAR_MARGIN;
+        let cell = crate::terminal::cell_size(self.library.font.unwrap_or(15.));
+        let spare = crate::terminal::client_spare(content, cell.y);
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(FOOT_LIFT + spare);
+            if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
+                if self.page == Page::Edit && matches!(self.machine_form, Some(machines::Form::New))
+                {
+                    self.back();
+                } else {
+                    self.edit_machine(None);
+                }
             }
-        }
+            ui.separator();
+        });
     }
 }
 
@@ -1184,6 +1211,47 @@ exec cat > "$3/input"
     app.tabs[1].client.disconnect();
     app.machine_settings(&machine, &ctx);
     assert_eq!(app.current, 0);
+}
+
+#[test]
+fn the_sidebar_foot_stands_level_with_a_client_status_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.open(
+        Bookmark {
+            space: app.space.clone(),
+            name: "Orchard".into(),
+            directory: dir.path().display().to_string(),
+            ..Default::default()
+        },
+        None,
+    );
+    for height in [480., 733., 1000.] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., height))),
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| app.chrome(ui));
+        frame.textures_delta.clear();
+        let foot = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "New machine" => {
+                    Some(Rect::from_min_size(t.pos, t.galley.size()))
+                }
+                _ => None,
+            })
+            .expect("the sidebar's foot");
+        // Level with a Cellix client's status row, which rises by what whole
+        // rows leave over under it in a pane as tall as the sidebar.
+        let spare = crate::terminal::client_spare(height - BAR_H, 18.);
+        assert!(
+            (height - foot.center().y - FOOT_MIDDLE - spare).abs() <= 1.,
+            "{height}: {foot:?}"
+        );
+    }
 }
 
 #[test]

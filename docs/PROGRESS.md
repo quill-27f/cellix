@@ -8390,3 +8390,48 @@ committed yet, "changed by …"; the Timeline names the agent beside each commit
 Not done: Compass's map and Source Control's graph don't show it yet. Unverified: Codex's real
 apply_patch hook input (written from its documented shape). Next: the agent in Compass's events
 and on Source Control's commit rows.
+## 2026-12-13 · Cellix framed evenly in Desktop, notices that say what they're about
+
+The person's 0.35.1 screenshots: no gap between Desktop's sidebar and Cellix's explorer, 8 pt
+over it, a lighter band under Cellix's status bar, "New machine" off the status row, and a
+full-width copy banner holding two buttons and no words. Causes: `client_area` only moved the
+top; the gap's colour came from the grid's first cell, which in pixel mode is the terminal's
+default ground (#22242b), not Cellix's frame (#17191e); what whole rows left over showed that
+same ground under the last row.
+
+Scheme, after the way Ghostty pads a window and VS Code's banners read:
+- Desktop keeps the client 8 pt (`CLIENT_GAP`) off its top and sides, in Desktop's own content
+  ground, which is Cellix's frame in both themes, so it reads as window padding. Sides also
+  split what whole columns leave over (`client_margin`); everything starts on a whole point.
+- What whole rows leave over (under 18 pt) goes under the grid, below Cellix's status row,
+  where the frame has no edge (`client_spare`). Putting it on top made the top gap 8 to 26 pt,
+  which the ui-expert rejected. A client's grid is now exactly its cells, so the terminal's
+  ground never shows round it.
+- The sidebar's foot ("New machine") stands 4 pt over its margin plus the same spare, worked
+  out from the window height and font, so its baseline is level with Cellix's status row at
+  Cellix's default row height (measured level in the `cellix` scene) and doesn't jump between
+  pages.
+- Notices: words first, then actions at the right end (`notice`), the first of two a filled
+  primary; 24 pt buttons (the bar's tile height), 16 pt padding so the words start over
+  Cellix's icons, sides over the grid's left edge and Cellix's sheet edge (6 pt inside the
+  grid, `CELLIX_SHEET_INSET`), each on a whole point. The copy notice says who asked and
+  what: "Cellix asked to copy “cd ~/dev/orchard” to this computer's clipboard" (a shell's
+  says "A program in this terminal"), first line, 40 characters, control characters dropped.
+  The custom-command notice says what it's for.
+
+Tests: `client_grid_keeps_even_sides_and_its_status_row_level_with_the_sidebar_foot`,
+`a_clipboard_notice_says_who_asked_and_what`, `notice_rows_keep_eight_pixels_and_line_up_with_the_grid`
+(sides and words-before-actions too), `the_sidebar_foot_stands_level_with_a_client_status_row`;
+the cli-smoke render test now clicks and checks inside the margin. Desktop isn't built by
+verify, so these aren't in features.json, as with Desktop's earlier changes. Scenes looked at
+before and after: cellix, notices-cellix-{dark,light}, notices-shell-dark, dock, exit; the
+ui-expert reviewed twice.
+
+Left, with reasons: the spare under the status row is up to 18 pt of empty frame. Removing it
+needs Cellix to take Desktop's leftover as padding and stand its foot in it (as it does for
+Ghostty's `Bleed`), reported on each resize; scaling Desktop's cell instead would blur Cellix's
+1:1 tiles. While a notice shows, the client is shorter than the sidebar reckons, so the status
+row and "New machine" can be up to a row apart. Cellix's own row fitting moves its status row
+a few points with height. The sidebar's rule over its foot can come within 10 px of a sheet's
+bottom edge. Dismiss keeps Desktop's plain button (faint border in light), and notices have no
+icon. Unverified: custom themes, other row heights and Interface sizes, Windows (text mode).
