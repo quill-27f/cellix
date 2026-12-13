@@ -49,10 +49,26 @@ task=${1:-status}
 [ $# -eq 0 ] || shift
 case $task in
   check)
+    # In parts, each a guarded job of its own: a machine running eight times slower than usual
+    # took the whole check past the guard's 30 minutes (0.33.4), where each part alone passed.
+    # Each part still has the guard's limit, which stops a hang and says what it was doing.
+    # Together they run what `cargo test --workspace` does.
     own_cache
-    guard check sh -c 'cargo fmt --all --check &&
-      cargo clippy --workspace --all-targets -- -D warnings &&
-      cargo test --workspace' ;;
+    guard lint sh -c 'cargo fmt --all --check &&
+      cargo clippy --workspace --all-targets -- -D warnings' || exit $?
+    timings=$cache/timings
+    for part in "--workspace --exclude cellix" "-p cellix --lib --bins" "-p cellix --test *" "-p cellix --doc"; do
+      start=$SECONDS
+      # Not quoted: each part is several arguments. The glob is cargo's, so none here.
+      set -f
+      guard check cargo test $part
+      code=$?
+      set +f
+      echo "$((SECONDS - start)) s  cargo test $part" >> "$timings"
+      [ "$code" = 0 ] || { echo "check failed in: cargo test $part"; cat "$timings"; exit "$code"; }
+    done
+    echo "check's tests, by part:"
+    sed 's/^/  /' "$timings" ;;
   test) own_cache; guard test cargo test --workspace "$@" ;;
   desktop)
     # Desktop is a Cargo workspace of its own, so check's commands never reach it, and it

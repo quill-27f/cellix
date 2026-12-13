@@ -8331,3 +8331,33 @@ commit that broke Desktop. Desktop's tests aren't features, so nothing in featur
 changes; the proof is verify's log. Unverified: CI's desktop job still runs without
 `cli-smoke`, since its runners don't build the CLI first. Next: none.
 
+## 2026-12-13 · The gate under a slow machine, and the custom-runner flake
+
+0.33.4 went out past four local gates that each hit the guard's 30 minutes (exit 124). Their
+records in `.git/cellix-guard/timeouts` show no hang: the lib tests and the PTY tests were
+still passing tests, a few seconds apart, with the load average at 2 to 3. The same lib
+binary alone took 1073 s that evening against about 140 s on other days, and a docs-only
+check that morning took 822 s; the next day checks were back to about 250 s with no change to
+the code. Samples were heavy in process starts (`posix_spawn`, `wait4`), and one caught a
+test's `git` stuck in Xcode's `xcodebuild -license check`, so starting programs was slow
+that day; why is still unknown (Xcode's license is accepted now, and the git shim starts in
+under 10 ms, with a fresh TMPDIR too).
+
+What changed: `harness/x check` runs in parts, each a guarded job with the guard's same limit:
+fmt and clippy, then `cargo test` for the workspace less cellix, cellix's lib and bins, its
+integration tests, and its doc tests. Together they are what `cargo test --workspace` ran, and
+the log verify reads is the same, with each part's time listed at its end. A machine eight
+times slower passes, where each part alone passed on 11 December; a part that hangs is still
+stopped at 30 minutes and named. The guard measures how long starting a program takes before
+each job (`spawn=` in guard.log, usually 2 to 5 ms) and says so when it's over 25 ms, runs
+two tests at a time instead of four when the load average is over the core count
+(`threads=`), and a job stopped for its timeout now lists the tests its samples caught
+running (`running-tests.txt` beside them, and the first five in the guard's message).
+
+`a_custom_runner_starts_in_the_side_pane_as_its_like_agent` failed in CI on 11 December
+reading `started.agent` (NotFound) after `started.args` appeared: the stand-in wrote the
+args before the agent's name. baa5a615 (0.34.3) made it publish `started.args` last, by a
+rename, and CI hasn't failed on it since. Run 120 times here, eight at once at a load of 12,
+it passed every time. Unverified: a machine as slow as 11 December's, which couldn't be made
+again. Next: if starts are slow again, the spawn figure says so at once.
+
