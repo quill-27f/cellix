@@ -8007,3 +8007,14 @@ pickers support Tab and explicit creation. Checked five tour scenes and four
 Desktop screens. PTY and Desktop tests covered live folders, creation, cancel
 and an unavailable download. The guest transport was simulated. Next, verify
 the published Linux downloads and the Homebrew installation.
+
+### 2026-12-13 · Save separate Vitrine console and SSH logins
+
+Desktop offers a guest username and password in Keychain for Vitrine,
+with a separate SSH username and password for fallback. The console checks
+the guest ID and offers each field at its own prompt. Tested the forms,
+guest replacement, explicit clicks in both terminal and workspace PTYs,
+manual input, legacy SSH entries and forgetting logins. Reviewed four
+Desktop screens and corrected the sign-in status and field alignment.
+The tests used a mock vault and a simulated guest. Next, check a fresh
+sign-in with the real guest and macOS Keychain.

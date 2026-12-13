@@ -28,7 +28,7 @@ fn input(ui: &mut Ui, value: &mut String, hint: &str, reserve: f32) {
         crate::style::single_line(value)
             .hint_text(hint)
             .margin(egui::Margin::symmetric(9, 7))
-            .desired_width((ui.available_width() - reserve - 18.).max(40.)),
+            .desired_width((ui.available_width() - reserve).max(40.)),
     );
 }
 fn primary(ui: &mut Ui, label: &str) -> bool {
@@ -202,7 +202,7 @@ impl Desktop {
                     input(ui, &mut draft.host, "user@host or SSH config alias", 0.);
                     caption(
                         ui,
-                        "Use user@host or an SSH config alias. Verify the host before saving a password.",
+                        "Enter the host or a configured alias. You can also use user@host.",
                     );
                 }
                 Kind::Vitrine => {
@@ -210,7 +210,7 @@ impl Desktop {
                     input(ui, &mut draft.host, "Machine name", 0.);
                     caption(
                         ui,
-                        "Use ~ for your home folder. On a console-only guest, sign in and choose Start Cellix. Use user@machine for SSH.",
+                        "Use ~ for your home folder. The console uses your guest account.",
                     );
                 }
                 Kind::Custom | Kind::RemoteCommand => {
@@ -673,7 +673,11 @@ impl Desktop {
                 ui.add_space(4.);
                 caption(
                     ui,
-                    "Cellix will check the remote version, install or update if needed and list running workspaces. Use + to add a folder.",
+                    if self.draft.kind == Kind::Vitrine {
+                        "Use + to sign in and choose a folder on the guest."
+                    } else {
+                        "Cellix checks the installation and lists running workspaces."
+                    },
                 );
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
@@ -740,6 +744,17 @@ fn adding_a_machine_saves_only_the_connection_and_uses_folder_names_for_projects
     ] {
         assert!(!labels.contains_key(label));
     }
+    for label in [
+        "Vitrine console",
+        "Username",
+        "Password",
+        "Save in Keychain",
+        "SSH fallback",
+    ] {
+        assert!(labels.contains_key(label), "missing {label}");
+    }
+    assert_eq!(labels["Username"].y, labels["Password"].y);
+    assert!(!labels.contains_key("SSH password"));
     let pos = labels["Add machine"];
     draw(vec![Event::PointerMoved(pos)]);
     for pressed in [true, false] {

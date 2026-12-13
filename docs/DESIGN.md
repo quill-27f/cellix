@@ -5447,7 +5447,16 @@ a folder picker. Command execution and SSH remain available for background
 discovery, broker-specific reconnects and guests without a console. Desktop
 waits for sign-in and a fresh shell integration prompt or an explicit click at
 an empty shell prompt before sending the bounded version and checksum check.
-Only SSH can request a saved password from the operating system keychain.
+Vitrine console and SSH logins have separate system keychain entries.
+The console entry holds both guest credentials. Desktop compares the guest
+ID saved at setup with the one Vitrine reports at launch. Only the local
+wrapper on the console route can acknowledge the fresh per-connection
+challenge. At a live login prompt the user can request the saved username,
+then send the password with a separate click at the password prompt.
+Manual input, a timeout or a reconnect cancels the offer. SSH uses an
+explicit account and the existing one-use askpass exchange after host
+verification. Settings outside the keychain hold only a guest ID or SSH
+username for this purpose.
 
 On Vitrine, the guest CLI draws the folder picker before opening a workspace.
 It suggests live sessions and paths, completes names and can create a folder.

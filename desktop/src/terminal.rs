@@ -19,6 +19,7 @@ use std::{
     thread,
     time::Duration,
 };
+use zeroize::Zeroizing;
 
 struct Events(Sender<Signal>);
 impl EventListener for Events {
@@ -35,7 +36,7 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     output: Receiver<Output>,
-    input: SyncSender<Vec<u8>>,
+    input: SyncSender<Zeroizing<Vec<u8>>>,
     generation: u64,
     ended: bool,
     wake: std::sync::Arc<std::sync::OnceLock<Context>>,
@@ -96,7 +97,7 @@ impl Session {
         drop(pty.slave);
         let killer = child.clone_killer();
         let (send, output) = mpsc::sync_channel(64);
-        let (input, receive) = mpsc::sync_channel::<Vec<u8>>(128);
+        let (input, receive) = mpsc::sync_channel::<Zeroizing<Vec<u8>>>(128);
         thread::spawn(move || {
             for data in receive {
                 if writer
@@ -312,6 +313,7 @@ pub struct Terminal {
     fresh: bool,
     recovery: Recovery,
     console: ConsolePrompt,
+    login: Option<crate::credentials::ConsoleLogin>,
     console_starting: bool,
     closing_compass: Option<(std::time::Instant, u8)>,
     session: Option<Session>,
@@ -371,6 +373,7 @@ impl Terminal {
             fresh: false,
             recovery,
             console: Default::default(),
+            login: None,
             console_starting: false,
             closing_compass: None,
             screen,
@@ -396,9 +399,13 @@ impl Terminal {
         match action {
             Some(Action::Launch {
                 generation,
-                command,
+                mut command,
             }) => {
                 self.session = None;
+                self.login = self
+                    .recovery
+                    .console_target()
+                    .and_then(|alias| crate::credentials::ConsoleLogin::arm(alias, &mut command));
                 self.exited_cleanly = false;
                 self.console = Default::default();
                 self.console_starting = false;
@@ -430,6 +437,7 @@ impl Terminal {
                     .is_some_and(|p| p.generation == generation)
                 {
                     self.session = None;
+                    self.login = None;
                 }
                 self.offered = None;
                 self.requested_copy = None;
@@ -468,7 +476,7 @@ impl Terminal {
         if self
             .session
             .as_ref()
-            .is_some_and(|s| s.input.try_send(chord.to_vec()).is_ok())
+            .is_some_and(|s| s.input.try_send(Zeroizing::new(chord.to_vec())).is_ok())
         {
             self.inbox.state.as_mut().unwrap().quit_result = QuitResult::Idle;
             return true;
@@ -506,6 +514,14 @@ impl Terminal {
         self.recovery.state()
     }
     pub fn label(&self) -> String {
+        if (self.connection_state() == State::Console || self.login.is_some())
+            && self.login_line().is_some_and(|line| {
+                crate::credentials::login_prompt(&line)
+                    || line.trim().eq_ignore_ascii_case("password:")
+            })
+        {
+            return "Sign in to continue".into();
+        }
         self.recovery.label()
     }
     pub fn identity(&self) -> Option<&str> {
@@ -517,7 +533,7 @@ impl Terminal {
 
     pub(super) fn send(&mut self, data: Vec<u8>) {
         if let Some(p) = &self.session
-            && p.input.try_send(data).is_err()
+            && p.input.try_send(Zeroizing::new(data)).is_err()
         {
             self.warning = Some("Terminal busy · input was not sent".into());
         }
@@ -529,6 +545,7 @@ impl Terminal {
 
     pub(super) fn start_console(&mut self) {
         if let Some(line) = self.recovery.console_launch() {
+            self.login = None;
             self.console_starting = true;
             self.send(line);
             self.focus = true;
@@ -538,6 +555,12 @@ impl Terminal {
     }
 
     fn input(&mut self, data: Vec<u8>) {
+        // An empty Return wakes an idle getty. Manual typing takes over.
+        if self.login.is_some()
+            && !(data == b"\r" && self.login_line().is_some_and(|s| s.trim().is_empty()))
+        {
+            self.login = None;
+        }
         self.console.prompt = Prompt::Waiting;
         if self.writable() {
             self.screen.scroll_display(Scroll::Bottom);
@@ -550,7 +573,7 @@ impl Terminal {
             && self.recovery.input_enabled()
             && let Some(p) = &self.session
         {
-            if p.input.try_send(bytes.to_vec()).is_ok() {
+            if p.input.try_send(Zeroizing::new(bytes.to_vec())).is_ok() {
                 self.requested_copy = Some(std::time::Instant::now());
             } else {
                 self.warning = Some("Terminal busy · input was not sent".into());
@@ -598,6 +621,9 @@ impl Terminal {
             let generation = p.generation;
             match p.output.try_recv() {
                 Ok(Output::Data(data)) => {
+                    if let Some(login) = &mut self.login {
+                        login.observe(&data);
+                    }
                     let data = if self.pixels {
                         self.graphics.feed(&data)
                     } else {
@@ -634,6 +660,7 @@ impl Terminal {
                     }
                 }
                 Ok(Output::Exit(status)) => {
+                    self.login = None;
                     self.exited_cleanly = status == 0;
                     p.ended = true;
                     self.session = None;
@@ -646,6 +673,9 @@ impl Terminal {
                     break;
                 }
             }
+        }
+        if self.login.as_ref().is_some_and(|login| login.expired()) {
+            self.login = None;
         }
         if drained
             && self.recovery.state() == State::Console
@@ -793,7 +823,85 @@ impl Terminal {
     pub(super) fn focus_on_entry(&mut self, active: bool) {
         self.focus = active;
     }
+    fn login_line(&self) -> Option<String> {
+        let grid = self.screen.grid();
+        if self.session.is_none()
+            || self.graphics.visible()
+            || grid.display_offset() != 0
+            || self.screen.mode().contains(TermMode::ALT_SCREEN)
+            || !matches!(self.connection_state(), State::Console | State::Connected)
+        {
+            return None;
+        }
+        let cursor = grid.cursor.point;
+        let line = (0..self.screen.columns())
+            .map(|column| grid[Point::new(cursor.line, Column(column))].c)
+            .collect::<String>();
+        (line.trim_end().chars().count() <= cursor.column.0).then_some(line)
+    }
+
+    pub(super) fn login_action(&mut self, ui: &mut Ui) -> bool {
+        let Some(line) = self.login_line() else {
+            return false;
+        };
+        let Some((login, label)) = self
+            .login
+            .as_mut()
+            .and_then(|login| login.button(&line).map(|label| (login, label)))
+        else {
+            // Do not offer the workspace command where the guest is
+            // still expecting a username or password.
+            if crate::credentials::login_prompt(&line)
+                || line.trim().eq_ignore_ascii_case("password:")
+            {
+                ui.label("Sign in to the Vitrine console.");
+                return true;
+            }
+            return false;
+        };
+        let mut send = None;
+        ui.label("Vitrine console");
+        if ui
+            .add_enabled(self.focus, egui::Button::new(label))
+            .clicked()
+        {
+            send = login.click(ui.ctx(), &line);
+        }
+        if self.focus && ui.is_enabled() && send.is_none() {
+            match login.poll(&line) {
+                Ok(value) => send = value,
+                Err(message) => self.warning = Some(message.into()),
+            }
+        }
+        if let Some(value) = send {
+            let mut line = Zeroizing::new(Vec::with_capacity(value.len() + 1));
+            line.extend_from_slice(value.as_bytes());
+            line.push(b'\r');
+            if self
+                .session
+                .as_ref()
+                .is_none_or(|s| s.input.try_send(line).is_err())
+            {
+                self.login = None;
+                self.warning = Some("Console busy. Sign in manually.".into());
+            }
+            self.focus = true;
+        }
+        true
+    }
+
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
+        if self.connection_state() == State::Connected
+            && let Some(login) = &self.login
+            && self
+                .login_line()
+                .is_some_and(|line| login.button(&line).is_some())
+        {
+            egui::Frame::NONE.inner_margin(10.).show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 30.;
+                ui.horizontal_wrapped(|ui| self.login_action(ui));
+            });
+        }
         if self.console_starting
             && matches!(self.recovery.state(), State::Connecting | State::Blocked(_))
         {
@@ -1962,4 +2070,158 @@ fn cancelling_the_guest_picker_removes_the_temporary_tab_without_saving_home() {
     let restored = crate::Library::load(&app.path).unwrap();
     assert!(restored.tabs.is_empty() && restored.bookmarks.is_empty());
     assert_eq!(restored.machines.len(), 1);
+}
+
+// Stand-in for a guest console with a real TTY and echo disabled at the
+// password prompt. This never launches Vitrine or uses the system vault.
+#[cfg(all(unix, any(test, feature = "visual")))]
+impl Terminal {
+    pub(super) fn login_fixture(machine: &str, shell: bool) -> Self {
+        let profile = if shell {
+            Profile::RemoteShell {
+                alias: machine.into(),
+                guest: true,
+                keepalive: None,
+                remote: "shell".into(),
+            }
+        } else {
+            Profile::Vitrine {
+                picker: true,
+                machine: machine.into(),
+                keepalive: 15,
+                directory: "~".into(),
+                theme: "dark".into(),
+            }
+        };
+        let mut term = Self::pending(profile, None, true);
+        let Some(Action::Launch { generation, .. }) = term.recovery.connect() else {
+            panic!("no connection")
+        };
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            r#"
+stty -echo
+printf '\033]777;cellix;1;login;%s\033\\' "$CELLIX_CONSOLE_CHALLENGE"
+if [ "$1" = workspace ]; then printf '\033]777;cellix;1;console\033\\'; fi
+printf 'Linux login: '
+IFS= read -r user
+[ "$user" = guest ] || exit 1
+printf '\r\nPassword: '
+IFS= read -r pass
+[ "$pass" = 'test $ password' ] || exit 2
+printf '\r\nWelcome\r\n$ '
+IFS= read -r done
+"#,
+            "test-console",
+            if shell { "shell" } else { "workspace" },
+        ]);
+        #[cfg(not(test))]
+        let preview = crate::credentials::ConsoleLogin::preview(&mut command);
+        term.act(Some(Action::Launch {
+            generation,
+            command,
+        }));
+        #[cfg(not(test))]
+        {
+            term.login = Some(preview);
+        }
+        term
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn login_buttons_send_one_field_per_click_only_to_the_live_guest() {
+    fn draw(term: &mut Terminal, ctx: &Context, events: Vec<Event>) -> Vec<(String, egui::Pos2)> {
+        term.tick(ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(760., 420.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                if term.connection_state() == State::Console {
+                    ui.horizontal(|ui| term.login_action(ui));
+                }
+                term.show(ui, 14.);
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+    let ctx = Context::default();
+    let machine = "fixture-keychain";
+    crate::credentials::fixture_login(machine);
+    for shell in [true, false] {
+        let mut term = Terminal::login_fixture(machine, shell);
+        for label in ["Send saved username", "Send saved password"] {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let pos = loop {
+                let labels = draw(&mut term, &ctx, vec![]);
+                if let Some((_, pos)) = labels.iter().find(|(text, _)| text == label) {
+                    break *pos;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "missing {label} in {labels:?}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(term.label(), "Sign in to continue");
+            for _ in 0..3 {
+                assert!(
+                    draw(&mut term, &ctx, vec![])
+                        .iter()
+                        .any(|(t, _)| t == label)
+                );
+            }
+            draw(&mut term, &ctx, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                draw(
+                    &mut term,
+                    &ctx,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+        }
+        for _ in 0..100 {
+            term.tick(&ctx);
+            if term.login_line().is_some_and(|s| s.trim() == "$") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(term.login_line().unwrap().trim(), "$");
+        assert!(term.login.is_none());
+        term.disconnect();
+    }
+    let mut term = Terminal::login_fixture(machine, false);
+    for _ in 0..100 {
+        term.tick(&ctx);
+        if term.connection_state() == State::Console {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(term.login.is_some());
+    term.paste_text("manual");
+    assert!(term.login.is_none());
+    term.disconnect();
 }

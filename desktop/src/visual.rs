@@ -93,11 +93,15 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.add_workspace(Some(entry));
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        "guest-picker" => {
+        "console-login" | "guest-picker" => {
             for name in ["development", "design", "documents", "projects"] {
                 std::fs::create_dir_all(dir.join(name))?;
             }
-            let mut client = Terminal::test_console(&dir);
+            let mut client = if scene == "console-login" {
+                Terminal::login_fixture("fixture-preview", false)
+            } else {
+                Terminal::test_console(&dir)
+            };
             settle(ctx, &mut client);
             let host = Machine {
                 name: "Workstation".into(),
@@ -121,6 +125,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.remote.preview(&entry, scene != "machine-ready");
             app.page = Page::Search;
             app.machine = Some(entry);
+        }
+        "new-ssh" => {
+            app.edit_machine(None);
+            app.draft.host = "staging.example.org".into();
         }
         "new-machine" => {
             app.edit_machine(None);

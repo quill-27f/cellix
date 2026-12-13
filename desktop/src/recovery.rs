@@ -432,6 +432,16 @@ impl Recovery {
         self.state.label().to_owned()
     }
 
+    pub(super) fn console_target(&self) -> Option<&str> {
+        match &self.profile {
+            Profile::Vitrine { machine, .. } if self.identity.is_none() => Some(machine),
+            Profile::RemoteShell {
+                alias, guest: true, ..
+            } => Some(alias),
+            _ => None,
+        }
+    }
+
     pub(super) fn picker(&self) -> bool {
         matches!(self.profile, Profile::Vitrine { picker: true, .. })
     }

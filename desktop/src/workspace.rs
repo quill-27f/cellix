@@ -139,6 +139,9 @@ impl Desktop {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     action_row(ui, |ui| {
+                        if console && terminal.login_action(ui) {
+                            return;
+                        }
                         if console {
                             ui.label("Sign in if needed. Start at an empty shell prompt.");
                             if ui

@@ -30,6 +30,10 @@ pub enum Purpose {
 // gets no command or password arguments. Desktop waits for shell readiness.
 const VITRINE: &str = r#"
 set -eu
+# Per-PTY challenge, never inherited by a transport or a probe.
+challenge=${CELLIX_CONSOLE_CHALLENGE:-}
+expected=${CELLIX_CONSOLE_GUEST:-}
+unset CELLIX_CONSOLE_CHALLENGE CELLIX_CONSOLE_GUEST
 v=$1
 machine=$2
 user=$3
@@ -53,8 +57,20 @@ case "$reach" in
     *console=0*) console=no ;;
     *) console=unknown ;;
 esac
+identify_guest() {
+    id=$(probe inspect --json "$machine" |
+        /usr/bin/plutil -extract id raw -o - - 2>/dev/null |
+        tr '[:upper:]' '[:lower:]') || id=
+    case "$id" in ''|*[!a-z0-9._-]*) id= ;; esac
+}
 console_login() {
     clear_askpass
+    if [ -n "$expected" ] && [ -n "$challenge" ]; then
+        identify_guest
+        if [ "$id" = "$expected" ]; then
+            printf '\033]777;cellix;1;login;%s\033\\' "$challenge"
+        fi
+    fi
     if [ "$purpose" = workspace ]; then
         printf '\033]777;cellix;1;console\033\\'
     fi
@@ -94,10 +110,7 @@ fi
 if [ -n "${CELLIX_ASKPASS_TOKEN:-}" ]; then
     # Vitrine 0.4.3 sets accept-new before our options, which OpenSSH
     # reads first. Do not send a saved password on first contact.
-    id=$(probe inspect --json "$machine" |
-        /usr/bin/plutil -extract id raw -o - - 2>/dev/null |
-        tr '[:upper:]' '[:lower:]') || id=
-    case "$id" in ''|*[!a-z0-9._-]*) id= ;; esac
+    identify_guest
     if [ -z "$id" ] || ! /usr/bin/ssh-keygen -F "vitrine-$id" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
         clear_askpass
         case "$purpose" in folders|attach) set -- -o BatchMode=yes "$@" ;; esac
@@ -141,6 +154,9 @@ fn transport_via(
         Purpose::Shell { keepalive } => ("shell", keepalive, false),
         Purpose::Folders => ("folders", None, true),
     };
+    let login = crate::credentials::SshLogin::saved(alias, guest);
+    let destination = login.as_ref().map(|login| login.destination(alias));
+    let alias = destination.as_deref().unwrap_or(alias);
     let mut cmd = if guest {
         let (machine, user) = crate::credentials::vitrine_target(alias);
         if !valid(machine) || user.is_some_and(|s| !valid(s)) {
@@ -175,7 +191,7 @@ fn transport_via(
             ]);
         }
     }
-    let saved = crate::credentials::ssh(&mut cmd, alias, guest);
+    let saved = login.is_some_and(|login| login.enable(&mut cmd));
     if batch && !saved {
         cmd.args(["-o", "BatchMode=yes"]);
     }
@@ -331,6 +347,61 @@ pub(crate) mod tests {
         let path = root.join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_matching_console_can_offer_a_login() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("vitrine");
+        executable(
+            root.path(),
+            "vitrine",
+            r#"
+[ -z "$CELLIX_CONSOLE_CHALLENGE$CELLIX_CONSOLE_GUEST" ] || exit 74
+case "$1" in
+    __reach) echo "ssh=1 console=$CONSOLE" ;;
+    inspect) [ "$2" = --json ] && [ "$3" = "Lab VM" ] || exit 75
+        echo '{"id":"VM-A"}' ;;
+    console) printf 'Linux login: ' ;;
+    ssh) printf 'ssh' ;;
+    *) exit 2 ;;
+esac
+"#,
+        );
+        for purpose in [
+            Purpose::Shell { keepalive: None },
+            Purpose::Workspace {
+                keepalive: 15,
+                automatic: false,
+                attach: false,
+            },
+        ] {
+            for (id, console, allowed) in [
+                ("vm-a", "1", true),
+                ("vm-b", "1", false),
+                ("vm-a", "0", false),
+            ] {
+                let out = transport_via("Lab VM", true, purpose, "pwd", &program)
+                    .unwrap()
+                    .env("CELLIX_CONSOLE_GUEST", id)
+                    .env("CELLIX_CONSOLE_CHALLENGE", "fresh")
+                    .env("CONSOLE", console)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success());
+                let output = String::from_utf8(out.stdout).unwrap();
+                assert_eq!(
+                    output.starts_with("\x1b]777;cellix;1;login;fresh\x1b\\"),
+                    allowed
+                );
+                if console == "0" {
+                    assert_eq!(output, "ssh");
+                } else {
+                    assert!(output.ends_with("Linux login: "));
+                }
+            }
+        }
     }
 
     #[test]

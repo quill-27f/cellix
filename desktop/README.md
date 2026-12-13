@@ -53,11 +53,21 @@ uses the same connection to open the selected folder. **Open Cellix in Home**
 opens the home directory directly. For a saved folder, the manual action at
 an existing prompt is **Start Cellix**.
 
-Use `user@host` or `user@machine` for a specific SSH account. After verifying
-the host, expand **SSH password** to save an optional password in the system
-keychain or forget it. The bookmark stores the username and destination.
-Saved passwords are only for SSH, including Vitrine's SSH fallback.
-Sign in to a console manually.
+To save a guest login, choose **New machine** or select the machine and
+choose **Edit machine**. Under **Vitrine console**, enter the guest username
+and password, then choose **Save in Keychain**. Adding the machine and saving
+a login are separate actions. Open a new console or workspace to use it.
+At a standard `login:` prompt, choose **Send saved username**. Check the
+guest's `Password:` prompt, then choose **Send saved password**. Typing
+manually takes over for that connection. If the guest is already signed in,
+continue at its shell prompt. A replacement VM needs its own saved login.
+
+For SSH, verify the host and enter the username and password in **SSH** or
+expand **SSH fallback** on a Vitrine machine. Choose **Save in Keychain**.
+SSH keys and config aliases still work, including `user@host` or
+`user@machine`. Use **Update login** or **Forget login** to change either
+saved login independently. Forget the login before removing the machine
+if you also want to remove the credential from Keychain.
 
 On x86-64 and ARM64 Linux, Desktop reuses an exact match on PATH or installs
 the matching CLI in `~/.local/share/cellix/desktop/v<VERSION>/<TARGET>/`.
