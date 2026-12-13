@@ -2213,10 +2213,18 @@ def agents_by_urgency(scratch):
              message="Codex needs your permission to run cargo publish"),
         *LIST_AGENTS, ["until", "NEEDS YOU"], ["wait", 0.8],
     ]
+    # In 96 columns the side pane shows none of those names: the same, waiting by time.
+    narrow_told = [["wait", 1.5] if step[0] == "until" else step for step in told]
     # Gemini CLI's row, the last place its tab's name is said.
     scenes = [
         ("250-layout-agents", [*told, *command("Layout: Agents", F1),
                                ["until", "WORKSPACES"], ["until", "needs you"]], {"CELLIX_LAYOUT_TOUR":"1"}),
+        ("253-layout-agents-narrow", [*narrow_told, *command("Layout: Agents", F1),
+                                     ["until", "WORKSPACES"], ["wait", 0.6]],
+         {"CELLIX_LAYOUT_TOUR": "1", "size": "96x46"}),
+        ("253-layout-agents-narrow-light", [*narrow_told, *command("Layout: Agents", F1),
+                                           ["until", "WORKSPACES"], ["wait", 0.6]],
+         {"CELLIX_LAYOUT_TOUR": "1", "size": "96x46", "background": "eff1f5"}),
         ("m2-agents-urgency", told, {}),
         ("m2-agents-urgency-hover", [*told, ["move", *ON("docs nav", 1, 0, -1)], ["wait", 0.4]], {}),
         ("m2-agents-urgency-light", told, {"background": "eff1f5"}),
@@ -2227,8 +2235,9 @@ def agents_by_urgency(scratch):
         cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
         background = extra.pop("background", DARK)
+        size = extra.pop("size", "150x44")
         env.update(extra)
-        shoot(name, steps, CODE_FILE, size="150x44", env=env, background=background)
+        shoot(name, steps, CODE_FILE, size=size, env=env, background=background)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
 

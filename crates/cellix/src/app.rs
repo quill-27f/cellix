@@ -12350,12 +12350,8 @@ impl App {
     /// The side pane's rectangle, title row included.
     fn dock_area(&self) -> Option<Rect> {
         if self.agents_layout() {
-            return Some(Rect::new(
-                layouts::RAIL,
-                1,
-                self.size.0 - layouts::RAIL,
-                self.size.1 - 2,
-            ));
+            let rail = self.agents_rail();
+            return Some(Rect::new(rail, 1, self.size.0 - rail, self.size.1 - 2));
         }
         let left = self.main_left();
         let height = self.size.1.saturating_sub(1);
@@ -12393,14 +12389,7 @@ impl App {
 
     /// Where a session's screen goes.
     fn dock_screen(&self) -> Option<Rect> {
-        self.active_group_area().map(|a| {
-            Rect::new(
-                a.x + 1,
-                a.y + 1,
-                a.w.saturating_sub(1),
-                a.h.saturating_sub(1),
-            )
-        })
+        self.active_group_area().map(|a| self.program_rect(a))
     }
 
     /// Runs the real program in the side pane, so it updates itself and works as it does
@@ -14378,12 +14367,18 @@ impl App {
             // A helper with no tab has the size peek gives it, not the pane's.
             let groups = self.group_rects();
             let air = !self.measure.in_cells();
+            let agents = self.agents_layout();
+            let inside: Vec<Rect> = groups.iter().map(|(_, r)| self.program_rect(*r)).collect();
             for session in self.dock.sessions.iter_mut().filter(|s| s.tabbed) {
                 let g = self.dock.splits.group(session);
                 let actual = groups
                     .iter()
-                    .find(|(id, _)| *id == g)
-                    .map_or(size, |(_, r)| {
+                    .position(|(id, _)| *id == g)
+                    .map_or(size, |at| {
+                        let r = &groups[at].1;
+                        if agents {
+                            return (inside[at].w.max(1), inside[at].h);
+                        }
                         (
                             r.w.saturating_sub(1 + u16::from(air && r.right() >= self.size.0))
                                 .max(1),

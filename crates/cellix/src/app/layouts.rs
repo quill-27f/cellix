@@ -100,7 +100,9 @@ impl Splits {
         self.target = None;
         self.zoom = false;
     }
-    fn rectangles(&self, area: Rect) -> (Vec<Rect>, Vec<Rect>) {
+    /// `stacked` lays every cut down, in halves, for a width too narrow for panes side by
+    /// side: the groups keep their numbers, and stand one above another.
+    fn rectangles(&self, area: Rect, stacked: bool) -> (Vec<Rect>, Vec<Rect>) {
         let mut cells = vec![area];
         let mut lines = vec![];
         for c in self.cuts.iter().take(3) {
@@ -108,14 +110,16 @@ impl Splits {
                 break;
             };
             let whole = *a;
-            let span = if c.right { a.w } else { a.h };
-            let min = if c.right { 12 } else { 4 };
+            let right = c.right && !stacked;
+            let span = if right { a.w } else { a.h };
+            let min = if right { 12 } else { 4 };
             if span < 2 * min + 1 {
                 return (vec![area], vec![]);
             }
-            let n = ((span as u32 * c.percent as u32 / 100) as u16).clamp(min, span - min - 1);
+            let percent = if stacked { 50 } else { c.percent };
+            let n = ((span as u32 * percent as u32 / 100) as u16).clamp(min, span - min - 1);
             let mut b = whole;
-            if c.right {
+            if right {
                 a.w = n;
                 b.x += n + 1;
                 b.w -= n + 1;
@@ -192,11 +196,40 @@ impl App {
         if s.zoom {
             return vec![(self.focus_group(), a)];
         }
-        let (cells, _) = s.rectangles(a);
+        let (cells, _) = s.rectangles(a, self.stacked(a));
         if cells.len() != s.cuts.len() + 1 {
             return vec![];
         }
         cells.into_iter().enumerate().collect()
+    }
+    /// The agents layout's list, narrower in a narrow window: under a third of it, never
+    /// under `RAIL_LEAST`, and `RAIL` where there's room.
+    pub(crate) fn agents_rail(&self) -> u16 {
+        RAIL.min((self.size.0 * 3 / 10).max(RAIL_LEAST))
+    }
+    /// Whether the panes stand one above another: the agents layout's area is too narrow
+    /// for two to keep `PANE_LEAST` columns each.
+    pub(super) fn stacked(&self, a: Rect) -> bool {
+        self.agents_layout() && a.w < 2 * PANE_LEAST + 1
+    }
+    /// Where a pane's program is drawn and sized: under the strip, and in the agents layout
+    /// a column in from the border at each side, so its rules and prompt keep clear of it.
+    pub(super) fn program_rect(&self, r: Rect) -> Rect {
+        if self.agents_layout() && r.w > 2 * PROGRAM_AIR + 2 {
+            Rect::new(
+                r.x + 1 + PROGRAM_AIR,
+                r.y + 1,
+                r.w - 1 - 2 * PROGRAM_AIR,
+                r.h.saturating_sub(1),
+            )
+        } else {
+            Rect::new(
+                r.x + 1,
+                r.y + 1,
+                r.w.saturating_sub(1),
+                r.h.saturating_sub(1),
+            )
+        }
     }
     pub(super) fn active_group_area(&self) -> Option<Rect> {
         self.group_rects()
@@ -343,7 +376,8 @@ impl App {
     }
     fn group_tabs(&self, g: usize, r: Rect) -> Vec<(usize, Rect)> {
         let mut tabs = self.members(g);
-        let mut room = (self.strip_end(r) - r.x).saturating_sub(9);
+        // The tabs end a column short of the +, and a chevron's two columns before that.
+        let mut room = self.pane_buttons(g, r).0.x.saturating_sub(r.x + 2);
         if tabs.len() > 1 && room / (tabs.len() as u16) < 8 {
             tabs = self.visible_tab(g).into_iter().collect();
             room = room.saturating_sub(2);
@@ -491,7 +525,7 @@ impl App {
             grid.fill(r, theme.sidebar);
             let shown = self.visible_tab(g);
             let focused = g == self.focus_group() && self.dock.focused;
-            let screen = Rect::new(r.x + 1, r.y + 1, r.w - 1, r.h - 1);
+            let screen = self.program_rect(r);
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
                     self.draw_pane_view(grid, (r, screen, screen));
@@ -661,7 +695,8 @@ impl App {
             if m.kind == MouseKind::Up {
                 self.drag = Drag::None;
             } else if m.kind == MouseKind::Drag
-                && let Some(r) = self.dock.splits.rectangles(a).1.get(i)
+                && !self.stacked(a)
+                && let Some(r) = self.dock.splits.rectangles(a, false).1.get(i)
             {
                 let c = &mut self.dock.splits.cuts[i];
                 let (d, w) = if c.right {
@@ -680,7 +715,9 @@ impl App {
         }
         let Some((g, r)) = groups.iter().copied().find(|(_, r)| r.contains(x, y)) else {
             if m.kind == MouseKind::Left {
-                for (i, r) in self.dock.splits.rectangles(a).1.iter().enumerate().rev() {
+                let stacked = self.stacked(a);
+                let lines = self.dock.splits.rectangles(a, stacked).1;
+                for (i, r) in lines.iter().enumerate().rev().filter(|_| !stacked) {
                     if r.contains(x, y) {
                         self.drag = Drag::Divider(i);
                         break;
@@ -835,7 +872,7 @@ impl Miniature {
             cuts,
             ..Default::default()
         }
-        .rectangles(pane);
+        .rectangles(pane, false);
         Self {
             panes,
             file: (!agents).then_some(Rect::new(0, 0, 64, 100)),
@@ -1023,7 +1060,14 @@ impl App {
     }
 }
 
+/// The widest the left list goes in the agents layout, and the least it keeps.
 pub(crate) const RAIL: u16 = 38;
+const RAIL_LEAST: u16 = 26;
+/// Columns a pane keeps for its program. Two side by side need twice this, with their
+/// line: narrower, the panes stack in one column instead.
+pub(crate) const PANE_LEAST: u16 = 60;
+/// Columns of air between a pane's border and its program, at either side.
+const PROGRAM_AIR: u16 = 1;
 
 enum HeaderAction {
     Layouts,
@@ -1102,12 +1146,13 @@ impl App {
         let name = file_name_of(self.workspace.root());
         let count = self.dock.sessions.iter().filter(|s| s.tabbed).count();
         let text_end = buttons.last().unwrap().0.x - 2;
-        let suffix = if text_end >= RAIL + 28 {
+        let suffix = if text_end >= self.agents_rail() + 28 {
             format!(" · {count} sessions")
         } else {
             String::new()
         };
-        let start = RAIL + 10;
+        let rail = self.agents_rail();
+        let start = rail + 10;
         let prefix = if text_end.saturating_sub(start) >= 28 {
             "layout · "
         } else {
@@ -1116,7 +1161,7 @@ impl App {
         let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
         let room = text_end.saturating_sub(start + fixed);
         let name = crate::context::elide(&name, room as f32, self.measure.as_ref());
-        grid.label_at((RAIL + 2) as f32, RAIL + 2, 0, "AGENTS", strong, start, 85);
+        grid.label_at((rail + 2) as f32, rail + 2, 0, "AGENTS", strong, start, 85);
         grid.label_at(
             start as f32,
             start,
@@ -1418,6 +1463,103 @@ fn desktop_layouts_keep_their_sheets_below_the_sidebar_breakpoint() {
                         .any(|p| matches!(p,Paint::Text{text,..} if text.contains("Start")))
                 );
             }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+fn agents_at(width: u16, height: u16) -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().into(), (width, height));
+    app.tab_for("Codex", "Cellix harness review of the whole narrow window");
+    app.run(Command::Layout(2));
+    app
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn narrow_agents_layout_gives_room_back_and_stacks_its_panes() {
+    let wide = agents_at(190, 44);
+    assert_eq!(wide.agents_rail(), RAIL);
+    let side: Vec<_> = wide.group_rects().iter().map(|(_, r)| r.x).collect();
+    assert!(side.iter().any(|x| *x != side[0]), "two columns when wide");
+    for width in [96, 100, 110, 119] {
+        let app = agents_at(width, 44);
+        let rail = app.agents_rail();
+        assert!(
+            rail >= RAIL_LEAST && rail * 10 <= width * 3 + 10,
+            "rail {rail} at {width}"
+        );
+        let groups = app.group_rects();
+        assert_eq!(groups.len(), 4, "width {width}");
+        let first = groups[0].1;
+        for pair in groups.windows(2) {
+            let (a, b) = (pair[0].1, pair[1].1);
+            assert_eq!((a.x, a.w), (b.x, b.w), "one column at {width}");
+        }
+        let mut ys: Vec<_> = groups.iter().map(|(_, r)| (r.y, r.h)).collect();
+        ys.sort();
+        for pair in ys.windows(2) {
+            assert!(pair[0].0 + pair[0].1 < pair[1].0, "stacked without overlap");
+        }
+        assert!(
+            first.w >= PANE_LEAST,
+            "each pane keeps {PANE_LEAST} columns: {}",
+            first.w
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn narrow_pane_strip_cuts_the_tab_short_of_the_plus() {
+    let app = agents_at(190, 44);
+    for (g, r) in app.group_rects() {
+        for width in [30u16, 26, 22] {
+            let narrow = Rect::new(r.x, r.y, width, r.h);
+            let (plus, zoom) = app.pane_buttons(g, narrow);
+            for (_, t) in app.group_tabs(g, narrow) {
+                assert!(
+                    t.right() < plus.x,
+                    "tab ends {} before the + at {} (width {width})",
+                    t.right(),
+                    plus.x
+                );
+            }
+            if app.visible_tab(g).is_some() {
+                assert!(zoom.is_some_and(|z| z.right() < narrow.right()));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn agents_program_keeps_clear_of_the_pane_border() {
+    for width in [96, 190] {
+        let app = agents_at(width, 44);
+        for (_, r) in app.group_rects() {
+            let program = app.program_rect(r);
+            assert!(program.x >= r.x + 2, "a column in from the left border");
+            assert!(program.right() < r.right(), "a column in from the right");
+            assert_eq!(program.y, r.y + 1);
+        }
+        let area = app.active_group_area().unwrap();
+        assert_eq!(app.dock_screen(), Some(app.program_rect(area)));
+        let mut grid = Grid::new(width, 44, app.background());
+        app.draw(&mut grid);
+        for (_, r) in app.group_rects() {
+            let y = r.y + 2;
+            assert_eq!(
+                grid.cell(r.x + 1, y).symbol.trim(),
+                "",
+                "left air at {width}"
+            );
+            assert_eq!(
+                grid.cell(r.right() - 1, y).symbol.trim(),
+                "",
+                "right air at {width}"
+            );
         }
     }
 }

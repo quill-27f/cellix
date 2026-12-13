@@ -470,7 +470,7 @@ impl Workspaces {
             && self.app().agents_layout()
             && !self.app().overlay_is_open()
             && let Event::Mouse(m) = &event
-            && m.x < crate::app::layouts::RAIL
+            && m.x < self.app().agents_rail()
             && matches!(
                 m.kind,
                 MouseKind::Left | MouseKind::ScrollUp | MouseKind::ScrollDown
@@ -491,7 +491,7 @@ impl Workspaces {
                     .min(max);
                 return;
             }
-            if !self.app().desktop && m.y == 0 && m.x >= crate::app::layouts::RAIL - 5 {
+            if !self.app().desktop && m.y == 0 && m.x >= self.app().agents_rail() - 5 {
                 self.app_mut().run(Command::OpenWorkspace);
                 self.settle();
             } else if let Some((index, agent)) = self
@@ -1153,11 +1153,11 @@ impl Workspaces {
 
     fn draw_layout_row(&self, grid: &mut Grid, y: u16, row: &LayoutRow) {
         use crate::agents::Urgency;
-        use crate::app::layouts::RAIL;
         let theme = self.theme();
         let measure = self.measure();
         let cells = measure.in_cells();
-        let right = RAIL - 3;
+        let rail = self.app().agents_rail();
+        let right = rail - 3;
         let active = match row {
             LayoutRow::Workspace(i) => *i == self.active,
             LayoutRow::Agent(i, a) => {
@@ -1174,10 +1174,10 @@ impl Workspaces {
             };
             if cells {
                 base.bg = fill;
-                grid.fill(Rect::new(1, y, RAIL - 2, 1), base);
+                grid.fill(Rect::new(1, y, rail - 2, 1), base);
             }
             grid.panel(
-                Bounds::cells(1., y as f32 + 0.09, (RAIL - 2) as f32, 0.82),
+                Bounds::cells(1., y as f32 + 0.09, (rail - 2) as f32, 0.82),
                 20,
                 Some(fill),
                 None,
@@ -1204,23 +1204,23 @@ impl Workspaces {
         match row {
             LayoutRow::Workspaces => {
                 grid.label_at(2.5, 2, y, "WORKSPACES", heading, right, 83);
-                grid.label(right - 1, y, "+", dim, RAIL - 1);
+                grid.label(right - 1, y, "+", dim, rail - 1);
             }
             LayoutRow::Divider => {
                 grid.hairline(
-                    Bounds::cells(1., y as f32 + 0.94, (RAIL - 2) as f32, 0.),
+                    Bounds::cells(1., y as f32 + 0.94, (rail - 2) as f32, 0.),
                     theme.border,
                 );
                 grid.put_str(
                     1,
                     y,
-                    &"─".repeat((RAIL - 2) as usize),
+                    &"─".repeat((rail - 2) as usize),
                     Style {
                         painted: true,
                         fg: theme.border,
                         ..base
                     },
-                    RAIL - 1,
+                    rail - 1,
                 );
             }
             LayoutRow::Agents => {

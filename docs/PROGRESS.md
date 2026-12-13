@@ -8174,3 +8174,17 @@ overflow marker and clicks. App test
 `agent_pane_plus_stands_at_the_right_end_and_starts_a_session` checks positions
 and clicks in both cases. Unverified: pictures in a real terminal beyond the tour
 scenes. Next, none.
+
+### 2026-12-13 · Agent layout in a narrow window
+
+At about 96 columns the left list took 40% and four panes of 26 columns wrapped
+every few words. The list now shrinks to 30% of the window, never under 26 columns
+(`App::agents_rail`). Where two panes would each have under 60 columns
+(`PANE_LEAST`) the groups stand in one column, one above another, keeping their
+numbers; dividers don't drag there. Each pane's program is drawn, sized and
+mouse-mapped one column in from the border at both sides (`program_rect`), so its
+rules and prompt keep clear of it. The strip cuts the tab short of the + instead
+of touching it. The black triangle at the window's corner is not painted by
+Cellix: the narrow tour pictures show nothing there, so it is probably the
+terminal's own window corner. Tests: three in `app/layouts.rs`; new tour scenes
+`253-layout-agents-narrow` and `-light`. Unverified: a real terminal at 1670 px.

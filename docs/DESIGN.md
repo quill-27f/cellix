@@ -5434,6 +5434,15 @@ visible. At 80 columns and 12 rows, Agents can still show four groups. The
 header hides secondary actions first. Below that size or inside Claude Code,
 Agents shows a single group with tabs. Empty groups offer Start session.
 
+Narrow windows give room back in two ways. The left list is 38 columns where there is
+room and shrinks to 30% of the window, never under 26. A pane keeps 60 columns for its
+program (`PANE_LEAST`): where the grid's width is under two panes of that and their
+line, every cut lies down in halves and the groups, with their numbers, stand in one
+column, one above another; dragging a divider does nothing there. Each pane's program
+is drawn and sized one column in from the border at both sides, so its rules and
+prompt never touch it. The strip's + and maximize button stand from the right end, and
+the tabs are cut short of them.
+
 Save Current Layout keeps the pane dimensions, partitions and optional starter
 programs in `~/.config/cellix/layouts.json`. It starts programs only for groups
 empty after existing tabs have been placed. Built-in layouts stay in the binary.
