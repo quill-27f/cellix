@@ -8149,3 +8149,16 @@ the quit and close dialog in 16 `quit-{scope}-{jobs|nokeep|idle|idlekeep}-{light
 scenes (visual.rs). Text, buttons and air were fine; shortened the Keep Running
 line so it no longer leaves "ends them." alone on a third line. Real logout is
 still unverified.
+
+### 2026-12-13 · Merge fixes for Desktop
+
+Merging the divider-drag fix onto the shared Vitrine console left Desktop not
+building: the shared console's branch of `tick` still counted reads by index,
+and the drag test reached `output` on a session that is now an enum. The
+shared console now drains on the same 8 ms budget as a direct PTY. The pixel
+test `desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse` was
+wrong after the 8 px gap above a Cellix client: it clicked a fixed spot meant
+for a 600 px grid, while the gap left the grid 592 px, so Cellix's layout and
+the file row moved. It now keeps its grid at 600 px and hands the click the
+same shrunk rect `show` does. `harness/x verify` doesn't build Desktop; run
+its tests with `--features cli-smoke` after a merge that touches it.

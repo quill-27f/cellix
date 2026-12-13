@@ -694,6 +694,7 @@ impl Terminal {
         self.act(action);
         let mut drained = false;
         let started = std::time::Instant::now();
+        let mut pumped = false;
         loop {
             let Some(p) = &mut self.session else {
                 break;
@@ -705,7 +706,7 @@ impl Terminal {
                     pty.output.try_recv()
                 }
                 Session::Shared(channel) => {
-                    if index == 0 {
+                    if !std::mem::replace(&mut pumped, true) {
                         channel.pump(ctx);
                     }
                     channel.read()
@@ -1676,7 +1677,10 @@ mod tests {
         );
         let ctx = Context::default();
         let (send, receive) = mpsc::sync_channel(OUTPUT_QUEUE);
-        t.session.as_mut().unwrap().output = receive;
+        let Some(Session::Direct(pty)) = t.session.as_mut() else {
+            panic!("a local shell runs on a direct pty");
+        };
+        pty.output = receive;
         for n in 0..300 {
             send.send(Output::Data(format!("row {n}\r\n").into_bytes()))
                 .unwrap();
@@ -1738,7 +1742,10 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         for _ in 0..180 {
             term.tick(&ctx);
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.))),
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(width, 600. + CLIENT_GAP),
+                )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
@@ -1754,16 +1761,21 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         assert!(rendered, "{width}: {}", term.diagnostics());
         if !pressed {
             // The first file row follows the toolbar and the workspace heading.
+            // `show` hands events the grid's own rect, below the gap over a client.
+            let area = client_area(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(width, 600. + CLIENT_GAP),
+            ));
             for down in [true, false] {
                 term.event(
                     &ctx,
                     Event::PointerButton {
-                        pos: pos2(63., 84.),
+                        pos: pos2(63., 84. + CLIENT_GAP),
                         button: PointerButton::Primary,
                         pressed: down,
                         modifiers: Modifiers::NONE,
                     },
-                    Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 600.)),
+                    area,
                     vec2(8., 18.),
                     true,
                     true,
