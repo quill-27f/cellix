@@ -9521,6 +9521,7 @@ impl App {
                     if let Some(told) = thread.told.filter(|told| n < *told) {
                         thread.told = Some(told - 1);
                     }
+                    self.forget_reply_checks(id);
                     self.save_threads();
                     self.say("Reply deleted");
                 }
@@ -17420,8 +17421,8 @@ impl App {
             // The one press that posts to a remote doc: this comment, or this reply, alone.
             ThreadHit::Post(id, reply) => self.post_remote(id, reply),
             ThreadHit::CopyWords(id, reply) => self.copy_remote(id, reply),
-            ThreadHit::Polish(id) => self.polish_comment(id),
-            ThreadHit::Validate(id) => self.validate_comment(id),
+            ThreadHit::Polish(id, reply) => self.polish_comment(id, reply),
+            ThreadHit::Validate(id, reply) => self.validate_comment(id, reply),
             ThreadHit::ValidateAll => {
                 self.start_bulk(checks::BulkJob::Check(checks::Job::Validate))
             }
@@ -17429,9 +17430,9 @@ impl App {
             // Asked first: nothing posts till Post is pressed on the question.
             ThreadHit::PostAll => self.ask_post_all(),
             ThreadHit::StopAll => self.stop_bulk(),
-            ThreadHit::DismissValidation(id) => self.dismiss_validation(id),
-            ThreadHit::UsePolish(id) => self.use_polish(id),
-            ThreadHit::KeepMine(id) => self.keep_mine(id),
+            ThreadHit::DismissValidation(id, reply) => self.dismiss_validation(id, reply),
+            ThreadHit::UsePolish(id, reply) => self.use_polish(id, reply),
+            ThreadHit::KeepMine(id, reply) => self.keep_mine(id, reply),
             ThreadHit::OpenInDoc(id) => self.open_comment_in_doc(id),
             // A web address, or a picture's name where the picture itself can't stand on the
             // card.

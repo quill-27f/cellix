@@ -35,6 +35,12 @@ pub struct Reply {
     /// for a reply that stays here, as an agent's always does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Remote>,
+    /// What Validate said of the reviewer's reply, and Polish's words for it, each kept till
+    /// its words change, as a comment's own are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation: Option<Validation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polished: Option<Polished>,
 }
 
 impl Reply {
@@ -45,6 +51,8 @@ impl Reply {
             text: text.into(),
             at: now(),
             remote: None,
+            validation: None,
+            polished: None,
         }
     }
 }

@@ -41,6 +41,8 @@ impl Job {
 /// how many words they were.
 pub(super) struct Checking {
     pub thread: u32,
+    /// The reply it's on, by its place among the replies; none for the comment itself.
+    pub reply: Option<usize>,
     pub job: Job,
     pub cli: Cli,
     /// Who it is on the card: the agent's name, or a runner's own.
@@ -69,7 +71,13 @@ impl Checks {
     }
 
     pub(super) fn busy(&self, id: u32, job: Job) -> bool {
-        self.running.iter().any(|r| r.thread == id && r.job == job)
+        self.busy_on(id, None, job)
+    }
+
+    pub(super) fn busy_on(&self, id: u32, reply: Option<usize>, job: Job) -> bool {
+        self.running
+            .iter()
+            .any(|r| r.thread == id && r.reply == reply && r.job == job)
     }
 }
 
@@ -77,56 +85,81 @@ impl App {
     /// Says whether the reviewer's comment holds up: a press on its card's Validate. The
     /// Default agent reads the whole document, the words the comment is on and the comment,
     /// and answers one line; the comment stays as it is.
-    pub(super) fn validate_comment(&mut self, id: u32) {
-        self.start_check(id, Job::Validate);
+    pub(super) fn validate_comment(&mut self, id: u32, reply: Option<usize>) {
+        self.start_check(id, reply, Job::Validate);
     }
 
     /// Has the Default agent make the reviewer's comment short, clear and kind; its words
     /// stand under the comment, to use or not.
-    pub(super) fn polish_comment(&mut self, id: u32) {
-        self.start_check(id, Job::Polish);
+    pub(super) fn polish_comment(&mut self, id: u32, reply: Option<usize>) {
+        self.start_check(id, reply, Job::Polish);
     }
 
     /// Whether a comment is one Validate and Polish are for: the reviewer's own, open. Polish
     /// leaves a remote comment that's posted, or posting, as the doc has it.
-    pub(super) fn checkable(&self, id: u32, job: Job) -> bool {
+    pub(super) fn checkable(&self, id: u32, reply: Option<usize>, job: Job) -> bool {
         let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
             return false;
         };
+        // A reply of the reviewer's, on a thread that's open, whoever began it. A posted one
+        // is the doc's, which has no way to take new words for it: only Validate is for it.
+        if let Some(n) = reply {
+            let Some(reply) = thread.replies.get(n).filter(|r| r.author == YOU) else {
+                return false;
+            };
+            let posted = reply.remote.as_ref().is_some_and(|r| {
+                !matches!(
+                    r.state,
+                    cellix_review::threads::Sent::Draft
+                        | cellix_review::threads::Sent::Failed { .. }
+                )
+            });
+            return !thread.resolved && !(job == Job::Polish && posted);
+        }
         let yours = thread.author.is_empty() && thread.suggested_by.is_empty();
         let posted = thread.remote.is_some() && !thread.unposted();
         yours && !thread.resolved && !(job == Job::Polish && posted)
     }
 
-    fn start_check(&mut self, id: u32, job: Job) -> bool {
-        if !self.checkable(id, job) || self.checks.busy(id, job) {
+    fn start_check(&mut self, id: u32, reply: Option<usize>, job: Job) -> bool {
+        if !self.checkable(id, reply, job) || self.checks.busy_on(id, reply, job) {
             return false;
         }
         let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
             return false;
         };
         let text = self.document_of(thread);
+        // A reply is checked, or made clear, with the thread before it: what it answers.
+        let (words, before) = match reply {
+            Some(n) => (
+                thread.replies[n].text.as_str(),
+                doc::thread_before(thread, n),
+            ),
+            None => (thread.text.as_str(), String::new()),
+        };
         let prompt = match job {
             Job::Validate => doc::validate_prompt(
                 &crate::threads::place_of(thread),
                 &text,
                 &thread.quote,
-                &thread.text,
+                words,
+                &before,
             ),
             Job::Polish => {
                 let paragraph = doc::paragraph_around(&text, thread.anchor());
-                doc::polish_prompt(&thread.text, &thread.quote, &paragraph)
+                doc::polish_prompt(words, &thread.quote, &paragraph, &before)
             }
         };
-        let on = thread.text.clone();
+        let on = words.to_string();
         let Some((cli, by, running)) = self.start_toolless_run(job.name(), &prompt) else {
             return false;
         };
         self.checks
             .pending(job)
-            .insert(id, Pending::Running(by.clone()));
+            .insert((id, reply), Pending::Running(by.clone()));
         self.checks.running.push(Checking {
             thread: id,
+            reply,
             job,
             cli,
             by,
@@ -248,22 +281,33 @@ impl App {
                 on: run.on.clone(),
             })),
         };
+        let key = (run.thread, run.reply);
         let pending = self.checks.pending(run.job);
         match kept {
             Err(why) => {
-                pending.insert(run.thread, Pending::Failed(why));
+                pending.insert(key, Pending::Failed(why));
             }
             Ok(kept) => {
-                pending.remove(&run.thread);
+                pending.remove(&key);
                 let Some(thread) = self.threads.iter_mut().find(|t| t.id == run.thread) else {
                     return;
                 };
-                if thread.text != run.on {
-                    return;
-                }
-                match kept {
-                    Kept::Validation(v) => thread.validation = Some(v),
-                    Kept::Polished(p) => thread.polished = Some(p),
+                match run.reply {
+                    None if thread.text != run.on => return,
+                    None => match kept {
+                        Kept::Validation(v) => thread.validation = Some(v),
+                        Kept::Polished(p) => thread.polished = Some(p),
+                    },
+                    Some(n) => {
+                        let Some(reply) = thread.replies.get_mut(n).filter(|r| r.text == run.on)
+                        else {
+                            return;
+                        };
+                        match kept {
+                            Kept::Validation(v) => reply.validation = Some(v),
+                            Kept::Polished(p) => reply.polished = Some(p),
+                        }
+                    }
                 }
                 self.threads_seen = None;
                 self.save_threads();
@@ -272,13 +316,20 @@ impl App {
     }
 
     /// Takes what Validate said off the comment's card. The comment is as it was.
-    pub(super) fn dismiss_validation(&mut self, id: u32) {
-        self.checks.validate.remove(&id);
+    pub(super) fn dismiss_validation(&mut self, id: u32, reply: Option<usize>) {
+        self.checks.validate.remove(&(id, reply));
         self.checks
             .running
-            .retain(|r| !(r.thread == id && r.job == Job::Validate));
+            .retain(|r| !(r.thread == id && r.reply == reply && r.job == Job::Validate));
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-            thread.validation = None;
+            match reply {
+                None => thread.validation = None,
+                Some(n) => {
+                    if let Some(reply) = thread.replies.get_mut(n) {
+                        reply.validation = None;
+                    }
+                }
+            }
         }
         self.save_threads();
     }
@@ -286,7 +337,10 @@ impl App {
     /// Takes Polish's words as the comment's, as Edit does: one an agent was told of already is
     /// an edited comment then, and what waits to go with the review changes with it. A remote
     /// draft is still a draft.
-    pub(super) fn use_polish(&mut self, id: u32) {
+    pub(super) fn use_polish(&mut self, id: u32, reply: Option<usize>) {
+        if let Some(n) = reply {
+            return self.use_polish_reply(id, n);
+        }
         let Some(polished) = self
             .threads
             .iter_mut()
@@ -295,18 +349,47 @@ impl App {
         else {
             return;
         };
-        self.checks.polish.remove(&id);
+        self.checks.polish.remove(&(id, None));
         self.set_comment_words(id, polished.text);
     }
 
+    /// Takes Polish's words as a reply's, as Edit's Save does: its words change and nothing
+    /// else. What was said of the old words goes; a remote draft is still a draft.
+    fn use_polish_reply(&mut self, id: u32, n: usize) {
+        let Some(reply) = self
+            .threads
+            .iter_mut()
+            .find(|t| t.id == id)
+            .and_then(|t| t.replies.get_mut(n))
+            .filter(|r| r.author == YOU)
+        else {
+            return;
+        };
+        let Some(polished) = reply.polished.take() else {
+            return;
+        };
+        reply.text = polished.text;
+        reply.validation = None;
+        self.checks.polish.remove(&(id, Some(n)));
+        self.threads_seen = None;
+        self.save_threads();
+    }
+
     /// Leaves the comment as it is, and Polish's words go.
-    pub(super) fn keep_mine(&mut self, id: u32) {
-        self.checks.polish.remove(&id);
+    pub(super) fn keep_mine(&mut self, id: u32, reply: Option<usize>) {
+        self.checks.polish.remove(&(id, reply));
         self.checks
             .running
-            .retain(|r| !(r.thread == id && r.job == Job::Polish));
+            .retain(|r| !(r.thread == id && r.reply == reply && r.job == Job::Polish));
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-            thread.polished = None;
+            match reply {
+                None => thread.polished = None,
+                Some(n) => {
+                    if let Some(reply) = thread.replies.get_mut(n) {
+                        reply.polished = None;
+                    }
+                }
+            }
         }
         self.save_threads();
     }
@@ -314,8 +397,22 @@ impl App {
     /// What every run on a comment going away leaves: nothing.
     pub(super) fn forget_checks(&mut self, id: u32) {
         self.checks.running.retain(|r| r.thread != id);
-        self.checks.validate.remove(&id);
-        self.checks.polish.remove(&id);
+        self.checks.validate.retain(|(of, _), _| *of != id);
+        self.checks.polish.retain(|(of, _), _| *of != id);
+    }
+
+    /// A reply going away: runs and notes on the comment's replies are by their places, which
+    /// move up, so they go with it.
+    pub(super) fn forget_reply_checks(&mut self, id: u32) {
+        self.checks
+            .running
+            .retain(|r| !(r.thread == id && r.reply.is_some()));
+        self.checks
+            .validate
+            .retain(|(of, reply), _| !(*of == id && reply.is_some()));
+        self.checks
+            .polish
+            .retain(|(of, reply), _| !(*of == id && reply.is_some()));
     }
 }
 
@@ -432,7 +529,7 @@ impl App {
                 .checks
                 .running
                 .iter()
-                .filter(|r| r.job == job && ids.contains(&r.thread))
+                .filter(|r| r.job == job && r.reply.is_none() && ids.contains(&r.thread))
                 .count(),
             BulkJob::Post => app
                 .remote
@@ -451,7 +548,7 @@ impl App {
                 break;
             };
             let started = match job {
-                BulkJob::Check(job) => self.start_check(id, job),
+                BulkJob::Check(job) => self.start_check(id, None, job),
                 BulkJob::Post => {
                     self.post_remote(id, None);
                     self.remote.posts.iter().any(|p| p.thread == id)

@@ -2056,7 +2056,7 @@ def remote_scenes(scratch):
     doc_file = ".cellix/remote/queue-launch/doc.md"
     # The doc as a read leaves it, with three comments: Priya's with Sam's reply, the
     # reviewer's draft and the reviewer's posted one.
-    def seed(state, extra=None, more=()):
+    def seed(state, extra=None, more=(), replies=()):
         folder = os.path.dirname(f"{ROOT}/{doc_file}")
         os.makedirs(folder, exist_ok=True)
         with open(f"{folder}/doc.md", "w") as f:
@@ -2085,6 +2085,7 @@ def remote_scenes(scratch):
              "remote": {"id": "c7", "state": posted}},
         ]
         threads.extend(more)
+        threads[0]["replies"].extend(replies)
         with open(f"{ROOT}/.cellix/threads.json", "w") as f:
             json.dump(threads, f)
     comments = [["until", "From team-docs"], *command("Show Comments"), ["until", "Others: 1"], ["wait", 0.8]]
@@ -2109,6 +2110,10 @@ def remote_scenes(scratch):
         ("r7-remote-validating-light", [*comments, ["click", *ON("Validate A")],
                                         ["until", "Validating"], ["wait", 0.8]], "hang", {"is": "draft"}),
         # Post All Drafts asks first.
+        # The reviewer's own replies to Priya's comment: a draft with Polish's words under it,
+        # and a posted one, which has Validate alone and says why.
+        ("r9-remote-reply", comments, "ok", {"is": "draft"}),
+        ("r9-remote-reply-light", comments, "ok", {"is": "draft"}),
         ("r8-remote-post-all", [*comments, ["click", *ON("Post All")],
                                 ["until", "comments to the doc?"], ["wait", 0.6]], "ok", {"is": "draft"}),
         ("r8-remote-post-all-light", [*comments, ["click", *ON("Post All")],
@@ -2134,10 +2139,18 @@ def remote_scenes(scratch):
                        "on": draft_words,
                        "why": "Nothing in the doc says how a stalled partition is noticed or shed."},
         "polished": {"text": polished, "by": "Claude Code", "from": 38, "on": draft_words}}}
+    draft_reply = "I think we should link last year's numbers, because the doc says three times and nothing says which week it means."
+    own = [{"author": "You", "text": draft_reply, "at": now - 200,
+            "remote": {"state": {"is": "draft"}},
+            "polished": {"text": "Can we link last year's numbers, and say which week the 3x is for?",
+                         "by": "Claude Code", "from": 22, "on": draft_reply}},
+           {"author": "You", "text": "Thanks, that answers it.", "at": now - 100,
+            "remote": {"id": "r5", "state": {"is": "posted", "at": now - 100}}}]
+    replied = {name: own for name in ("r9-remote-reply", "r9-remote-reply-light")}
     for name, steps, kind, state in scenes:
         shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         if state is not None:
-            seed(state, extras.get(name), mores.get(name, ()))
+            seed(state, extras.get(name), mores.get(name, ()), replied.get(name, ()))
         cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools[kind]}:{system}"}
         extra = {"background": "eff1f5"} if name.endswith("-light") else {}

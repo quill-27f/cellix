@@ -152,12 +152,13 @@ pub enum Hit {
     CopyWords(u32, Option<usize>),
     /// Has the agent make the reviewer's comment short and clear, or takes its suggestion, or
     /// keeps the comment as it is.
-    Polish(u32),
-    UsePolish(u32),
-    KeepMine(u32),
+    /// Each is on a comment, or on one of the reviewer's replies by its place among them.
+    Polish(u32, Option<usize>),
+    UsePolish(u32, Option<usize>),
+    KeepMine(u32, Option<usize>),
     /// Has the agent say whether the reviewer's comment holds up, or takes what it said away.
-    Validate(u32),
-    DismissValidation(u32),
+    Validate(u32, Option<usize>),
+    DismissValidation(u32, Option<usize>),
     /// Opens the doc a comment is on, in the browser.
     OpenInDoc(u32),
     /// From the top of the pane: Validate or Polish every comment of the reviewer's that has
@@ -195,10 +196,11 @@ const FAILED_BUTTONS: [&str; 6] = [RETRY, VALIDATE, POLISH, COPY, ASK, REPLY];
 const POSTING_BUTTONS: [&str; 1] = [COPY];
 const POSTED_BUTTONS: [&str; 4] = [VALIDATE, COPY, ASK, REPLY];
 const THEIRS_BUTTONS: [&str; 2] = [REPLY, ASK];
-const REPLY_FAILED: [&str; 2] = [RETRY, COPY];
 const POLISH_CHOICE: [&str; 2] = [USE_THIS, KEEP_MINE];
 const VALIDATE_CHOICE: [&str; 1] = [DISMISS];
 const VALIDATE_ALL: &str = "Validate All";
+/// Under a reviewer's posted reply, where Polish isn't.
+const POSTED_REPLY_NOTE: &str = "Polish is for a draft: a posted reply is the doc's.";
 const POLISH_ALL: &str = "Polish All";
 const POST_ALL: &str = "Post All Drafts";
 const STOP: &str = "Stop";
@@ -237,7 +239,8 @@ pub enum Pending {
 }
 
 /// Each comment's Validate, or each one's Polish, by its comment.
-pub type Pendings = std::collections::HashMap<u32, Pending>;
+/// A reply's is by its place among the replies, as well as its comment.
+pub type Pendings = std::collections::HashMap<(u32, Option<usize>), Pending>;
 
 /// What a box under a comment's words holds: what Validate said of it, or Polish's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -311,12 +314,16 @@ fn reply_posting(reply: &Reply) -> Option<PostState> {
     })
 }
 
-/// The buttons under the reviewer's reply on a remote doc, by where it stands.
-fn reply_post_labels(posting: PostState) -> &'static [&'static str] {
+/// The buttons under the reviewer's reply, by where it stands: Validate and Polish as on a
+/// comment, Post Reply or Retry first and Copy last on a remote doc. A posted reply is the
+/// doc's, which can't take new words for it, so it has Validate only.
+fn reply_post_labels(posting: Option<PostState>) -> &'static [&'static str] {
     match posting {
-        PostState::Draft => &[POST_REPLY, COPY],
-        PostState::Failed => &REPLY_FAILED,
-        PostState::Posting | PostState::Posted | PostState::Theirs => &POSTING_BUTTONS,
+        None => &[VALIDATE, POLISH],
+        Some(PostState::Draft) => &[POST_REPLY, VALIDATE, POLISH, COPY],
+        Some(PostState::Failed) => &[RETRY, VALIDATE, POLISH, COPY],
+        Some(PostState::Posted) => &[VALIDATE],
+        Some(PostState::Posting | PostState::Theirs) => &POSTING_BUTTONS,
     }
 }
 
@@ -424,8 +431,8 @@ fn deck_hit(label: &str, id: u32) -> Hit {
     match label {
         POST | RETRY => Hit::Post(id, None),
         COPY => Hit::CopyWords(id, None),
-        POLISH => Hit::Polish(id),
-        VALIDATE => Hit::Validate(id),
+        POLISH => Hit::Polish(id, None),
+        VALIDATE => Hit::Validate(id, None),
         REPLY => Hit::Reply(id),
         ASK => Hit::Ask(id),
         RESOLVE => Hit::Resolve(id),
@@ -819,10 +826,12 @@ enum Line {
     /// A row of why, or of the words, in its box.
     BoxRow(u32, String),
     /// Dismiss under what Validate said, Use This and Keep Mine under Polish's words.
-    BoxChoice(u32, Boxed),
+    BoxChoice(u32, Boxed, Option<usize>),
     /// Under one of the reviewer's replies on a remote doc: Post Reply and Copy, Retry where
     /// it failed, by the reply's place.
-    ReplyPost(u32, usize, PostState),
+    /// Under the reviewer's reply: its buttons, by where it stands; none for one that stays
+    /// here.
+    ReplyPost(u32, usize, Option<PostState>),
     /// A row of why a post failed, small and in the error's colour.
     Failure(String),
     /// At the top of the pane: Validate All, Polish All and Post All Drafts, those that have
@@ -2021,8 +2030,9 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
     view.bulk.hash(&mut hasher);
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
-        let mut by: Vec<(&u32, &Pending)> = pending.map(|p| p.iter().collect()).unwrap_or_default();
-        by.sort_by_key(|(id, _)| **id);
+        let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
+            pending.map(|p| p.iter().collect()).unwrap_or_default();
+        by.sort_by_key(|(key, _)| **key);
         by.hash(&mut hasher);
     }
     // A picture takes rows by its size. They're summed, since a map has no order.
@@ -2037,6 +2047,81 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
     pictures.hash(&mut hasher);
     (width.to_bits(), measure.in_cells(), measure.cell_pixels()).hash(&mut hasher);
     hasher.finish()
+}
+
+/// What Validate and Polish have for one set of words: a comment's, or one of the reviewer's
+/// replies by its place among them.
+struct Said<'a> {
+    id: u32,
+    reply: Option<usize>,
+    text: &'a str,
+    validation: Option<&'a cellix_review::threads::Validation>,
+    polished: Option<&'a cellix_review::threads::Polished>,
+}
+
+/// Under words, what Validate said of them, then Polish's words for them, each in a box with
+/// its buttons; or what either is doing, or why it said nothing. Both are said of the words
+/// as they are: once they change, neither is shown. A reply's look the same as a comment's.
+fn check_boxes(said: &Said, view: View, width: f32, measure: &dyn Measure, out: &mut Vec<Line>) {
+    let Said {
+        id,
+        reply,
+        text,
+        validation,
+        polished,
+    } = *said;
+    let key = (id, reply);
+    let validated = validation.filter(|v| v.on == text);
+    let polished = polished.filter(|p| p.on == text);
+    let validating = view.validate.and_then(|p| p.get(&key));
+    let polishing = view.polish.and_then(|p| p.get(&key));
+    let boxes = [
+        (
+            "Validate",
+            "Validating",
+            validating,
+            validated.map(|v| {
+                let what = if v.kind.is_empty() {
+                    v.by.clone()
+                } else {
+                    format!("{} \u{b7} {}", v.kind, v.by)
+                };
+                (Boxed::Validated(v.verdict), what, v.why.as_str())
+            }),
+        ),
+        (
+            "Polish",
+            "Polishing",
+            polishing,
+            polished.map(|p| {
+                let counted = crate::remote::words(&p.text);
+                let what = format!("{} \u{b7} {counted} words, from {}", p.by, p.from);
+                (Boxed::Polished, what, p.text.as_str())
+            }),
+        ),
+    ];
+    for (name, doing, pending, shown) in boxes {
+        match (pending, shown) {
+            (Some(Pending::Running(by)), _) => {
+                out.push(Line::Status(format!("{doing} with {by}\u{2026}")))
+            }
+            (Some(Pending::Failed(why)), _) => {
+                let said = format!("{name} failed: {why}");
+                out.extend(wrap(&said, width, measure).into_iter().map(Line::Status));
+            }
+            (None, Some((boxed, what, words))) => {
+                // Its rows stand `POLISH_DROP` down theirs, so the box has air over it, and
+                // the row after them is that air under it.
+                out.push(Line::BoxHead(id, boxed, what));
+                let room = width - POLISH_IN * 2.0;
+                let rows = wrap(words, room, measure);
+                out.extend(rows.into_iter().map(|row| Line::BoxRow(id, row)));
+                out.push(Line::BoxChoice(id, boxed, reply));
+                out.push(Line::Gap);
+            }
+            (None, None) => {}
+        }
+    }
 }
 
 /// The list's rows: those kept, when nothing they were laid out from has changed.
@@ -2530,7 +2615,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::Reopen(id)
         | Line::BoxHead(id, ..)
         | Line::BoxRow(id, ..)
-        | Line::BoxChoice(id, _)
+        | Line::BoxChoice(id, ..)
         | Line::ReplyPost(id, ..)
         | Line::Send(id, _) => *id,
         Line::Picture { thread, .. } => *thread,
@@ -3343,57 +3428,14 @@ fn lay_out(
         // with its buttons; or what either is doing, or why it said nothing. Both are said of
         // the words as they are: once they change, neither is shown.
         if !short && editing.is_none() {
-            let validated = thread.validation.as_ref().filter(|v| v.on == thread.text);
-            let polished = thread.polished.as_ref().filter(|p| p.on == thread.text);
-            let validating = view.validate.and_then(|p| p.get(&id));
-            let polishing = view.polish.and_then(|p| p.get(&id));
-            let boxes = [
-                (
-                    "Validate",
-                    "Validating",
-                    validating,
-                    validated.map(|v| {
-                        let what = if v.kind.is_empty() {
-                            v.by.clone()
-                        } else {
-                            format!("{} \u{b7} {}", v.kind, v.by)
-                        };
-                        (Boxed::Validated(v.verdict), what, v.why.as_str())
-                    }),
-                ),
-                (
-                    "Polish",
-                    "Polishing",
-                    polishing,
-                    polished.map(|p| {
-                        let counted = crate::remote::words(&p.text);
-                        let what = format!("{} \u{b7} {counted} words, from {}", p.by, p.from);
-                        (Boxed::Polished, what, p.text.as_str())
-                    }),
-                ),
-            ];
-            for (name, doing, pending, shown) in boxes {
-                match (pending, shown) {
-                    (Some(Pending::Running(by)), _) => {
-                        out.push(Line::Status(format!("{doing} with {by}\u{2026}")))
-                    }
-                    (Some(Pending::Failed(why)), _) => {
-                        let said = format!("{name} failed: {why}");
-                        out.extend(wrap(&said, width, measure).into_iter().map(Line::Status));
-                    }
-                    (None, Some((boxed, what, words))) => {
-                        // Its rows stand `POLISH_DROP` down theirs, so the box has air over
-                        // it, and the row after them is that air under it.
-                        out.push(Line::BoxHead(id, boxed, what));
-                        let room = width - POLISH_IN * 2.0;
-                        let rows = wrap(words, room, measure);
-                        out.extend(rows.into_iter().map(|row| Line::BoxRow(id, row)));
-                        out.push(Line::BoxChoice(id, boxed));
-                        out.push(Line::Gap);
-                    }
-                    (None, None) => {}
-                }
-            }
+            let said = Said {
+                id,
+                reply: None,
+                text: &thread.text,
+                validation: thread.validation.as_ref(),
+                polished: thread.polished.as_ref(),
+            };
+            check_boxes(&said, view, width, measure, &mut out);
         }
         // Where a post failed, why, in the agent's words or a sign-in's, in the error's
         // colour, across the card as small words go. The pill and the bar say a post is under
@@ -3474,8 +3516,27 @@ fn lay_out(
                         .map(Line::Failure),
                 );
             }
-            if let Some(sent) = sent.filter(|s| *s != PostState::Posted) {
+            // The reviewer's own reply has Validate and Polish as a comment does, with what they
+            // said under its words, and Post Reply and Copy where it's for a remote doc.
+            if reply.author == YOU && !thread.resolved {
+                let said = Said {
+                    id,
+                    reply: Some(n),
+                    text: &reply.text,
+                    validation: reply.validation.as_ref(),
+                    polished: reply.polished.as_ref(),
+                };
+                check_boxes(&said, view, width, measure, &mut out);
                 out.push(Line::ReplyPost(id, n, sent));
+                // A posted reply is the doc's: nothing here changes its words there, so
+                // Polish is for it before it's posted.
+                if sent == Some(PostState::Posted) {
+                    out.push(Line::Status(POSTED_REPLY_NOTE.to_string()));
+                }
+                // Air before the line that parts it from the next reply.
+                if n + 1 < answers {
+                    out.push(Line::Gap);
+                }
             }
         }
         // A suggestion is the agent's own, so there's nothing to wait for. What no agent has
@@ -3560,7 +3621,7 @@ fn bulk_line(
     }
     let listed = |t: &&&Thread| view.kind.is_none_or(|kind| t.kind == kind);
     let running = |pending: Option<&Pendings>, id: u32| {
-        pending.is_some_and(|p| matches!(p.get(&id), Some(Pending::Running(_))))
+        pending.is_some_and(|p| matches!(p.get(&(id, None)), Some(Pending::Running(_))))
     };
     let mut labels = Vec::new();
     if open
@@ -4028,17 +4089,19 @@ pub fn hit(
                 .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
             Some(match pressed?.0 {
                 COPY => Hit::CopyWords(*id, Some(*n)),
+                VALIDATE => Hit::Validate(*id, Some(*n)),
+                POLISH => Hit::Polish(*id, Some(*n)),
                 _ => Hit::Post(*id, Some(*n)),
             })
         }
-        Line::BoxChoice(id, boxed) => {
+        Line::BoxChoice(id, boxed, reply) => {
             let pressed = box_row(area, *boxed, measure)
                 .into_iter()
                 .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
             Some(match pressed?.0 {
-                USE_THIS => Hit::UsePolish(*id),
-                DISMISS => Hit::DismissValidation(*id),
-                _ => Hit::KeepMine(*id),
+                USE_THIS => Hit::UsePolish(*id, *reply),
+                DISMISS => Hit::DismissValidation(*id, *reply),
+                _ => Hit::KeepMine(*id, *reply),
             })
         }
         Line::BoxHead(id, ..) | Line::BoxRow(id, ..) => Some(Hit::Open(*id)),
@@ -5660,7 +5723,7 @@ pub fn draw(
                 let x = a.text + POLISH_IN;
                 grid.label_at(x, x.floor() as u16, y, row, words, right, 100);
             }
-            Line::BoxChoice(_, boxed) => {
+            Line::BoxChoice(_, boxed, _) => {
                 let ground = theme.sidebar.bg;
                 let filled = *boxed == Boxed::Polished;
                 for (index, (label, cells, x)) in

@@ -10988,5 +10988,19 @@
     "title": "An agent's ask to start another stays needing the person past its 90 s call, and a late answer starts it and tells the agent",
     "test": "an_ask_unanswered_past_its_wait_stays_and_can_be_allowed_later",
     "passes": true
+  },
+  {
+    "id": "reply-validate-polish",
+    "milestone": 15,
+    "title": "A reply of the reviewer's on a page has Validate and Polish, told the thread, and Use This replaces its words",
+    "test": "a_reply_on_a_page_has_validate_and_polish_and_use_this_replaces_its_words",
+    "passes": true
+  },
+  {
+    "id": "reply-validate-polish-remote",
+    "milestone": 15,
+    "title": "A reply on a remote doc has both as a draft and Validate alone once posted, which says why",
+    "test": "a_reply_to_a_remote_comment_has_both_while_a_draft_and_validate_alone_once_posted",
+    "passes": true
   }
 ]

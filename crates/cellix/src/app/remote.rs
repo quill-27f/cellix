@@ -579,7 +579,7 @@ impl App {
                 }
                 // Polish's words were for a draft, which a posted comment isn't.
                 if reply.is_none() {
-                    self.checks.polish.remove(&id);
+                    self.checks.polish.remove(&(id, None));
                     if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
                         thread.polished = None;
                     }

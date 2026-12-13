@@ -8203,3 +8203,17 @@ quiet words keep 4.5 to 1. The program's inset is the side pane's. Not done: a g
 under the header row above the top panes, which needs the strip's paint lowered
 with the sheet. New tour scenes 254 (long name, 150 columns light and dark) and 255
 (empty pane under a session, light and dark).
+### 2026-12-13 · Validate and Polish on replies
+
+A reply of the reviewer's had neither action: the buttons lived on a comment's
+card only, and a reply drew a row only while it was an unposted remote draft.
+Now every reply of theirs, on a page, a remote doc, code review or a paper,
+shows Validate and Polish in one row under its words, with the same boxes and
+Use This and Keep Mine. The agent is told the thread before the reply and keeps
+its stance. Use This changes the reply's words as Edit's Save does. A posted
+remote reply keeps Validate alone and says why: no tool here edits a posted
+reply, so Polish is for drafts. Other people's replies have neither.
+
+Checked tour scenes r9 in dark and light.
+Unverified: code-review and paper formats share the thread code; tests cover a
+page and a remote doc only.

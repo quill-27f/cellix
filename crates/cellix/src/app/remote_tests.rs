@@ -2649,3 +2649,187 @@ fn a_post_is_not_taken_for_another_authors_same_words() {
     let thread = ours(&app, "Check this count.");
     assert_eq!(thread.remote.as_ref().unwrap().id, mine["id"]);
 }
+
+/// The row of buttons under the reply that says `reply`: the first row under it that has
+/// `last` on it, as its words.
+fn reply_buttons(app: &App, reply: &str, last: &str) -> String {
+    let grid = screen(app);
+    let (_, top) = find(&grid, reply);
+    (top + 1..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains(last))
+        .unwrap_or_else(|| panic!("no {last:?} under {reply:?}:\n{}", grid.text()))
+}
+
+/// The reviewer's own reply on a page of the project has Validate and Polish as the comment
+/// has, in the same row of buttons under its words. Polish is told the comment it answers and
+/// the replies before it and keeps the reply's stance; Use This replaces that reply's words,
+/// as Edit's Save does, and nothing else; Validate is told the thread and says its piece in a
+/// box under the reply. An agent's reply has neither.
+#[test]
+fn a_reply_on_a_page_has_validate_and_polish_and_use_this_replaces_its_words() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    let path = dir.path().join("plan.md");
+    fs::write(&path, DOC).unwrap();
+    app.open(&path).unwrap();
+    let words = "Where is a slow consumer noticed?";
+    comment(&mut app, "slow consumer", words);
+    let id = thread_saying(&app, words).id;
+    if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id) {
+        thread.replies.push(cellix_review::threads::Reply::new(
+            "Claude",
+            "It isn't, today.",
+        ));
+    }
+    app.dock.open = true;
+    app.dock.show_comments();
+    press_beside(&mut app, words, "Ask Agent", "Reply");
+    let long = "Then I think the doc should say how a slow one is found, because otherwise we \
+                only learn of it from the people waiting.";
+    typed(&mut app, long);
+    key(&mut app, Key::Enter);
+
+    let said = reply_buttons(&app, "Then I think the doc", "Polish");
+    assert!(in_order(&said, &["Validate", "Polish"]), "{said}");
+    // The agent's own reply has no buttons of its own: the next row of any is the comment's.
+    let grid = screen(&app);
+    let (_, theirs) = find(&grid, "It isn't, today.");
+    let (_, mine) = find(&grid, "Then I think the doc");
+    let (_, buttons) = find_from(&grid, "Polish", theirs).unwrap();
+    assert!(
+        buttons > mine,
+        "the first Polish under the agent's reply is mine"
+    );
+
+    // Polish runs with the thread in its prompt, and says nothing to the doc or the comment.
+    let short = "The doc should say how a slow consumer is found; today we hear from the waiting.";
+    answers(dir.path(), 1, &printed(short));
+    press_beside(&mut app, "Then I think the doc", "Validate", "Polish");
+    let text = shows(&mut app, "Use This").text();
+    let (args, prompt, _) = given(dir.path(), 1);
+    assert_eq!(values(&args, "--tools"), [""]);
+    assert!(prompt.contains("reply in a review thread"), "{prompt}");
+    assert!(prompt.contains(&format!("Comment: {words}")), "{prompt}");
+    assert!(prompt.contains("Claude: It isn't, today."), "{prompt}");
+    assert!(prompt.contains("change only its words"), "{prompt}");
+    assert!(prompt.contains(long), "{prompt}");
+    assert!(text.contains("Polished"), "{text}");
+    let thread = thread_saying(&app, words);
+    assert_eq!(thread.replies[1].text, long, "not till Use This");
+    assert!(thread.polished.is_none(), "the comment has none");
+
+    // Use This changes that reply's words and nothing else.
+    press_on_card(&mut app, "Polished", "Use This");
+    let thread = thread_saying(&app, words);
+    assert_eq!(thread.text, words);
+    assert_eq!(thread.replies[0].text, "It isn't, today.");
+    assert_eq!(thread.replies[1].text, short);
+    assert!(thread.replies[1].polished.is_none());
+    assert!(!screen(&app).text().contains("Use This"));
+
+    // Validate is told the thread, and its answer stands under the reply, not the comment.
+    answers(
+        dir.path(),
+        2,
+        &printed("Holds up (Clarity): the doc has no way to find a slow consumer."),
+    );
+    press_beside(&mut app, "The doc should say how", "Validate", "Validate");
+    let text = shows(&mut app, "Holds up").text();
+    let (_, prompt, _) = given(dir.path(), 2);
+    assert!(prompt.contains(DOC), "the whole document: {prompt}");
+    assert!(prompt.contains("Claude: It isn't, today."), "{prompt}");
+    assert!(prompt.contains("Check its claims"), "{prompt}");
+    assert!(text.contains("Dismiss"), "{text}");
+    let thread = thread_saying(&app, words);
+    assert!(thread.validation.is_none());
+    assert!(thread.replies[1].validation.is_some());
+    press_on_card(&mut app, "Holds up", "Dismiss");
+    assert!(thread_saying(&app, words).replies[1].validation.is_none());
+    assert_eq!(runs(dir.path()), 2);
+}
+
+/// On a remote doc, the reviewer's reply to someone else's comment is a draft with Post Reply,
+/// Validate, Polish and Copy, in that order, and Use This keeps it a draft with new words,
+/// posting nothing. Once it's posted the doc has it and can't take new words, so only Validate
+/// stands, and the card says why Polish doesn't. Sam's reply has neither.
+#[test]
+fn a_reply_to_a_remote_comment_has_both_while_a_draft_and_validate_alone_once_posted() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    press_beside(&mut app, "Where does 3x come from?", "Ask Agent", "Reply");
+    let long = "I think the number should be linked, because the doc says three times and I \
+                can't tell which week it is meant for.";
+    typed(&mut app, long);
+    key(&mut app, Key::Enter);
+    let said = reply_buttons(&app, "I think the number", "Copy");
+    assert!(
+        in_order(&said, &["Post Reply", "Validate", "Polish", "Copy"]),
+        "{said}"
+    );
+    let theirs = reply_buttons(&app, "Last year's growth", "Ask Agent");
+    assert!(
+        !theirs.contains("Polish") && !theirs.contains("Validate"),
+        "{theirs}"
+    );
+
+    let short = "Can we link the number? Which week is it for?";
+    answers(dir.path(), 2, &printed(short));
+    press_beside(&mut app, "I think the number", "Post Reply", "Polish");
+    shows(&mut app, "Use This");
+    let (args, prompt, _) = given(dir.path(), 2);
+    assert_eq!(values(&args, "--tools"), [""]);
+    assert!(
+        prompt.contains("Comment: Where does 3x come from?"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Sam: Last year's growth on the same week."),
+        "{prompt}"
+    );
+    assert!(prompt.contains(long), "{prompt}");
+    press_on_card(&mut app, "Polished", "Use This");
+    let thread = thread_saying(&app, "Where does 3x come from?");
+    let mine = thread.replies.iter().find(|r| r.author == "You").unwrap();
+    assert_eq!(mine.text, short);
+    assert_eq!(mine.remote, Some(Remote::draft()), "still a draft");
+    assert_eq!(runs(dir.path()), 2, "nothing posted");
+
+    // Posted, it's the doc's: Validate stays and Polish goes, with the reason beside it.
+    answers(dir.path(), 3, &printed(r#"{"id": "r-9"}"#));
+    press_on_card(&mut app, short, "Post Reply");
+    until(&mut app, "posted the reply", |app| {
+        thread_saying(app, "Where does 3x come from?")
+            .replies
+            .iter()
+            .any(|r| {
+                r.text == short
+                    && matches!(
+                        r.remote.as_ref().map(|r| &r.state),
+                        Some(Sent::Posted { .. })
+                    )
+            })
+    });
+    let said = reply_buttons(&app, short, "Validate");
+    assert!(!said.contains("Polish"), "{said}");
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("a posted reply is the doc's"),
+        "{}",
+        grid.text()
+    );
+    answers(
+        dir.path(),
+        4,
+        &printed("Holds up (Clarity): it asks for one thing."),
+    );
+    press_beside(&mut app, short, "Validate", "Validate");
+    shows(&mut app, "Dismiss");
+    let (_, prompt, _) = given(dir.path(), 4);
+    assert!(
+        prompt.contains("Sam: Last year's growth on the same week."),
+        "{prompt}"
+    );
+    assert_eq!(runs(dir.path()), 4);
+}

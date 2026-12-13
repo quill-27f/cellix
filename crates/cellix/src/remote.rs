@@ -379,17 +379,72 @@ pub fn reattach(text: &str, quote: &str, before: &str, after: &str) -> Option<(u
 }
 
 /// What Polish asks of a comment, with the words it's on and the paragraph round them.
-pub fn polish_prompt(text: &str, quote: &str, paragraph: &str) -> String {
+///
+/// `thread` is what was said before a reply, from `thread_before`, and empty for a comment: a
+/// reply is made short and clear the same way, but keeps its meaning and stance, changes only
+/// its words, and still answers what it answers.
+pub fn polish_prompt(text: &str, quote: &str, paragraph: &str, thread: &str) -> String {
+    let (what, said) = if thread.is_empty() {
+        ("review comment", String::new())
+    } else {
+        (
+            "reply in a review thread",
+            format!(
+                "The thread it answers, in order:\n{thread}\n\nKeep the reply's meaning and \
+                 stance and change only its words; it must still answer what it answers.\n\n"
+            ),
+        )
+    };
+    let label = if thread.is_empty() {
+        "comment"
+    } else {
+        "reply"
+    };
     format!(
-        "Make this review comment short, clear and kind; keep its meaning; answer with the \
+        "Make this {what} short, clear and kind; keep its meaning; answer with the \
          text only.\n\nThe paragraph it's on:\n{paragraph}\n\nThe words it's about: {quote}\n\n\
-         The comment:\n{text}"
+         {said}The {label}:\n{text}"
     )
+}
+
+/// The thread as an agent is told it, up to the reply at `upto` (all of it for a comment's
+/// own): the comment, then each reply before, as who wrote it and their words.
+pub fn thread_before(thread: &Thread, upto: usize) -> String {
+    let mut out = format!("Comment: {}", thread.text);
+    for reply in thread.replies.iter().take(upto) {
+        let who = if reply.author.is_empty() || reply.author == YOU {
+            "Reviewer"
+        } else {
+            reply.author.as_str()
+        };
+        out.push_str(&format!("\n{who}: {}", reply.text));
+    }
+    out
 }
 
 /// What Validate asks of a comment: the whole document it's on, by its place, the words it's
 /// on and the comment, and one line back, a verdict, the comment's kind and why.
-pub fn validate_prompt(place: &str, document: &str, quote: &str, text: &str) -> String {
+///
+/// `thread` is empty for a comment; for a reply it's the thread before it, and the reply's
+/// claims are checked against the document and that.
+pub fn validate_prompt(
+    place: &str,
+    document: &str,
+    quote: &str,
+    text: &str,
+    thread: &str,
+) -> String {
+    let (label, said) = if thread.is_empty() {
+        ("comment", String::new())
+    } else {
+        (
+            "reply",
+            format!(
+                "The comment is a reply in a thread. Check its claims against the document and \
+                 against the thread it answers:\n{thread}\n\n"
+            ),
+        )
+    };
     let kinds = crate::threads::KINDS.join(", ");
     format!(
         "You're checking one review comment for someone reviewing a document in Cellix, an \
@@ -401,7 +456,7 @@ pub fn validate_prompt(place: &str, document: &str, quote: &str, text: &str) -> 
          Already answered: the document answers it somewhere else; say where, by its heading or \
          its words. Kind is one of: {kinds}. Why is one short sentence.\n\n\
          The document, {place}:\n\n{document}\n\nThe words the comment is on: {quote}\n\n\
-         The comment:\n{text}\n"
+         {said}The {label}:\n{text}\n"
     )
 }
 
@@ -830,6 +885,7 @@ fn reply_of(answer: &Answer) -> Reply {
         text: answer.text.clone(),
         at: answer.at,
         remote: Some(Remote::posted(answer.id.clone(), answer.at)),
+        ..Reply::default()
     }
 }
 
@@ -1045,7 +1101,7 @@ mod tests {
             "not one of the kinds"
         );
         assert!(validation_of("I think it's fine.").is_err());
-        let prompt = validate_prompt("plan.md", "# Plan\n\nAll of it.\n", "All", "Why?");
+        let prompt = validate_prompt("plan.md", "# Plan\n\nAll of it.\n", "All", "Why?", "");
         assert!(prompt.contains("# Plan\n\nAll of it.\n"), "{prompt}");
         assert!(
             prompt.contains("Clarity, Correctness, Evidence"),
