@@ -852,9 +852,20 @@ card's column under a line across the card, its verdict's chip first, the line 1
 words over it and from the answer's own (`ANSWER_AIR`: the words over it go up a few pixels
 for the room, and over a rewrite the answer's words keep 8 px from its box; it stood 12 px
 under a comment and 10 over "Claude suggests a rewrite"): it stood in a box of the
-buttons' colour whose words were 10 px from its edge. Edit and Delete stand at the end of a
-card's buttons where all five fit, and where they don't, a "⋯" there opens a menu of the two:
-on a row of their own, a narrow card had three rows of buttons.
+buttons' colour whose words were 10 px from its edge.
+
+The reviewer's own card on a page of the project has one filled button, "Send to Claude Code",
+naming the agent it goes to ("Send to Agent" with none here, which offers one), then Reply and
+Resolve, quiet, and a "⋯" at the row's end with Validate, Polish, Copy, Edit, Delete and Make a
+To-do. Eight equal buttons stood on it, with nothing to say which was the one to press (the
+person's tour of 13 December 2026, to-do #66). A short card keeps one row and its last buttons go
+behind the "⋯" after those. A remote doc's cards keep their buttons as below. Validate and
+Polish keep their names, which the palette, Validate All and Polish All share; "Check" would
+have read as Check My Review. The kinds' pills over the list show only the kinds that have
+comments, and the one listed alone: five pills at 0 stood over one comment. The "⋯" is a quiet
+button with its dots in the words' colour, as Reply is, since it holds five actions (as plain
+dots it was the faintest thing on the card), and Send is quiet once the comment has gone and the
+card waits on the answer, so nothing invites sending it twice.
 A reply has them too, as plain words at the end of the line that says who wrote it, while the
 pointer is on that reply (`threads::reply_edits`): Edit and Delete on the reviewer's own, only
 Delete on an agent's, whose words aren't the reviewer's to change, and the "⋯" in their place
@@ -1412,12 +1423,12 @@ and kept with the approved copy in `.cellix/plans`, and the hook puts that plan'
 A comment reaches an agent one of three ways, and its card says which until it has. One on code
 goes with the review's comments; one on a document is a thread no agent has had until it's told.
 The prompt hook of Claude Code, Codex or Gemini CLI hands over everything waiting with the agent's
-next prompt; Ask Agent sends one now; and Send Comments to Agent sends all of it, the review's
+next prompt; a card's Send to <agent> sends one now; and Send Comments to Agent sends all of it, the review's
 comments and the threads, in one message to the agent the side pane sends to (inside Claude Code it
 starts a turn, which the hook fills). Until 18 November 2026 it sent only the review's, so on a
 page it said there was nothing to send. A waiting card says "Goes to Claude Code with your next
-prompt, or now with Ask Agent"; for an agent whose hooks can't hand comments over (OpenCode,
-Copilot CLI, Cursor's agent, Kiro CLI) that only Ask Agent sends it; with no agent here, that it goes with
+prompt, or now with Send to Claude Code"; for an agent whose hooks can't hand comments over (OpenCode,
+Copilot CLI, Cursor's agent, Kiro CLI) that only its Send sends it; with no agent here, that it goes with
 the next one's prompt. Once it has gone, "Waiting for Claude Code…" names the agent it went to:
 the one in front of the pane, which is the one sent to, where it named the first agent there.
 Check My Review asks for a verdict on each comment, so each counts as told and the hook doesn't

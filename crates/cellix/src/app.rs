@@ -36366,20 +36366,35 @@ mod tests {
         enter(app);
     }
 
-    /// Where a card's Ask Agent button is: on a row of its buttons, which flow over two with
-    /// Validate first and Resolve last, and not in the hint over them, which names it too.
+    /// Where a card's Send button is: first on its row of buttons, with Reply and Resolve,
+    /// and not in the hint over them, which names it too.
     fn ask_button(grid: &Grid) -> (u16, u16) {
         let y = (0..grid.height())
             .find(|y| {
                 let row = grid.row_text(*y);
-                row.contains("Ask Agent") && (row.contains("Resolve") || row.contains("Validate"))
+                row.contains("Send to ") && row.contains("Reply")
             })
-            .unwrap_or_else(|| panic!("no Ask Agent button:\n{}", grid.text()));
+            .unwrap_or_else(|| panic!("no Send button:\n{}", grid.text()));
         let row = grid.row_text(y);
         (
-            row[..row.find("Ask Agent").unwrap()].chars().count() as u16,
+            row[..row.find("Send to ").unwrap()].chars().count() as u16,
             y,
         )
+    }
+
+    /// Presses `words` in a card's "⋯" menu, opening it from the first row with one.
+    fn card_menu(app: &mut App, words: &str) {
+        let (x, y) = find(&screen(app), "\u{22ef}");
+        app.handle(mouse(MouseKind::Left, x, y));
+        let grid = screen(app);
+        let (x, y) = (y..grid.height())
+            .find_map(|row| {
+                let text = grid.row_text(row);
+                text.find(words)
+                    .map(|at| (text[..at].chars().count() as u16, row))
+            })
+            .unwrap_or_else(|| panic!("no {words:?} in the menu:\n{}", grid.text()));
+        app.handle(mouse(MouseKind::Left, x + 1, y));
     }
 
     #[test]
@@ -44752,21 +44767,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn your_comment_can_be_edited_in_place_and_deleted() {
         let (_dir, mut app) = page_app("line\n");
         comment_on(&mut app, "Note");
-        let (x, y) = find(&screen(&app), "Edit");
-        app.handle(mouse(MouseKind::Left, x, y));
+        // Edit and Delete are behind the card's "⋯".
+        card_menu(&mut app, "Edit");
         typed(&mut app, " better");
         enter(&mut app);
         assert_eq!(app.threads[0].text, "Note better");
         assert!(app.threads[0].replies.is_empty(), "an edit, not a reply");
         assert!(screen(&app).text().contains("Note better"));
         // Deleting asks first, and Cancel keeps it.
-        let (x, y) = find(&screen(&app), "Delete");
-        app.handle(mouse(MouseKind::Left, x, y));
+        card_menu(&mut app, "Delete");
         assert!(screen(&app).text().contains("Delete this comment?"));
         key(&mut app, Key::Esc);
         assert_eq!(app.threads.len(), 1);
-        let (x, y) = find(&screen(&app), "Delete");
-        app.handle(mouse(MouseKind::Left, x, y));
+        card_menu(&mut app, "Delete");
         // The dialog's own Delete, on its row of buttons, under its wrapped words.
         let grid = screen(&app);
         let (_, asked) = find(&grid, "Delete this comment?");
@@ -50478,9 +50491,9 @@ while True:
         );
     }
 
-    /// A kind with no comments is outlined and quiet; one with comments is outlined too, its
-    /// kind in the words' colour. Filled grey, one with comments read as switched on, which only
-    /// the kind listed alone is.
+    /// A kind with no comments has no pill (five at 0 stood over one comment); one with comments
+    /// is outlined, its kind in the words' colour. Filled grey, one with comments read as
+    /// switched on, which only the kind listed alone is.
     #[test]
     fn a_comment_kind_with_none_is_quiet_and_one_with_some_is_outlined() {
         let dir = tempfile::tempdir().unwrap();
@@ -50498,7 +50511,13 @@ while True:
             thread.kind = "Correctness".into();
         }
         let outlined = (None, Some(app.theme.popup_border));
-        assert_eq!(panel_under(&app, "Clarity"), outlined, "quiet");
+        let shown = |words: &str| {
+            screen(&app)
+                .paint
+                .iter()
+                .any(|p| matches!(p, Paint::Text { text, .. } if text == words))
+        };
+        assert!(!shown("Clarity"), "no comment of it, no pill");
         assert_eq!(panel_under(&app, "Correctness"), outlined, "not filled");
         let colour = |words: &str| {
             screen(&app)
@@ -50510,7 +50529,6 @@ while True:
                 })
                 .unwrap()
         };
-        assert_eq!(colour("Clarity"), app.theme.gutter.fg, "none of it, quiet");
         assert_eq!(
             colour("Correctness"),
             app.theme.text.fg,
@@ -50598,7 +50616,7 @@ while True:
         app.threads = vec![serde_json::from_str(&format!("{{{fields}}}")).unwrap()];
         app.run(Command::ShowComments);
         // Those on its first row: the rest flow to the next.
-        check(&app, &["Validate", "Polish"]);
+        check(&app, &["Send to Agent", "Reply", "Resolve"]);
 
         // A change in Review.
         let (dir, mut app) = reviewed();

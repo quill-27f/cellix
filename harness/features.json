@@ -11065,5 +11065,19 @@
     "title": "Review's hunks say Keep and Discard; Keep says it staged, and a discarded hunk comes back with Undo over the cards or Ctrl+Z",
     "test": "a_discarded_hunk_comes_back_with_undo",
     "passes": true
+  },
+  {
+    "id": "comment-card-one-send",
+    "milestone": 15,
+    "title": "The reviewer's comment card has one filled Send to <agent>, then Reply and Resolve, with Validate, Polish, Copy, Edit and Delete behind its ⋯; kinds with no comment have no pill",
+    "test": "a_cards_buttons_say_what_the_palette_calls_them",
+    "passes": true
+  },
+  {
+    "id": "comment-card-deck-unit",
+    "milestone": 15,
+    "title": "The reviewer's card's buttons are Send to the agent by name, Reply and Resolve, and its menu holds the rest, wide or short",
+    "test": "the_reviewers_card_sends_to_the_agent_by_name_and_keeps_the_rest_in_its_menu",
+    "passes": true
   }
 ]

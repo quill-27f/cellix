@@ -8314,3 +8314,14 @@ cards, "Discarded “…” in <file>", with Undo; Undo or Ctrl+Z in Review writ
 takes the note for the agent away, only while the file is as the discard left it. An agent's
 proposed edit keeps Accept and Reject. Test `a_discarded_hunk_comes_back_with_undo`; scenes 13,
 35 and 36 wait for Discard. Unverified: the Undo row by eye in a real terminal. Next: #66.
+
+## Comment cards: one Send, the rest under ⋯ (to-do #66)
+
+The reviewer's own card on a project page had eight equal buttons. It now has one filled button,
+"Send to Claude Code" (the agent it goes to by name, "Send to Agent" with none, which offers
+one), then Reply and Resolve, and a ⋯ with Validate, Polish, Copy, Edit, Delete and Make a
+To-do; the ⋯ is a quiet button in the words' colour, and Send is quiet once sent, while the card
+waits on the answer. The waiting hint names the same Send. The kinds' pills show only kinds with comments.
+Remote-doc cards keep their decks (37 tests describe them). Validate and Polish keep their names:
+"Check" would read as Check My Review. Tests `a_cards_buttons_say_what_the_palette_calls_them`
+(rewritten for this) and a deck unit test. Unverified: the card in a real terminal. Next: #20.

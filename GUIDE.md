@@ -664,11 +664,12 @@ Use `harness preview --max-workers 2` with a strategy permitting parallel work. 
 Whatever you can see, you can talk about, the same way in every file type. Select text and **Comment**
 and **Ask** appear beside it. A picture, diagram or formula has a Comment button under the
 pointer, and a PDF or image in the side pane's Preview takes one too. Comments are threads in the side pane,
-kept in `.cellix/threads.json`. **Ask Agent** on a comment's card sends that comment, alone, to the
-agent with its file, line and quote, the agent answers with `cellix reply <id> "text"`, and the
+kept in `.cellix/threads.json`. **Send to Claude Code** (or whichever agent is here) on a comment's
+card sends that comment, alone, to the agent with its file, line and quote, the agent answers with `cellix reply <id> "text"`, and the
 answer lands under your question. A comment
 not sent yet says on its card how it gets there: with your next prompt to Claude Code, Codex or
-Gemini CLI, whose hooks hand it over, or now with Ask Agent. **Send Comments to Agent** sends
+Gemini CLI, whose hooks hand it over, or now with its Send. Validate, Polish, Copy, Edit and Delete
+are under the card's **⋯**. **Send Comments to Agent** sends
 everything waiting, on code and on pages, in one message, as does **Send 3 to Claude Code** under
 Check My Review. Each comment and answer says how long ago
 it was written, and a suggestion can be answered with **Reply** without keeping it. A comment is
