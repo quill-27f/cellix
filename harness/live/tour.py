@@ -2748,8 +2748,17 @@ def compass_scenes(scratch):
     shoot("235-compass-brief-engineering",
           [*command("Show All Projects"), ["until", "WHERE EACH ONE IS"],
            ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
-           ["until", "How long a shared link lasts"], ["click", *ON("View evidence")],
-           ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="docs/DECISIONS.md")
+           ["until", "How long a shared link lasts"], *command("Toggle Sidebar"),
+           ["until", "Resolve the open decision"], ["click", *ON("More")],
+           ["until", "Acceptance criteria"]], cwd=atlas, size="160x48", expect="Not useful")
+    # Beside the sidebar's cards, the Brief doesn't ask again what they ask; Ask Compass is
+    # over the summary.
+    compass_home(tracked)
+    shoot("297-compass-brief-beside-sidebar",
+          [*command("Show All Projects"), ["until", "WHERE EACH ONE IS"],
+           ["click", *ON("Product · 3 releases")], ["until", "Project brief"],
+           ["until", "Ask Compass"]], cwd=atlas, size="160x48",
+          expect="Nothing more than the sidebar")
     if not only or set(only.split(",")) & {"243-compass-approved-brief", "257-compass-review-pattern", "252-compass-schedule-work", "253-compass-schedule-narrow",
                                               "254-project-harness-management", "255-project-harness-management-narrow",
                                               "263-manage-harness-pause-ask", "264-manage-harness-72",
@@ -2764,9 +2773,10 @@ def compass_scenes(scratch):
         summary_brief_scenes(scratch, brief)
     compass_home(tracked)
     shoot("237-compass-brief-narrow",
-          [*brief, ["until", "Findings"], ["wheel", *ON("Findings"), 30],
-           ["click", *ON("View evidence")], ["until", "Acceptance criteria"],
-           ["until", "docs/DECISIONS.md"]], cwd=atlas, size="100x40", expect="Hide details")
+          [*brief, *command("Toggle Sidebar"), ["until", "Catch up with an agent"],
+           ["until", "Findings"], ["wheel", *ON("Findings"), 30],
+           ["click", *ON("More")], ["until", "Acceptance criteria"],
+           ], cwd=atlas, size="100x40", expect="Less")
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
@@ -4861,7 +4871,7 @@ with tempfile.TemporaryDirectory() as made:
         shoot("240-compass-untracked-brief",
               [*command("Show Compass"), ["until", "Preview project brief"],
                ["click", ["Preview project brief"]], ["until", "Review samples offline"],
-               ["click", ["View evidence"]], ["until", "Acceptance criteria"]],
+               ["click", ["More"]], ["until", "Acceptance criteria"]],
               "AGENTS.md", cwd=adopt, size="150x44", expect="Read-only workspace preview")
     if not os.environ.get("TOUR_ONLY") or "244-compass-standard-project-page" in os.environ["TOUR_ONLY"].split(","):
         standard = os.path.join(scratch, "archive-import")

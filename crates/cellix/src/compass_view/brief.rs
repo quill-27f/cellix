@@ -5,8 +5,8 @@ use cellix_review::{brief_actions::State, compass::HarnessReport};
 fn status(state: Option<&State>) -> &'static str {
     match state {
         None => "Proposed",
-        Some(State::Deferred) => "Deferred",
-        Some(State::Ignored) => "Ignored",
+        Some(State::Deferred) => "Not now",
+        Some(State::Ignored) => "Not useful",
         Some(State::AwaitingApproval) => "Awaiting approval",
         Some(State::Scheduled) => "Scheduled",
         Some(State::Accepted) => "Acceptance recorded",
@@ -68,34 +68,43 @@ fn recommendation(
     let quiet = pen.theme.secondary_words();
     let approved = cfg!(unix) && matches!(project.harness, Some(HarnessReport::Approved { .. }));
     let state = project.brief_states.get(&rec.id);
+    let expanded = page.brief.expanded.as_ref() == Some(&rec.id);
+    let action = |op| Hit::BriefAction(rec.id.clone(), op);
+    // A row is its box, its words and one main button with More beside it, as a list's
+    // rows are: the box picks it for the bar above, More holds the rest (13 December 2026:
+    // six buttons stood as equals, Defer and Ignore not told apart). Its words stand after
+    // the box, and every row's at the same place, so titles line up down the list.
+    let picked = page.brief.selected.get(&rec.id) == Some(rec);
+    let x = if page.brief.preview {
+        x
+    } else {
+        if state.is_none() {
+            let hit = Hit::BriefSelect(rec.id.clone());
+            let focused = page.brief.focus.as_ref() == Some(&hit);
+            let on = pen.spot((x, r + 1), (2, 1), hit);
+            if on || focused {
+                let hover = pen.theme.row_hover;
+                pen.band((x, r + 1), (1, 1), hover);
+            }
+            super::draw_box(pen, (x, r + 1), picked);
+        }
+        x + 2
+    };
     let meta = format!("{} · {} priority", status(state), rec.priority);
     pen.words((x, r), &meta, (quiet, false, NOTE), right);
     r += 1;
     r += pen.para((x, r), &rec.title, (text, 105), right);
     r += pen.para((x, r), &rec.reason, (text, NOTE), right);
-    let expanded = page.brief.expanded.as_ref() == Some(&rec.id);
-    let action = |op| Hit::BriefAction(rec.id.clone(), op);
     let mut actions = Vec::new();
     if !page.brief.preview {
         if state.is_none() {
-            // A picked recommendation says so in its filled button; the bulk bar above
-            // then holds the main action for all of them.
-            let picked = page.brief.selected.get(&rec.id) == Some(rec);
-            actions.extend([
-                // The check mark is the state; solid fill stays for actions.
-                (
-                    if picked { "✓ Selected" } else { "Select" },
-                    Hit::BriefSelect(rec.id.clone()),
-                    false,
-                ),
-                if approved {
-                    ("Schedule work", action(BriefAction::Schedule), !picked)
-                } else {
-                    ("Request work", action(BriefAction::Request), !picked)
-                },
-                ("Defer", action(BriefAction::Defer), false),
-                ("Ignore", action(BriefAction::Ignore), false),
-            ]);
+            // Picked, the bar above holds the main action for all of them, so the row's
+            // own is quiet.
+            actions.push(if approved {
+                ("Schedule work", action(BriefAction::Schedule), !picked)
+            } else {
+                ("Request work", action(BriefAction::Request), !picked)
+            });
         } else if matches!(state, Some(State::Ignored | State::Deferred)) {
             actions.push(("Restore", action(BriefAction::Restore), true));
         } else if state != Some(&State::Blocked) {
@@ -105,20 +114,40 @@ fn recommendation(
             }
             actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), !schedule));
         }
-        actions.push(("Discuss", action(BriefAction::Discuss), false));
     }
     actions.push((
-        if expanded {
-            "Hide details"
-        } else {
-            "View evidence"
-        },
+        if expanded { "Less" } else { "More" },
         Hit::BriefExpand(rec.id.clone()),
         false,
     ));
     r = controls(pen, page, (x, r, right), actions);
     let details_start = r;
     if expanded {
+        // The rest of what can be done with it, each saying what it does.
+        if !page.brief.preview {
+            let mut more = Vec::new();
+            if state.is_none() {
+                more.push(("Not now", action(BriefAction::Defer), false));
+                more.push(("Not useful", action(BriefAction::Ignore), false));
+            }
+            more.push(("Discuss", action(BriefAction::Discuss), false));
+            r = controls(pen, page, (x, r, right), more);
+            if state.is_none() {
+                r += pen.para(
+                    (x, r),
+                    &format!(
+                        "Not now hides it for {} days. Not useful hides it until its evidence \
+                         changes.",
+                        cellix_review::brief_actions::DEFER_DAYS
+                    ),
+                    (quiet, NOTE),
+                    right,
+                );
+            }
+            // A row between what can be done with it and what it says, so the two groups
+            // don't run together.
+            r += 1;
+        }
         r += pen.para((x, r), &rec.benefit, (text, NOTE), right);
         if let Some(effort) = &rec.effort {
             r += pen.para(
@@ -386,7 +415,9 @@ fn summary(
         } else if page.brief.preview {
             "No summary yet: track this workspace for an agent to write one.".into()
         } else if let Some(agent) = agent {
-            format!("No summary yet. {agent} can write one from the facts below.")
+            format!(
+                "No summary yet. {agent}, your Default agent, can write one from the facts below."
+            )
         } else {
             "No summary yet: one needs an agent (Claude Code, Codex or Gemini CLI). The facts below are read from the project.".into()
         };
@@ -401,9 +432,18 @@ fn summary(
     r + 1
 }
 
+/// Whether a recommendation only says again what the sidebar's Needs you shows with its
+/// own answer: the open decision, an agent's note, the catch-up's notes. While the sidebar
+/// shows this project beside the Brief, the Brief leaves those out.
+pub fn says_a_need(rec: &Recommendation) -> bool {
+    ["review-decision-", "review-note-", "review-catch-up-"]
+        .iter()
+        .any(|kind| rec.id.starts_with(kind))
+}
+
 pub(super) fn project_brief(
     pen: &mut Pen,
-    compass: &Compass,
+    (compass, side): (&Compass, bool),
     page: &Page,
     project: &Project,
     (x, mut r, right): (u16, u16, u16),
@@ -603,21 +643,26 @@ pub(super) fn project_brief(
     if compass.brief_busy.as_ref() == Some(&project.root) {
         r += pen.para((x, r), "Updating recommendations…", (quiet, NOTE), right);
     }
-    if brief.recommendations.is_empty() {
-        r += pen.para(
-            (x, r),
-            "No recommendations from the current evidence.",
-            (quiet, NOTE),
-            right,
-        );
+    let recs: Vec<&Recommendation> = brief
+        .recommendations
+        .iter()
+        .filter(|rec| !(side && says_a_need(rec)))
+        .collect();
+    if recs.is_empty() {
+        // Where the only ones say what the sidebar's cards ask, the Brief says where they are.
+        let said = if brief.recommendations.is_empty() {
+            "No recommendations from the current evidence."
+        } else {
+            "Nothing more than the sidebar's cards ask of you."
+        };
+        r += pen.para((x, r), said, (quiet, NOTE), right);
     } else {
-        let eligible = brief
-            .recommendations
+        let eligible = recs
             .iter()
             .filter(|rec| !project.brief_states.contains_key(&rec.id));
         let total = eligible.clone().count();
         let selected = eligible
-            .filter(|rec| page.brief.selected.get(&rec.id) == Some(rec))
+            .filter(|rec| page.brief.selected.get(&rec.id) == Some(**rec))
             .count();
         if total > 0 && !page.brief.preview {
             let approved =
@@ -646,12 +691,12 @@ pub(super) fn project_brief(
                     },
                     true,
                 ));
-                buttons.push(("Ignore selected", Hit::BriefIgnoreSelected, false));
+                buttons.push(("Not useful", Hit::BriefIgnoreSelected, false));
             }
             r = controls(pen, page, (x, r, right), buttons) + 1;
         }
         let mut shown = 0;
-        for rec in &brief.recommendations {
+        for rec in recs.iter().copied() {
             if !page.brief.show_all
                 && (shown >= 3
                     || matches!(
@@ -664,11 +709,11 @@ pub(super) fn project_brief(
             shown += 1;
             r = recommendation(pen, page, project, rec, (x, r, right));
         }
-        if page.brief.show_all || shown < brief.recommendations.len() {
+        if page.brief.show_all || shown < recs.len() {
             let label = if page.brief.show_all {
                 "Show top recommendations".to_string()
             } else {
-                format!("Show all {} recommendations", brief.recommendations.len())
+                format!("Show all {} recommendations", recs.len())
             };
             r = controls(
                 pen,

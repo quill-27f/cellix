@@ -8304,3 +8304,27 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+### 2026-12-13 · One name for the Default agent
+
+Settings › Integrations said the Default agent answers Ask, Polish and Validate, while
+Compass used the same choice for its summaries and catch-ups and never named it. The row
+now says "Answers Ask, Polish, Validate and Compass.", the Brief offers a summary from
+"Claude Code, your Default agent", and the catch-up card says "Your Default agent reads the
+history". GUIDE and DESIGN call it the Default agent throughout. Test:
+`the_default_agent_has_one_name_in_settings_and_compass`. Unverified: nothing beyond the
+words. Next: none.
+
+### 2026-12-13 · Brief recommendations as rows: a box, one button and More
+
+A recommendation had six equal buttons (Select, Request work, Defer, Ignore, Discuss, Hide
+details), and Defer and Ignore did the same thing. Now it's a list row: a box before its
+title picks it for the bar above, one main button (Request work, Schedule work, Restore or
+Open To-do) and More, which opens Not now, Not useful, Discuss, a line saying which is
+which, and the details. Not now hides it for seven days and then it's back by itself
+(`DEFER_DAYS`); Not useful hides it until its evidence changes. While the sidebar shows this
+project's Compass, the Brief leaves out what its cards already ask (the open decision, a
+note, the catch-up's notes) and the page's Catch up button while the catch-up card is up;
+Select all picks only what's shown. Tests: `a_recommendation_row_is_a_box_one_button_and_more`,
+`not_now_comes_back_after_a_week_and_not_useful_stays_out`; three Brief tests follow the new
+words. Unverified: a deferred recommendation coming back after a real week. Next: none.

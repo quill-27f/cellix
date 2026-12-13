@@ -36,9 +36,13 @@ const AUTO_SAVES: [(&str, &str); 3] = [
     ("after_delay", "After a pause"),
     ("on_focus_change", "On leaving"),
 ];
-/// Which agent's command line answers Ask, Polish and Validate. Remote docs are read and
-/// posted through Claude Code whatever it says.
-const DEFAULT_AGENT: (&str, &str) = ("Default agent", "Answers Ask, Polish and Validate.");
+/// Which agent's command line answers Ask, Polish and Validate, and does Compass's work: its
+/// summaries, catch-ups and answers. One name for it everywhere: Compass's words call it the
+/// Default agent too. Remote docs are read and posted through Claude Code whatever it says.
+const DEFAULT_AGENT: (&str, &str) = (
+    "Default agent",
+    "Answers Ask, Polish, Validate and Compass.",
+);
 /// The heading over the Your agents card: every agent Cellix can start, and what its switch
 /// does.
 const AGENTS_HEADING: (&str, &str) = (

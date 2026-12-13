@@ -857,7 +857,7 @@ fn the_default_agent_is_picked_in_settings_and_polish_runs_it() {
     let text = grid.text();
     for words in [
         "Default agent",
-        "Answers Ask, Polish and Validate",
+        "Answers Ask, Polish, Validate and Compass",
         "Auto",
         "Gemini",
     ] {

@@ -31,10 +31,20 @@ pub enum State {
 
 const SOURCE: &str = "compass-brief";
 
+/// How long Not now (Defer) keeps a recommendation out of the Brief: it then comes back on
+/// its own. Not useful (Ignore) keeps it out until its evidence changes, which gives it a
+/// new id, so the two aren't the same press under two names.
+pub const DEFER_DAYS: u64 = 7;
+
 pub(crate) fn project_states(lines: &[Line], items: &[Item]) -> BTreeMap<String, State> {
+    let now = crate::todos::now();
     let mut states = BTreeMap::new();
     for line in lines {
         let state = match line.kind.as_str() {
+            "brief_defer" if now.saturating_sub(line.at) >= DEFER_DAYS * 86_400_000 => {
+                states.remove(&line.id);
+                continue;
+            }
             "brief_defer" => State::Deferred,
             "brief_ignore" => State::Ignored,
             "brief_request" => State::Blocked, // Resolves to its To-do state below.
@@ -353,5 +363,26 @@ mod tests {
         compass::confirm(root, &id).unwrap();
         assert!(act(Action::Ignore).is_err());
         assert!(todos::list(root).is_empty());
+    }
+
+    /// Not now keeps a recommendation out for `DEFER_DAYS`, then it's back by itself; Not
+    /// useful keeps it out until its evidence changes.
+    #[test]
+    fn not_now_comes_back_after_a_week_and_not_useful_stays_out() {
+        let line = |kind: &str, id: &str, days_ago: u64| Line {
+            kind: kind.into(),
+            at: todos::now() - days_ago * 86_400_000,
+            id: id.into(),
+            ..Default::default()
+        };
+        let lines = [
+            line("brief_defer", "recent", 2),
+            line("brief_defer", "old", DEFER_DAYS + 1),
+            line("brief_ignore", "ignored", 400),
+        ];
+        let states = project_states(&lines, &[]);
+        assert_eq!(states.get("recent"), Some(&State::Deferred));
+        assert_eq!(states.get("old"), None, "back after {DEFER_DAYS} days");
+        assert_eq!(states.get("ignored"), Some(&State::Ignored));
     }
 }

@@ -10,6 +10,7 @@
 
 mod brief;
 use brief::project_brief;
+pub use brief::says_a_need;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1747,8 +1748,8 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
         None if runs.worth && runs.later.is_none() => Some(Card {
             mark: theme.accent,
             lead: "Catch up on this project's history".to_string(),
-            title: "An agent reads the history and notes each decision and change of plan, \
-                    for you to confirm."
+            title: "Your Default agent reads the history and notes each decision and change \
+                    of plan, for you to confirm."
                 .to_string(),
             lines: Vec::new(),
             buttons: vec![
@@ -1860,7 +1861,7 @@ fn column(area: Rect) -> (u16, u16) {
 pub fn page(
     grid: Option<&mut Grid>,
     area: Rect,
-    state: (&Compass, &Page, &Path),
+    state: (&Compass, &Page, &Path, bool),
     look: (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> (Vec<(Rect, Hit)>, u16) {
     let (spots, rows, _) = lay_page(grid, area, state, look);
@@ -1871,7 +1872,7 @@ pub fn page(
 /// first to the row after it, as it's laid out with the page scrolled as it is now.
 pub fn opened(
     area: Rect,
-    state: (&Compass, &Page, &Path),
+    state: (&Compass, &Page, &Path, bool),
     (theme, measure): (&Theme, &dyn Measure),
 ) -> Option<(u16, u16)> {
     lay_page(None, area, state, (None, theme, measure)).2
@@ -1897,7 +1898,7 @@ type Laid = (Vec<(Rect, Hit)>, u16, Option<(u16, u16)>);
 fn lay_page(
     grid: Option<&mut Grid>,
     area: Rect,
-    (compass, page, here): (&Compass, &Page, &Path),
+    (compass, page, here, side): (&Compass, &Page, &Path, bool),
     (hover, theme, measure): (Option<(u16, u16)>, &Theme, &dyn Measure),
 ) -> Laid {
     let mut grid = grid;
@@ -1937,7 +1938,13 @@ fn lay_page(
             pen.button((x, end), "Refresh", false, Hit::BriefRefresh);
             end + 1
         } else if let Some(local) = preview.and_then(|p| p.report.as_ref()) {
-            project_brief(&mut pen, compass, page, &local.project, (x, 4, right))
+            project_brief(
+                &mut pen,
+                (compass, false),
+                page,
+                &local.project,
+                (x, 4, right),
+            )
         } else {
             pen.words(
                 (x, 4),
@@ -1953,7 +1960,7 @@ fn lay_page(
             .as_deref()
             .and_then(|root| compass.project(root))
         {
-            Some(project) => project_page(&mut pen, compass, page, project),
+            Some(project) => project_page(&mut pen, (compass, side), page, project),
             None => {
                 let (x, right) = column(area);
                 let name = page.project.as_deref().unwrap_or(here);
@@ -2396,7 +2403,12 @@ fn manage(pen: &mut Pen, compass: &Compass, (x, r, right): (u16, u16, u16), here
 
 /// A project's page: its name, status and where it stands, the switch between its views,
 /// and the view.
-fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project) -> u16 {
+fn project_page(
+    pen: &mut Pen,
+    (compass, side): (&Compass, bool),
+    page: &Page,
+    project: &Project,
+) -> u16 {
     let theme = pen.theme;
     let (x, right) = column(pen.area);
     let text = theme.text.fg;
@@ -2416,14 +2428,16 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
         &status,
         status_colour(project.status, theme),
     );
-    // Catching up on its history, at the right of its name, where there's room.
+    // Catching up on its history, at the right of its name, where there's room; not while
+    // the sidebar beside it shows this project's catch-up card, which says the same.
     let (label, _, hit) = catch_up_link(compass, project);
     let label = match hit {
         Hit::CatchUpTab => "Open the catch-up".to_string(),
         _ => label,
     };
     let wide = pen.button_width(&label);
-    if chip_end.ceil() as u16 + 3 + wide <= right {
+    let carded = side && catch_up_card(compass, project, pen.theme).is_some();
+    if !carded && chip_end.ceil() as u16 + 3 + wide <= right {
         pen.button((right - wide, r), &label, false, hit);
     }
     r += 1;
@@ -2469,7 +2483,7 @@ fn project_page(pen: &mut Pen, compass: &Compass, page: &Page, project: &Project
     pen.rule((x, r), right, 1.0);
     r += 2;
     match page.view {
-        View::Brief => project_brief(pen, compass, page, project, (x, r, right)),
+        View::Brief => project_brief(pen, (compass, side), page, project, (x, r, right)),
         View::Map => map(pen, page, project, (x, r, right)),
         View::Decisions => decisions(pen, page, project, (x, r, right)),
         View::Plan => plan(pen, compass, page, project, (x, r, right)),

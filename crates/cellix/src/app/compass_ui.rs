@@ -1615,6 +1615,20 @@ impl App {
     // -----------------------------------------------------------------------------------
     // The page
 
+    /// Whether the sidebar beside the page shows this project in Compass's view, with its
+    /// cards: what needs the person and the catch-up. The page then leaves out what would
+    /// say those again.
+    pub(super) fn compass_beside(&self, page: &crate::compass_view::Page) -> bool {
+        self.show_sidebar
+            && self.sidebar_view == SidebarView::Compass
+            && self.sidebar_area().is_some()
+            && page.project.as_ref().is_some_and(|root| {
+                self.compass
+                    .tracked(self.workspace.root())
+                    .is_some_and(|t| &t.folder == root)
+            })
+    }
+
     /// Draws the Compass page and its tab, when it's open: true when it was.
     pub(super) fn draw_compass_page(&self, grid: &mut Grid) -> bool {
         let Some(page) = &self.compass_page else {
@@ -1622,7 +1636,12 @@ impl App {
         };
         self.draw_compass_tab(grid, &page.title());
         let area = self.sheet_area();
-        let state = (&self.compass, page, self.workspace.root());
+        let state = (
+            &self.compass,
+            page,
+            self.workspace.root(),
+            self.compass_beside(page),
+        );
         view::page(
             Some(grid),
             area,
@@ -1697,7 +1716,12 @@ impl App {
             return (Vec::new(), 0);
         };
         let area = self.sheet_area();
-        let state = (&self.compass, page, self.workspace.root());
+        let state = (
+            &self.compass,
+            page,
+            self.workspace.root(),
+            self.compass_beside(page),
+        );
         // The pointer puts a row's hover controls up, as the draw lays them out with it.
         view::page(None, area, state, (self.hover, &self.theme, &*self.measure))
     }
@@ -1769,7 +1793,12 @@ impl App {
             return;
         };
         let area = self.sheet_area();
-        let state = (&self.compass, page, self.workspace.root());
+        let state = (
+            &self.compass,
+            page,
+            self.workspace.root(),
+            self.compass_beside(page),
+        );
         let Some(shown) = view::opened(area, state, (&self.theme, &*self.measure)) else {
             return;
         };

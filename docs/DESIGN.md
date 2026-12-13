@@ -956,7 +956,10 @@ side pane or disturbs its session, and it brings in no comments. Which command l
 Default agent, a row of Settings › Integrations (Auto, Claude, Codex, Gemini) over the cards,
 kept machine-wide as `ask_agent` (`default_agent` names it too); Auto, or nothing set, is the
 kind of agent in the side pane where that's installed, else the first installed of Claude
-Code, Codex and Gemini CLI. Polish and Validate run the same one (25 November 2026). With none,
+Code, Codex and Gemini CLI. Polish and Validate run the same one (25 November 2026), and so does
+Compass's work: its summaries, catch-ups and answers. The row says "Answers Ask, Polish, Validate
+and Compass.", and Compass's own words call it the Default agent, so the one choice has one name
+(13 December 2026: it said Ask, Polish and Validate while Compass used it too). With none,
 the card says what it needs and has Open Integrations, which opens Settings there; with the
 Default agent one that isn't installed, it says that. Integrations scrolls whole, as
 Appearance does, so every card under the row stays in reach on a short window. Kiro CLI doesn't answer: its
@@ -4643,7 +4646,7 @@ brief prompt` and submit: the agent that just read the history writes it in the 
 (2) Where a finished catch-up left none (an older agent, a step skipped), Cellix messages
 that agent once more while its tab is open, once per catch-up (`brief_request` with
 `catch-up:<id>` in the journal). (3) **Write summary** on the Brief, or **Update
-summary** once the evidence has moved, starts the person's default agent in the side pane
+summary** once the evidence has moved, starts the person's Default agent in the side pane
 with the request as its work, keeps a `brief_request` with the revision, and stops that
 agent once its turn ends with a summary saved; one that ends without keeps its tab, which
 says why. While it writes, the Brief says so and offers no second start. A dedicated
@@ -4659,6 +4662,20 @@ bold at body size, with their provenance muted after them only when it isn't pla
 written only in commit shorthand gives no finding of its own (its count stays in the
 headline and the facts), and the sidebar's one-line standing skips such a heading or
 commit subject for what the notes and runs say.
+
+**Recommendation rows** (13 December 2026, to-do #68: six buttons stood as equals and
+Defer and Ignore weren't told apart). A recommendation is a row of a list: a box before
+its title that picks it for the bar above (Select all, Request selected, Not useful), its
+words, and one main button (Request work, Schedule work, Restore or Open To-do) with More
+beside it. More opens the rest, each saying what it does: *Not now* hides it for seven
+days (`brief_actions::DEFER_DAYS`, after which it's back by itself), *Not useful* until
+its evidence changes (which gives it a new id), Discuss, a line saying which is which,
+and the details and evidence. Titles stand two columns in on every row, box or not, so
+they line up. While the sidebar shows this project's Compass beside the Brief, the Brief
+leaves out what its cards already say with their own answers: the recommendation to
+resolve the open decision or review a note or the catch-up's notes (`says_a_need`), and
+the page's Catch up button while the catch-up card is up; Select all picks only what's
+shown. With the sidebar put away, they're back.
 
 **Freshness.** A current summary reads *By agent · time*, with **Evidence (n)**
 opening the cited facts and their files. When the evidence moves, each paragraph whose

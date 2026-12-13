@@ -33,6 +33,12 @@ pub(super) fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf
 
 impl App {
     pub(super) fn brief_hit(&mut self, hit: Hit) {
+        // What the sidebar shows beside the page, the Brief leaves out, and so does what
+        // Select all picks.
+        let beside = self
+            .compass_page
+            .as_ref()
+            .is_some_and(|page| self.compass_beside(page));
         let Some(page) = &mut self.compass_page else {
             return;
         };
@@ -102,6 +108,7 @@ impl App {
                 let all: std::collections::BTreeMap<_, _> = items
                     .iter()
                     .filter(|rec| !project.brief_states.contains_key(&rec.id))
+                    .filter(|rec| !(beside && crate::compass_view::says_a_need(rec)))
                     .map(|rec| (rec.id.clone(), rec.clone()))
                     .collect();
                 if all == page.brief.selected {

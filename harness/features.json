@@ -11058,5 +11058,26 @@
     "title": "The socket's check-and-rebind rebinds only when no file is there and leaves another window's",
     "test": "a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows",
     "passes": true
+  },
+  {
+    "id": "default-agent-one-name",
+    "milestone": 15,
+    "title": "The Default agent has one name: Settings says it answers Ask, Polish, Validate and Compass, and Compass's Brief and catch-up card call it the Default agent",
+    "test": "the_default_agent_has_one_name_in_settings_and_compass",
+    "passes": true
+  },
+  {
+    "id": "brief-recommendation-rows",
+    "milestone": 15,
+    "title": "A Brief recommendation is a row: a box that picks it, one main button and More holding Not now, Not useful and Discuss; beside the sidebar's Compass the Brief leaves out what its cards ask",
+    "test": "a_recommendation_row_is_a_box_one_button_and_more",
+    "passes": true
+  },
+  {
+    "id": "brief-not-now-a-week",
+    "milestone": 15,
+    "title": "Not now keeps a recommendation out of the Brief for a week; Not useful until its evidence changes",
+    "test": "not_now_comes_back_after_a_week_and_not_useful_stays_out",
+    "passes": true
   }
 ]

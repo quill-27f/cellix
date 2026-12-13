@@ -886,7 +886,7 @@ asking it "where are we against the plan, how ready is it?": a bottom line
 against the plan and its deadline, then a short section for each deliverable,
 what blocks it and what's next, as points. The agent reads the project's plans,
 progress and review files as well as Compass's facts. A catch-up writes it as
-its last step; **Write summary** asks your default agent for one, and **Update
+its last step; **Write summary** asks your Default agent (Settings › Integrations) for one, and **Update
 summary** appears once the evidence has moved. Compass keeps a summary only when
 each point cites the facts or files it rests on and every number in it appears
 in them, rounded at most; it goes stale when a cited file stops saying so.
@@ -905,6 +905,10 @@ the facts without invoking a model.
   project's status, where it stands in one sentence, what needs you, and its latest decisions.
 - An agent's note is a card: its sentence, why, and who wrote it. **Yes, record it** puts it on
   the record; **Not a decision** sets it aside.
+- A recommendation is a row: its box picks it for **Request selected**, **Request work** gives
+  it to an agent as a to-do, and **More** has the rest: **Not now** hides it for a week,
+  **Not useful** until its evidence changes, and **Discuss**. With Compass open in the
+  sidebar beside the Brief, the Brief leaves out what the sidebar's cards already ask you.
 - A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
   offers to **catch up on this project's history**: **Start** runs your default agent in the
   side pane, told to read the commits with their messages, the tags, the changelog and the
@@ -996,7 +1000,8 @@ words and Comment as you go, then press **Check My Review** in the Comments pane
   asks first, then posts one at a time, a refused one saying why on its card while the rest still go.
   Pick a kind's pill and the row acts on what the pane shows.
 - **The Default agent is your pick.** Settings › Integrations' Default agent row says who answers
-  Ask, Polish and Validate: Auto, Claude, Codex, Gemini, or one of your own agents.
+  Ask, Polish and Validate, and does Compass's work (its summaries, catch-ups and answers): Auto,
+  Claude, Codex, Gemini, or one of your own agents.
 - **It suggests what you missed.** Comments you didn't make arrive marked *Suggested by Claude*, with
   their kind, to **Keep** as your own or **Dismiss**.
 - **Coverage you can see.** A strip counts your comments by kind (Clarity, Correctness, Evidence,

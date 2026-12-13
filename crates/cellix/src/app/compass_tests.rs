@@ -2122,7 +2122,7 @@ fn an_old_project_is_offered_a_catch_up_and_not_now_keeps_it_away() {
         t.contains("Catch up on this")
     });
     let text = grid.text();
-    for words in ["An agent reads the", "Start", "Not now"] {
+    for words in ["Your Default agent", "Start", "Not now"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     click(&mut app, place(&grid, "Not now", false));
@@ -3439,7 +3439,7 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
     click(&mut app, place(&grid, "Select all", true));
     let grid = screen(&app);
     let selected = app.compass_page.as_ref().unwrap().brief.selected.len();
-    assert!(selected >= 2, "{}", grid.text());
+    assert!(selected >= 1, "{}", grid.text());
     assert!(
         grid.text()
             .contains(&format!("Request selected ({selected})"))
@@ -3461,7 +3461,7 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
         .into_iter()
         .find(|(_, hit)| hit == &Hit::BriefExpand(contract_action.id.clone()))
         .unwrap();
-    assert!(grid.row_text(rect.y).contains("View evidence"));
+    assert!(grid.row_text(rect.y).contains("More"));
     click(&mut app, (rect.x + 1, rect.y));
     let grid = screen(&app);
     assert!(
@@ -3523,6 +3523,128 @@ fn compass_brief_links_evidence_and_selects_reviewable_work() {
     );
 }
 
+/// A recommendation is a row of a list: a box that picks it for the bar above, its words,
+/// one main button and More. More holds the rest, each saying what it does: Not now hides
+/// it for a week, Not useful until its evidence changes. With the sidebar showing this
+/// project beside the Brief, the Brief doesn't say again what its cards say: the note
+/// waiting for a yes, the catch-up offer. Hidden, the Brief has them.
+#[test]
+fn a_recommendation_row_is_a_box_one_button_and_more() {
+    let dir = project();
+    agent_note(dir.path(), "Review the proposed sync policy");
+    let proposal =
+        crate::harness::preview("Ship offline sync", &["engineering"], &[], None).unwrap();
+    crate::harness::save(dir.path(), &proposal).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (180, 70));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Define a measurable outcome")
+    });
+    let text = grid.text();
+    // The sidebar's card answers the note and offers the catch-up; the Brief beside it
+    // says neither again.
+    assert!(text.contains("Yes, record it"), "{text}");
+    assert!(text.contains("Catch up on this"), "{text}");
+    assert!(!text.contains("Review the project note"), "{text}");
+    assert!(!text.contains("Catch up with an agent"), "{text}");
+    for gone in [
+        "Defer",
+        "Ignore",
+        "View evidence",
+        "Hide details",
+        "✓ Selected",
+    ] {
+        assert!(!text.contains(gone), "{gone:?} on a row:\n{text}");
+    }
+    // Its box, before its title; its one button and More under its words.
+    let (title_x, title_y) = place(&grid, "Define a measurable outcome", false);
+    let row = grid.row_text(title_y);
+    let before: String = row.chars().take(title_x as usize).collect();
+    assert!(before.trim_end().ends_with('☐'), "no box: {row}");
+    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let rec = app.compass.briefs[&root]
+        .recommendations
+        .iter()
+        .find(|r| r.title == "Define a measurable outcome")
+        .unwrap()
+        .clone();
+    let spots = app.compass_page_spots().0;
+    let at = |hit: &crate::compass_view::Hit| {
+        spots
+            .iter()
+            .find(|(_, h)| h == hit)
+            .map(|(rect, _)| *rect)
+            .unwrap_or_else(|| panic!("no {hit:?}"))
+    };
+    let request = at(&crate::compass_view::Hit::BriefAction(
+        rec.id.clone(),
+        crate::compass_view::BriefAction::Request,
+    ));
+    let more = at(&crate::compass_view::Hit::BriefExpand(rec.id.clone()));
+    assert_eq!(request.y, more.y, "one button and More on one row");
+    let buttons = grid.row_text(more.y);
+    assert!(
+        buttons.contains("Request work") && buttons.contains("More"),
+        "{buttons}"
+    );
+    // The box picks it.
+    let pick = at(&crate::compass_view::Hit::BriefSelect(rec.id.clone()));
+    click(&mut app, (pick.x, pick.y));
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Request selected (1)"),
+        "{}",
+        grid.text()
+    );
+    assert!(
+        grid.row_text(pick.y).contains('☑'),
+        "{}",
+        grid.row_text(pick.y)
+    );
+    click(&mut app, (pick.x, pick.y));
+    // More holds the rest, and says how Not now and Not useful differ.
+    click(&mut app, (more.x + 1, more.y));
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in [
+        "Less",
+        "Not now",
+        "Not useful",
+        "Discuss",
+        "Acceptance criteria",
+    ] {
+        assert!(text.contains(words), "{words:?}:\n{text}");
+    }
+    assert!(text.contains("hides it for 7 days"), "{text}");
+    assert!(text.contains("hides it until its"), "{text}");
+    let spots = app.compass_page_spots().0;
+    let (later, _) = spots
+        .iter()
+        .find(|(_, h)| {
+            h == &crate::compass_view::Hit::BriefAction(
+                rec.id.clone(),
+                crate::compass_view::BriefAction::Defer,
+            )
+        })
+        .expect("its Not now");
+    assert!(grid.row_text(later.y).contains("Not now"));
+    // What Not now does to the journal is `brief_actions`' to test: tests here keep what's
+    // tracked to themselves, and the journal's writer reads the person's own tracking.
+
+    // With the sidebar put away, the Brief has what its cards said.
+    app.run(Command::ToggleSidebar);
+    let grid = until(&mut app, "showed the note's recommendation", |t| {
+        t.contains("Review the project note")
+    });
+    assert!(
+        grid.text().contains("Catch up with an agent"),
+        "{}",
+        grid.text()
+    );
+}
+
 #[test]
 fn compass_brief_refreshes_narrow_project_without_launching_an_agent() {
     use cellix_input::{Key, KeyEvent};
@@ -3541,7 +3663,7 @@ fn compass_brief_refreshes_narrow_project_without_launching_an_agent() {
     app.handle(Event::Key(KeyEvent::plain(Key::Char('r'))));
     assert!(!app.compass.fresh);
     until(&mut app, "refreshed the recorded evidence", |t| {
-        t.to_lowercase().contains("bounded retry delay")
+        t.to_lowercase().contains("bounded retry")
     });
     assert!(app.compass.running.is_none());
     assert!(cellix_review::todos::list(dir.path()).is_empty());
@@ -3556,6 +3678,9 @@ fn compass_brief_opens_requested_work_in_the_native_todo_editor() {
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
+    // The note's recommendation is the sidebar's card's to answer while it's beside the
+    // Brief: put away, the Brief has it.
+    app.run(Command::ToggleSidebar);
     let grid = until(&mut app, "showed recommendations", |t| {
         t.contains("Request work")
     });
@@ -3650,12 +3775,12 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     for label in [
         "Read-only workspace preview",
         "Define a measurable outcome",
-        "View evidence",
+        "More",
         "Track this workspace",
     ] {
         assert!(text.contains(label), "{label:?} missing:\n{text}");
     }
-    for label in ["Request work", "Select all", "Discuss", "Ignore"] {
+    for label in ["Request work", "Select all", "Discuss", "Not useful"] {
         assert!(
             !text.contains(label),
             "{label:?} visible in preview:\n{text}"
@@ -3672,9 +3797,16 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
         .recommendations[0]
         .id
         .clone();
-    app.use_compass_hit(Hit::BriefAction(rec, BriefAction::Request));
+    app.use_compass_hit(Hit::BriefAction(rec.clone(), BriefAction::Request));
     assert!(app.compass.brief_busy.is_none());
-    click(&mut app, place(&grid, "View evidence", false));
+    let (more, _) = app
+        .compass_page_spots()
+        .0
+        .into_iter()
+        .find(|(_, hit)| hit == &Hit::BriefExpand(rec.clone()))
+        .expect("its More");
+    assert!(grid.row_text(more.y).contains("More"), "{}", grid.text());
+    click(&mut app, (more.x + 1, more.y));
     assert!(screen(&app).text().contains("Acceptance criteria"));
     proposal.contract.objective = "Check the second signal".into();
     fs::write(
@@ -3926,7 +4058,7 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
     });
     let text = grid.text();
     assert!(
-        text.contains("No summary yet. Claude Code can write one"),
+        text.contains("No summary yet. Claude Code, your Default agent,"),
         "{text}"
     );
     // The headline is the project's standing, not its last commit's subject.
@@ -4007,6 +4139,50 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
     assert!(text.contains("What remains unvalidated"), "{text}");
     assert!(
         !text.contains("has shipped its first useful release, and"),
+        "{text}"
+    );
+}
+
+/// The agent Settings calls the Default agent is the one Compass writes summaries and
+/// catches up with, and both say so in those words: Settings' note names Compass among what
+/// it answers, the Brief offers the summary from "your Default agent", and the catch-up card
+/// says the Default agent reads the history.
+#[test]
+#[cfg(unix)]
+fn the_default_agent_has_one_name_in_settings_and_compass() {
+    let (_dir, mut app) = catch_up_project((170, 60));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    assert!(
+        grid.text().contains("Your Default agent"),
+        "{}",
+        grid.text()
+    );
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "offered a summary", |t| {
+        t.contains("Write summary")
+    });
+    assert!(
+        grid.text().contains("Claude Code, your Default agent,"),
+        "{}",
+        grid.text()
+    );
+    app.run(Command::OpenSettings);
+    let integrations = {
+        let page = app.settings_page.as_ref().unwrap();
+        let section = crate::settings_page::Section::Integrations;
+        let spots = page.controls(app.sheet_area());
+        spots
+            .iter()
+            .find(|(_, c)| *c == crate::settings_page::Control::Section(section))
+            .unwrap()
+            .0
+    };
+    click(&mut app, (integrations.x + 1, integrations.y));
+    let text = screen(&app).text();
+    assert!(text.contains("Default agent"), "{text}");
+    assert!(
+        text.contains("Answers Ask, Polish, Validate and Compass."),
         "{text}"
     );
 }
