@@ -11135,5 +11135,19 @@
     "title": "Blame names the agent that made a line's commit, or last changed its file",
     "test": "blame_names_the_agent_that_made_the_change",
     "passes": true
+  },
+  {
+    "id": "desktop-rows-take-the-rest",
+    "milestone": 15,
+    "title": "In Cellix Desktop, Cellix's rows take what Desktop's pane leaves under the last line, which Desktop reports in the window's pixel height: rows are fitted to the lines and that, the foot stands in what they leave, and a Desktop that reported points gives nothing",
+    "test": "in_desktop_rows_take_what_is_left_under_the_last_line",
+    "passes": true
+  },
+  {
+    "id": "rows-into-padding-foot",
+    "milestone": 15,
+    "title": "Where rows reach past the lines into the padding, the foot stands evenly in what they leave of the lines and the padding, and the last row's tile runs to the end of the line past the last",
+    "test": "rows_that_reach_into_the_padding_leave_the_foot_only_what_is_left",
+    "passes": true
   }
 ]

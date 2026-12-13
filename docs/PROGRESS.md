@@ -8435,3 +8435,36 @@ row and "New machine" can be up to a row apart. Cellix's own row fitting moves i
 a few points with height. The sidebar's rule over its foot can come within 10 px of a sheet's
 bottom edge. Dismiss keeps Desktop's plain button (faint border in light), and notices have no
 icon. Unverified: custom themes, other row heights and Interface sizes, Windows (text mode).
+
+## 2026-12-14 · Cellix's rows take what Desktop's pane leaves at its foot
+
+After the even frame, up to 18 pt of empty frame (25 pt in the scene) lay under Cellix's
+status row in Desktop: what whole lines left over, plus the 8 pt margin. Desktop now tells
+Cellix the pane's height in the PTY's pixel size, in the 16 by 36 lattice Cellix draws in
+(`pixel_height` = the pane down to `CLIENT_FOOT`, 4 pt over its foot; `pixel_width` = its
+columns). Cellix, inside Desktop with pixels, reads it on every poll (`desktop_under`: what's
+past the lines, under two lines, nothing from a Desktop that reported points), fits its own
+rows into the lines and that (`fitted_in`), counts its rows in them, and lets its last tile
+run into it (`Bleed` with that padding, as Ghostty's padding is used). Its foot stands evenly
+in what the rows leave (`drops` now counts what lines and padding leave together, so rows
+that already reach into the padding aren't given it twice). Desktop paints tiles and takes
+presses down to that line. Tiles stay 1:1; the cell isn't scaled.
+
+Result in the `cellix` scene: the status words stand 11 pt under the sheets and 15.5 pt
+(baseline) over the window's foot, where there was 33 pt; Desktop's own margin there is
+4 pt, and the status row's own air does the rest. The sidebar's foot row now stands on an
+8 pt margin (`SIDEBAR_FOOT`), and the two baselines are level within 1 to 2 px in the
+cellix, notices (dark and light) and exit scenes, with or without notices, since the
+status row no longer moves with the leftover. The earlier sidebar lift by the spare is gone.
+The cli-smoke test's press moved to the middle of the first file row (96 pt), which is in
+it for any row from 48 to 64 px: fitting rows to the pane gave 57 px rows there.
+
+Tests: `in_desktop_rows_take_what_is_left_under_the_last_line` (cellix),
+`rows_that_reach_into_the_padding_leave_the_foot_only_what_is_left` (cellix-term), both in
+features.json; Desktop's `notice_rows_keep_eight_pixels_and_line_up_with_the_grid` checks
+the reported pixel size. Before: scratchpad `after3`; after: `after5` (cellix, notices
+dark and light, dock, exit). Unverified: an older Cellix behind a new Desktop (it ignores
+the pixel size, so the leftover stays empty, as in 0.35.1's layout) and a new Cellix behind
+an older Desktop (points, so nothing taken); SSH and Vitrine passing the pixel size on;
+other row heights and Interface sizes; the sidebar's rule over its foot still stands about
+13 px from the editor sheet's bottom edge across the divider.

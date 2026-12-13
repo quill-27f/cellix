@@ -1164,11 +1164,30 @@ impl Terminal {
         } else {
             area
         };
-        let next = PtySize {
-            rows,
-            cols,
-            pixel_width: rect.width() as u16,
-            pixel_height: rect.height() as u16,
+        // Under a client's last line is what whole rows leave over, and CLIENT_GAP.
+        // Cellix's rows take it down to CLIENT_FOOT over the pane's foot (`desktop_under`
+        // in Cellix), so its status row stands in the middle of what's under its
+        // sheets, on its frame, as in a terminal's padding: its pixel height says how
+        // much, in the 16 by 36 lattice its tiles are drawn in, and its tiles and
+        // presses reach into it.
+        let (painted, next) = if client {
+            let painted = rect.with_max_y((outer.max.y - CLIENT_FOOT).max(rect.max.y));
+            let lattice = 36. / cell.y;
+            let size = PtySize {
+                rows,
+                cols,
+                pixel_width: cols * 16,
+                pixel_height: (painted.height() * lattice).round() as u16,
+            };
+            (painted, size)
+        } else {
+            let size = PtySize {
+                rows,
+                cols,
+                pixel_width: rect.width() as u16,
+                pixel_height: rect.height() as u16,
+            };
+            (rect, size)
         };
         if self.size != next {
             self.screen.resize(TermSize::new(cols.into(), rows.into()));
@@ -1210,15 +1229,18 @@ impl Terminal {
         if ui.is_enabled() && !finding {
             let events = ui.input(|i| i.events.clone());
             for e in events {
-                self.event(ui.ctx(), e, rect, cell, keyboard, response.hovered());
+                self.event(ui.ctx(), e, painted, cell, keyboard, response.hovered());
             }
         }
-        let painter = ui.painter_at(rect);
         let base = palette(257, self.light);
-        painter.rect_filled(rect, 0., base);
-        if self.graphics.paint(&painter, rect, (16, 36), 16. / cell.x) {
+        ui.painter_at(rect).rect_filled(rect, 0., base);
+        if self
+            .graphics
+            .paint(&ui.painter_at(painted), painted, (16, 36), 16. / cell.x)
+        {
             return;
         }
+        let painter = ui.painter_at(rect);
         let content = self.screen.renderable_content();
         let offset = content.display_offset as i32;
         for indexed in content.display_iter {
@@ -1457,7 +1479,7 @@ impl Terminal {
 // The graphical client renders 16 by 36 physical pixels per cell at 2x.
 // Fit the same JetBrains Mono advance in the dock, including at fractional zoom.
 /// A terminal cell's size in points at font `size`.
-pub(super) fn cell_size(size: f32) -> egui::Vec2 {
+fn cell_size(size: f32) -> egui::Vec2 {
     vec2(8., 18.) * (size.clamp(8., 64.) / 15.)
 }
 
@@ -1701,6 +1723,11 @@ const SHELL_PAD: egui::Vec2 = vec2(10., 6.);
 /// window padding does, so its panes clear the bar and the sidebar.
 const CLIENT_GAP: f32 = 8.;
 
+/// How far over the pane's foot Cellix's rows reach. Its status row stands on the
+/// frame in the middle of what's under its sheets, so it needs no margin of its own
+/// there; these 4 points set its words level with the sidebar's foot row.
+const CLIENT_FOOT: f32 = 4.;
+
 /// How far a client's grid stands from each side, `len` points apart:
 /// CLIENT_GAP, and half of what whole cells of `unit` leave over, so it stands
 /// centred (Ghostty's window-padding-balance), in whole points to stay on pixels.
@@ -1710,10 +1737,8 @@ fn client_margin(len: f32, unit: f32) -> f32 {
 }
 
 /// What whole rows of `cell_y` leave over in a client `height` points tall,
-/// in whole points. It goes under the grid, where Cellix's status row stands
-/// on the frame and nothing has an edge; the sidebar's foot rises by as much
-/// to stay level with that row.
-pub(super) fn client_spare(height: f32, cell_y: f32) -> f32 {
+/// in whole points. It goes under the grid, and Cellix's own rows take it.
+fn client_spare(height: f32, cell_y: f32) -> f32 {
     ((height - 2. * CLIENT_GAP).max(0.) % cell_y.max(1.)).floor()
 }
 
@@ -1956,12 +1981,14 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         }
         assert!(rendered, "{width}: {}", term.diagnostics());
         if !pressed {
-            // The first file row follows the toolbar and the workspace heading.
+            // The first file row is the fourth, after the toolbar, a gap and the
+            // workspace heading. 96 points (192 lattice pixels) is in it for any
+            // row from 48 to 64 pixels, which fitting rows to the pane can give.
             for down in [true, false] {
                 term.event(
                     &ctx,
                     Event::PointerButton {
-                        pos: area.min + vec2(63., 84.),
+                        pos: area.min + vec2(63., 96.),
                         button: PointerButton::Primary,
                         pressed: down,
                         modifiers: Modifiers::NONE,
@@ -2056,6 +2083,21 @@ fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
                 area.min.y >= last.max.y + 8. - 0.01,
                 "{client}: {area:?} {last:?}"
             );
+            // A client is told, in its 16 by 36 lattice, the pane down to CLIENT_FOOT
+            // over its foot: its lines, and what they and the rest of CLIENT_GAP
+            // leave, which Cellix's rows take.
+            if client {
+                let size = term.size;
+                let down = ((grid.max.y - CLIENT_FOOT - area.min.y) * 2.).round() as u16;
+                assert_eq!(size.pixel_height, down, "{area:?}");
+                assert_eq!(size.pixel_width, size.cols * 16);
+                let lines = size.rows * 36;
+                let gap = ((CLIENT_GAP - CLIENT_FOOT) * 2.) as u16;
+                assert!(
+                    (lines + gap..lines + gap + 36).contains(&size.pixel_height),
+                    "{size:?}"
+                );
+            }
             // Each notice's left side lines up with the grid's under it, its
             // right with the grid's or, over a client, with Cellix's sheets.
             let right = area.max.x - if client { CELLIX_SHEET_INSET } else { 0. };

@@ -317,9 +317,12 @@ impl<R: Rasterizer> PixelBackend<R> {
         let Some(own) = self.own else {
             return Vec::new();
         };
-        let over = (self.lines as usize * own.line).saturating_sub(rows as usize * own.row);
+        // What the lines and the padding leave under the rows: rows may reach into the
+        // padding, as they do where Cellix Desktop gives them what's under its last line.
+        let band = (self.lines as usize * own.line + self.bleed.padding)
+            .saturating_sub(rows as usize * own.row);
         let reach = self.spare(rows);
-        let mut drops = stood_apart(over + self.bleed.padding, foot.clamp(1, rows.max(1)));
+        let mut drops = stood_apart(band, foot.clamp(1, rows.max(1)));
         for drop in &mut drops {
             *drop = (*drop).min(reach);
         }
@@ -1153,6 +1156,48 @@ mod tests {
         // No other row moves.
         let tile = padded.bled(lit(96), &grid, 2);
         assert_eq!((tile.height, starts(&tile)), (22, 0));
+    }
+
+    /// Where Cellix Desktop gives Cellix what's under the terminal's last line, rows reach
+    /// into it: the foot stands evenly in what the rows leave of the lines and that padding,
+    /// not in the padding as well as rows already standing in it.
+    #[test]
+    fn rows_that_reach_into_the_padding_leave_the_foot_only_what_is_left() {
+        struct Blank;
+        impl Rasterizer for Blank {
+            fn row(&mut self, grid: &Grid, _y: u16) -> Image {
+                let width = grid.width() as usize * 8;
+                Image {
+                    width,
+                    height: 20,
+                    rgb: vec![255; width * 20 * 3],
+                }
+            }
+        }
+        // Six lines of 16 are 96 px and 10 more are under them: five rows of 20 take 100,
+        // 4 past the lines, and leave 6, so the bar stands 3 down, in their middle.
+        let mut b = PixelBackend::new(Blank, Placement::Direct, DEFAULT_QUOTA)
+            .with_own_rows(OwnRows::new(20, 16))
+            .with_bleed(Bleed {
+                cols: 0,
+                rows: 1,
+                padding: 10,
+            });
+        b.set_lines(6);
+        assert_eq!(b.foot_drops(5, 1), [3]);
+        let grid = Grid::new(12, 5, Style::default());
+        let tile = b.bled(
+            Image {
+                width: 96,
+                height: 20,
+                rgb: vec![255; 96 * 20 * 3],
+            },
+            &grid,
+            4,
+        );
+        // The last row's tile runs from its place to the end of the line past the last:
+        // 7 lines of 16 less 4 rows of 20 is 32 px.
+        assert_eq!(tile.height, 32);
     }
 
     /// A foot of two rows, the status bar and the workspaces' own row under it, stands

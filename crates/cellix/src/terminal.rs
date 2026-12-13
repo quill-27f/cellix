@@ -1013,23 +1013,31 @@ struct Display {
     /// Where tiles go to the terminal as files: Ghostty on this machine, once it has shown it
     /// takes them. One ledger for the run, whatever backends it makes.
     files: Option<TileFiles>,
+    /// Inside Cellix Desktop, which says in the window's pixel height how much of its pane
+    /// is left under the last line (see `desktop_under`).
+    desktop: bool,
+    /// Pixels under the terminal's last line that Cellix's rows may take: what Desktop
+    /// leaves there, less than a line. Nothing anywhere else.
+    under: usize,
 }
 
 /// The height of a row, near `nominal` pixels and taller than a line, that leaves the least of
-/// a window of `lines` lines of `line` pixels over under its last row. Rows of one fixed height left up to a
-/// whole row over, all of it under the bar at the foot, where it read as a window with too
-/// much space at its bottom. A row a twentieth taller or shorter isn't seen, and leaves a
-/// few pixels in a window of up to some 45 rows. (One that holds about as many rows as a row
-/// has pixels gains nothing from a pixel more or less on each, and keeps what it leaves.)
-/// The nearest to `nominal` wins among heights that leave as little.
+/// a window of `lines` lines of `line` pixels over under its last row. See `fitted_in`.
+#[cfg(test)]
 fn fitted(nominal: usize, line: usize, lines: u16) -> usize {
-    fitted_from(nominal, line + 1, line, lines)
+    fitted_in(nominal, line + 1, lines as usize * line)
 }
 
-/// The same, with rows no shorter than `least`: under another Interface size a row is fitted
-/// round the size of Cellix's own line, which may be shorter than the terminal's.
-fn fitted_from(nominal: usize, least: usize, line: usize, lines: u16) -> usize {
-    let tall = lines as usize * line;
+/// The height of a row, near `nominal` pixels and no shorter than `least`, that leaves the
+/// least of a window `tall` pixels high over under its last row: its lines, and in Desktop
+/// what's left under them. Rows of one fixed height left up to a whole row over, all of it
+/// under the bar at the foot, where it read as a window with too much space at its bottom.
+/// A row a twentieth taller or shorter isn't seen, and leaves a few pixels in a window of up
+/// to some 45 rows. (One that holds about as many rows as a row has pixels gains nothing from
+/// a pixel more or less on each, and keeps what it leaves.) The nearest to `nominal` wins
+/// among heights that leave as little. Under another Interface size, `least` is Cellix's own
+/// line, which may be shorter than the terminal's.
+fn fitted_in(nominal: usize, least: usize, tall: usize) -> usize {
     let reach = ((nominal as f32 * 0.05).round() as usize).max(1);
     let from = nominal.saturating_sub(reach).max(least.max(1));
     (from..=nominal + reach)
@@ -1117,6 +1125,17 @@ fn asked_rows() -> Option<String> {
     std::env::var("CELLIX_ROW_HEIGHT").ok()
 }
 
+/// What Desktop leaves under the last of `lines` lines of `line` pixels, from the window's
+/// pixel `height` it reports: Desktop's pane is rarely a whole number of lines, and it
+/// gives Cellix the rest, and its margin at the foot, rather than leave them empty under
+/// the bar there. Less than two lines, and nothing where the height isn't past the lines,
+/// as from a Desktop that reported points.
+fn desktop_under(height: u16, lines: u16, line: usize) -> usize {
+    (height as usize)
+        .saturating_sub(lines as usize * line)
+        .min((2 * line).saturating_sub(1))
+}
+
 /// How many rows `row` pixels tall fit in `lines` lines of `line` pixels. The same counts
 /// columns `row` pixels wide in `lines` of the terminal's `line` pixels wide.
 fn rows_in(lines: u16, line: usize, row: usize) -> u16 {
@@ -1146,6 +1165,7 @@ impl Display {
             display.told_cell = true;
             display.answers_cell = false;
             display.bleed = Bleed::default();
+            display.desktop = true;
         }
         Ok(display)
     }
@@ -1226,6 +1246,8 @@ impl Display {
             lines: 0,
             fit: std::env::var("CELLIX_ROW_FIT").map_or(true, |fit| fit.trim() != "0"),
             files: files.filter(|files| files.on() && placement == Some(Placement::Direct)),
+            desktop: false,
+            under: 0,
             placement,
             cell,
             told_cell: env.cell.is_some() && env.multiplexer == cellix_term::Multiplexer::Tmux,
@@ -1291,9 +1313,10 @@ impl Display {
             return None;
         }
         let fits = self.fit && self.lines > 0;
+        let tall = self.lines as usize * line + self.under;
         Some(match (fits, sized) {
-            (true, false) => fitted(nominal, line, self.lines),
-            (true, true) => fitted_from(nominal, own_line, line, self.lines),
+            (true, false) => fitted_in(nominal, line + 1, tall),
+            (true, true) => fitted_in(nominal, own_line, tall),
             (false, _) => nominal,
         })
     }
@@ -1312,12 +1335,35 @@ impl Display {
         (self.own_cell(), self.row()) != before
     }
 
-    /// Takes the terminal's lines as they are now, and says whether a row's height changed
-    /// with them: everything is then measured and drawn again.
+    /// Takes the terminal's lines as they are now, and in Desktop what's left under them,
+    /// and says whether a row's height or what's under the rows changed with them:
+    /// everything is then measured and drawn again.
     fn fit_to(&mut self, lines: u16) -> bool {
-        let before = self.row();
+        let before = (self.row(), self.under);
         self.lines = lines;
-        self.row() != before
+        if self.desktop {
+            let height = window_pixels().map_or(0, |(_, height)| height);
+            self.under = self
+                .cell
+                .map_or(0, |(_, line)| desktop_under(height, lines, line));
+        }
+        (self.row(), self.under) != before
+    }
+
+    /// How the tiles stand past the terminal's lines: in Desktop, rows of Cellix's own take
+    /// what's under its last line, the foot standing evenly in what they leave over there as
+    /// it does in Ghostty's padding; elsewhere as the terminal allows.
+    fn bleed(&self) -> Bleed {
+        let line = self.cell.map_or(1, |(_, line)| line.max(1));
+        if self.under > 0 && self.row().is_some() {
+            Bleed {
+                cols: 0,
+                rows: (self.under / line + 1) as u16,
+                padding: self.under,
+            }
+        } else {
+            self.bleed
+        }
     }
 
     /// The grid's size in a terminal of so many columns and lines.
@@ -1327,7 +1373,10 @@ impl Display {
             _ => cols,
         };
         match (self.row(), self.cell) {
-            (Some(row), Some((_, line))) => (cols, rows_in(lines, line, row)),
+            (Some(row), Some((_, line))) => {
+                let tall = lines as usize * line + self.under;
+                (cols, (tall / row.max(1)).clamp(1, u16::MAX as usize) as u16)
+            }
             _ => (cols, lines),
         }
     }
@@ -1358,7 +1407,7 @@ impl Display {
             let rasterizer = SoftwareRasterizer::new(col.unwrap_or(cell.0), row.unwrap_or(cell.1))?
                 .with_type_row(type_row);
             let backend =
-                PixelBackend::new(rasterizer, placement, DEFAULT_QUOTA).with_bleed(self.bleed);
+                PixelBackend::new(rasterizer, placement, DEFAULT_QUOTA).with_bleed(self.bleed());
             let backend = match &self.files {
                 Some(files) => backend.with_files(files.clone()),
                 None => backend,
@@ -2661,6 +2710,56 @@ mod tests {
         );
     }
 
+    /// In Cellix Desktop the pane is rarely a whole number of lines, and Desktop says in the
+    /// window's pixel height what it has left under the last one. Cellix's rows take it: they
+    /// are fitted to the lines and that, the foot stands evenly in what they leave over
+    /// (padding the tiles may reach into), and a Desktop that reported points gives nothing.
+    #[test]
+    fn in_desktop_rows_take_what_is_left_under_the_last_line() {
+        assert_eq!(desktop_under(33 * 36 + 30, 33, 36), 30);
+        assert_eq!(
+            desktop_under(600, 33, 36),
+            0,
+            "points, from an older Desktop"
+        );
+        assert_eq!(
+            desktop_under(35 * 36 + 5, 33, 36),
+            71,
+            "less than two lines"
+        );
+        let mut display = ghostty(100);
+        display.cell = Some((16, 36));
+        display.fit = true;
+        display.lines = 33;
+        let (_, bare) = display.grid_size((120, 33));
+        let bare_row = display.row().unwrap();
+        let bare_left = 33 * 36 - bare as usize * bare_row;
+        assert_eq!(display.bleed(), Bleed::default());
+        display.under = 30;
+        let (_, rows) = display.grid_size((120, 33));
+        let row = display.row().unwrap();
+        let tall = 33 * 36 + 30;
+        let left = tall - rows as usize * row;
+        assert!(rows as usize * row <= tall, "{rows} rows of {row}");
+        // The rows reach past the lines into what Desktop left, which would otherwise all
+        // lie under the bar, and leave less than half a row over.
+        assert!(
+            rows as usize * row > 33 * 36 && left < row / 2 && left < bare_left + 30,
+            "{left} px left under {rows} rows of {row}, against {bare_left} without"
+        );
+        assert_eq!(
+            display.bleed(),
+            Bleed {
+                cols: 0,
+                rows: 1,
+                padding: 30
+            }
+        );
+        // More than a line under them, and the last tile reaches a line further.
+        display.under = 50;
+        assert_eq!(display.bleed().rows, 2);
+    }
+
     /// A row's height is fitted to the window, a twentieth either side of what Settings
     /// asks, so little is left over under the last row: all of what was left stood under the
     /// bar at the foot, up to a whole row of it. A press in what's left, where the bar is
@@ -2801,6 +2900,8 @@ mod tests {
             lines: 0,
             fit: false,
             files: None,
+            desktop: false,
+            under: 0,
         }
     }
 

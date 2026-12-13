@@ -257,22 +257,20 @@ fn caption(ui: &Ui, rect: Rect, offset: egui::Vec2, text: &str, size: f32, ink: 
 const BAR_H: f32 = 36.;
 const TILE_H: f32 = 24.;
 
-/// The sidebar's margin, which its foot stands on.
-const SIDEBAR_MARGIN: f32 = 10.;
+/// The sidebar's margin.
+const SIDEBAR_MARGIN: i8 = 10;
 
-/// How far the sidebar's foot row (New machine) stands over its margin, so its
-/// words share a baseline with a Cellix client's status row. That row stands
-/// on the grid's foot, CLIENT_GAP (8) and what whole rows leave over
-/// (`terminal::client_spare`) above the window's. At Cellix's default row
-/// height its words' baseline is 21.5 points over the grid's foot less 8, as
-/// New machine's is with this lift and no spare (measured in the `cellix`
-/// scene); the foot rises with the spare.
-const FOOT_LIFT: f32 = 4.;
+/// What the sidebar's foot row (New machine) stands on: less than its margin,
+/// so the row's middle is level with a Cellix client's status row. Cellix's
+/// rows take a client's pane down to 4 points over the window's foot
+/// (`CLIENT_FOOT` in terminal.rs), and its status row stands in the middle of
+/// what's under its sheets, about 20 points over the window's foot at its
+/// default row height (measured in the `cellix` scene).
+const SIDEBAR_FOOT: i8 = 8;
 
-/// How far over the window's foot the middle of the sidebar's foot row stands
-/// with no spare under a client's rows.
+/// How far over the window's foot the middle of the sidebar's foot row stands.
 #[cfg(test)]
-const FOOT_MIDDLE: f32 = SIDEBAR_MARGIN + FOOT_LIFT + TILE_H / 2.;
+const FOOT_MIDDLE: f32 = SIDEBAR_FOOT as f32 + TILE_H / 2.;
 
 // AppKit centers its traffic lights 16 points from the top. Leave the same
 // space beyond the last action as around the native controls.
@@ -488,7 +486,10 @@ impl Desktop {
                 } else {
                     ui.visuals().panel_fill
                 })
-                .inner_margin(SIDEBAR_MARGIN);
+                .inner_margin(egui::Margin {
+                    bottom: SIDEBAR_FOOT,
+                    ..egui::Margin::same(SIDEBAR_MARGIN)
+                });
             egui::Panel::left("machines")
                 .default_size(253.)
                 .min_size(210.)
@@ -1013,14 +1014,9 @@ impl Desktop {
                     }
                 }
             });
-        // The foot stands level with a Cellix client's status row whatever the
-        // list holds: FOOT_LIFT over the sidebar's margin, and as much again as
-        // whole rows leave over under a client as tall as the sidebar.
-        let content = ui.max_rect().height() + 2. * SIDEBAR_MARGIN;
-        let cell = crate::terminal::cell_size(self.library.font.unwrap_or(15.));
-        let spare = crate::terminal::client_spare(content, cell.y);
+        // The foot stands on SIDEBAR_FOOT, level with a Cellix client's status
+        // row, whatever the list holds.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(FOOT_LIFT + spare);
             if action(ui, Icon::Plus, "New machine", "Connect a machine", false).clicked() {
                 if self.page == Page::Edit && matches!(self.machine_form, Some(machines::Form::New))
                 {
@@ -1244,11 +1240,10 @@ fn the_sidebar_foot_stands_level_with_a_client_status_row() {
                 _ => None,
             })
             .expect("the sidebar's foot");
-        // Level with a Cellix client's status row, which rises by what whole
-        // rows leave over under it in a pane as tall as the sidebar.
-        let spare = crate::terminal::client_spare(height - BAR_H, 18.);
+        // Level with a Cellix client's status row, which stands as low
+        // whatever the window's height.
         assert!(
-            (height - foot.center().y - FOOT_MIDDLE - spare).abs() <= 1.,
+            (height - foot.center().y - FOOT_MIDDLE).abs() <= 1.,
             "{height}: {foot:?}"
         );
     }
