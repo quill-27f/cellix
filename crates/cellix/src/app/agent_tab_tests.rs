@@ -517,3 +517,112 @@ fn agents_tabs_with_no_title_go_by_their_topic_or_what_was_asked() {
         "nothing reads like it now"
     );
 }
+
+/// While an agent asks, a line at the top of its pane says what it asks, and its tab's tip says
+/// what it's doing in a word (to-do 64): a red dot alone didn't say the agent was waiting. A
+/// turn the API cut short says Failed until the agent goes on.
+#[test]
+#[cfg(unix)]
+fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
+    let (dir, mut app) = project();
+    // A pane wide enough for the whole line: a narrow one cuts it short with its end.
+    app.handle(Event::Resize(240, 30));
+    app.turn_at = Some(3);
+    start(dir.path(), &mut app, "✳ pricing page");
+    // The tab's tip, with the pointer on its name.
+    let tip = |app: &App| {
+        let (grid, y) = tab_row(app);
+        let row = grid.row_text(y);
+        let at = row.find("pricing").expect("its name");
+        let x = row[..at].chars().count() as u16;
+        let title = app.title_of(app.dock_area().unwrap());
+        app.dock.context_tip(title, x).unwrap_or_default()
+    };
+    app.serve(said(AgentState::Working, "Working"));
+    assert_eq!(tip(&app), "Running");
+
+    app.serve(said(
+        AgentState::NeedsYou,
+        "Claude Code asks to run cargo publish",
+    ));
+    assert_eq!(tip(&app), "Needs you");
+    // The pane's first row says what it asks, on the attention colour's wash.
+    let (grid, y) = tab_row(&app);
+    let line = grid.row_text(y + 1);
+    assert!(
+        line.contains("Claude Code is asking to run cargo publish"),
+        "{line}\n{}",
+        grid.text()
+    );
+    let at = line.find("Claude Code is asking").unwrap();
+    let x = line[..at].chars().count() as u16;
+    assert_ne!(
+        grid.cell(x, y + 1).style.bg,
+        app.theme().sidebar.bg,
+        "on its wash"
+    );
+
+    // Answered, it goes, and the tab says it's at work again.
+    app.serve(said(AgentState::Working, "Working"));
+    let (grid, _) = tab_row(&app);
+    assert!(!grid.text().contains("is asking"), "{}", grid.text());
+    assert_eq!(tip(&app), "Running");
+
+    // Cut short by the API: Failed, until it goes on.
+    app.serve(said(AgentState::Idle, "Stopped: rate limit"));
+    assert_eq!(tip(&app), "Failed");
+    app.serve(said(AgentState::Working, "Working"));
+    assert_eq!(tip(&app), "Running");
+}
+
+/// The Agents list says how full each agent's context is and what its session used, and as
+/// its context passes 80% Notifications warns that it compacts soon, once, until it's under
+/// again; Claude Code's PreCompact says it's compacting (to-do 27).
+#[test]
+#[cfg(unix)]
+fn usage_shows_per_agent_and_a_compaction_is_warned_of() {
+    use crate::inbox::Kind;
+    let (dir, mut app) = project();
+    let index = start(dir.path(), &mut app, "✳ pricing page");
+    app.dock.sessions[index].agent_session = Some("s1".into());
+    app.serve(said(AgentState::Idle, "Ready"));
+    let usage = |context| crate::transcript::Usage {
+        context,
+        window: 1_000_000,
+        input: 1_200_000,
+        output: 84_000,
+        model: "claude-opus-5-5".to_string(),
+    };
+    app.dock.sessions[index].usage = Some(usage(620_000));
+    app.warn_of_compaction();
+    assert!(app.inbox.items.iter().all(|w| w.kind != Kind::Context));
+    app.dock.show_list();
+    let text = screen(&app).text();
+    assert!(text.contains("USAGE"), "{text}");
+    assert!(text.contains("62% · 1.2M in · 84k out"), "{text}");
+
+    app.dock.sessions[index].usage = Some(usage(860_000));
+    app.warn_of_compaction();
+    app.warn_of_compaction();
+    let warned: Vec<_> = (app.inbox.items.iter())
+        .filter(|w| w.kind == Kind::Context)
+        .collect();
+    assert_eq!(warned.len(), 1, "once: {warned:?}");
+    assert!(
+        warned[0].title.contains("86% full: it compacts soon"),
+        "{warned:?}"
+    );
+    assert!(!warned[0].kind.needs_you(), "news, not needs you");
+    assert!(screen(&app).text().contains("86%, compacts soon"));
+    // Compacted, it's under again, and the warning goes.
+    app.dock.sessions[index].usage = Some(usage(90_000));
+    app.warn_of_compaction();
+    assert!(app.inbox.items.iter().all(|w| w.kind != Kind::Context));
+    // PreCompact: it says it's compacting.
+    app.serve(said(AgentState::Working, cellix_agent::hook::COMPACTING));
+    let told = (app.inbox.items.iter()).find(|w| w.kind == Kind::Context);
+    assert!(
+        told.is_some_and(|w| w.title.ends_with("is compacting its context")),
+        "{told:?}"
+    );
+}

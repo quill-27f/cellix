@@ -3329,6 +3329,8 @@ run() {{
     }}' "$hooks")
   printf '%s' "$2" | USER_PROMPT="$3" sh -c "$cmd"
 }}
+# A first row of its own: while it asks, the line saying so stands over the pane's first row.
+echo
 echo "kiro-cli $*"
 run SessionStart '{start}'
 run UserPromptSubmit '{prompt}' 'Refund route for unpaid orders'

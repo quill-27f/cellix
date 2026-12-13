@@ -500,6 +500,51 @@ fn an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you() {
     assert!(model::notes(dir.path()).iter().all(|n| n.id != second));
 }
 
+/// Every count of what needs the person agrees (to-do 65): the sidebar's NEEDS YOU says what
+/// the bar's item says, across every tracked project, and what waits in another project is a
+/// row of its own, which opens All projects. A note whose event wasn't read has nothing to
+/// show, and counts nowhere. The sidebar said 2 and listed one row while the bar said 3.
+#[test]
+fn compass_counts_what_needs_you_as_the_bar_does() {
+    let dir = project();
+    agent_note(dir.path(), "Sync goes over HTTP");
+    let mut app = App::new(dir.path().to_path_buf(), (160, 50));
+    app.run(Command::CompassTrack);
+    until(&mut app, "showed the note", |t| {
+        t.contains("Yes, record it")
+    });
+    // Another tracked project, read with a note waiting, and a note it can't show.
+    let mut other = app.compass.projects[0].clone();
+    other.root = dir.path().join("elsewhere");
+    other.name = "elsewhere".into();
+    let mut lost = other.needs_you[0].clone();
+    lost.id = "never-read".into();
+    other.needs_you.push(lost);
+    app.compass.projects.push(other);
+    let grid = screen(&app);
+    assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
+    let (_, y) = place(&grid, "NEEDS YOU", false);
+    let heading = grid.row_text(y);
+    assert!(heading.trim_end().ends_with('2'), "{heading}");
+    // This project's note, and the other's as a row.
+    let text = grid.text();
+    assert!(text.contains("Sync goes over HTTP."), "{text}");
+    let (x, y) = place(&grid, "Other projects", false);
+    assert!(
+        grid.row_text(y).contains("1 needs you"),
+        "{}",
+        grid.row_text(y)
+    );
+    click(&mut app, (x, y));
+    assert!(
+        matches!(
+            app.workspace_request,
+            Some(super::WorkspaceRequest::Above(Tab::Projects))
+        ),
+        "opens All projects"
+    );
+}
+
 #[test]
 fn compass_plan_refreshes_when_a_saved_harness_appears_or_changes() {
     let dir = project();

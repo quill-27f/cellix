@@ -899,7 +899,8 @@ def workspaces(scratch):
         stdin = json.dumps({"session_id": "s1", "cwd": root, **fields})
         return ["run", f"'{binary}' hook {kind}", stdin]
 
-    asking = hook("notify", others["api-server"], message="Claude Code needs your permission")
+    # Claude Code's permission hook, with what it asks, as a real one sends it.
+    asking = hook("asks", others["api-server"], tool_name="Bash", tool_input={"command": "cargo publish"})
     told = [
         ["wait", 1.0],
         asking,
@@ -1367,8 +1368,8 @@ def agent_tabs(scratch):
         return ["run", f"'{binary}' hook {named}{kind}", stdin]
 
     working = lambda agent="Claude Code": hook("tool-done", agent, tool_input={"command": "ls"})
-    asking = lambda agent="Claude Code": hook("notify", agent, notification_type="permission_prompt",
-                                              message="Claude needs your permission to use Bash")
+    asking = lambda agent="Claude Code": hook("asks", agent, tool_name="Bash",
+                                              tool_input={"command": "cargo publish"})
     # A narrow pane cuts the name in front short too, so only its first word is waited for.
     start = [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4]]
     # Codex last, so it's in front and Gemini CLI finishes behind it. In the narrow window its

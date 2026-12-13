@@ -88,6 +88,20 @@ pub enum Event {
         thread: u32,
         accepted: bool,
     },
+    /// An agent changed files, or made a commit: who did what, for the audit trail. Files are
+    /// as the project names them; `commit` is the one a `git commit` it ran made.
+    Change {
+        at: u64,
+        session: String,
+        agent: String,
+        /// The name Cellix knows it by, its tab's or a helper's; empty outside Cellix.
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        commit: Option<String>,
+    },
 }
 
 impl Event {
@@ -99,7 +113,8 @@ impl Event {
             | Event::Test { at, .. }
             | Event::Split { at, .. }
             | Event::Rename { at, .. }
-            | Event::Decision { at, .. } => *at,
+            | Event::Decision { at, .. }
+            | Event::Change { at, .. } => *at,
         }
     }
 
@@ -173,6 +188,84 @@ pub fn load(root: &Path) -> Vec<Event> {
         .split(|byte| *byte == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect()
+}
+
+/// Who changed a file or made a commit: an agent, by its program and the name Cellix knows it
+/// by, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Touch {
+    pub at: u64,
+    pub agent: String,
+    pub name: String,
+    pub session: String,
+}
+
+impl Touch {
+    /// The agent as a person reads it: "Claude Code (pricing page)", or its program alone.
+    pub fn who(&self) -> String {
+        if self.name.is_empty() || self.name == self.agent {
+            self.agent.clone()
+        } else {
+            format!("{} ({})", self.agent, self.name)
+        }
+    }
+}
+
+/// The audit trail: which agent last changed each file, and which agent made each commit,
+/// from what agents' hooks logged. GitHub's Agent HQ logs agent identity per action; this is
+/// the project's own (to-do 29).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trail {
+    /// Each file an agent changed, as the project names it, with its last change.
+    pub files: HashMap<String, Touch>,
+    /// Each commit an agent made, by its full hash.
+    pub commits: HashMap<String, Touch>,
+    /// Every change in the order logged, for `cellix audit`.
+    pub log: Vec<(Touch, Vec<String>, Option<String>)>,
+}
+
+impl Trail {
+    /// Who made the commit `hash`, which may be cut short as a short hash is.
+    pub fn commit(&self, hash: &str) -> Option<&Touch> {
+        if hash.len() < 7 {
+            return None;
+        }
+        (self.commits.iter())
+            .find(|(full, _)| full.starts_with(hash) || hash.starts_with(full.as_str()))
+            .map(|(_, touch)| touch)
+    }
+}
+
+/// Reads the audit trail from the project's log.
+pub fn trail(root: &Path) -> Trail {
+    let mut trail = Trail::default();
+    for event in load(root) {
+        let Event::Change {
+            at,
+            session,
+            agent,
+            name,
+            files,
+            commit,
+        } = event
+        else {
+            continue;
+        };
+        let touch = Touch {
+            at,
+            agent,
+            name,
+            session,
+        };
+        for file in &files {
+            trail.files.insert(file.clone(), touch.clone());
+        }
+        if let Some(hash) = &commit {
+            trail.commits.insert(hash.clone(), touch.clone());
+        }
+        trail.log.push((touch, files, commit));
+    }
+    trail
 }
 
 /// When the log last changed, to know when to read it again.
@@ -551,6 +644,8 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             }
             // Decided after the turns are known, so the one holding its comment gets it.
             Event::Decision { .. } => {}
+            // The audit trail's: read by `trail`, not part of a turn.
+            Event::Change { .. } => {}
         }
     }
 
@@ -636,6 +731,50 @@ pub fn plan_versions(task: &Task, step: &PlanStep) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The audit trail says which agent last changed each file and which made each commit,
+    /// found by a short hash too.
+    #[test]
+    fn the_trail_says_who_changed_a_file_and_made_a_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let change = |at, agent: &str, name: &str, files: &[&str], commit: Option<&str>| {
+            let event = Event::Change {
+                at,
+                session: format!("{agent}-s"),
+                agent: agent.into(),
+                name: name.into(),
+                files: files.iter().map(ToString::to_string).collect(),
+                commit: commit.map(str::to_string),
+            };
+            record(dir.path(), &event).unwrap();
+        };
+        change(
+            1,
+            "Claude Code",
+            "pricing page",
+            &["src/a.rs", "README.md"],
+            None,
+        );
+        change(2, "Codex", "codex-rev", &["src/a.rs"], None);
+        change(
+            3,
+            "Claude Code",
+            "pricing page",
+            &[],
+            Some("0123456789abcdef"),
+        );
+        let trail = trail(dir.path());
+        assert_eq!(
+            trail.files["src/a.rs"].who(),
+            "Codex (codex-rev)",
+            "the last"
+        );
+        assert_eq!(trail.files["README.md"].who(), "Claude Code (pricing page)");
+        let made = trail.commit("0123456").expect("by its short hash");
+        assert_eq!(made.agent, "Claude Code");
+        assert!(trail.commit("fedcba9").is_none());
+        assert_eq!(trail.log.len(), 3);
+    }
 
     #[test]
     fn a_line_cut_inside_a_character_costs_only_that_line() {

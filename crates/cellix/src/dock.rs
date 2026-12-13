@@ -457,6 +457,12 @@ pub struct Session {
     pub doing: Doing,
     /// Its agent finished a turn while its tab wasn't in front: a dot until it's looked at.
     pub done_unseen: bool,
+    /// Its agent's last turn was cut short, by the API or an error, and it hasn't started
+    /// another: its tab says "Failed".
+    pub failed: bool,
+    /// Its agent's context is past `transcript::WARN` and the person has been told it will
+    /// compact soon; until it's under again.
+    pub context_warned: bool,
     /// A card asks the person on its behalf, Allow or Deny another agent's start, and it
     /// waits on the answer: its tab says it needs them, whatever its hooks last said.
     pub card: bool,
@@ -881,6 +887,8 @@ impl Session {
             reported: None,
             doing: Doing::Idle,
             done_unseen: false,
+            failed: false,
+            context_warned: false,
             card: false,
             member: None,
             typed: Typed::default(),
@@ -1094,6 +1102,21 @@ impl Session {
                 Some(TabMark::Working)
             }
             Doing::Idle => self.done_unseen.then_some(TabMark::Done),
+        }
+    }
+
+    /// What it's doing in a word, as its tab's tip says it: Running, Needs you, Done or
+    /// Failed. A red dot alone didn't say the agent was waiting (to-do 64); Cursor's users ask
+    /// for the words. On the tab itself the mark says it: a word there moved the name, the
+    /// mark and the × every time the agent started and stopped, against the tab's approved
+    /// spacing. Nothing while it's idle.
+    pub fn state_word(&self) -> Option<&'static str> {
+        match self.mark() {
+            Some(TabMark::NeedsYou) => Some("Needs you"),
+            Some(TabMark::Working) => Some("Running"),
+            Some(TabMark::Done) => Some("Done"),
+            None if self.failed && !self.exited => Some("Failed"),
+            None => None,
         }
     }
 
@@ -3697,9 +3720,16 @@ impl Dock {
             .into_iter()
             .enumerate()
             .find(|(_, (start, end))| x >= *start && x < *end)?;
-        let usage = self.sessions.get(index)?.usage.as_ref()?;
-        usage.percent()?;
-        Some(usage.describe())
+        let session = self.sessions.get(index)?;
+        let usage = (session.usage.as_ref())
+            .filter(|u| u.percent().is_some())
+            .map(crate::transcript::Usage::describe);
+        // What it's doing, in a word, first.
+        match (session.state_word(), usage) {
+            (Some(word), Some(usage)) => Some(format!("{word} · {usage}")),
+            (Some(word), None) => Some(word.to_string()),
+            (None, usage) => usage,
+        }
     }
 
     /// The column the tab under `x` starts at, a view's or a session's, which its tip
@@ -3971,12 +4001,18 @@ impl Dock {
             let state = f32::from(after + 1).min(end_at - 2.0);
             // A name with no room for all its letters ends in a "…", its " (2)" kept, as it
             // does where there are pictures: stopped at its last column, it read as whole.
-            let stop = context.map_or(stop, |c| c.1);
-            let text = elide_name(&face.text, f32::from(stop.saturating_sub(first)), measure);
+            // What it says after its name runs to the room's end: stopped where it starts, as
+            // the name is, it was never drawn on cells.
+            let name_stop = context.map_or(stop, |c| c.1);
+            let text = elide_name(
+                &face.text,
+                f32::from(name_stop.saturating_sub(first)),
+                measure,
+            );
             return Parts {
                 icon: (icon_x, name_cell),
                 name: (name_x, first),
-                stop,
+                stop: name_stop,
                 text,
                 context: context.map(|c| (c, stop)),
                 state: (state, state as u16),

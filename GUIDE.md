@@ -227,14 +227,17 @@ your layouts and choose a default for new workspaces.
 
 An agent's tab in the side pane says what it's doing: its mark, its name, how full its context is,
 and a spinner while it works or a dot when it needs you or finished while you were looking
-elsewhere. The name is the one the agent gives itself, else its conversation's title, else what you
+elsewhere; its tip says it in a word, Running, Needs you, Done or Failed. While an agent asks you
+something, a line at the top of its pane says what: "Claude Code is asking to run cargo publish". The name is the one the agent gives itself, else its conversation's title, else what you
 first asked it, so three Claude Code tabs read as three pieces of work. Cellix reads Claude Code's own
 record of its running sessions for this, and the name follows `/clear` and `/resume`; two alike are told apart by
 "(2)", the tab's tip has the whole name, and Rename on the tab's menu gives it your own. A shell's
 tab is named after the program running in it, and turns while it runs; `claude` typed at its
 prompt makes it an agent's tab, named and marked as one, until it exits. The Agents list stands by
 what needs you: Needs you, Done, Working and Idle, each agent with how long since it changed. It
-lists the agents with a tab here and their helpers, so a press on any row opens something.
+lists the agents with a tab here and their helpers, so a press on any row opens something. Under
+USAGE it says how full each agent's context is and what its session took in and gave out, and with
+more than one, what the project's agents used together.
 
 The + after the tabs starts things: a terminal, any agent you have (keys 1–9), or a role. A role is
 a prompt for an agent, as a file in `.cellix/roles` or `~/.config/cellix/roles` with the agent named
@@ -780,11 +783,26 @@ question or a permission dialog in Claude Code from the moment it shows, and unt
 helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, or a reply to your comment. A finished turn and a failed test run are news, not needs you: the agent works on. The bell at the right
 of the status bar opens **Notifications** above your workspaces, with every workspace's: what
 needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
-or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it. While Cellix is behind another
-window, the terminal shows each as a notification, through tmux too; `notify: false` turns that
-off. An agent's tab shows how full its context is, against its model's window (a million tokens for
-every current Claude model), orange from 80% and red from 95%. A compaction clears it until the
-next reply.
+or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it: an
+agent's question brings forward the very tab that asked (**Go to Tab**), and an agent's ask to start
+another, which Cellix itself asks, has **Allow** and **Deny** on its row. Every count of what needs
+you is the same number: the bell, the Notifications tab, the workspace's tile, the bar's "An agent
+needs you" and Compass's, which counts every tracked project and lists the others' as one row. What
+asks says what it asks, "Claude Code asks to run cargo publish", read from the agent's transcript
+where its notification only says it needs permission. While Cellix is behind another window, the
+terminal shows each as a notification, through tmux too, a burst as one that leads with what's
+asked; `notify: false` turns that off. Cellix Desktop's notification says what a workspace on the
+Mac asks, and stays general for a remote one. An agent's tab shows how full its context is, against
+its model's window (a million tokens for every current Claude model), orange from 80% and red from
+95%. At 80% Notifications warns that it will compact soon, since compacting summarises the chat and
+loses its detail, and when Claude Code starts compacting it says so. A compaction clears the meter
+until the next reply.
+
+Cellix keeps an audit trail of what agents change: each file an agent edits and each commit a `git
+commit` it runs makes, with which agent it was and the name Cellix knows it by, in the project's
+`.cellix/tasks.jsonl`. Blame (Git: Blame Line) adds "committed by Claude Code (pricing page)" to a
+commit an agent made, or "changed by …" to a line not committed yet, and the Timeline names the
+agent beside each commit it made.
 
 The Agent Context icon on the left shows what the agent works from: how its context fills up, its
 instruction files in the order it loads them with their imports, its skills, subagents, hooks and MCP

@@ -945,7 +945,7 @@ impl Compass {
 
     /// How many things need the person across every tracked project.
     pub fn needs_count(&self) -> usize {
-        self.projects.iter().map(|p| p.needs_you.len()).sum()
+        self.projects.iter().map(|p| p.needs_shown().len()).sum()
     }
 
     /// Asks for a figure's picture, once for each size of cell, read off this thread.

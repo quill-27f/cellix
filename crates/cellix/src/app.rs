@@ -5822,7 +5822,7 @@ impl App {
     /// The pane's tab row: after the frame's column between the sheets, and after the
     /// panels' icons when docked. Where it reaches the window's right edge it ends a column
     /// short of it, so the button that hides the pane keeps clear of the corner.
-    fn title_of(&self, area: Rect) -> Rect {
+    pub(crate) fn title_of(&self, area: Rect) -> Rect {
         // At the window's left, its row ends at the sheet's edge, where the corner's air is
         // kept as at the window's right.
         let end = if area.right() >= self.size.0 || self.pane_on_left() {
@@ -12448,11 +12448,11 @@ impl App {
     /// The first time something starts, says how the two sides work together.
     fn explain_pane(&mut self, name: &str) {
         if !std::mem::replace(&mut self.pane_explained, true) {
-            // It has the keyboard as it starts, so the way back is what's said.
-            self.say(format!(
-                "Typing goes to {name}, on the {}. Click the file or press Ctrl+` to switch",
-                self.pane_side_word()
-            ));
+            // It has the keyboard as it starts, so the way back is what's said, its key first:
+            // where the bar has little room, what's cut is the name and not the key. "…Click
+            // the file or press Ctr…" ran out of room before its key (to-do 64). A click on
+            // the file does it too.
+            self.say(format!("Ctrl+` back to the file · typing goes to {name}"));
         }
     }
 
@@ -12693,6 +12693,7 @@ impl App {
                 session.first_asked = asked.map(str::to_string);
             }
         }
+        self.warn_of_compaction();
         // Open pages whose transcripts grew are written again, and read again from disk.
         let root = self.workspace.root().to_path_buf();
         let mut stale = Vec::new();
@@ -14277,20 +14278,106 @@ impl App {
     /// the tabs say. A tab's dot once stood beside a tile that said "done", when another
     /// agent's news had taken the asking one's place. Only agents the Agents list shows count:
     /// one asking outside Cellix has nothing here to answer it in.
+    ///
+    /// It's counted from the one list the bell, Notifications and the workspace's tile read,
+    /// this workspace's inbox, which `square_asks` keeps square with the agents' news and the
+    /// tabs' marks; what was heard since it was last made square is counted as it will be
+    /// noted. Each had worked its own count out, and beside one another they said 1, 2 and 3
+    /// (to-do 65). An agent's answer to a comment and a plan to review need the person too.
     pub fn needing_you(&self) -> usize {
+        // What the next poll would let go isn't counted meanwhile.
+        let noted = (self.inbox.items.iter())
+            .filter(|w| w.kind.needs_you() && self.still_asks(&w.key))
+            .count();
+        noted + self.asks_not_noted().len()
+    }
+
+    /// The agents and tabs here asking the person something that the inbox doesn't hold yet,
+    /// as the key their ask goes under, who asks, and what. Normally none, since `note_agent`
+    /// notes an ask as it's heard and a card's ask is noted as the card shows.
+    fn asks_not_noted(&self) -> Vec<(String, String, String)> {
         use cellix_agent::AgentState;
-        let asking: Vec<&str> = (self.agents.running.iter())
+        let noted = |key: &str| self.inbox.has(key) || self.inbox.let_go.contains(key);
+        let mut asks: Vec<(String, String, String)> = (self.agents.running.iter())
             .filter(|a| a.state == AgentState::NeedsYou)
+            .filter(|a| a.detail != cellix_agent::hook::PLAN_WAITING)
             .filter(|a| self.agent_tab(&a.session).is_some())
-            .map(|a| a.session.as_str())
+            .filter(|a| !noted(&format!("ask:{}", a.session)))
+            .map(|a| {
+                let key = format!("ask:{}", a.session);
+                (key, a.agent.clone(), a.detail.clone())
+            })
             .collect();
-        let tabs = self.dock.sessions.iter().filter(|s| {
-            s.mark() == Some(crate::dock::TabMark::NeedsYou)
-                && s.agent_session
-                    .as_deref()
-                    .is_none_or(|id| !asking.contains(&id))
-        });
-        asking.len() + tabs.count()
+        // A tab whose mark says it's asking though no agent's news here is about it: a card
+        // that waits on the person, or a program in it said so. Counted once, by its tab.
+        // (A plan's agent asks by its news too, and its ask is the plan's.)
+        let heard: Vec<usize> = (self.agents.running.iter())
+            .filter(|a| a.state == AgentState::NeedsYou)
+            .filter_map(|a| self.agent_tab(&a.session))
+            .collect();
+        let carded = (self.inbox.items.iter()).any(|w| w.key.starts_with("start:"));
+        for (index, session) in self.dock.sessions.iter().enumerate() {
+            let asking = session.mark() == Some(crate::dock::TabMark::NeedsYou);
+            let key = format!("ask:tab:{}", session.tab_key());
+            let covered = heard.contains(&index) || (session.card && carded);
+            if asking && !covered && !noted(&key) {
+                asks.push((key, session.label(), String::new()));
+            }
+        }
+        asks
+    }
+
+    /// Whether what waits under `key` still asks: an agent's ask while its news says it asks
+    /// and it has a tab here, a tab's while its mark says so; anything else, as long as it's
+    /// in the inbox.
+    fn still_asks(&self, key: &str) -> bool {
+        use cellix_agent::AgentState;
+        let Some(session) = key.strip_prefix("ask:") else {
+            return true;
+        };
+        if let Some(tab) = session.strip_prefix("tab:") {
+            return (self.dock.sessions.iter())
+                .any(|s| s.tab_key() == tab && s.mark() == Some(crate::dock::TabMark::NeedsYou));
+        }
+        (self.agents.running.iter()).any(|a| {
+            a.session == session
+                && a.state == AgentState::NeedsYou
+                && self.agent_tab(&a.session).is_some()
+        })
+    }
+
+    /// Makes the inbox's asks square with who is asking: one for each agent or tab that is,
+    /// and none for one that has gone on, ended or closed. The bell, the bar, the tile and the
+    /// Agents icon's dot then count one list.
+    fn square_asks(&mut self) {
+        for (key, agent, detail) in self.asks_not_noted() {
+            let generic = detail.is_empty() || detail == "Needs your attention";
+            self.inbox.note(Waiting {
+                kind: Waits::Permission,
+                key,
+                title: if generic {
+                    format!("{agent} needs you")
+                } else {
+                    detail
+                },
+                detail: agent.clone(),
+                since: std::time::Instant::now(),
+                target: WaitTarget::Session(agent),
+            });
+        }
+        let asking = |key: &str| self.still_asks(key);
+        let gone: Vec<String> = (self.inbox.items.iter())
+            .filter(|w| !asking(&w.key))
+            .map(|w| w.key.clone())
+            .collect();
+        let let_go = (self.inbox.let_go.iter())
+            .filter(|key| asking(key))
+            .cloned()
+            .collect();
+        self.inbox.let_go = let_go;
+        for key in gone {
+            self.inbox.drop_key(&key);
+        }
     }
 
     /// What this workspace's tile in the bar says: the most urgent of what its tabs and its
@@ -14302,9 +14389,9 @@ impl App {
         // names where the next step is: a failed test run, or an agent's answer to a comment.
         // api-server's tile had no mark while "1 of 14 tests failed" waited (the review of
         // `next` before 0.11.1, scene 140).
-        // The rule the bell's red is: anything but a finished turn needs the person.
-        let unmarked = (self.inbox.items.iter()).any(|item| item.kind.needs_you());
-        if self.needing_you() > 0 || unmarked {
+        // The rule the bell's red is: anything but a finished turn needs the person. It's the
+        // count the bar and the bell say, from the inbox they read.
+        if self.needing_you() > 0 {
             return TileState::NeedsYou;
         }
         if stopped > 0 {
@@ -15800,6 +15887,9 @@ impl App {
                 let from = grid.painted_so_far();
                 session.draw(grid, screen, theme, self.has_keys(self.dock.active));
                 self.inset_program(grid, screen, from);
+                if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
+                    self.draw_asking_line(grid, screen, &line);
+                }
                 if session.stopped.is_some() {
                     self.draw_stopped(grid);
                 } else if session.exited {
@@ -15815,6 +15905,128 @@ impl App {
                 self.agents.draw(grid, panel, shown, self.hover, look);
             }
         }
+    }
+
+    /// Warns, once each time an agent's context fills past `transcript::WARN`, that it will
+    /// compact soon: compaction summarises the conversation and loses what it leaves out, and
+    /// people were surprised by it (to-do 27). It's news in Notifications, the bell's yellow
+    /// and the terminal's own notification, and goes once the context is back under, as it is
+    /// after compacting.
+    pub(crate) fn warn_of_compaction(&mut self) {
+        let mut warn = Vec::new();
+        for index in 0..self.dock.sessions.len() {
+            let session = &mut self.dock.sessions[index];
+            let percent = session.usage.as_ref().and_then(|u| u.percent());
+            let full = percent.is_some_and(|p| p >= crate::transcript::WARN);
+            if full && !session.context_warned && !session.exited {
+                warn.push((index, percent.unwrap_or(0)));
+            }
+            if percent.is_some() || session.exited {
+                session.context_warned = full;
+            }
+        }
+        for (index, percent) in warn {
+            let session = &self.dock.sessions[index];
+            let name = self.dock.session_label(index);
+            let agent = session.name.clone();
+            let key = format!("context:{}", session.tab_key());
+            let soon = if percent >= crate::transcript::FULL {
+                "it compacts any moment"
+            } else {
+                "it compacts soon"
+            };
+            self.inbox.note(Waiting {
+                kind: Waits::Context,
+                key,
+                title: format!("{name}'s context is {percent}% full: {soon}"),
+                detail: "Compacting summarises the chat and loses its detail".to_string(),
+                since: std::time::Instant::now(),
+                target: WaitTarget::Session(agent),
+            });
+        }
+        // Once under again, its warning has nothing more to say.
+        let calm: Vec<String> = (self.dock.sessions.iter())
+            .filter(|s| !s.context_warned)
+            .map(|s| format!("context:{}", s.tab_key()))
+            .collect();
+        for key in calm {
+            self.inbox.drop_key(&key);
+        }
+    }
+
+    /// What the tab at `index` is asking the person, as the line at its pane's top says it,
+    /// while it asks: from its agent's news, or what the inbox holds of its ask. Not while a
+    /// card asks for it, which says so itself.
+    pub(crate) fn asking_line(&self, index: usize) -> Option<String> {
+        use cellix_agent::AgentState;
+        let session = self.dock.sessions.get(index)?;
+        if session.mark() != Some(crate::dock::TabMark::NeedsYou) || session.card {
+            return None;
+        }
+        let news = (self.agents.running.iter())
+            .filter(|a| a.state == AgentState::NeedsYou)
+            .find(|a| self.agent_tab(&a.session) == Some(index));
+        if let Some(news) = news {
+            let asked = (self.inbox.items.iter())
+                .find(|w| w.key == format!("ask:{}", news.session))
+                .map_or(news.detail.as_str(), |w| w.title.as_str());
+            if news.detail == cellix_agent::hook::PLAN_WAITING {
+                return Some(format!(
+                    "{} is waiting for you to review its plan",
+                    news.agent
+                ));
+            }
+            return Some(crate::agents::asking_line(&news.agent, asked));
+        }
+        // No news says what: the program, by its own name, as news would name it.
+        Some(crate::agents::asking_line(&session.name, ""))
+    }
+
+    /// The line at the top of an asking agent's pane, over the program's first row as the
+    /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
+    /// the agent waits and on what, not only a dot on its tab (to-do 64).
+    fn draw_asking_line(&self, grid: &mut Grid, screen: Rect, line: &str) {
+        if screen.h < 3 || screen.w < 12 {
+            return;
+        }
+        let theme = &self.theme;
+        let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
+        let row = Rect::new(screen.x, screen.y, screen.w, 1);
+        let style = Style {
+            fg: theme.text.fg,
+            bg: ground,
+            bold: false,
+            ..theme.text
+        };
+        grid.fill(row, style);
+        if !self.measure.in_cells() {
+            let band = Bounds::cells(
+                f32::from(screen.x),
+                f32::from(screen.y),
+                f32::from(screen.w),
+                1.0,
+            );
+            grid.panel(band, 0, Some(ground), None);
+        }
+        let x = screen.x + 1;
+        let mark = (f32::from(x), x);
+        crate::dock::draw_mark_in(
+            grid,
+            (mark, screen.y),
+            crate::dock::TabMark::NeedsYou,
+            style,
+            theme,
+        );
+        let at = x + 2;
+        grid.label_at(
+            f32::from(at),
+            at,
+            screen.y,
+            line,
+            style,
+            screen.right().saturating_sub(1),
+            100,
+        );
     }
 
     /// The side pane's program starts on the row under its tabs, whose line is that row's top
@@ -17981,6 +18193,7 @@ impl App {
             let file = self.relative(&path);
             let root = self.workspace.root().to_path_buf();
             let note = blame_line(&root, Path::new(&file), line);
+            let note = note.map(|note| with_agent(&root, &file, note));
             self.say(note.unwrap_or_else(|| "No blame for this line".to_string()));
         }
     }
@@ -18325,6 +18538,9 @@ impl App {
             AgentState::Idle | AgentState::Ended => crate::dock::Doing::Idle,
         };
         let finished = event.state == AgentState::Idle && event.detail == "Finished";
+        // A turn cut short, by the API or an error, says "Stopped…": its tab says Failed
+        // until the agent goes on.
+        session.failed = event.state == AgentState::Idle && event.detail.starts_with("Stopped");
         match event.state {
             AgentState::Working | AgentState::NeedsYou => session.done_unseen = false,
             AgentState::Idle if finished => session.done_unseen = !front,
@@ -18470,6 +18686,7 @@ impl App {
                     detail: event.detail.clone(),
                     session: event.session.clone(),
                     parent,
+                    usage: tab.and_then(|s| s.usage.clone()),
                 }
             })
             .collect();
@@ -18536,6 +18753,8 @@ impl App {
         match event.state {
             // A plan comes in its own right, with the plan itself.
             AgentState::NeedsYou if event.detail == cellix_agent::hook::PLAN_WAITING => {}
+            // Let go of by the person, it stays out until this ask is over.
+            AgentState::NeedsYou if self.inbox.let_go.contains(&asking) => {}
             AgentState::NeedsYou => {
                 self.inbox.drop_key(&done);
                 let generic = event.detail.is_empty() || event.detail == "Needs your attention";
@@ -18553,6 +18772,16 @@ impl App {
                 let title = format!("{} finished its turn", event.agent);
                 self.inbox
                     .note(item(Waits::Finished, done, title, String::new()));
+            }
+            // Compacting as its context filled: news that what it summarises away is gone, as
+            // its warning said it would be. Asked for with `/compact`, the person knows.
+            AgentState::Working if event.detail == cellix_agent::hook::COMPACTING => {
+                self.inbox.drop_key(&asking);
+                self.inbox.drop_key(&done);
+                let title = format!("{} is compacting its context", event.agent);
+                let detail = "Its context filled; what the summary leaves out is gone".to_string();
+                let key = format!("compacting:{}", event.session);
+                self.inbox.note(item(Waits::Context, key, title, detail));
             }
             AgentState::Working => {
                 self.inbox.drop_key(&asking);
@@ -18825,9 +19054,24 @@ impl App {
             root: root.clone(),
             place: place.clone(),
             here: true,
+            answerable: self.answerable(&item.key),
             item: item.clone(),
         });
         crate::inbox::sorted(rows.collect())
+    }
+
+    /// Whether what waits under `key` is the card in front, Cellix's own question of whether
+    /// an agent may start another, which Allow and Deny on its row in Notifications answer.
+    pub fn answerable(&self, key: &str) -> bool {
+        self.team.front_card().as_deref() == Some(key)
+    }
+
+    /// Answers the card in front from its row in Notifications, as its own buttons do: only
+    /// when it's still the one under `key`.
+    pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+        if self.answerable(key) {
+            self.answer_consent(if allow { "Allow" } else { "Deny" });
+        }
     }
 
     /// Opens what waits under `key`: the agent's session, the plan, the comment, the tests.
@@ -18844,12 +19088,25 @@ impl App {
                     let mut found = self.dock.sessions.iter();
                     found.position(|s| !s.exited && s.tab_key() == tab)
                 });
+                // The exact tab the news came from, by its session, so of two Claude Code tabs
+                // the one that asked comes forward, not the first of that name (to-do 63).
+                let session = item.key.split_once(':').map_or("", |(_, s)| s);
+                let exact = match session.strip_prefix("tab:") {
+                    Some(tab) => {
+                        (self.dock.sessions.iter()).position(|s| !s.exited && s.tab_key() == tab)
+                    }
+                    None => self.agent_tab(session).or_else(|| {
+                        (self.dock.sessions.iter())
+                            .position(|s| !s.exited && s.tab_key() == session)
+                    }),
+                };
                 let named = self
                     .dock
                     .sessions
                     .iter()
                     .position(|s| live(s) && s.name == *agent);
                 match reported
+                    .or(exact)
                     .or(named)
                     .or_else(|| self.dock.sessions.iter().position(live))
                 {
@@ -18883,6 +19140,7 @@ impl App {
     /// Takes out what was dealt with some other way: a plan answered or closed, a comment
     /// resolved.
     fn tidy_inbox(&mut self) {
+        self.square_asks();
         if self.plan.is_none() {
             self.inbox.drop_kind(Waits::Plan);
         }
@@ -27273,7 +27531,7 @@ impl App {
         let theme = &self.theme;
         let bar = theme.status;
         let rows = self.inbox_listed();
-        let count = rows.len();
+        let count = crate::inbox::count(&rows);
         let showing = self.above.get() == Some(crate::above::Tab::Notifications);
         let hovered = self
             .hover
@@ -27351,7 +27609,7 @@ impl App {
         if self.desktop || self.in_pane {
             return None;
         }
-        let count = self.inbox_listed().len();
+        let count = crate::inbox::count(&self.inbox_listed());
         let digits = if count > 0 {
             count.to_string().len() as u16 + 1
         } else {
@@ -27650,6 +27908,7 @@ impl App {
             session.label().hash(&mut mark);
             session.exited.hash(&mut mark);
             session.context().hash(&mut mark);
+            session.state_word().hash(&mut mark);
         }
         self.agents.mark().hash(&mut mark);
         self.comment_pictures.len().hash(&mut mark);
@@ -27772,6 +28031,28 @@ fn user_name() -> String {
 
 /// What a failed run says in the inbox: how many of how many failed, where the runner says
 /// so, and the command with the first test that failed.
+/// A blame line with the agent the audit trail says made its commit, or for a line not
+/// committed yet, the agent that last changed the file: "abc1234 T: Add refunds · by Claude
+/// Code (pricing page)" (to-do 29). As it was where no agent did.
+fn with_agent(root: &Path, file: &str, note: String) -> String {
+    let trail = cellix_review::tasks::trail(root);
+    let by = if note.starts_with("Not committed yet") {
+        trail
+            .files
+            .get(file)
+            .map(|t| format!("changed by {}", t.who()))
+    } else {
+        let hash = note.split_whitespace().next().unwrap_or("");
+        trail
+            .commit(hash)
+            .map(|t| format!("committed by {}", t.who()))
+    };
+    match by {
+        Some(by) => format!("{note} · {by}"),
+        None => note,
+    }
+}
+
 fn test_summary(run: &TestRun) -> (String, String) {
     let failing: Vec<&str> = run
         .output
@@ -28050,6 +28331,8 @@ mod interface_size_tests;
 mod link_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod needs_count_tests;
 #[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
@@ -30993,6 +31276,45 @@ mod tests {
         app.open(&dir.path().join("beta.rs")).unwrap();
         app.run(Command::BlameLine);
         assert!(screen(&app).text().contains("Tester: base"));
+    }
+
+    /// Blame names the agent the audit trail says made the line's commit, and for a line not
+    /// committed yet, the agent that last changed its file (to-do 29).
+    #[test]
+    fn blame_names_the_agent_that_made_the_change() {
+        let (dir, mut app) = reviewed();
+        let root = dir.path();
+        let head = cellix_review::head(root).unwrap();
+        let change = |files: Vec<String>, commit: Option<String>| {
+            let event = cellix_review::tasks::Event::Change {
+                at: 1,
+                session: "s1".into(),
+                agent: "Claude Code".into(),
+                name: "pricing page".into(),
+                files,
+                commit,
+            };
+            cellix_review::tasks::record(root, &event).unwrap();
+        };
+        change(Vec::new(), Some(head));
+        app.open(&root.join("beta.rs")).unwrap();
+        app.run(Command::BlameLine);
+        let said = app.message.borrow().clone();
+        assert!(said.contains("Tester: base"), "{said}");
+        assert!(
+            said.ends_with("committed by Claude Code (pricing page)"),
+            "{said}"
+        );
+        // A line not committed yet, alpha's second: the agent that last changed the file.
+        change(vec!["alpha.txt".into()], None);
+        app.open(&root.join("alpha.txt")).unwrap();
+        app.handle(Event::Key(KeyEvent::plain(Key::Down)));
+        app.run(Command::BlameLine);
+        let said = app.message.borrow().clone();
+        assert!(
+            said.ends_with("changed by Claude Code (pricing page)"),
+            "{said}"
+        );
     }
 
     #[test]

@@ -40,6 +40,12 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 
+An agent that asks says what in a line at the top of its pane, and each agent's tab tip says
+Running, Needs you, Done or Failed. The bell opens **Notifications**, where every count of what needs you agrees,
+a question goes to the exact tab that asked, and Cellix's own asks take **Allow** or **Deny**. The
+Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
+and the Timeline name the agent that made a change.
+
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 
@@ -66,7 +72,7 @@ Use the right-click menu or keyboard shortcuts to copy and paste between your co
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
 On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
 A Vitrine machine signs in once: every workspace and terminal you open on it shares that console.
-**Notifications** brings agent requests and results from open workspaces into one inbox. **Clear finished** removes finished turns and updates, as the terminal's Notifications does; what needs you stays until it's answered.
+**Notifications** brings agent requests and results from open workspaces into one inbox, and the system notification says what a workspace on this Mac asks. **Clear finished** removes finished turns and updates, as the terminal's Notifications does; what needs you stays until it's answered.
 
 Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Quit** or **Keep Running**.
 Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the

@@ -334,6 +334,7 @@ impl App {
                     detail: doing.detail().to_string(),
                     session: Self::row_key(session)?,
                     parent: self.parent_row(session),
+                    usage: session.usage.clone(),
                 })
             })
             .collect()
@@ -1293,6 +1294,38 @@ mod tests {
         );
         assert!(app.member_index("codex-two").is_none());
         assert_ne!(app.tile_state(), TileState::NeedsYou);
+    }
+
+    /// Cellix's own question, whether an agent may start another, is answered from its row in
+    /// Notifications as from its card: the row is the card in front's, and Deny there says no
+    /// to it (to-do 63). An agent's own question has no such row: it goes to its tab.
+    #[test]
+    #[cfg(unix)]
+    fn the_card_in_front_is_answered_from_notifications() {
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let asked = call(
+            &mut app,
+            &lead,
+            run(dir.path(), "codex-rev", "codex", Some("Review")),
+        );
+        unanswered(&mut app, &asked, Duration::from_millis(100));
+        app.poll();
+        let listed = app.inbox_listed();
+        let row = (listed.iter()).find(|r| r.item.key == "start:codex-rev");
+        assert!(row.is_some_and(|r| r.answerable), "{listed:?}");
+        // A key that isn't the card in front answers nothing.
+        app.answer_from_list("start:someone-else", true);
+        assert_eq!(app.team.asking.len(), 1, "still asked");
+        app.answer_from_list("start:codex-rev", false);
+        let heard = answered(&mut app, &asked);
+        assert_eq!(heard.code, code::DENIED, "{heard:?}");
+        assert!(app.team.asking.is_empty(), "the card went");
+        app.poll();
+        assert!(!app.inbox.has("start:codex-rev"));
+        assert_eq!(app.needing_you(), 0);
+        assert!(app.member_index("codex-rev").is_none(), "nothing started");
     }
 
     /// With the side pane filling the window, the card asking whether an agent may start

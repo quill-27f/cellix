@@ -213,9 +213,12 @@ impl Center {
         }
     }
 
-    // One generic notification for a burst across all Spaces. No workspace
-    // names, remote titles, hostnames or terminal text reach the lock screen.
-    fn due(&mut self, now: Instant, enabled: bool) -> Option<&'static str> {
+    // One notification for a burst across all Spaces. No workspace names,
+    // remote titles, hostnames or terminal text reach the lock screen. What a
+    // workspace on this Mac asks is said, as the terminal's notification says
+    // it: "An agent needs your attention" said not what for (to-do 63). A
+    // remote peer's words stay off it, as before.
+    fn due(&mut self, now: Instant, enabled: bool) -> Option<String> {
         if enabled
             && (self
                 .last_sent
@@ -227,22 +230,33 @@ impl Center {
         {
             return None;
         }
-        let mut any = false;
+        let mut count = 0usize;
         let mut needs = false;
-        for row in self.sources.iter_mut().flat_map(|s| &mut s.rows) {
-            if std::mem::take(&mut row.pending) && row.age(now) <= 60 {
-                any = true;
-                needs |= row.item.needs;
+        // The newest local ask, said in full.
+        let mut said: Option<(u64, String)> = None;
+        for source in &mut self.sources {
+            let local = source.entry.kind == Kind::Local;
+            for row in &mut source.rows {
+                if std::mem::take(&mut row.pending) && row.age(now) <= 60 {
+                    count += 1;
+                    needs |= row.item.needs;
+                    let age = row.age(now);
+                    if local && row.item.needs && said.as_ref().is_none_or(|(a, _)| age < *a) {
+                        said = Some((age, title(&row.item.title)));
+                    }
+                }
             }
         }
-        if !enabled || !any {
+        if !enabled || count == 0 {
             return None;
         }
         self.last_sent = Some(now);
-        Some(if needs {
-            "An agent needs your attention."
-        } else {
-            "New agent activity."
+        Some(match (said, count) {
+            (Some((_, what)), 1) => what,
+            (Some((_, what)), 2) => format!("{what} · 1 more"),
+            (Some((_, what)), n) => format!("{what} · {} more", n - 1),
+            (None, _) if needs => "An agent needs your attention.".to_string(),
+            (None, _) => "New agent activity.".to_string(),
         })
     }
 }
@@ -278,6 +292,7 @@ fn category(kind: &str) -> &'static str {
         "Reply" | "reply" => "Reply",
         "Finished" | "finished" => "Finished",
         "TestFailed" | "test_failed" => "Test failed",
+        "Context" | "context" => "Context nearly full",
         _ => "Activity",
     }
 }
@@ -332,7 +347,7 @@ impl Desktop {
                     name_the_sender();
                     let _ = notify_rust::Notification::new()
                         .summary("Cellix")
-                        .body(body)
+                        .body(&body)
                         .show();
                 })
                 .ok();
@@ -658,7 +673,10 @@ mod tests {
         let now = Instant::now();
         let remote = bookmark("private-host");
         center.sync(&remote, &[item("1", false)], Some(now), true);
-        assert_eq!(center.due(now, true), Some("New agent activity."));
+        assert_eq!(
+            center.due(now, true).as_deref(),
+            Some("New agent activity.")
+        );
         let next = now + Duration::from_secs(1);
         center.sync(
             &remote,
@@ -668,7 +686,7 @@ mod tests {
         );
         assert_eq!(center.due(next, true), None);
         assert_eq!(
-            center.due(now + GAP, true),
+            center.due(now + GAP, true).as_deref(),
             Some("An agent needs your attention.")
         );
         assert_eq!(center.due(now + GAP * 2, true), None);
@@ -683,6 +701,46 @@ mod tests {
         center.sync(&remote, &[old], Some(now + GAP * 5), true);
         assert_eq!(center.due(now + GAP * 5, true), None);
         assert_eq!(center.unread(), 1);
+    }
+
+    /// A workspace on this Mac has its notification say what's asked, newest first with the
+    /// rest counted; a remote one's words never reach it (to-do 63).
+    #[test]
+    fn a_local_ask_is_said_and_a_remote_one_is_not() {
+        let mut center = Center::default();
+        let now = Instant::now();
+        let mut local = bookmark("this-mac");
+        local.kind = Kind::Local;
+        let asks = Item {
+            title: "Claude Code asks to run cargo publish".into(),
+            ..item("1", true)
+        };
+        center.sync(&local, &[asks.clone()], Some(now), true);
+        assert_eq!(
+            center.due(now, true).as_deref(),
+            Some("Claude Code asks to run cargo publish")
+        );
+        let later = now + GAP;
+        let news = item("2", false);
+        center.sync(&local, &[asks, news.clone()], Some(later), true);
+        center.sync(&bookmark("remote"), &[item("3", true)], Some(later), true);
+        // Only what's new since: the finished turn, and the remote ask, said generically.
+        assert_eq!(
+            center.due(later, true).as_deref(),
+            Some("An agent needs your attention.")
+        );
+        let ask = Item {
+            title: "Codex asks to run cargo clean".into(),
+            ..item("4", true)
+        };
+        let then = now + GAP * 2;
+        center.sync(&local, &[news, ask], Some(then), true);
+        let remote = [item("3", true), item("5", false)];
+        center.sync(&bookmark("remote"), &remote, Some(then), true);
+        assert_eq!(
+            center.due(then, true).as_deref(),
+            Some("Codex asks to run cargo clean · 1 more")
+        );
     }
 
     #[test]

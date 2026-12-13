@@ -1345,6 +1345,20 @@ pub struct Project {
     pub commit_times: Vec<u64>,
 }
 
+impl Project {
+    /// What needs the person that can be shown and answered: every need but an agent's note
+    /// whose event isn't read, which has nothing to show. Every count of what needs the person
+    /// counts these, so a heading never says more than its list holds.
+    pub fn needs_shown(&self) -> Vec<&Need> {
+        self.needs_you
+            .iter()
+            .filter(|need| {
+                need.kind != NeedKind::Confirm || self.events.iter().any(|e| e.id == need.id)
+            })
+            .collect()
+    }
+}
+
 /// One commit, as the log gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Commit {

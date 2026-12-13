@@ -78,6 +78,10 @@ pub fn remember(held: &Path, agent: &str, session: &str, transcript: &str) {
 pub const PLAN_WAITING: &str = "Plan waiting for review";
 /// Word that one of an agent's helpers ended, which answers whatever it was asking.
 pub const HELPER_ENDED: &str = "Helper ended";
+/// What an agent says while its context is compacted as it filled.
+pub const COMPACTING: &str = "Compacting its context";
+/// What an agent says while it compacts its context because it was asked to (`/compact`).
+pub const COMPACTING_ASKED: &str = "Compacting its context, as asked";
 /// How long the prompt hook waits for its checkpoint. An agent gives a hook a fixed time and
 /// drops what it says after that, comments included, and a first checkpoint of a large tree
 /// can take longer; past this it finishes on its own.
@@ -212,6 +216,131 @@ pub fn project_root(roots: &[PathBuf]) -> Option<PathBuf> {
         .or_else(|| roots.get(1))
         .or_else(|| roots.first().filter(|r| r.join(".git").exists()))
         .cloned()
+}
+
+/// The files a tool call that changes files changed, as it names them: Claude Code's Edit,
+/// MultiEdit, Write and NotebookEdit, Gemini's `write_file` and `replace`, and the files a
+/// patch (Codex's `apply_patch`) adds, updates or deletes. None for a call that only reads.
+fn changed_files(input: &Value) -> Vec<String> {
+    let tool = input["tool_name"].as_str().unwrap_or("");
+    let args = &input["tool_input"];
+    let writes = [
+        "Edit",
+        "MultiEdit",
+        "Write",
+        "NotebookEdit",
+        "write_file",
+        "replace",
+        "edit_file",
+        "create",
+        "str_replace",
+        "fs_write",
+    ];
+    if writes.contains(&tool) {
+        return ["file_path", "path", "notebook_path", "absolute_path"]
+            .iter()
+            .find_map(|key| args[*key].as_str())
+            .filter(|path| !path.is_empty())
+            .map(|path| vec![path.to_string()])
+            .unwrap_or_default();
+    }
+    // A patch says its files in its own words: `*** Update File: src/a.rs`.
+    // Codex gives the command as its words, the patch the last of them.
+    let words = args["command"].as_array().map(|words| {
+        let words = words.iter().filter_map(Value::as_str);
+        words.collect::<Vec<_>>().join("\n")
+    });
+    let patch = args["patch"]
+        .as_str()
+        .or_else(|| args["input"].as_str())
+        .or_else(|| args["command"].as_str())
+        .or(words.as_deref())
+        .or_else(|| args.as_str())
+        .unwrap_or("");
+    if tool != "apply_patch" && !patch.contains("*** Begin Patch") {
+        return Vec::new();
+    }
+    patch
+        .lines()
+        .filter_map(|line| {
+            [
+                "*** Add File: ",
+                "*** Update File: ",
+                "*** Delete File: ",
+                "*** Move to: ",
+            ]
+            .iter()
+            .find_map(|lead| line.trim().strip_prefix(lead))
+        })
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect()
+}
+
+/// Whether a command makes a commit: a part of it that runs `git … commit`.
+fn commits(command: &str) -> bool {
+    command.split(['\n', ';', '|', '&']).any(|part| {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let Some(at) = words
+            .iter()
+            .position(|w| *w == "git" || w.ends_with("/git"))
+        else {
+            return false;
+        };
+        // Its subcommand: the first word after git's own options and their values.
+        let mut rest = words[at + 1..].iter();
+        while let Some(word) = rest.next() {
+            if matches!(*word, "-c" | "-C" | "--git-dir" | "--work-tree") {
+                rest.next();
+            } else if !word.starts_with('-') {
+                return *word == "commit";
+            }
+        }
+        false
+    })
+}
+
+/// Logs for the audit trail what a tool call that worked changed: the files, as the project
+/// names them, or the commit a `git commit` made, with the agent and the name Cellix knows it
+/// by (to-do 29). Never in the agent's way.
+fn log_change(roots: &[PathBuf], input: &Value) {
+    let Some(root) = project_root(roots) else {
+        return;
+    };
+    let command = input["tool_input"]["command"].as_str().unwrap_or("");
+    let commit = commits(command)
+        .then(|| cellix_review::head(&root))
+        .flatten();
+    let files: Vec<String> = changed_files(input)
+        .into_iter()
+        .map(|file| {
+            let path = Path::new(&file);
+            let cwd = input["cwd"].as_str().map(PathBuf::from);
+            let whole = match &cwd {
+                Some(cwd) if path.is_relative() => cwd.join(path),
+                _ => path.to_path_buf(),
+            };
+            let whole = whole.canonicalize().unwrap_or(whole);
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            whole
+                .strip_prefix(&root)
+                .map_or(file.clone(), |p| p.to_string_lossy().into_owned())
+        })
+        .collect();
+    if files.is_empty() && commit.is_none() {
+        return;
+    }
+    log(
+        roots,
+        &Event::Change {
+            at: tasks::now(),
+            session: session_of(input),
+            agent: agent_of(input),
+            name: std::env::var(crate::team::NAME_VAR).unwrap_or_default(),
+            files,
+            commit,
+        },
+    );
 }
 
 /// Adds to the task log of the project the hook is about. Never in the agent's way.
@@ -456,6 +585,75 @@ fn request_words(input: &Value, agent: &str) -> String {
         (Some(tool), None) => format!("{agent} asks to use {tool}"),
         _ => "Needs your attention".to_string(),
     }
+}
+
+/// Whether a notification's words only say that the agent asks, not what: Claude Code's
+/// "Claude needs your permission to use Bash" names the tool and not the command, and older
+/// ones say no more than "Claude needs your permission".
+fn says_only_that_it_asks(words: &str) -> bool {
+    let words = words.to_lowercase();
+    let vague = words.contains("needs your permission") || words.contains("needs your attention");
+    vague && !words.contains(" to run ") && !words.contains(" on ")
+}
+
+/// How much of a transcript's end is read for the call an agent waits on: its last lines.
+const PENDING_TAIL: u64 = 512 * 1024;
+
+/// The call the agent waits on the person's leave for, from the end of its transcript, as a
+/// hook's `tool_name` and `tool_input` would give it: the last tool call that no result
+/// follows. The notification says only that it asks; the transcript says for what (to-do 63:
+/// "Claude Code needs your permission" said not what it wanted to run). The transcript is
+/// data, read and never run.
+fn pending_call(input: &Value) -> Option<Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = input["transcript_path"]
+        .as_str()
+        .filter(|p| !p.is_empty())?;
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(PENDING_TAIL)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    let text = String::from_utf8_lossy(&tail);
+    let mut answered: Vec<String> = Vec::new();
+    for line in text.lines().rev() {
+        let Ok(record) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(content) = record["message"]["content"].as_array() else {
+            continue;
+        };
+        for part in content.iter().rev() {
+            match part["type"].as_str() {
+                Some("tool_result") => {
+                    answered.extend(part["tool_use_id"].as_str().map(str::to_string));
+                }
+                Some("tool_use") => {
+                    let id = part["id"].as_str().unwrap_or("");
+                    if answered.iter().any(|a| a == id) {
+                        return None;
+                    }
+                    return Some(json!({
+                        "tool_name": part["name"],
+                        "tool_input": part["input"],
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// What an agent asks the person, in words: what its hook says, or where that only says that
+/// it asks, what the call it waits on is.
+fn asked_words(input: &Value, agent: &str) -> String {
+    let words = request_words(input, agent);
+    if !says_only_that_it_asks(&words) {
+        return words;
+    }
+    pending_call(input).map_or(words, |call| request_words(&call, agent))
 }
 
 /// A hook's input with the prompt given where it lacks one: Kiro CLI gives a command hook the
@@ -994,6 +1192,7 @@ fn on_tool(roots: &[PathBuf], input: &Value, passed: bool) {
     if passed {
         mirror_todos(roots, input);
         mirror_tasks(roots, input);
+        log_change(roots, input);
     }
     let command = input["tool_input"]["command"].as_str().unwrap_or("");
     if !is_test_command(command) {
@@ -1248,7 +1447,7 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
             tell_by(&roots, &input, AgentState::Working, HELPER_ENDED);
         }
         "notify" if asks(&input) => {
-            let detail = request_words(&input, agent);
+            let detail = asked_words(&input, agent);
             tell(&roots, &input, AgentState::NeedsYou, &detail);
         }
         // Waiting after a turn, which after an interrupt is the only word that it stopped.
@@ -1273,6 +1472,16 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         // A turn cut short by the API: a limit, an outage, a sign-in. It isn't working.
         "stop-failed" => tell(&roots, &input, AgentState::Idle, &failure_words(&input)),
         "session-end" => tell(&roots, &input, AgentState::Ended, "Ended"),
+        // Claude Code's PreCompact: the conversation is about to be summarised, by itself as
+        // the context fills or by `/compact`. It's at work meanwhile.
+        "compact" => {
+            let detail = if input["trigger"] == "manual" {
+                COMPACTING_ASKED
+            } else {
+                COMPACTING
+            };
+            tell(&roots, &input, AgentState::Working, detail);
+        }
         _ => {}
     }
     None
@@ -2111,6 +2320,89 @@ mod tests {
         assert_eq!(next_event(&server, Duration::from_millis(300)), None);
     }
 
+    /// Claude Code's PreCompact says the agent compacts its context: by itself as it filled,
+    /// or as asked with `/compact`. It's at work meanwhile (to-do 27).
+    #[test]
+    fn compacting_is_told_as_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let server = start(&root, Arc::default()).unwrap();
+        handle("compact", &input(&root, json!({"trigger": "auto"})));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            (event.state, event.detail.as_str()),
+            (AgentState::Working, COMPACTING)
+        );
+        handle("compact", &input(&root, json!({"trigger": "manual"})));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(event.detail, COMPACTING_ASKED);
+    }
+
+    /// A notification that says only that the agent asks is told with what it asks, from the
+    /// call its transcript ends on: "Claude Code needs your permission" said not what for, so
+    /// Notifications and the terminal's notification didn't either (to-do 63). A call already
+    /// answered isn't taken for the one it waits on.
+    #[test]
+    fn a_vague_permission_says_what_it_asks_from_the_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let server = start(&root, Arc::default()).unwrap();
+        let transcript = root.join("s1.jsonl");
+        let call = |id: &str, command: &str| {
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Publishing."},
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}},
+            ]}})
+            .to_string()
+        };
+        let result = json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "ok"},
+        ]}})
+        .to_string();
+        let lines = [
+            call("t1", "cargo test"),
+            result,
+            call("t2", "cargo publish"),
+        ];
+        std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+        let vague = |message: &str| {
+            input(
+                &root,
+                json!({"notification_type": "permission_prompt", "message": message,
+                       "transcript_path": transcript}),
+            )
+        };
+        handle("notify", &vague("Claude Code needs your permission"));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(event.state, AgentState::NeedsYou);
+        assert_eq!(event.detail, "Claude Code asks to run cargo publish");
+        // Claude Code's own words name the tool and not the command: the call says the rest.
+        handle("notify", &vague("Claude needs your permission to use Bash"));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(event.detail, "Claude Code asks to run cargo publish");
+        // A file's edit says the file.
+        let edit = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t3", "name": "Edit",
+             "input": {"file_path": "src/queue.rs", "old_string": "a", "new_string": "b"}},
+        ]}});
+        std::fs::write(&transcript, edit.to_string() + "\n").unwrap();
+        handle("notify", &vague("Claude needs your permission to use Edit"));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(event.detail, "Claude Code asks to use Edit on src/queue.rs");
+        // Its last call answered, the words stay as they came.
+        let mut done = vec![call("t1", "cargo test")];
+        done.push(
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok"},
+            ]}})
+            .to_string(),
+        );
+        std::fs::write(&transcript, done.join("\n") + "\n").unwrap();
+        handle("notify", &vague("Claude needs your permission to use Bash"));
+        let event = next_event(&server, Duration::from_secs(5)).unwrap();
+        assert_eq!(event.detail, "Claude needs your permission to use Bash");
+    }
+
     #[test]
     fn a_turn_the_api_cut_short_is_not_left_working() {
         let dir = tempfile::tempdir().unwrap();
@@ -2352,6 +2644,66 @@ mod tests {
         assert_eq!(std::fs::read(&log).unwrap(), before);
         write(json!([{"content": 3, "status": "pending"}]));
         assert_eq!(std::fs::read(&log).unwrap(), before);
+    }
+
+    /// What an agent changes is logged for the audit trail with who it was: a file it edited
+    /// or wrote, the files a patch touched, and the commit a `git commit` it ran made. A
+    /// call that only reads, or that failed, logs nothing (to-do 29).
+    #[test]
+    fn an_agents_changes_and_commits_are_logged_for_the_audit_trail() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git").arg("-C").arg(&root).args(args).status();
+            assert!(status.unwrap().success());
+        };
+        git(&["init", "-q"]);
+        std::fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
+        let tool =
+            |name: &str, args: Value| input(&root, json!({"tool_name": name, "tool_input": args}));
+        handle(
+            "tool-done",
+            &tool("Edit", json!({"file_path": root.join("a.rs")})),
+        );
+        handle(
+            "tool-done",
+            &tool("Read", json!({"file_path": root.join("a.rs")})),
+        );
+        handle("tool-failed", &tool("Write", json!({"file_path": "b.rs"})));
+        let patch = "*** Begin Patch\n*** Update File: src/c.rs\n@@\n-a\n+b\n*** End Patch\n";
+        handle_for(
+            "Codex",
+            "tool-done",
+            &tool("apply_patch", json!({"command": ["apply_patch", patch]})),
+        );
+        handle_for(
+            "Codex",
+            "tool-done",
+            &tool("apply_patch", json!({"input": patch})),
+        );
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qm",
+            "a",
+        ]);
+        let made = cellix_review::head(&root).unwrap();
+        let commit = "git add -A && git commit -m 'Add a'";
+        handle("tool-done", &tool("Bash", json!({"command": commit})));
+        let trail = tasks::trail(&root);
+        assert_eq!(trail.files["a.rs"].agent, "Claude Code", "{trail:?}");
+        assert_eq!(trail.files["src/c.rs"].agent, "Codex", "{trail:?}");
+        assert!(!trail.files.contains_key("b.rs"), "it failed");
+        assert_eq!(
+            trail.commit(&made[..7]).map(|t| t.agent.as_str()),
+            Some("Claude Code")
+        );
+        assert!(commits("cd x && git -c a=b commit -m y"));
+        assert!(!commits("git log --grep commit"), "a word in a log search");
     }
 
     #[test]

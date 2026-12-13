@@ -114,6 +114,16 @@
         ]
       }
     ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cellix hook compact 2>/dev/null || \"$CELLIX_BIN\" hook compact 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [

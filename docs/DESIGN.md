@@ -2950,8 +2950,10 @@ file's caret and its line's band go the other way: none while the pane or peek h
 screen says it's where typing goes, and with the window behind another none does (the review of
 this change found the file's caret standing alone there, with the keys in the agent). With the
 keys in the file, its caret stays behind another window as before. The hint the first start
-gives says so too: "Typing goes to Claude Code, on the right. Click the file or press Ctrl+` to
-switch", where it said to click the pane, which had the keys already.
+gives says so too: "Ctrl+` back to the file · typing goes to Claude Code", where it said to click
+the pane, which had the keys already. It was "Typing goes to Claude Code, on the right. Click the
+file or press Ctrl+` to switch", which the bar cut at "press Ctr…" beside a file's details: a hint
+says its key first, so a short bar cuts the name and never the key (to-do 64).
 
 Where the keyboard starts: a workspace in front for the first time in this run, whether Cellix
 started in its folder, it was opened, or it was restored and comes forward, has it in the agent
@@ -3519,6 +3521,27 @@ first; a checkout with changes not committed is refused unless asked a second ti
 removed with `--force`. The branch is never deleted, whatever is answered: its commits are still
 there to merge or to check out again.
 
+**One count of what needs the person** (to-do 65). Each workspace's inbox is the one list every
+count reads: the status bar's "An agent needs you (n)", the Agents icon's dot, the workspace's
+tile, the bell and the Notifications tab. The bell said 2 beside a bar that said 1 and a tab that
+said 3, each having worked out its own. An agent's ask is in the inbox for as long as its news
+says it asks and it has a tab here: `App::square_asks`, on every poll, notes one for each agent or
+tab asking that the inbox lacks and drops those whose agent went on, ended or closed, and what was
+heard since is counted as it will be noted (`App::needing_you`). The bell and the Notifications
+tab show `inbox::count`: how many things need the person while any does, in the attention colour,
+else how much news there is. Compass's NEEDS YOU in the sidebar says the bar's number, every
+tracked project's, and what waits in other projects is one row, "Other projects · 1 needs you",
+which opens All projects; an agent's note whose event wasn't read counts nowhere, since it has
+nothing to show (`Project::needs_shown`).
+
+What an agent asks is said. Claude Code's notification says only "Claude needs your permission to
+use Bash"; where that's all a notification says, the hook reads the call the transcript ends on
+that no result follows and says it, "Claude Code asks to run cargo publish" (`hook::pending_call`).
+A burst of the terminal's notifications leads with the newest ask and counts the rest
+("… · 2 more in infra and paper"). Cellix Desktop's notification says a workspace on the Mac's ask
+the same way; a remote one's words stay off it, as before, since a peer's text shouldn't reach the
+lock screen.
+
 What waits for the person, in any workspace, is kept as it happens: an agent asking leave to
 run something, a plan to review, a finished turn, an agent's answer to a comment, a failed test
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
@@ -3624,8 +3647,13 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
   its newest came. Chips show All, Needs you or Finished with their counts, and "Every workspace
   ▾" opens a list to show one workspace's. Clear finished lets every finished turn go,
-  everywhere. A row's mark is on its colour's wash; under the pointer it shows its action (Show
-  Prompt, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. A press on
+  everywhere. A row's mark is on its colour's wash; under the pointer it shows its action (Go to
+  Tab, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. An agent's own
+  question is answered in its own dialog, so its row goes to the very tab that asked, found by the
+  session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
+  question, one agent's leave to start another, has Allow, the accent, and Deny on its row
+  instead, which answer the card in front as its buttons do (to-do 63). An ask let go with its ×
+  stays out until that ask is over. A press on
   the row or its action puts the layer away and opens the thing in its workspace, as the inbox
   row did. Empty, it says what would come there, with Notification Settings and Start an Agent.
 - **Inside Claude Code's pane** there's no layer: there are no workspaces around Cellix there,
@@ -3941,6 +3969,32 @@ weren't counted and /cellix-send said none were waiting.
   and what's dimmed is exactly what Quick Open and search leave out. The pane stands under the file when the window is too narrow to have
   them side by side. The Agents icon opens the side pane. With nothing running here, it says how
   it works, and lists what can be started and the worktrees.
+
+**A waiting agent says so** (to-do 64). A tab's tip says its state in a word first: Running, Needs
+you, Done or Failed, a turn the API or an error cut short ("Stopped: …") until the agent goes on.
+On the tab itself the mark says it: the word was tried after the name, in the context's room, and
+moved the name, the mark and the × whenever the agent started and stopped, against the tab's
+approved spacing (the pane-tab spacing tests), so where a word on every tab should stand is left
+to the person. While the agent in front
+asks the person something, a line on the attention colour's wash stands on its terminal's first
+row, as the Find bar does, with the needs-you dot and what it asks: "Claude Code is asking to run
+cargo publish" (`agents::asking_line`). A card that asks for it says so itself, so not then. While it stands, the program's first row is under it, as under the Find bar: an agent's inline screen has its question at the foot and older lines at the top, and shrinking the terminal a row for it would have made the agent redraw each time it asked.
+
+**Usage** (to-do 27). Under USAGE the Agents list has a row for each agent whose transcript says
+how full its context is: its mark and name, and at its end the percentage and what its session
+took in and gave out ("62% · 1.2M in · 84k out"), orange from 80% with "compacts soon" and red
+from 95%; with more than one, "This project" adds them up. A press brings its tab forward. As an
+agent's context passes 80%, Notifications has news that it will compact soon, once until it's
+under again; Claude Code's PreCompact hook (`cellix hook compact`) says it's compacting as it
+starts, news too unless `/compact` asked for it. Quota left in a plan's window isn't shown: no
+agent writes it anywhere Cellix can read.
+
+**The audit trail** (to-do 29). An agent's hooks log, with the agent and the name Cellix knows it
+by, each file a tool call that worked changed (Edit, MultiEdit, Write, NotebookEdit, Gemini's
+`write_file` and `replace`, a patch's `*** Update File:` lines) and the commit a `git commit` it ran
+made, as `change` events in `.cellix/tasks.jsonl` (`tasks::trail`). Blame says "committed by Claude
+Code (pricing page)" after a commit an agent made, and "changed by …" for a line not committed yet;
+the Timeline names the agent beside each commit it made.
 
 The Agents list orders agents by how much they want the person: Needs you, Done, Working,
 Idle, each a section headed in small capitals with how many are in it, and a section with

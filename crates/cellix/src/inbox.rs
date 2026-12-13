@@ -24,6 +24,9 @@ pub enum Kind {
     Reply,
     /// A test run failed.
     TestFailed,
+    /// An agent's context is nearly full, so it compacts soon and forgets what it summarises
+    /// away; or it's compacting now.
+    Context,
 }
 
 impl Kind {
@@ -34,6 +37,7 @@ impl Kind {
             Self::Finished => Icon::CircleCheck,
             Self::Reply => Icon::Comment,
             Self::TestFailed => Icon::CircleX,
+            Self::Context => Icon::Layers,
         }
     }
 
@@ -43,6 +47,7 @@ impl Kind {
             Self::Plan | Self::Reply => theme.accent,
             Self::Finished => theme.git_added,
             Self::TestFailed => theme.deleted(),
+            Self::Context => theme.warning(),
         }
     }
 
@@ -52,17 +57,19 @@ impl Kind {
     /// waits on the person (the person, 11 December 2026: a failed run in an agent's own
     /// background said "needs you" with nothing for them to do).
     pub fn needs_you(self) -> bool {
-        !matches!(self, Self::Finished | Self::TestFailed)
+        !matches!(self, Self::Finished | Self::TestFailed | Self::Context)
     }
 
     /// What a press on its row does, said on the button the row shows under the pointer.
     pub(crate) fn action(self) -> &'static str {
         match self {
-            Self::Permission => "Show Prompt",
+            // Its question is in its tab, the one that asked, and is answered there.
+            Self::Permission => "Go to Tab",
             Self::Plan => "Open Plan",
             Self::Finished => "Show Session",
             Self::Reply => "Open Thread",
             Self::TestFailed => "See Failures",
+            Self::Context => "Go to Tab",
         }
     }
 }
@@ -97,9 +104,20 @@ pub struct Waiting {
 pub struct Inbox {
     pub items: Vec<Waiting>,
     fresh: Vec<Waiting>,
+    /// Asks the person let go of with the row's ×, while their agent still asks: kept out
+    /// until it stops asking, so the list made square with the agents doesn't bring them back.
+    pub let_go: std::collections::HashSet<String>,
 }
 
 impl Inbox {
+    /// Lets go of what's under `key` at the person's word.
+    pub fn dismiss(&mut self, key: &str) {
+        if key.starts_with("ask:") && self.has(key) {
+            self.let_go.insert(key.to_string());
+        }
+        self.drop_key(key);
+    }
+
     /// Adds `item`, in place of anything with its key, as news to tell.
     pub fn note(&mut self, item: Waiting) {
         self.items.retain(|w| w.key != item.key);
@@ -112,6 +130,12 @@ impl Inbox {
     pub fn drop_key(&mut self, key: &str) {
         self.items.retain(|w| w.key != key);
         self.fresh.retain(|w| w.key != key);
+    }
+
+    /// Clear finished: lets go of all that's news, and keeps what needs the person.
+    pub fn clear_finished(&mut self) {
+        self.items.retain(|w| w.kind.needs_you());
+        self.fresh.retain(|w| w.kind.needs_you());
     }
 
     pub fn drop_kind(&mut self, kind: Kind) {
@@ -137,13 +161,21 @@ pub const GAP: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub struct Notifier {
     last: Option<Instant>,
-    /// What waits to be told, with the workspace it's in.
-    pending: Vec<(String, String)>,
+    /// What waits to be told, with the workspace it's in and whether it needs the person.
+    pending: Vec<(String, String, bool)>,
 }
 
 impl Notifier {
+    /// News, which needs nothing of the person.
+    #[cfg(test)]
     pub fn push(&mut self, workspace: &str, what: &str) {
-        self.pending.push((workspace.to_string(), what.to_string()));
+        self.push_kind(workspace, what, false);
+    }
+
+    /// Tells `what`, which needs the person where `needs`: a burst leads with the newest of
+    /// those, so what's asked is said and not only how much came.
+    pub fn push_kind(&mut self, workspace: &str, what: &str, needs: bool) {
+        (self.pending).push((workspace.to_string(), what.to_string(), needs));
     }
 
     /// Whether something waits to be told once the gap since the last is up.
@@ -163,23 +195,39 @@ impl Notifier {
         }
         self.last = Some(now);
         let pending = std::mem::take(&mut self.pending);
-        if let [(workspace, what)] = pending.as_slice() {
+        if let [(workspace, what, _)] = pending.as_slice() {
             return Some((format!("Cellix · {workspace}"), what.clone()));
         }
-        let mut places: Vec<&str> = Vec::new();
-        for (workspace, _) in &pending {
-            if !places.contains(&workspace.as_str()) {
-                places.push(workspace);
+        let places = |rows: &[&(String, String, bool)]| {
+            let mut places: Vec<&str> = Vec::new();
+            for (workspace, _, _) in rows {
+                if !places.contains(&workspace.as_str()) {
+                    places.push(workspace);
+                }
             }
-        }
-        let places = match places.as_slice() {
-            [one] => one.to_string(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            [] => String::new(),
+            match places.as_slice() {
+                [one] => one.to_string(),
+                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+                [] => String::new(),
+            }
         };
+        // What needs the person leads, said in full, with the rest counted after it.
+        if let Some(lead) = pending.iter().rposition(|(_, _, needs)| *needs) {
+            let (workspace, what, _) = &pending[lead];
+            let rest: Vec<&(String, String, bool)> = (pending.iter().enumerate())
+                .filter(|(i, _)| *i != lead)
+                .map(|(_, row)| row)
+                .collect();
+            let more = match rest.len() {
+                1 => format!("1 more in {}", places(&rest)),
+                n => format!("{n} more in {}", places(&rest)),
+            };
+            return Some((format!("Cellix · {workspace}"), format!("{what} · {more}")));
+        }
+        let all: Vec<&(String, String, bool)> = pending.iter().collect();
         Some((
             "Cellix".to_string(),
-            format!("{} things waiting in {places}", pending.len()),
+            format!("{} things waiting in {}", pending.len(), places(&all)),
         ))
     }
 }
@@ -193,6 +241,10 @@ pub struct Listed {
     pub place: String,
     /// Whether it's the workspace the layer was opened from.
     pub here: bool,
+    /// Whether it's the question Cellix itself is asking there, one agent's leave to start
+    /// another, which Allow and Deny on its row answer. What an agent asks in its own dialog
+    /// is answered there, and its row goes to its tab.
+    pub answerable: bool,
     pub item: Waiting,
 }
 
@@ -207,6 +259,16 @@ pub fn bell_colour(rows: &[Listed], theme: &Theme) -> Option<Rgb> {
     } else {
         Some(theme.git_modified)
     }
+}
+
+/// The one number every count of what waits shows: the bell, the Notifications tab, the
+/// workspace's tile and the bar's "An agent needs you". While anything needs the person it's
+/// how many things do, in the attention colour; while all that waits is news, how much news.
+/// The bell counted every row while the bar counted what needed the person, so beside "An
+/// agent needs you (1)" the bell said 2, and Notifications 3 (to-do 65).
+pub fn count(rows: &[Listed]) -> usize {
+    let needing = rows.iter().filter(|row| row.item.kind.needs_you()).count();
+    if needing > 0 { needing } else { rows.len() }
 }
 
 /// Newest first.
@@ -286,6 +348,17 @@ mod tests {
             ))
         );
         assert_eq!(notifier.due(start + GAP * 3), None, "nothing left");
+        // A burst with something asked in it says what's asked, and counts the rest.
+        notifier.push("infra", "Codex finished");
+        notifier.push_kind("api-server", "Claude Code asks to run cargo publish", true);
+        notifier.push("paper", "Tests failed");
+        assert_eq!(
+            notifier.due(start + GAP * 5),
+            Some((
+                "Cellix · api-server".to_string(),
+                "Claude Code asks to run cargo publish · 2 more in infra and paper".to_string()
+            ))
+        );
         notifier.push("infra", "Codex finished");
         notifier.clear();
         assert_eq!(notifier.due(start + GAP * 4), None, "the person came back");

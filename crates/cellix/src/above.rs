@@ -293,6 +293,8 @@ pub enum Hit {
     ClearFinished,
     /// A notification, by its place in `Shown::rows`: go there and open it.
     Attend(usize),
+    /// Allow (true) or Deny on Cellix's own question, answered on its row.
+    Answer(usize, bool),
     Dismiss(usize),
     Settings,
     StartAgent,
@@ -680,7 +682,9 @@ fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
             } else {
                 theme.warning()
             };
-            (!shown.rows.is_empty()).then(|| (shown.rows.len().to_string(), color))
+            // The bell's number, so the two never differ.
+            let count = crate::inbox::count(shown.rows);
+            (count > 0).then(|| (count.to_string(), color))
         }
     }
 }
@@ -1444,11 +1448,23 @@ fn notification(
             };
             grid.glyph(f32::from(close) + 0.5, y, Icon::Close, quiet.fg, "×", quiet);
         }
-        let action = item.kind.action();
-        let wide = ink.button_width(action);
-        let at = close.saturating_sub(wide + 1);
-        ink.button((at, r), action, false, Hit::Attend(index));
-        at.saturating_sub(1)
+        // Cellix's own question is answered here, Allow the accent as on its card; what an
+        // agent asks in its own dialog goes to its tab.
+        if row.answerable {
+            let deny = ink.button_width("Deny");
+            let deny_at = close.saturating_sub(deny + 1);
+            ink.button((deny_at, r), "Deny", false, Hit::Answer(index, false));
+            let allow = ink.button_width("Allow");
+            let at = deny_at.saturating_sub(allow + 1);
+            ink.button((at, r), "Allow", true, Hit::Answer(index, true));
+            at.saturating_sub(1)
+        } else {
+            let action = item.kind.action();
+            let wide = ink.button_width(action);
+            let at = close.saturating_sub(wide + 1);
+            ink.button((at, r), action, false, Hit::Attend(index));
+            at.saturating_sub(1)
+        }
     } else {
         let when = crate::inbox::age(item.since, now);
         ink.words_right((right, r), &when, (theme.secondary_words(), NOTE));
@@ -1592,6 +1608,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
         Kind::Reply,
         Kind::TestFailed,
         Kind::Finished,
+        Kind::Context,
     ] {
         let words = match kind {
             Kind::Permission => "An agent asks permission to run something",
@@ -1599,6 +1616,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
             Kind::Reply => "An agent answers one of your comments",
             Kind::TestFailed => "A test run fails",
             Kind::Finished => "An agent finishes its turn",
+            Kind::Context => "An agent's context nears compaction",
         };
         if let Some(y) = ink.y(r)
             && let Some(grid) = ink.grid.as_deref_mut()

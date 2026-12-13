@@ -22,9 +22,14 @@ pub struct Timeline {
     /// The file it's for, relative to the workspace.
     pub path: Option<PathBuf>,
     pub commits: Vec<Commit>,
+    /// The agent that made each commit an agent made, by its hash, from the audit trail.
+    pub agents: std::collections::HashMap<String, String>,
     pub folded: bool,
-    reading: Option<(PathBuf, Receiver<Vec<Commit>>)>,
+    reading: Option<(PathBuf, Receiver<Read>)>,
 }
+
+/// A file's history as it's read: its commits, and the agents that made them.
+type Read = (Vec<Commit>, std::collections::HashMap<String, String>);
 
 /// What a click in the timeline lands on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +55,13 @@ impl Timeline {
         let (done, receiver) = crate::wake::channel();
         let (root, file) = (root.to_path_buf(), path.clone());
         std::thread::spawn(move || {
-            let _ = done.send(cellix_review::file_history(&root, &file, READ));
+            let commits = cellix_review::file_history(&root, &file, READ);
+            // Which of them an agent made, from the audit trail (to-do 29).
+            let trail = cellix_review::tasks::trail(&root);
+            let agents = (commits.iter())
+                .filter_map(|c| Some((c.hash.clone(), trail.commit(&c.hash)?.agent.clone())))
+                .collect();
+            let _ = done.send((commits, agents));
         });
         self.reading = Some((path, receiver));
     }
@@ -64,11 +75,13 @@ impl Timeline {
 
     /// Takes in a finished read. Returns true if it arrived.
     pub fn poll(&mut self) -> bool {
-        let Some(commits) = self.reading.as_ref().and_then(|(_, r)| r.try_recv().ok()) else {
+        let Some((commits, agents)) = self.reading.as_ref().and_then(|(_, r)| r.try_recv().ok())
+        else {
             return false;
         };
         self.reading = None;
         self.commits = commits;
+        self.agents = agents;
         true
     }
 
@@ -175,7 +188,12 @@ impl Timeline {
             grid.put_str(left, y, "●", style, left + 1);
             let dot = Bounds::cells(left as f32 + 0.18, y as f32 + 0.35, 0.64, 0.3);
             grid.panel(dot, 15, Some(theme.accent), None);
+            // The agent that made it, before when, where an agent did.
             let age = cellix_review::age(commit.time, now);
+            let age = match self.agents.get(&commit.hash) {
+                Some(agent) => format!("{agent} · {age}"),
+                None => age,
+            };
             grid.label_right(right, y, &age, quiet, 90);
             let end = right.saturating_sub(age.chars().count() as u16 + 1);
             let room = end.saturating_sub(left + 4) as f32;

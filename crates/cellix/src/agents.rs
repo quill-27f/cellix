@@ -293,6 +293,8 @@ pub struct Row {
     /// The agent that started it, by session id: its row stands under that one's, in that
     /// one's section, however it is itself. None for one the person started.
     pub parent: Option<String>,
+    /// How full its context is and what its session has used, where its transcript says.
+    pub usage: Option<crate::transcript::Usage>,
 }
 
 /// What hooks say that's no more than the state a row's mark already shows.
@@ -373,6 +375,49 @@ pub fn ordered(rows: &[Row]) -> Vec<(&Row, u8)> {
     out
 }
 
+/// The line at the top of an asking agent's pane, from who asks and what its news says it
+/// asks: "Claude Code is asking to run cargo publish", "Codex is asking: Which port?". A red
+/// dot on its tab didn't say the agent was waiting on the person (to-do 64).
+pub fn asking_line(agent: &str, asked: &str) -> String {
+    let asked = asked.trim();
+    let generic = asked.is_empty()
+        || asked == "Needs your attention"
+        || asked.ends_with("needs you")
+        || asked.ends_with("needs your permission")
+        || asked.ends_with("needs your attention");
+    if generic {
+        return format!("{agent} is asking for your answer below");
+    }
+    // Claude Code's own words: "Claude needs your permission to use Bash".
+    if let Some((_, rest)) = asked.split_once("needs your permission ") {
+        return format!("{agent} is asking {rest}");
+    }
+    // Its news names it its own way ("Kiro asks to run …" for Kiro CLI): what follows "asks"
+    // is what's asked.
+    if let Some((_, question)) = asked.split_once(" asks:") {
+        return format!("{agent} is asking:{question}");
+    }
+    if let Some((_, rest)) = asked.split_once(" asks ") {
+        return format!("{agent} is asking {rest}");
+    }
+    format!("{agent} is asking: {asked}")
+}
+
+/// What an agent's row under USAGE says: how full its context is, and what its session took in
+/// and gave out. "62% · 1.2M in · 84k out".
+pub fn usage_words(usage: &crate::transcript::Usage) -> String {
+    let flow = format!(
+        "{} in · {} out",
+        crate::transcript::tokens(usage.input),
+        crate::transcript::tokens(usage.output)
+    );
+    match usage.percent() {
+        Some(p) if p >= crate::transcript::WARN => format!("{p}%, compacts soon · {flow}"),
+        Some(p) => format!("{p}% · {flow}"),
+        None => flow,
+    }
+}
+
 /// How long ago, as the list says it: under a minute, then minutes, hours and days.
 pub fn ago(at: Instant) -> String {
     let seconds = at.elapsed().as_secs();
@@ -410,6 +455,11 @@ enum Line {
     NewRole,
     /// The harness: one to set up, or the one approved, to manage.
     Harness,
+    /// How much of its context an agent has used and what its session took in and gave out,
+    /// by its index in the rows' order.
+    Usage(usize),
+    /// What every agent listed here has used together: the project's.
+    UsageTotal,
 }
 
 /// What the row that makes a role says.
@@ -785,6 +835,21 @@ impl Agents {
             lines.push(Line::Group(urgency, agents));
             lines.extend(section.into_iter().map(Line::Agent));
         }
+        // What each agent's context holds and its session has used, and the project's all
+        // told, where their transcripts say: a quota or a compaction came as a surprise
+        // (to-do 27). A press on one brings its tab forward, as its row above does.
+        let used: Vec<usize> = (0..order.len())
+            .filter(|at| order[*at].1 == 0 && order[*at].0.usage.is_some())
+            .collect();
+        if !used.is_empty() {
+            lines.push(Line::Gap);
+            lines.push(Line::Section("USAGE"));
+            let many = used.len() > 1;
+            lines.extend(used.into_iter().map(Line::Usage));
+            if many {
+                lines.push(Line::UsageTotal);
+            }
+        }
         // How the agents here work comes first of what can be started: setting a harness up,
         // or the one approved, to manage.
         if !self.installed.is_empty() {
@@ -858,7 +923,9 @@ impl Agents {
                 return match line {
                     Line::Start(index) => Some(Hit::Start(self.installed[index].program.clone())),
                     Line::Tree(index) => Some(Hit::Worktree(self.worktrees[index].path.clone())),
-                    Line::Agent(at) => Some(Hit::Agent(order[at].0.session.clone())),
+                    Line::Agent(at) | Line::Usage(at) => {
+                        Some(Hit::Agent(order[at].0.session.clone()))
+                    }
                     Line::Role(index) => Some(Hit::Role(index)),
                     Line::NewRole => Some(Hit::NewRole),
                     Line::Harness => Some(Hit::Harness),
@@ -1053,6 +1120,47 @@ impl Agents {
                         hint,
                         area.right(),
                     );
+                }
+                Line::Usage(at) => {
+                    if hovered {
+                        let wash = band(Rect::new(area.x, y, area.w, 1));
+                        grid.panel(wash, 18, Some(theme.row_hover), None);
+                    }
+                    let (row, _) = order[at];
+                    let usage = row.usage.clone().unwrap_or_default();
+                    let said = usage_words(&usage);
+                    let colour = match usage.percent() {
+                        Some(p) if p >= crate::transcript::FULL => theme.error,
+                        Some(p) if p >= crate::transcript::WARN => theme.attention,
+                        _ => dim.fg,
+                    };
+                    let quiet = Style { fg: colour, ..dim };
+                    let right = area.right().saturating_sub(2);
+                    let font = Font {
+                        size: DETAIL_SIZE,
+                        ..Font::default()
+                    };
+                    let wide = measure.width(&said, font).ceil() as u16;
+                    let stop = right.saturating_sub(wide + 1).max(side + 3);
+                    let fallback = crate::toolbar::fallback(row.icon);
+                    let mark = crate::dock::icon_colour(row.icon, theme);
+                    grid.glyph(side as f32, y, row.icon, mark, fallback, theme.sidebar);
+                    grid.label(side + 2, y, &row.name, theme.sidebar, stop);
+                    grid.label_right_at(end, right, y, &said, quiet, DETAIL_SIZE);
+                }
+                Line::UsageTotal => {
+                    let (input, output) = (order.iter())
+                        .filter(|(row, depth)| *depth == 0 && row.usage.is_some())
+                        .filter_map(|(row, _)| row.usage.as_ref())
+                        .fold((0, 0), |(i, o), u| (i + u.input, o + u.output));
+                    let said = format!(
+                        "{} in · {} out",
+                        crate::transcript::tokens(input),
+                        crate::transcript::tokens(output)
+                    );
+                    let right = area.right().saturating_sub(2);
+                    grid.label(side + 2, y, "This project", dim, right);
+                    grid.label_right_at(end, right, y, &said, dim, DETAIL_SIZE);
                 }
                 Line::Rule => {
                     // In the middle of its own row, from where the rows' marks start to where
@@ -1615,6 +1723,34 @@ fn mix(color: Rgb, ground: Rgb, share: f32) -> Rgb {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_asking_line_says_what_is_asked() {
+        assert_eq!(
+            asking_line("Claude Code", "Claude Code asks to run cargo publish"),
+            "Claude Code is asking to run cargo publish"
+        );
+        assert_eq!(
+            asking_line("Codex", "Codex asks: Which port?"),
+            "Codex is asking: Which port?"
+        );
+        assert_eq!(
+            asking_line("Kiro CLI", "Kiro asks to run cargo publish"),
+            "Kiro CLI is asking to run cargo publish"
+        );
+        assert_eq!(
+            asking_line("Claude Code", "Allow sqlx migrate run?"),
+            "Claude Code is asking: Allow sqlx migrate run?"
+        );
+        assert_eq!(
+            asking_line("Claude Code", "Claude needs your permission to use Bash"),
+            "Claude Code is asking to use Bash"
+        );
+        assert_eq!(
+            asking_line("Claude Code", "Claude Code needs your permission"),
+            "Claude Code is asking for your answer below"
+        );
+    }
+
     const OUTPUT: &str = "p1\ncclaude\nfcwd\nn/work/project\n\
 p2\ncclaude\nfcwd\nn/work/other\n\
 p3\nccodex\nfcwd\nn/work/project/sub\n";
@@ -1696,6 +1832,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
                 detail: String::new(),
                 session: format!("s{i}"),
                 parent: None,
+                usage: None,
             })
             .collect();
         let found = (0..area.h)
@@ -1738,6 +1875,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
             detail: String::new(),
             session: name.to_string(),
             parent: parent.map(str::to_string),
+            usage: None,
         };
         let rows = vec![
             row("lead", Urgency::Working, None),

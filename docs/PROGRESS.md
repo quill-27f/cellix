@@ -8327,3 +8327,66 @@ every row but a current request that needs the person, and a cleared row
 stays cleared when the next snapshot repeats it. Test: a unit test of the
 alert centre (an earlier row and an update cleared, the ask kept, nothing
 back after another sync). Unverified: the button in the packaged app.
+
+## Needs-you counted once, and notifications that say what's asked (to-dos 65, 28, 63)
+
+Every count of what needs the person now reads one list, each workspace's inbox: the status
+bar's "An agent needs you (n)", the Agents icon's dot, the workspace's tile, the bell and the
+Notifications tab. `App::square_asks` keeps the inbox's asks square with the agents' news and
+the tabs' marks on every poll (an ask for each asking agent or tab, none for one that went on,
+ended or closed), and what was heard since is counted as it will be noted. The bell and the tab
+show `inbox::count`: how many need the person while any does, else how much news. Compass's
+NEEDS YOU says the bar's number, every tracked project's, with the other projects' as one row
+that opens All projects, and a note whose event wasn't read counts nowhere. A × on an ask keeps
+it out until that ask is over. What's asked is said: a notification that only says "needs your
+permission" is told with the call the transcript ends on that no result follows ("Claude Code
+asks to run cargo publish"); a row of an agent's question says Go to Tab and brings forward the
+very tab that asked; Cellix's own ask to start another agent has Allow and Deny on its row; a
+burst of the terminal's notifications leads with the ask and counts the rest. Desktop's
+notification says a workspace on this Mac's ask, and stays general for a remote one. Tests:
+`needs_you_counts_agree_everywhere`, `compass_counts_what_needs_you_as_the_bar_does`,
+`a_vague_permission_says_what_it_asks_from_the_transcript`,
+`the_card_in_front_is_answered_from_notifications`, the notifier's burst test, Desktop's
+`a_local_ask_is_said_and_a_remote_one_is_not`. Unverified: a real Claude Code permission
+prompt's transcript at the moment its notification comes, Desktop's banner on a real Mac, and a
+click on an OS notification: neither the terminal's OSC notifications nor Desktop's say where a
+click goes, so a click there still only brings the window forward. Next: Desktop's rows could go
+to the exact tab, which needs a way for Desktop to ask the client to attend one item.
+
+## A waiting agent says so in its tab and its pane; the hint fits its key (to-do 64)
+
+An agent's tab's tip says Running, Needs you, Done or Failed first; Failed is a turn the API or an
+error cut short, until the agent goes on. A word on the tab itself was tried, after the name in the
+context's room, and broke the tab's approved spacing (four pane-tab tests: the spinner half a cell
+after the name, the × not moving between states, the row's fit): left for the person to place.
+The context's percentage on the cell tier was never drawn (its stop was its start); it is now. While the agent in front asks, a line on the
+attention wash stands on its terminal's first row, as the Find bar does: "Claude Code is asking to
+run cargo publish". The first start's hint is "Ctrl+` back to the file · typing goes to Claude
+Code", its key first so a short bar cuts the name and never the key. Test: `a_waiting_agent_says_so_in_its_tab_and_its_pane`,
+`the_asking_line_says_what_is_asked`. Unverified: the tip by eye. Next: the person's call on
+a word on every tab.
+
+## Usage per agent and a warning before compaction (to-do 27)
+
+The Agents list has a USAGE section: each agent's context percentage and what its session took in
+and gave out, orange with "compacts soon" from 80%, and "This project" adding them up with more
+than one. As an agent's context passes 80%, Notifications warns once that it will compact soon
+(news, not needs you), gone when it's under again; Claude Code's PreCompact hook (`cellix hook
+compact`, new in the plugin's hooks.json) says it's compacting as it starts. Tests:
+`usage_shows_per_agent_and_a_compaction_is_warned_of`, `compacting_is_told_as_it_starts`.
+Not done: quota left in a plan's window, since no agent writes it anywhere Cellix can read; and
+Codex and Gemini have no transcript meter here, so their rows aren't under USAGE. Unverified: a
+real Claude Code PreCompact. Next: a quota source if Claude Code exposes one.
+
+## Agent audit trail (to-do 29)
+
+Agents' hooks log, with the agent and the name Cellix knows it by, each file a tool call that
+worked changed (Edit, MultiEdit, Write, NotebookEdit, Gemini's write_file and replace, a patch's
+files) and the commit a `git commit` it ran made, as `change` events in `.cellix/tasks.jsonl`
+(`tasks::trail`). Blame adds "committed by Claude Code (pricing page)" or, for a line not
+committed yet, "changed by …"; the Timeline names the agent beside each commit it made. Tests:
+`an_agents_changes_and_commits_are_logged_for_the_audit_trail`,
+`blame_names_the_agent_that_made_the_change`, `the_trail_says_who_changed_a_file_and_made_a_commit`.
+Not done: Compass's map and Source Control's graph don't show it yet. Unverified: Codex's real
+apply_patch hook input (written from its documented shape). Next: the agent in Compass's events
+and on Source Control's commit rows.

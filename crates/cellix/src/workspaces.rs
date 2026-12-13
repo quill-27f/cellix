@@ -644,20 +644,8 @@ impl Workspaces {
     /// Gives the workspace in front what waits in all of them, for its inbox.
     fn share_inbox(&mut self) {
         let active = self.active;
-        let mut rows = Vec::new();
-        for (index, workspace) in self.list.iter().enumerate() {
-            let root = workspace.app.workspace.root().to_path_buf();
-            let place = name_of(&workspace.app);
-            for item in &workspace.app.inbox.items {
-                rows.push(crate::inbox::Listed {
-                    root: root.clone(),
-                    place: place.clone(),
-                    here: index == active,
-                    item: item.clone(),
-                });
-            }
-        }
-        let rows = crate::inbox::sorted(rows);
+        // The rows Notifications lists, so the bell counts what the tab does.
+        let rows = self.waiting();
         for (index, workspace) in self.list.iter_mut().enumerate() {
             workspace.app.inbox_shared = (index == active).then(|| rows.clone());
         }
@@ -675,7 +663,7 @@ impl Workspaces {
             }
             let name = name_of(&workspace.app);
             for item in fresh {
-                self.notifier.push(&name, &item.title);
+                (self.notifier).push_kind(&name, &item.title, item.kind.needs_you());
             }
         }
         let due = self.notifier.due(Instant::now());
@@ -786,16 +774,12 @@ impl Workspaces {
             }
             Some(WorkspaceRequest::Dismiss(root, key)) => {
                 if let Some(index) = self.find(&root) {
-                    self.list[index].app.inbox.drop_key(&key);
+                    self.list[index].app.inbox.dismiss(&key);
                 }
             }
             Some(WorkspaceRequest::ClearFinished) => {
                 for workspace in &mut self.list {
-                    workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
-                    workspace
-                        .app
-                        .inbox
-                        .drop_kind(crate::inbox::Kind::TestFailed);
+                    workspace.app.inbox.clear_finished();
                 }
             }
             Some(WorkspaceRequest::Above(tab)) => self.above(tab),
@@ -2171,6 +2155,7 @@ impl Workspaces {
                     root: root.clone(),
                     place: place.clone(),
                     here: index == self.active,
+                    answerable: workspace.app.answerable(&item.key),
                     item: item.clone(),
                 });
             }
@@ -2396,11 +2381,7 @@ impl Workspaces {
             }
             LayerHit::ClearFinished => {
                 for workspace in &mut self.list {
-                    workspace.app.inbox.drop_kind(crate::inbox::Kind::Finished);
-                    workspace
-                        .app
-                        .inbox
-                        .drop_kind(crate::inbox::Kind::TestFailed);
+                    workspace.app.inbox.clear_finished();
                 }
             }
             LayerHit::Attend(index) => {
@@ -2413,12 +2394,22 @@ impl Workspaces {
                     self.list[at].app.attend(&row.item.key);
                 }
             }
+            // Allow or Deny on Cellix's own question, answered where it's listed: the layer
+            // stays, and the row goes as the card does.
+            LayerHit::Answer(index, allow) => {
+                let Some(row) = self.waiting().into_iter().nth(index) else {
+                    return;
+                };
+                if let Some(at) = self.find(&row.root) {
+                    self.list[at].app.answer_from_list(&row.item.key, allow);
+                }
+            }
             LayerHit::Dismiss(index) => {
                 let Some(row) = self.waiting().into_iter().nth(index) else {
                     return;
                 };
                 if let Some(at) = self.find(&row.root) {
-                    self.list[at].app.inbox.drop_key(&row.item.key);
+                    self.list[at].app.inbox.dismiss(&row.item.key);
                 }
             }
             LayerHit::Settings => {

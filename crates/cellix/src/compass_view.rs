@@ -1193,15 +1193,35 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
     r += 1;
 
     // What needs the person: an agent's note as a card they answer; an open decision as a
-    // row that opens it.
-    if !project.needs_you.is_empty() {
-        let n = project.needs_you.len().to_string();
+    // row that opens it. The heading says what the bar's item says, every tracked project's
+    // count, and what's in other projects is a row that opens All projects: it said 2 and
+    // listed one row and a card while the bar said 3 (to-do 65).
+    let mut needs: Vec<&cellix_review::compass::Need> = project.needs_shown();
+    let total = compass.needs_count();
+    let others = total.saturating_sub(needs.len());
+    if total > 0 {
+        let n = total.to_string();
         pen.heading((x, r), "Needs you", Some(&n), right);
         r += 1;
-        let mut needs: Vec<&cellix_review::compass::Need> = project.needs_you.iter().collect();
         needs.sort_by_key(|need| need.kind != NeedKind::Decide);
         let mut after_row = true;
+        // What waits in other projects, a row with the others, before the cards.
+        let elsewhere = |pen: &mut Pen, r: &mut u16| {
+            if others > 0 {
+                let said = match others {
+                    1 => "1 needs you".to_string(),
+                    n => format!("{n} need you"),
+                };
+                side_link(pen, (x, *r, right), ("Other projects", &said), Hit::All);
+                *r += 1;
+            }
+        };
+        let mut told = false;
         for need in needs {
+            if need.kind != NeedKind::Decide && !told {
+                elsewhere(pen, &mut r);
+                told = true;
+            }
             match need.kind {
                 NeedKind::Review => {
                     r += u16::from(after_row);
@@ -1243,6 +1263,9 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&Compass, &Path
                     after_row = true;
                 }
             }
+        }
+        if !told {
+            elsewhere(pen, &mut r);
         }
         r += 1;
     }
@@ -2261,7 +2284,7 @@ fn project_row(
     );
     // What's next for it: what needs the person, with the dot that says so, or what Compass
     // makes of it, or that nothing waits.
-    let (said, needs) = match project.needs_you.as_slice() {
+    let (said, needs) = match project.needs_shown().as_slice() {
         [] => match project.flags.first() {
             Some(flag) => (flag.plain.clone(), false),
             None => ("Nothing waiting on you.".to_string(), false),

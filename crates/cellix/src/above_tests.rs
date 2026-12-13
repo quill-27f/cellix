@@ -297,9 +297,10 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
         "under its workspace:\n{text}"
     );
 
-    // Under the pointer, a row says what a press does.
+    // Under the pointer, a row says what a press does: an agent's own question is answered
+    // in its tab.
     mouse(&mut spaces, MouseKind::Move, (x, asked));
-    assert!(screen(&spaces).row_text(asked).contains("Show Prompt"));
+    assert!(screen(&spaces).row_text(asked).contains("Go to Tab"));
     // A press goes to its workspace, brings its agent's tab forward, and the layer goes.
     press(&mut spaces, (x, asked));
     assert_eq!(tab(&spaces), None);
