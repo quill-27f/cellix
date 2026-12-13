@@ -9,6 +9,7 @@ mod graphics;
 mod launcher;
 mod machines;
 mod preferences;
+mod quit;
 pub mod recovery;
 mod remote_sessions;
 mod style;
@@ -69,6 +70,7 @@ fn main() -> eframe::Result {
                 .ok_or("Cannot find the configuration directory")?
                 .config_dir()
                 .join("desktop.json");
+            quit::install(&cc.egui_ctx);
             Ok(Box::new(Desktop::load(path, &cc.egui_ctx)?))
         }),
     )
@@ -269,6 +271,8 @@ struct Desktop {
     alerts: alerts::Center,
     compass_target: Option<(Bookmark, Option<std::time::Instant>)>,
     running: discovery::Running,
+    // A logout or shutdown quit is waiting for the editors' answers.
+    system_quit: bool,
     remote: remote_sessions::Catalog,
     path: PathBuf,
     library: Library,
@@ -313,6 +317,7 @@ impl Desktop {
             alerts: Default::default(),
             compass_target: None,
             running: discovery::Running::start(ctx),
+            system_quit: false,
             remote: Default::default(),
             path,
             space: library.spaces[0].clone(),
@@ -341,7 +346,8 @@ impl Desktop {
         if !cfg!(any(test, feature = "visual")) && !app.library.disable_updates {
             app.updates.check();
         }
-        if app.library.restore {
+        // Workspaces left running by Keep Running come back attached to them.
+        if app.library.restore || std::mem::take(&mut app.library.kept) {
             app.restore();
         }
         Ok(app)
@@ -927,12 +933,7 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if !self.tabs.is_empty() && ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.picker = None;
-            self.removing = None;
-            self.ask_close(closing::Scope::Window);
-        }
+        self.watch_quit(ctx);
         for tab in &mut self.tabs {
             tab.tick(ctx);
         }

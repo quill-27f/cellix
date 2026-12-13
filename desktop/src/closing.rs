@@ -18,6 +18,15 @@ pub(super) struct Closing {
     pub targets: Vec<Bookmark>,
     keep: bool,
     waiting: Option<Instant>,
+    // What to reopen after a Keep Running quit of the whole window.
+    kept: Option<Kept>,
+}
+
+struct Kept {
+    tabs: Vec<(Bookmark, Option<String>)>,
+    selected: usize,
+    split: Option<[usize; 2]>,
+    divider: Option<f32>,
 }
 
 impl Desktop {
@@ -27,6 +36,57 @@ impl Desktop {
         }
         self.closing.scope = scope;
         self.page = Page::Close;
+    }
+
+    /// The window's close button, and a quit that never closes the window.
+    pub(super) fn watch_quit(&mut self, ctx: &Context) {
+        quit::publish(!self.tabs.is_empty());
+        let quit = quit::take();
+        if !self.tabs.is_empty()
+            && (quit.is_some() || ctx.input(|i| i.viewport().close_requested()))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.picker = None;
+            self.removing = None;
+            self.quit_requested(ctx, quit);
+        }
+        self.answer_system_quit();
+    }
+
+    /// A quit that did not come from the window's close button: Cmd+Q, the
+    /// app menu or the Dock, or the system logging out. A person is asked as
+    /// the close button asks. The system is never kept waiting on a person:
+    /// each editor is asked to keep running where it can.
+    pub(super) fn quit_requested(&mut self, ctx: &Context, quit: Option<quit::Quit>) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if quit != Some(quit::Quit::System) {
+            self.ask_close(Scope::Window);
+            return;
+        }
+        if !self.closing.targets.is_empty() {
+            self.system_quit = true;
+            return;
+        }
+        self.closing.scope = Scope::Window;
+        let states: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.client.client_state())
+            .collect();
+        let keep =
+            states.iter().any(|s| s.can_keep) && states.iter().all(|s| !s.has_jobs || s.can_keep);
+        self.system_quit = true;
+        self.confirm_close(ctx, keep);
+    }
+
+    /// Reply to the system once the editors have answered. A workspace that
+    /// refused or never answered keeps the quit from going on.
+    pub(super) fn answer_system_quit(&mut self) {
+        if self.system_quit && self.closing.targets.is_empty() {
+            self.system_quit = false;
+            quit::reply(self.tabs.is_empty());
+        }
     }
 
     pub(super) fn closing_tabs(&self) -> impl Iterator<Item = &Tab> {
@@ -54,6 +114,17 @@ impl Desktop {
         });
         self.closing.targets = tabs.iter().map(|t| t.entry.clone()).collect();
         self.closing.keep = keep;
+        let (selected, split, divider) = (
+            self.library.selected,
+            self.library.split,
+            self.library.divider,
+        );
+        self.closing.kept = (keep && self.closing.scope == Scope::Window).then(|| Kept {
+            tabs: self.library.tabs.clone(),
+            selected,
+            split,
+            divider,
+        });
         self.page = Page::Session;
         self.advance_close(ctx);
     }
@@ -122,7 +193,18 @@ impl Desktop {
             self.current = self.current.min(self.tabs.len().saturating_sub(1));
         }
         let window = self.closing.scope == Scope::Window;
+        let kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
         self.closing = Default::default();
+        if let Some(kept) = kept {
+            // The sessions are still running. Leave their workspaces saved,
+            // with the tokens that reattach them, and open them at launch.
+            self.library.tabs = kept.tabs.clone();
+            self.library.selected = kept.selected;
+            self.library.split = kept.split;
+            self.library.divider = kept.divider;
+            self.library.kept = !kept.tabs.is_empty();
+            self.previous = kept.tabs;
+        }
         if self.tabs.is_empty() {
             self.focus = false;
             self.back();
@@ -321,4 +403,171 @@ fn exit_from_a_separate_shell_returns_to_the_remaining_tab_or_home() {
         assert_eq!(app.current, 0);
     }
     assert!(app.page == Page::Home);
+}
+
+#[cfg(all(test, unix))]
+fn shell_tab(dir: &std::path::Path, name: &str) -> Tab {
+    Tab {
+        entry: Bookmark {
+            kind: Kind::Shell,
+            name: name.into(),
+            directory: dir.display().to_string(),
+            ..Default::default()
+        },
+        client: Terminal::new(
+            Profile::Shell {
+                executable: "/bin/sh".into(),
+                directory: dir.to_owned(),
+            },
+            None,
+        ),
+        shell: None,
+        in_shell: false,
+        shell_focus: false,
+        disconnected: false,
+    }
+}
+
+// Cmd+Q, the app menu and the Dock reach Desktop only as `quit::request`, made
+// by the delegate's applicationShouldTerminate:. Nothing else shows the dialog.
+#[test]
+#[cfg(unix)]
+fn a_quit_that_never_closes_the_window_still_asks_stop_or_keep() {
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    // Nothing open: the quit goes ahead.
+    app.watch_quit(&ctx);
+    assert!(!quit::request(false));
+    app.tabs.push(shell_tab(dir.path(), "docs"));
+    app.select(0);
+    app.watch_quit(&ctx);
+    assert!(quit::request(false), "the delegate must hold the quit back");
+    app.watch_quit(&ctx);
+    assert!(app.page == Page::Close && app.closing.scope == Scope::Window);
+    assert_eq!(app.tabs.len(), 1, "asking closes nothing");
+    crate::tests::frame(&mut app, &ctx, None);
+    let text = crate::tests::frame(&mut app, &ctx, None);
+    assert!(text.contains("Quit Cellix Desktop?"), "{text}");
+    assert!(text.contains("Cancel"), "{text}");
+    // Cancel leaves the workspace as it was.
+    app.back();
+    assert_eq!(app.tabs.len(), 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_system_quit_is_answered_without_waiting_for_a_person() {
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    app.tabs.push(shell_tab(dir.path(), "docs"));
+    app.select(0);
+    app.watch_quit(&ctx);
+    assert!(quit::request(true));
+    app.watch_quit(&ctx);
+    assert!(app.page != Page::Close, "logout must not wait on a dialog");
+    assert!(app.tabs.is_empty() && !app.system_quit);
+}
+
+// Keep Running through a quit of the whole window, then a new Desktop opens the
+// same workspace attached to the session that kept running.
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it() {
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("desktop.json");
+    let project = dir.path().canonicalize().unwrap().join("orchard");
+    std::fs::create_dir(&project).unwrap();
+    let entry = Bookmark {
+        name: "orchard".into(),
+        space: "Personal".into(),
+        directory: project.display().to_string(),
+        ..Default::default()
+    };
+    let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    let local = || Profile::Local {
+        executable: executable.clone(),
+        directory: project.clone(),
+        theme: "auto".into(),
+    };
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.open_client(entry.clone(), Terminal::new(local(), None));
+    let pump = |app: &mut Desktop| {
+        for t in &mut app.tabs {
+            t.tick(&ctx);
+        }
+        app.advance_close(&ctx);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    for _ in 0..400 {
+        pump(&mut app);
+        if app.tabs[0].client.live()
+            && app.tabs[0].client.client_state().is_some()
+            && app.tabs[0].client.identity().is_some()
+        {
+            break;
+        }
+    }
+    let identity = app.tabs[0].client.identity().expect("a session").to_owned();
+    app.save_changes();
+    // The person chooses Keep Running in the dialog.
+    quit::publish(true);
+    assert!(quit::request(false));
+    app.watch_quit(&ctx);
+    assert!(app.page == Page::Close);
+    app.confirm_close(&ctx, true);
+    for _ in 0..400 {
+        pump(&mut app);
+        if app.tabs.is_empty() {
+            break;
+        }
+    }
+    assert!(app.tabs.is_empty(), "{}", app.error);
+    // What the next draw does at the end of that frame.
+    app.save_changes();
+    drop(app);
+    let saved = Library::load(&path).unwrap();
+    assert!(saved.kept && saved.tabs.len() == 1 && saved.tabs[0].1.as_deref() == Some(&identity));
+    let mut next = Desktop::load(path.clone(), &ctx).unwrap();
+    assert_eq!(next.tabs.len(), 1, "the workspace reopens by itself");
+    for _ in 0..400 {
+        for t in &mut next.tabs {
+            t.tick(&ctx);
+        }
+        if next.tabs[0].client.live() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let client = &next.tabs[0].client;
+    assert!(client.live(), "{}", client.diagnostics());
+    assert_eq!(client.identity(), Some(identity.as_str()), "same session");
+    assert_eq!(client.connection_state(), recovery::State::Restored);
+    // Reopened once: a later launch starts as the person left it.
+    next.save_changes();
+    assert!(!Library::load(&path).unwrap().kept);
+    // A Stop quit leaves nothing to restore.
+    next.ask_close(Scope::Window);
+    next.confirm_close(&ctx, false);
+    for _ in 0..400 {
+        for t in &mut next.tabs {
+            t.tick(&ctx);
+        }
+        next.advance_close(&ctx);
+        if next.tabs.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    next.save_changes();
+    let stopped = Library::load(&path).unwrap();
+    assert!(!stopped.kept && stopped.tabs.is_empty());
 }

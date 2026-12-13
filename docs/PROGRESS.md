@@ -8119,3 +8119,22 @@ asked. Tests: `a_lead_that_does_not_start_leaves_the_other_roles_unopened`,
 `a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer`.
 Unverified: the remote machine's actual lead error and Cellix version. Next,
 match the user's error text to `explain` once they send it.
+### 2026-12-13 · Every quit asks Stop or Keep Running, and Keep Running reopens
+
+On macOS, Cmd+Q, the app menu's Quit and the Dock's Quit end the process through
+`-[NSApplication terminate:]`. winit 0.30's delegate has no
+`applicationShouldTerminate:`, so AppKit closed the windows itself and exited:
+eframe saw no `close_requested` and the dialog never showed (read from winit's
+`app_state.rs` and `menu.rs`). Desktop now adds that method to winit's delegate
+(`desktop/src/quit.rs`), holds the quit back and asks as the close button does,
+raising the window first. Logout, restart and shutdown (the Apple event's
+reason is not plain `quit`) are deferred, not blocked: editors are asked to keep
+running and the system gets its answer when they reply. Before, quitting with
+Keep Running emptied the saved workspaces, so a relaunch started fresh. Now a
+Keep Running quit of the window keeps them saved with their session tokens and
+the next launch reopens them attached, once. Keep Running is also offered when
+nothing is busy but a session is held by its host, and a dialog with no jobs
+says so. Tests cover the quit path reaching the dialog, a system quit that
+needs no person, and (with cli-smoke) a real Cellix kept, then reattached by a
+fresh Desktop with the same session. Unverified: a real Cmd+Q, Dock Quit and
+logout in the packaged app. Next, try them by hand.

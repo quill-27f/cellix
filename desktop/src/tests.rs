@@ -8,7 +8,7 @@ fn headless(ctx: &Context, input: RawInput, draw: impl FnMut(&mut Ui)) -> egui::
     output
 }
 
-fn frame(app: &mut Desktop, ctx: &Context, key: Option<(Modifiers, Key)>) -> String {
+pub(crate) fn frame(app: &mut Desktop, ctx: &Context, key: Option<(Modifiers, Key)>) -> String {
     let mut input = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
         ..Default::default()

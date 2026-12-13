@@ -31,6 +31,9 @@ portable-pty = "0.9"
 alacritty_terminal = "0.26"
 arboard = { version = "3", features = ["wayland-data-control"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+
 [profile.dev]
 debug = 0
 

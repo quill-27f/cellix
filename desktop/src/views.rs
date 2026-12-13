@@ -158,7 +158,9 @@ impl Desktop {
             .filter_map(|t| t.client.client_state())
             .collect();
         let jobs = states.iter().any(|s| s.has_jobs);
-        let keep = jobs && states.iter().all(|s| !s.has_jobs || s.can_keep);
+        // Sessions held by their hosts outlive Desktop even when nothing is busy.
+        let keep =
+            states.iter().any(|s| s.can_keep) && states.iter().all(|s| !s.has_jobs || s.can_keep);
         let current = &self.tabs[self.current].entry;
         let (title, label) = match self.closing.scope {
             Scope::Workspace => ("Close workspace?", "Close workspace"),
@@ -186,11 +188,18 @@ impl Desktop {
                 });
         }
         if keep {
-            ui.label("Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs.");
+            ui.label(if self.closing.scope == Scope::Window {
+                "Keep Running leaves Cellix sessions and their jobs running. Desktop reopens them, attached, at its next launch. Stop and Quit ends them."
+            } else {
+                "Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs."
+            });
         } else if jobs {
             ui.label(
                 "Some jobs cannot continue after Cellix closes. Stop and Quit ends running jobs.",
             );
+        }
+        if !jobs && !keep && !states.is_empty() {
+            ui.label("No jobs are running.");
         }
         if tabs.iter().any(|t| t.shell.is_some() || !t.client.live()) {
             ui.label("Attached terminals will close. Ordinary shell jobs may stop.");
@@ -206,7 +215,7 @@ impl Desktop {
             } else {
                 Color32::from_rgb(166, 44, 47)
             };
-            let label = if jobs { "Stop and Quit" } else { label };
+            let label = if jobs || keep { "Stop and Quit" } else { label };
             if ui
                 .add(Button::new(RichText::new(label).color(ui.visuals().window_fill)).fill(red))
                 .clicked()

@@ -207,6 +207,8 @@ pub struct Library {
     pub theme: Theme,
     pub font: Option<f32>,
     pub restore: bool,
+    // The last quit chose Keep Running: reopen those workspaces, attached.
+    pub kept: bool,
     pub tabs: Vec<(Bookmark, Option<String>)>,
     pub selected: usize,
     pub split: Option<[usize; 2]>,
