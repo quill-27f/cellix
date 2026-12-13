@@ -2,6 +2,26 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.35.0] - 2026-12-13
+
+### Added
+- A Vitrine machine signs in once on its console, and every workspace and terminal on it runs as its own channel of that console, so a second workspace no longer fails with "console is already open". Closing one keeps the others, and `exit` in a guest terminal closes that terminal. The guest needs Python 3.
+- Agents and the sessions holding them run apart from the terminal or app that started Cellix: a launchd job of their own on macOS, and a systemd user scope on Linux when lingering is on, so quitting Ghostty or Cellix Desktop shouldn't take them down. On macOS an agent working under Documents, Desktop or Downloads may ask for privacy access as `cellix`.
+- Quitting Cellix Desktop asks Stop and Quit or Keep Running from every quit: the window's close button, Cmd+Q, the app menu and the Dock. After Keep Running, the next launch reopens the workspaces attached to their running sessions. Logging out or shutting down never waits on a silent session.
+- Quitting Cellix in a terminal while Cellix Desktop shows the same workspace offers Close Here Only first, which leaves the agents running in Desktop, or Stop Everywhere.
+- A Codex tab whose session was lost offers Resume on its own conversation, found from Codex's saved sessions.
+- Your replies in a comment thread have Validate and Polish, told the comment and the replies before them. On a remote doc a posted reply keeps Validate; Polish is for a draft.
+- Comment actions can be undone: dismissing a suggestion, Resolve, Reopen, Delete, Edit, Use This and Keep Mine. A notice offers Undo, and Ctrl+Z undoes the last comment action until you go back to the document.
+- Vitrine console logins and SSH accounts are saved separately in Keychain, and the signed-in console can browse, complete and create a workspace folder.
+
+### Fixed
+- Team starts the harness lead first and opens the other roles only once it has. If the lead doesn't start, the reason and the next step show under the button rather than at the top of the page, and the same button retries. A lead you open from the Project lead role counts as the lead, so reviews reach the reviewer through To assign.
+- An agent's ask to start another stays in Needs you until you answer, past its 90 second wait, and a late Allow or Deny reaches the agent.
+- Dragging a divider in Cellix Desktop keeps up with the pointer: Desktop takes in a whole frame of Cellix's output each frame instead of 32 small reads.
+- Cellix Desktop leaves space between its top bar and the workspace, and the bar is taller so a selected button and its badge clear the bar's lines.
+- Cellix Desktop finds Codex, Claude Code and custom runners when macOS starts it from Finder without a shell.
+- In the agent layouts the + and maximize buttons stand at the header's right end, drawn as elsewhere. Narrow windows stack the panes, give the Agents list less room, keep each tab clear of the +, and inset the agent's text from the border. The status bar never cuts "An agent needs you".
+
 ## [0.34.6] - 2026-12-12
 
 ### Added

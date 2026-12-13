@@ -704,7 +704,14 @@ link that does the same.
 
 What you're writing stands in a box, with a button under it that sends it and one that cancels, for
 the mouse; Enter and Esc do the same from the keyboard. Your own replies have Edit and Delete, as the
-comment does; an agent's reply can be deleted but not edited.
+comment does; an agent's reply can be deleted but not edited. Your replies also have **Validate** and
+**Polish**, told the comment and the replies before them, so a polished reply still answers them. On
+a remote doc a posted reply is the doc's, so it keeps Validate and Polish is for a draft.
+
+A comment action that loses something can be taken back: dismissing a suggestion, Resolve, Reopen,
+Delete, Edit, Use This and Keep Mine. A notice at the top of Comments and on the bar names what
+happened, with **Undo**, and Ctrl+Z undoes the last of them, newest first, until you go back to the
+document, whose Ctrl+Z is its own.
 
 **Ask** is for a question rather than a comment: a word you don't know, what a formula means, why a
 line is there. Ask on a selection (Alt+A), with **Explain**, **Define** and **Simplify** for the usual

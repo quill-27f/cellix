@@ -35,7 +35,8 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
 1. Choose **Start an Agent** and pick an installed agent. Use **Ctrl+J** to open a terminal.
 2. Open a file while the agent works. Select a line to leave a comment, then
-   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time.
+   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time. Validate and Polish
+   work on your comments and replies, and Ctrl+Z takes back a comment action.
 3. Press **Ctrl+Alt+L** to cycle through [layouts](GUIDE.md#layouts). Keep two agents
    beside the file or follow four at once. Drag a divider to resize a split.
 
@@ -64,7 +65,12 @@ at once, or **Focus** to give the current workspace the whole window.
 Use the right-click menu or keyboard shortcuts to copy and paste between your computer and a session.
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
 On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
+A Vitrine machine signs in once: every workspace and terminal you open on it shares that console.
 **Notifications** brings agent requests and results from open workspaces into one inbox.
+
+Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Quit** or **Keep Running**.
+Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the
+app or terminal that started them, so quitting a terminal leaves them for Desktop to pick up, and the other way round.
 Desktop checks for updates on launch. Manage updates in **Settings**.
 
 [Desktop setup and shortcuts](desktop/README.md) · [Working over SSH](GUIDE.md#over-ssh)

@@ -8256,3 +8256,18 @@ OrbStack machine with systemd was run. Unverified: a real Ghostty Quit
 with an agent running, Desktop's Keep Running then Quit, an SSH logout on
 the remote Linux machine, and macOS privacy prompts for `cellix` in
 protected folders.
+
+## 0.35.0 — One console per machine, agents apart from their terminal, quit and comment fixes
+
+Integrated on one branch from the day's worktrees: Codex's shared Vitrine
+console, the Desktop top bar and gap, the drag fix, Codex resume and Close
+Here Only, Desktop's quit dialog on every macOS quit with Keep Running
+reattaching, the harness lead-first start and lasting start asks, the agent
+layout's buttons and narrow reflow, Validate and Polish on replies, undo for
+comment actions, and hosts and brokers in launchd jobs of their own. Desktop's
+suite (122 tests, cli-smoke) and verify (1578 features) passed on the release
+tree. Unverified by hand: a real Ghostty Cmd+Q and Force Quit with an agent
+running, Desktop's Cmd+Q and Dock Quit in the packaged app, a real Vitrine
+guest without SSH, an SSH logout on Linux with and without lingering, and the
+harness start on the remote machine. Next, those checks on the installed
+release.
