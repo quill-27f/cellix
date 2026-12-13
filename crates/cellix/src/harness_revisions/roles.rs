@@ -177,8 +177,13 @@ fn text(
         }
         out.push('\n');
     }
+    if is_lead {
+        out.push_str(&lead_words(revision));
+    } else {
+        out.push_str(ROLE_WORDS);
+    }
     out.push_str(
-        "To take the work assigned to you:\n\n\
+        "When Cellix tells you here that a to-do is assigned to you, start on it at once:\n\n\
          1. Run `cellix harness native inbox` for your assigned To-do, its attempt and the next action.\n",
     );
     let mut step = 2;
@@ -194,21 +199,82 @@ fn text(
          `cellix harness native ack TODO_ID ATTEMPT`, and once it's done \
          `cellix harness native finish TODO_ID ATTEMPT --summary \"what you did\" --artifact PATH`.\n\n"
     ));
-    out.push_str("In a linked worktree, add `--workspace /path/to/main` to each.\n\n");
-    if is_lead {
-        out.push_str(&find_work(revision));
-    } else {
-        out.push_str(
-            "When the inbox has nothing for you, say so in one line and wait: Cellix tells you \
-             here when work is assigned to you. Take no work that isn't assigned to you.\n",
-        );
-    }
+    out.push_str("In a linked worktree, add `--workspace /path/to/main` to each.\n");
     out
 }
 
-/// What a lead does when its inbox is empty: finds the next work and pins it for the person
-/// to give out, rather than wait on work nobody has made.
-fn find_work(revision: &str) -> String {
+/// Words only the prompt-first text has, to tell a role file written before it.
+const PROMPT_FIRST: &str = "Don't wait for an assigned to-do";
+
+/// How work starts for the lead, two ways, each the person's choice and each started at once:
+/// they type it to the lead, which needs no to-do, or they assign it a to-do in Manage
+/// harness. The lead hands parts to the other roles by message. Asked for 13 December 2026:
+/// the lead sat waiting for the person to assign a to-do it had pinned; "if I want a task to be
+/// covered I can assign it explicitly or I can prompt the lead to work on it". Claude Code's
+/// agent teams, Codex's subagents, the Agents SDK's triage agent and Magentic-One's
+/// orchestrator all start from a prompt to the lead.
+fn lead_words(revision: &str) -> String {
+    format!(
+        "How work starts, two ways, both the person's to choose: they type to you here what to \
+         do, or they assign you a to-do in Manage harness and Cellix tells you here. Start on \
+         either at once. What they type needs no to-do: take your work from it, or, when they \
+         leave it to you, from what you can see in the project: its plans and progress notes, \
+         its open to-dos (`cellix todo list`) and the approved contract. {PROMPT_FIRST} when \
+         they've told you what to do.\n\n\
+         The harness's other roles are open in sessions of their own beside you; `cellix agent \
+         ls` names them. Give one its part with `cellix agent send NAME \"what to do, the files \
+         or commit, and what done looks like\"`, wait with `cellix agent wait NAME`, and read \
+         its answer with `cellix agent read NAME`. Have the reviewer review what you change \
+         before you call it done, and act on what it finds. Don't start helpers of your own to \
+         do another role's part.\n\n\
+         To-dos are optional, for tracking and for the person to assign. To keep one, add it \
+         with `cellix todo add \"what\"`, which prints its number, say what done looks like with \
+         `cellix todo describe N \"…\"`, and pin it to this harness with \
+         `cellix harness pin N {revision}`; it then shows in Manage harness for the person to \
+         assign. Don't hold back work they asked you for until a to-do is assigned.\n\n"
+    )
+}
+
+/// How work reaches a role other than the lead: from the lead or the person by message, or
+/// assigned to it in the harness.
+const ROLE_WORDS: &str = "How work reaches you: the lead sends it to you here, as a message \
+    from Cellix (`<cellix from=\"NAME\">`), the person types it to you, or a to-do is assigned \
+    to you in the harness and Cellix tells you here. Start on any of them at once, within your \
+    role. Answer whoever sent a message with `cellix agent send NAME \"your result, or the file \
+    it's in\"`. When there's nothing for you, say so in one line and wait: the lead or the \
+    person tells you here. Don't wait for an assigned to-do.\n\n";
+
+/// What another role's text said before: wait to be assigned work, and take no other.
+const WAITED: &str = "When the inbox has nothing for you, say so in one line and wait: Cellix \
+    tells you here when work is assigned to you. Take no work that isn't assigned to you.";
+
+/// A harness role's words as a session is started with them: a role file approval wrote
+/// before work started from the person's prompt has its old words about waiting for assigned
+/// work put right, and one the person changed is told how work starts now, after its own
+/// words. A file is never written over; only what the session is told changes.
+pub fn prompt_first(text: &str, is_lead: bool, revision: &str) -> String {
+    if text.contains(PROMPT_FIRST) {
+        return text.to_string();
+    }
+    let (old, new) = if is_lead {
+        (pinned_and_waited(revision), lead_words(revision))
+    } else {
+        (WAITED.to_string(), ROLE_WORDS.to_string())
+    };
+    if text.contains(&old) {
+        return text.replace(&old, new.trim_end());
+    }
+    format!(
+        "{}\n\n{}This replaces anything above that says to wait for assigned work or to take \
+         only work assigned to you.",
+        text.trim_end(),
+        new
+    )
+}
+
+/// What the lead's text said before it took work from the person: found work, pinned it and
+/// waited for it to be assigned (8 to 13 December 2026).
+fn pinned_and_waited(revision: &str) -> String {
     format!(
         "When the inbox has nothing for you, find the next work rather than wait. Read the \
          project's plans and progress notes, its open to-dos (`cellix todo list`) and the \
@@ -218,13 +284,13 @@ fn find_work(revision: &str) -> String {
          `cellix harness pin N {revision}`; pin an open to-do that is already there as it is. \
          Then say in a few lines what you pinned and why, and wait: the person gives pinned \
          work out from Manage harness, and it comes to your inbox. Take no work that isn't \
-         assigned to you.\n"
+         assigned to you."
     )
 }
 
 /// What the lead is told as its session opens: its role file's words, the person's where
-/// they changed it, and to look at its inbox now. One written before leads found their own
-/// work is told that too.
+/// they changed it, put right where approval wrote them before work started from a prompt,
+/// then to start on what's assigned, and with nothing assigned to ask the person what to do.
 pub fn first_turn(root: &Path, revision: &str) -> io::Result<String> {
     let history = History::read(root)?;
     let approved = history.revision(revision)?;
@@ -248,28 +314,15 @@ pub fn first_turn(root: &Path, revision: &str) -> io::Result<String> {
     let path = roles::project_folder(root).join(format!("{stem}.md"));
     let text = std::fs::read_to_string(&path).unwrap_or(written);
     let role = roles::Role::parse(&stem, &text, roles::Source::Project);
-    let mut out = role.prompt.trim().to_string();
-    if !out.contains("find the next work") {
-        out.push_str("\n\n");
-        out.push_str(&find_work(revision));
-    }
-    // A lead sent a review to the reviewer's session by message, which refused it as not
-    // assigned, then asked the person to let it start a helper of its own instead (13 December
-    // 2026): a stage of another role's goes there through the harness.
-    let separate = (approved.proposal.strategy.workflow.iter())
-        .flat_map(|w| &w.roles)
-        .any(|r| r.execution == Execution::SeparateSession);
-    if separate {
-        out.push_str(
-            "\nA stage of another role's, such as a review, reaches that role's session through \
-             the harness, never by message: finish your part with `cellix harness native \
-             finish`, and say the next stage is ready for the person to assign in Manage \
-             harness; Cellix then tells you here to hand it on. A role's session takes only \
-             work assigned to it, so don't send it work yourself or start helpers to do a \
-             harness stage.\n",
-        );
-    }
-    out.push_str("\nStart now: run `cellix harness native inbox`.");
+    // Its words, put right where approval wrote them before work started from the person: a
+    // lead told to wait for pinned work to be assigned sat waiting (13 December 2026).
+    let mut out = prompt_first(role.prompt.trim(), true, revision);
+    out.push_str(
+        "\n\nStart now: run `cellix harness native inbox` and start on what's assigned to you \
+         there. With nothing there, say in two or three lines where the project stands and what \
+         you'd do first, and ask the person what to work on: they can tell you here, or assign \
+         you a to-do in Manage harness.",
+    );
     Ok(out)
 }
 
@@ -319,13 +372,33 @@ mod tests {
             "{reviewer}"
         );
         assert!(!reviewer.contains("delegate"), "{reviewer}");
-        // With nothing in its inbox, the lead finds the next work and pins it for the person
-        // to give out; the reviewer waits to be told.
-        assert!(lead.contains("find the next work"), "{lead}");
-        assert!(lead.contains("`cellix harness pin N abc123`"), "{lead}");
+        // Work starts two ways, both at once: the person types it to the lead, which needs no
+        // to-do and is handed on to the other roles by message, or assigns a to-do. To-dos are
+        // optional tracking; nobody waits for one.
+        for words in [
+            "they type to you here what to do, or they assign you a to-do in Manage harness",
+            "Start on either at once",
+            "Don't wait for an assigned to-do",
+            "`cellix agent send NAME",
+            "To-dos are optional",
+            "`cellix harness pin N abc123`",
+            "a to-do is assigned to you, start on it at once",
+        ] {
+            assert!(lead.contains(words), "{words:?} missing:\n{lead}");
+        }
+        assert!(!lead.contains("Take no work that isn't assigned"), "{lead}");
         assert!(!reviewer.contains("harness pin"), "{reviewer}");
+        for words in [
+            "the lead sends it to you here",
+            "the person types it to you",
+            "a to-do is assigned to you in the harness",
+            "Start on any of them at once",
+            "Don't wait for an assigned to-do",
+        ] {
+            assert!(reviewer.contains(words), "{words:?} missing:\n{reviewer}");
+        }
         assert!(
-            reviewer.contains("Cellix tells you here when work is assigned to you"),
+            !reviewer.contains("Take no work that isn't assigned"),
             "{reviewer}"
         );
         assert!(
@@ -347,5 +420,41 @@ mod tests {
                 .1
                 .starts_with("---\ndescription: leads the approved harness\n")
         );
+    }
+
+    /// A role file approval wrote before work started from a prompt keeps its file, but a
+    /// session started with it is told the new words in place of the old: the lead's "pin and
+    /// wait", another role's "take no work that isn't assigned to you". One the person changed
+    /// is told how work starts after its own words, and one already new is left alone.
+    #[test]
+    fn a_role_written_before_is_told_how_work_starts_now() {
+        let old_lead = format!(
+            "You are the project lead.\n\nTo take the work assigned to you:\n\n1. Run inbox.\n\n{}\n",
+            pinned_and_waited("abc123")
+        );
+        let told = prompt_first(&old_lead, true, "abc123");
+        assert!(told.starts_with("You are the project lead."), "{told}");
+        assert!(
+            told.contains(&lead_words("abc123").trim_end()[..80]),
+            "{told}"
+        );
+        assert!(!told.contains("Take no work that isn't assigned"), "{told}");
+        assert!(
+            !told.contains("This replaces"),
+            "put right in place: {told}"
+        );
+        let old_role = format!("You are the reviewer role.\n\n{WAITED}\n");
+        let told = prompt_first(&old_role, false, "abc123");
+        assert!(told.contains("the lead sends it to you here"), "{told}");
+        assert!(!told.contains("Take no work that isn't assigned"), "{told}");
+        // The person's own words stay, with how work starts after them.
+        let theirs = "You lead. Only take assigned work.";
+        let told = prompt_first(theirs, true, "abc123");
+        assert!(told.starts_with(theirs), "{told}");
+        assert!(told.contains("they type to you here what to do"), "{told}");
+        assert!(told.ends_with("only work assigned to you."), "{told}");
+        // New words are told as they are.
+        let new = text(None, &[], "abc123", None, true);
+        assert_eq!(prompt_first(&new, true, "abc123"), new);
     }
 }

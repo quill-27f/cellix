@@ -2821,12 +2821,13 @@ def approved_brief_scene(scratch, brief):
     state = json.loads(subprocess.check_output([*cli, "revisions"], cwd=root, env=env))
     confirm(["transfer", "0", state["head"], "warehouse-takeover", "codex",
              "Continue invoice validation"], "confirm")
-    # Manage harness with nothing pinned yet: To assign says the lead finds the next work.
+    # Manage harness with nothing pinned yet: Team says to tell the lead what to do once it's
+    # open, and To assign that pinned to-dos show there to assign.
     manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
-    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "Open the lead above"]],
-          cwd=root, size="150x44", expect="Open the lead above")
-    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "Open the lead above"]],
-          cwd=root, size="72x44", expect="Open the lead above")
+    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "None pinned yet"]],
+          cwd=root, size="150x44", expect="None pinned yet")
+    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "None pinned yet"]],
+          cwd=root, size="72x44", expect="None pinned yet")
     # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
     # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
     with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:
@@ -2874,13 +2875,20 @@ def approved_brief_scene(scratch, brief):
           expect="Give “Reconcile")
     # Its button pressed: the to-do goes to the lead's stand-in, the question goes, and what it
     # came to is said under To assign, where it was pressed. The scenes after this one don't
-    # need the to-do.
+    # need the to-do. Its stand-in stays a minute, then ends; it only sleeps, so the answer to
+    # telling it to start (said under To assign) may come after the picture.
+    told = f"{scratch}/assign-told-bin"
+    os.makedirs(told, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{told}/{program}", "w") as f:
+            f.write("#!/bin/sh\nexec sleep 60\n")
+        os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
           [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
            ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
            ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
            ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
-          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
     # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
     # doesn't start, and Team says so under its button with what to do; the Tester, ticked

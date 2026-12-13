@@ -196,6 +196,8 @@ pub struct Manage {
     pub suggestions: Vec<String>,
     /// Work pinned to this revision that can be given out now.
     pub work: Vec<Work>,
+    /// Work given out and not reported yet, by its to-do's number ("#2").
+    pub out: Vec<String>,
 }
 
 /// A to-do pinned to the approved harness that nobody has, and the stage it's at, as
@@ -261,11 +263,14 @@ pub enum Ask {
     StartOver,
     /// Take the harness off and work without one.
     Remove,
-    /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names.
+    /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names, and
+    /// the tabs as the person knows them ("the Project lead tab"), to say: a broker's name,
+    /// `harness-lead-ed7a41364c1b`, told them nothing (13 December 2026).
     Assign {
-        work: Work,
+        work: Box<Work>,
         leader: String,
         worker: String,
+        tabs: (String, String),
     },
 }
 
@@ -378,6 +383,8 @@ pub struct Page {
     /// the page's top, a refusal went unseen and Assign read as doing nothing (the person, 13
     /// December 2026).
     pub work_note: Option<(String, bool)>,
+    /// Whether Team's last start of the lead failed, for the state to say so.
+    pub lead_failed: bool,
     /// The lead told of work given out, and its answer to come.
     pub telling: Option<(String, std::sync::mpsc::Receiver<String>)>,
     /// Manage harness's view of the approved harness.
@@ -424,6 +431,7 @@ impl Page {
             team_note: None,
             work_note: None,
             telling: None,
+            lead_failed: false,
             manage_read: None,
             manage: None,
             ask: None,
@@ -2096,6 +2104,14 @@ fn reason(pen: &mut Pen, page: &Page, key: &str, (x, r): (u16, u16), right: u16)
 /// What a guess is said in: the board's peach, the colour of what wants a look, in either
 /// theme. The dark theme's attention is the red of a block, which beside an agent's
 /// suggestion read as an error (the ui-expert's review, 279).
+/// `words` to start a sentence: its first letter a capital ("The Project lead tab").
+pub fn sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 pub fn guess_colour(theme: &Theme) -> Rgb {
     if theme.is_light() {
         theme.attention
@@ -2481,10 +2497,29 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let second = pen.second();
     let green = pen.theme.git_added;
     let held = guess_colour(pen.theme);
-    let (state, state_fg) = if m.paused.is_some() {
-        ("Paused", held)
+    // From the sessions, not the record alone: "Running" in green with no lead open, or after
+    // the lead didn't start, said work was going on when nothing was (13 December 2026).
+    let lead_open = page.team.iter().find(|r| r.lead).is_none_or(|r| r.running);
+    let (state, state_words, state_fg) = if m.paused.is_some() {
+        ("Paused", "Paused by you".to_string(), held)
+    } else if !lead_open && page.lead_start.is_some() {
+        ("Starting", "Starting the lead…".to_string(), quiet)
+    } else if !lead_open && page.lead_failed {
+        (
+            "Lead failed",
+            "Lead failed to start".to_string(),
+            pen.theme.error,
+        )
+    } else if !m.out.is_empty() {
+        ("Working", format!("Working on {}", m.out.join(", ")), green)
+    } else if !lead_open {
+        (
+            "Not started",
+            "Not started: open the lead".to_string(),
+            quiet,
+        )
     } else {
-        ("Running", green)
+        ("Running", "Running".to_string(), green)
     };
     let heading = pen.theme.heading;
     let tag_room = state.chars().count() as u16 + 4;
@@ -2531,11 +2566,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let (ink, cell) = pen.say(
         (f32::from(value), value),
         at,
-        if m.paused.is_some() {
-            "Paused by you"
-        } else {
-            "Running"
-        },
+        &state_words,
         (state_fg, false, 100),
         stop,
     );
@@ -2914,10 +2945,18 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
         }
         None => right,
     };
-    let words = if button.is_some() {
-        "Opens the ticked roles in tabs."
-    } else {
-        "Tick a role to open it."
+    // Where work starts once the team is open: typed to the lead, or a to-do assigned below.
+    // The lead waited for an assigned to-do when nothing said it could be told what to do (the
+    // person, 13 December 2026).
+    let lead = page.team.iter().find(|role| role.lead);
+    let words = match (button.is_some(), lead) {
+        (true, Some(lead)) if lead.running => "Tell the lead what to do in its tab.",
+        (false, Some(lead)) if lead.running => {
+            "Tell the lead what to do in its tab, or assign a to-do below."
+        }
+        (true, Some(lead)) if lead.ticked => "Opens the lead first.",
+        (true, _) => "Opens the ticked roles in tabs.",
+        (false, _) => "Tick a role to open it.",
     };
     let mut rows = pen.para((x, r), words, (quiet, NOTE), stop);
     // What the last press came to, where it was pressed: the note at the page's top is out
@@ -2935,8 +2974,9 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
 }
 
 /// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
-/// and who takes it, with a button to give it out. With none, and none out, where the next
-/// work comes from: the lead finds it. Nothing while work is out. Gives the row after it.
+/// and who takes it, with a button to give it out. With none, and none out, that pinned
+/// to-dos show here, the lead's or the person's. Nothing while work is out, but what the last
+/// press came to. Gives the row after it.
 fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     if m.work.is_empty() {
         // What the last press came to stays where it was pressed, the work it gave out gone.
@@ -2950,11 +2990,8 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
         }
         pen.heading((x, r), "To assign", right);
         r += 1;
-        let lead = page.team.iter().find(|t| t.lead);
-        let words = match lead {
-            Some(lead) if lead.running => "The lead pins work here; you assign it.",
-            _ => "Open the lead above; it pins work here.",
-        };
+        // Optional: work typed to the lead needs no to-do, so nothing here is waited on.
+        let words = "None pinned yet. You or the lead pin to-dos to assign here.";
         let quiet = pen.quiet();
         let rows = pen.para((x, r), words, (quiet, NOTE), right);
         return r + rows + 1;
@@ -3083,34 +3120,35 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             work,
             leader,
             worker,
+            tabs: (lead_tab, work_tab),
         } => {
-            let to = match &work.role {
-                Some(role) if worker != leader => {
-                    format!("{} in {worker}", crate::roles::title(role))
-                }
-                _ => format!("the lead, {leader}"),
-            };
             let stage = work
                 .stage
                 .as_ref()
                 .map_or_else(String::new, |s| format!("Stage {s}. "));
             let can = if work.delegate {
-                format!(" You confirm {leader} can start its own helpers.")
+                format!(" You confirm {lead_tab} can start its own helpers.")
             } else if work.capabilities.is_empty() {
                 String::new()
             } else {
                 format!(
-                    " You confirm {worker} can supply {}.",
+                    " You confirm {work_tab} can supply {}.",
                     work.capabilities.join(", ")
                 )
             };
             let hands = if worker == leader {
-                format!("{leader} takes it from its harness inbox.")
+                format!(
+                    "{} takes it from its harness inbox and is told to start.",
+                    sentence(lead_tab)
+                )
             } else {
-                format!("{leader} hands it on and {worker} takes it from its inbox.")
+                format!(
+                    "{} hands it on and {work_tab} takes it from its inbox.",
+                    sentence(lead_tab)
+                )
             };
             (
-                format!("Give “{}” to {to}?", work.title),
+                format!("Give “{}” to {work_tab}?", work.title),
                 format!("{stage}{hands}{can}"),
                 "Assign",
                 "",

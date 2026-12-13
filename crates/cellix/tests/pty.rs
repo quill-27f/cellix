@@ -8127,9 +8127,15 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
         turn.starts_with("You are the project lead") && turn.contains(args[3]),
         "{turn}"
     );
-    assert!(turn.contains("find the next work"), "{turn}");
+    // Work starts two ways, both at once: typed to it, or a to-do assigned (13 December 2026:
+    // the lead pinned work and waited for it to be assigned).
     assert!(
-        turn.ends_with("Start now: run `cellix harness native inbox`."),
+        turn.contains("they type to you here what to do, or they assign you a to-do"),
+        "{turn}"
+    );
+    assert!(!turn.contains("Take no work that isn't assigned"), "{turn}");
+    assert!(
+        turn.ends_with("they can tell you here, or assign you a to-do in Manage harness."),
         "{turn}"
     );
     // Its role, never the work: that comes through its inbox.
@@ -8873,7 +8879,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     click_on(&mut screen, "[Open 1 session]");
     screen.wait_for("running in Claude Code");
     click_on(&mut screen, "[Assign…]");
-    screen.wait_for("Give “Calibrate the scale” to the lead");
+    screen.wait_for("Give “Calibrate the scale” to the Tester tab");
     click_on(&mut screen, "[Assign]");
     screen.wait_for("Gave “Calibrate the scale”");
     let shown = json(&["native", "show", &task]);
@@ -8899,6 +8905,8 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     // And the page says it was told, under To assign: a tell that never reached the tab was
     // dropped unseen, and the work sat in the inbox (13 December 2026).
     screen.wait_for("Told");
+    // And the state says what is being worked on, from the work given out.
+    screen.wait_for("Working on #1");
     // A second to-do can't go out to the same session beside the first, which this harness
     // allows one at a time: said under To assign in plain words, naming what's out and what
     // to do instead (the scheduler's "native concurrency limit" at the page's top read as
@@ -8915,7 +8923,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     json(&["pin", &number, &revision]);
     screen.wait_for(&format!("#{number} Weigh the sample"));
     click_on(&mut screen, "[Assign…]");
-    screen.wait_for("Give “Weigh the sample” to the lead");
+    screen.wait_for("Give “Weigh the sample” to the Tester tab");
     click_on(&mut screen, "[Assign]");
     // Scrolled into view under the rows, in this short window too.
     screen.wait_for("Not assigned: #1 “Calibrate the scale” is out");

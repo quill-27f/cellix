@@ -10229,7 +10229,7 @@
   {
     "id": "harness-role-text",
     "milestone": 15,
-    "title": "A harness role names its stages, the revision and how to take assigned work, with no task text",
+    "title": "A harness role names its stages, the revision and both ways work reaches it, typed to it or assigned, with no task text",
     "test": "each_role_says_its_stages_and_how_to_take_work",
     "passes": true
   },
@@ -10579,7 +10579,7 @@
   {
     "id": "harness-lead-finds-work",
     "milestone": 15,
-    "title": "With nothing pinned, Manage harness's To assign says the lead finds the next work, and what the lead pins shows while the page is open",
+    "title": "With nothing pinned, Manage harness says where work starts: Team, to tell the lead what to do in its tab; To assign, that to-dos you or the lead pin show there to assign; what the lead pins shows while the page is open",
     "test": "manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned",
     "passes": true
   },
@@ -11071,6 +11071,34 @@
     "milestone": 15,
     "title": "Assign tells the lead's tab to start on the work now, and To assign says whether it was told; a second to-do the harness can't take beside the first is refused naming what's out",
     "test": "a_pinned_to_do_is_given_to_the_lead_from_manage_harness",
+    "passes": true
+  },
+  {
+    "id": "harness-starts-two-ways",
+    "milestone": 15,
+    "title": "Work in a harness starts two ways, both at once: typed to the lead, which needs no to-do and hands parts to the other roles by message, or a to-do assigned; the page and the lead's first turn say both, and roles Team opens take the lead's messages",
+    "test": "a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do",
+    "passes": true
+  },
+  {
+    "id": "harness-old-role-words",
+    "milestone": 15,
+    "title": "A role file approval wrote before work started from a prompt is told the new words in place of its pin-and-wait ones, one the person changed is told them after its own, and the file is never written over",
+    "test": "a_role_written_before_is_told_how_work_starts_now",
+    "passes": true
+  },
+  {
+    "id": "harness-state-from-sessions",
+    "milestone": 15,
+    "title": "Manage harness's State comes from the sessions: Not started with no lead open, Lead failed to start after a failed start, Working on #n with work out, never Running in green when nothing runs",
+    "test": "a_lead_that_does_not_start_leaves_the_other_roles_unopened",
+    "passes": true
+  },
+  {
+    "id": "assign-names-tabs",
+    "milestone": 15,
+    "title": "Assign's question and what it came to name the tab as the person knows it, the Project lead tab or a role's tab, never the broker's session name",
+    "test": "manage_harness_asks_who_takes_the_work_pinned_to_it",
     "passes": true
   }
 ]

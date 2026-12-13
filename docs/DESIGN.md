@@ -5198,9 +5198,10 @@ model pins and missing clients block opening. Cellix preserves native approval p
 and supplies the approved revision identifier to the native session. The SessionStart
 hook resolves that historical revision in the same workspace and counts its pinned
 work. A missing or malformed marker produces a context-unavailable notice. The session's
-first turn is its role (`roles::first_turn`), never a work package: work reaches it through
-its inbox. Until 8 December 2026 no prompt or model turn was submitted, which left the lead
-idle in a blank tab. The login observation does not measure credits,
+first turn is its role (`roles::first_turn`), never a work package: its work comes from
+what the person types to it next, or from its inbox where something was assigned. Until 8
+December 2026 no prompt or model turn was submitted, which left the lead idle in a blank
+tab. The login observation does not measure credits,
 remaining quota or provider overage settings. User-initiated turns follow native
 account and permission settings. See [Claude’s sign-in settings](https://code.claude.com/docs/en/settings-reference#forceloginmethod)
 and [Codex configuration](https://developers.openai.com/codex/config-reference/).
@@ -5261,7 +5262,11 @@ Brief, in the Agents tab and on the approved harness's read-only Review open **M
 harness**, a step of the Project setup page (`setup_page::Step::Manage`, read and recorded by
 `harness_revisions::manage`), in place of a terminal (decided 7 December 2026: the person
 pressed Manage harness on the page and landed in a prompt to type actions into). It shows
-whether work runs (or is paused, by whom and why), who leads and the first fallback lead,
+whether work runs (or is paused, by whom and why), taken from the sessions as well as the
+record (decided 13 December 2026: "Running" in green showed with no lead open and after the
+lead didn't start): "Not started: open the lead", "Starting the lead…", "Lead failed to
+start", "Working on #2" from the work given out and not reported, "Paused by you", and
+"Running" only with the lead open and nothing out. Then who leads and the first fallback lead,
 each agent the harness can use with its reported availability and the last reason given, and
 the approved revision's evaluation: reviews assigned, passed, with changes asked and waiting,
 pinned to-dos accepted, cost per accepted outcome, and the evaluation's suggestions.
@@ -5295,18 +5300,51 @@ recorded before anything that stops only this start (a model pin it can't check)
 opened by hand from the lead's role is given work all the same. A role already open says it's
 running instead (the lead by its `harness-lead-` tab or a tab opened from the lead's role in the
 Agents tab or the +, the others by the tabs Team opened, `Agents::team_tabs`),
-so a press never opens one twice, and Assign gives work to the lead's tab in that order. Opening sessions assigns nothing:
-work is still the person's to give out. But the lead finds it (asked for 8 December 2026: the
-team opened with nothing pinned, the reviewer said its inbox was empty, and the lead sat in a
-blank tab, which read as the harness not starting): the broker opens the lead with its role as
-its first turn (`roles::first_turn`: the role file's words, the person's if they changed it,
-and to look at its inbox now). A lead whose inbox is empty reads the plans, progress notes,
-open to-dos and contract, and pins one to three pieces of work with `cellix harness pin`, which
-To assign then lists for the person to give out. The other roles wait to be told.
+so a press never opens one twice, and Assign gives work to the lead's tab in that order. Opening sessions assigns nothing.
 
-**To assign** lists the to-dos pinned to the approved revision that nobody has (no binding,
+**Work starts two ways, both first-class** (decided 13 December 2026, replacing the 8 December
+design in which the lead pinned work and waited for the person to assign it: in adpilot the
+lead pinned #1 and #2, said "Assign #1 first … once one reaches my inbox, I'll start", and sat
+waiting, which the person read as the harness depending on tasks, against what they had asked
+for; in their words, "if I want a task to be covered I can assign it explicitly or I can prompt
+the lead to work on it"). Typed to the lead in its tab, the work starts with no to-do, and the
+lead hands parts to the other roles. Assigned from To assign, the session is told at once to
+start on it (see To assign below). Nothing waits on a to-do unless the person chose to assign
+one. For the prompt, the state of the art agrees: Claude Code's agent teams start from a natural-language
+prompt to the lead, which spawns teammates and writes the shared task list itself
+([agent teams](https://code.claude.com/docs/en/agent-teams)); Codex orchestrates subagents
+from the prompt with no board ([subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents));
+the Agents SDK's triage agent takes the user's message and hands off
+([handoffs](https://openai.github.io/openai-agents-python/handoffs/)); Magentic-One's
+orchestrator turns the user's task into its own ledger
+([Magentic-One](https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/magentic-one.html)).
+Task-first tools (Vibe Kanban, CrewAI's crews) are the minority, and session managers such as
+claude-squad have no lead at all. Cellix differs from the first group only in opening the
+roles itself, from Team, so the person sees and picks each one. The broker opens the lead with
+its role as its first turn (`roles::first_turn`: the role file's words, the person's if they
+changed it, then to start on what's in its inbox, and with nothing there to say where the
+project stands, what it would do first, and ask the person what to work on: typed to it, or
+assigned). Its role names both ways and says to start on either at once: work typed to it
+needs no to-do, and comes from what the person says or, left to it, from the plans, progress
+notes, open to-dos and contract; a to-do assigned to it, which Cellix tells it of, goes through
+its inbox. It gives the other roles their parts with `cellix agent send`, `wait` and `read`,
+the reviewer reviewing what it changes before it calls the work done; to-dos are optional,
+pinned with `cellix harness pin` for the person to follow and assign, and it never holds back
+work it was asked for until one is assigned. The other roles take work the lead sends them, the
+person types or the harness assigns, and answer whoever sent it (reversing 13 December's
+"through the harness, never by message", which the reviewer had used to refuse the lead's
+review). A role file approval wrote with the old words is never written over: what a session
+is told has them put right (`roles::prompt_first`, for the lead's first turn and Team's
+roles), and a file the person changed is told how work starts now after its own words. Team
+says both ways where work starts: with the lead open, "Tell the lead what to do in its tab, or
+assign it a to-do below"; before, that Open starts it first. Assigned work flows through the
+inbox, delegation and review stages as below.
+
+**To assign**, optional, lists the to-dos pinned to the approved revision that nobody has (no binding,
 or one let go), still as pinned and open, whose workflow stage, where one is linked, is ready
-(`manage::read`'s `work`). A to-do's owner doesn't keep it from the session it's given to
+(`manage::read`'s `work`), in the order they were made, each with its number as the lead
+names it ("#1"): the pins are kept by id, and on 13 December 2026 the top row was #2, which
+the person assigned believing it #1. A to-do's owner doesn't keep it from the session it's given to
 when it's still the owner it had when pinned (asked for 10 December 2026: the lead made its
 work with `cellix todo add`, which names its agent, "Claude Code", the owner, and Assign
 refused every one as having another owner): pinning gives it to the harness, whose bindings
@@ -5315,16 +5353,24 @@ whose owner changed after the pin has been taken since, and is refused naming wh
 **Assign…** asks in the foot, with no reason box (the scheduler keeps
 who and what, not why), who takes it: the recorded lead's live tab (a `harness-lead-` one
 first), and for a stage of its own the tab Team opened for that role, else one of the role's
-preferred agents, else any other agent not marked unavailable. A lead only preferred, never
+preferred agents, else any other agent not marked unavailable. The question and what it came
+to name each tab as the person knows it, "the Project lead tab" or a role's ("the Reviewer
+tab"), never the broker's `harness-lead-ed7a41364c1b`. A lead only preferred, never
 recorded, can't delegate (`leadership::permits_binding`), so the page says to open the lead
 first, which records it. The foot's button is the person's confirmation that
 `cellix harness native schedule` asks to be typed, the role's capabilities named in it: it reads
 both sessions from this window's tabs (`scheduler::Session::observed`) and records the binding
 ready to pull (`scheduler::prepare`, `schedule`), then types a note into the lead's tab, as
 `cellix agent send` would: the work is in its inbox, and where a session of its own takes it,
-to hand it on and tell that session with `cellix agent send`. With nothing to give out and
-nothing out, To assign says where the next work comes from: the lead pinning it, or, with the
-lead not open, to open it. The page reads the harness again every two seconds while it
+to hand it on and tell that session with `cellix agent send`, each to start on it now. That
+note waits up to ten minutes while the person types in the tab (it waited 120 s and was dropped
+unseen until 13 December 2026), and whether it reached the tab is said under To assign, with
+what to tell the lead where it didn't. What the press came to, given
+out or refused, is said under To assign's rows, where it was pressed, and the question goes;
+a refusal because the revision takes no more work at once names the work that's out and says
+to tell the lead in its tab instead (`manage::not_assigned`). With nothing pinned and nothing out, To
+assign says that the person or the lead pin to-dos there to assign: no longer that the lead
+pins work for the person to give out, which read as the harness waiting on to-dos. The page reads the harness again every two seconds while it
 asks nothing, so what the lead pins shows as it pins it. The Brief's **Schedule work** now pins its
 recommendations (`compass::request_recommendations`) and opens Manage harness on them, in
 place of a terminal tab of `cellix harness schedule-brief`, which stays for terminals.

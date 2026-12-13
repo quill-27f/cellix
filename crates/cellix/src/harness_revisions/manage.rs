@@ -103,7 +103,27 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         cost: evaluation.paid_cost_per_accepted_outcome,
         suggestions,
         work: work(root, &history, &id),
+        out: out(root, &history),
     })
+}
+
+/// The work given out and not reported yet, each by its to-do's number ("#2"), or its
+/// outcome where the to-do isn't in the list: what Manage harness says the lead is working on.
+fn out(root: &Path, history: &History) -> Vec<String> {
+    let log = super::work_log(root).ok();
+    (history.bindings.iter())
+        .filter(|(_, entries)| entries.last().is_some_and(|b| b.state.active()))
+        .map(|(task, _)| {
+            let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == *task);
+            match item {
+                Some(item) => format!("#{}", item.number),
+                None => history
+                    .pins
+                    .get(task)
+                    .map_or_else(|| task.clone(), |pin| format!("“{}”", pin.outcome)),
+            }
+        })
+        .collect()
 }
 
 /// The to-dos pinned to revision `head` that can be given out now: nobody has them (or the
@@ -161,8 +181,8 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
 pub fn assign(
     root: &Path,
     work: &Work,
-    leader: &crate::dock::Session,
-    worker: &crate::dock::Session,
+    (leader, worker): (&crate::dock::Session, &crate::dock::Session),
+    (lead_tab, work_tab): (&str, &str),
 ) -> Result<String, String> {
     use super::scheduler::{self, Constraints, Session};
     History::read(root)
@@ -184,19 +204,11 @@ pub fn assign(
     let grant = scheduler::prepare(root, &work.task, a.clone(), b.clone(), constraints)
         .map_err(|e| not_assigned(root, &e))?;
     scheduler::schedule(root, grant, a, b).map_err(|e| not_assigned(root, &e))?;
+    // The tabs as the person knows them, not the broker's names for them, in a short line.
     Ok(if leader.called() == worker.called() {
-        format!(
-            "Gave “{}” to {}: it's in its harness inbox.",
-            work.title,
-            leader.called().unwrap_or("the lead")
-        )
+        format!("Gave “{}” to {lead_tab}.", work.title)
     } else {
-        format!(
-            "Gave “{}” to {}: {} hands it on from its harness inbox.",
-            work.title,
-            worker.called().unwrap_or("the worker"),
-            leader.called().unwrap_or("the lead")
-        )
+        format!("Gave “{}” to {work_tab}, through {lead_tab}.", work.title)
     })
 }
 
