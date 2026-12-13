@@ -8457,3 +8457,14 @@ another. Numbers on the rows came with the first change. Test:
 `to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then`.
 Unverified: a real lead using `--after`. Not done: a way to say what work waits on
 from the page itself; it comes from the lead or the CLI.
+
+### 2026-12-13 · GUIDE: the harness in six steps first (to-do #75)
+
+From a new folder to the first work given out took about 12 presses and 13
+concepts, and the guide's harness section was mostly CLI with sequence and
+revision ids. It now opens with six steps on Cellix's own pages: open the folder,
+say what it's for, choose the team, review and approve, open the team, and start
+the work either way (tell the lead, or assign a to-do). The rest of the section
+is reference, the CLI included. Docs only: no feature or test. Not done: the
+reference below is still in its old order; moving the CLI parts after every
+screen's description is a larger rewrite.

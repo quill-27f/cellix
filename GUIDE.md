@@ -299,6 +299,33 @@ project's Brief, its recommendations go to your Claude Code and Codex sessions, 
 such as Claude Desktop, and an outcome is accepted only with its evidence. Nothing you already
 have is overwritten.
 
+### From a new folder to the first work, in six steps
+
+Everything here happens on Cellix's pages; nothing needs a terminal.
+
+1. **Open the folder.** In **New Workspace**, type the new folder's path and choose **Create it
+   and set up a project harness**. For a folder you already have, press **Set up a harness**
+   under HARNESS in the Agents tab.
+2. **Say what it's for.** **Project setup** opens. On an existing project, **Scan with an
+   agent** has the Harness Architect read it and propose a harness with its reasons; or
+   **Answer the questions**: what the project should deliver, the kinds of work, and what
+   counts as done.
+3. **Choose the team.** Pick who leads (Claude Code or Codex) and how the agents work: a single
+   lead, or a lead with a separate reviewer.
+4. **Review and approve.** The Review shows the harness in plain words. Change any part in
+   place, then press **Approve**. With **Start the lead** on, the lead opens at once.
+5. **Open the team.** **Manage harness** (on the Brief, in the Agents tab, or **Harness: Manage
+   project** in the palette) lists the roles under **Team**, each with the agent it opens in.
+   **Open N sessions** starts the lead first, then the others once it has. **State** says
+   whether anything runs: "Not started: open the lead" until it does.
+6. **Start the work, either way.** Tell the lead what to do in its tab, as you would one agent;
+   it needs no to-do, and hands the reviewer and the other roles their parts. Or assign a
+   to-do: those you or the lead pin show under **To assign** by number; **Assign…** gives one
+   to a tab and tells it to start. State then says "Working on #1".
+
+The rest of this section is reference: what each screen does in full, and the `cellix harness`
+commands that do the same over SSH or in a script.
+
 In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
 For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
 **Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
