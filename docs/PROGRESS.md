@@ -8037,3 +8037,11 @@ verified two live folders, picker cancellation, duplicate selection, shell
 exit, dock location and resize, and reattachment while the second editor
 responded. The helper uses guest Python 3. Next, check a real Vitrine Linux
 guest with SSH disabled, including suspend and resume.
+## 2026-12-13 · Gap above the Cellix client in Desktop
+
+A local Cellix workspace's top row touched the bottom line of Desktop's top bar. Desktop now
+leaves 8 px above the client's grid (`client_area`), filled with the grid's own first-cell
+background so light, dark and custom themes blend. Rows, pixel size and mouse mapping all use
+the shrunk rect. Looked at the dark `cellix` and light `exit` scenes. Left, right and bottom
+edges unchanged. Unverified: custom themes by eye. Desktop's clippy has two older
+`chunks_exact` lints unrelated to this.

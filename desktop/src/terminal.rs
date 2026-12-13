@@ -1087,10 +1087,14 @@ impl Terminal {
         let (font, cell) = workspace_metrics(ui, font_size);
         let size = ui.available_size();
         let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        let rect = if (self.client && self.recovery.state() != State::Console)
-            || size.x < 80.
-            || size.y < 48.
-        {
+        let rect = if self.client && self.recovery.state() != State::Console {
+            // Cellix's own top row would touch Desktop's bar; a real terminal's
+            // window padding gives this gap, so Desktop does too, in the colour
+            // Cellix paints in the grid's first cell.
+            let gap = client_area(outer);
+            ui.painter().rect_filled(outer, 0., self.edge_colour());
+            gap
+        } else if size.x < 80. || size.y < 48. {
             outer
         } else {
             ui.painter()
@@ -1528,6 +1532,31 @@ fn key_bytes(key: Key, m: Modifiers, application: bool) -> Option<Vec<u8>> {
     Some(code.as_bytes().to_vec())
 }
 
+/// Space above a Cellix client's grid, so it clears the bar over it.
+const CLIENT_GAP: f32 = 8.;
+
+fn client_area(outer: Rect) -> Rect {
+    let mut r = outer;
+    r.min.y = (outer.min.y + CLIENT_GAP).min(outer.max.y);
+    r
+}
+
+impl Terminal {
+    /// The background Cellix paints at the grid's top-left, so the gap blends in
+    /// on every theme.
+    fn edge_colour(&self) -> Color32 {
+        let cell = &self.screen.grid()[alacritty_terminal::index::Point::new(
+            alacritty_terminal::index::Line(0),
+            alacritty_terminal::index::Column(0),
+        )];
+        let mut bg = color(cell.bg, self.light);
+        if cell.flags.contains(Flags::INVERSE) {
+            bg = color(cell.fg, self.light);
+        }
+        bg
+    }
+}
+
 fn color(c: Color, light: bool) -> Color32 {
     match c {
         Color::Spec(rgb) => Color32::from_rgb(rgb.r, rgb.g, rgb.b),
@@ -1620,6 +1649,18 @@ mod tests {
         t.search(true);
         assert!(!t.found);
     }
+}
+
+#[test]
+fn client_grid_starts_below_the_bar_and_row_zero_is_still_row_zero() {
+    let outer = Rect::from_min_size(pos2(0., 40.), vec2(800., 500.));
+    let area = client_area(outer);
+    assert!(area.min.y - outer.min.y >= 8.);
+    assert_eq!(area.max, outer.max);
+    // The input mapping takes the same rect: a click on the first row lands on row 0.
+    let cell = vec2(8., 18.);
+    let row = ((area.min.y + 2. - area.top()) / cell.y) as usize;
+    assert_eq!(row, 0);
 }
 
 #[test]
