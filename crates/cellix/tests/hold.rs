@@ -584,9 +584,15 @@ fn job_loaded(label: &str) -> bool {
 /// started Cellix: here the test, standing in for the terminal. Stopping it takes the job
 /// away, so none is left behind. With `CELLIX_APART=session`, as before, the program shares
 /// the test's job.
-#[cfg(target_os = "macos")]
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "launchd jobs are macOS's")]
 fn a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away() {
+    #[cfg(target_os = "macos")]
+    a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away_on_macos();
+}
+
+#[cfg(target_os = "macos")]
+fn a_held_program_runs_in_a_launchd_job_of_its_own_and_stopping_takes_it_away_on_macos() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("held");
     let held = start(&folder, &job("Own", "echo up; sleep 600", dir.path()));

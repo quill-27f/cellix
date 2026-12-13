@@ -2409,8 +2409,14 @@ fn the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches() {
 /// window (here the test, standing in for the terminal app, whose quit takes every process in
 /// its job, setsid or not), and takes its job away as it ends.
 #[test]
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), ignore = "launchd jobs are macOS's")]
 fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_ends() {
+    #[cfg(target_os = "macos")]
+    the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_ends_on_macos();
+}
+
+#[cfg(target_os = "macos")]
+fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_ends_on_macos() {
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let socket = cellix_agent::socket_path(&root);
