@@ -2120,6 +2120,9 @@ pub struct App {
     /// Claude Code's own folder, where it says what each of its processes holds. None in
     /// tests unless one gives a folder of its own, so none reads the person's.
     pub(crate) claude_home: Option<PathBuf>,
+    /// Codex's own folder, where it keeps its conversations, to find the one a stopped Codex
+    /// tab held when its hooks never said. None in tests unless one gives its own.
+    pub(crate) codex_home: Option<PathBuf>,
     /// Each transcript page made, by its file: the transcript it shows, and how long that was
     /// when the page was last written.
     transcript_pages: crate::transcript::Sources,
@@ -2321,6 +2324,7 @@ impl App {
             metering: Arc::default(),
             claude_sessions: Arc::default(),
             claude_home: crate::transcript::claude_home().filter(|_| !cfg!(test)),
+            codex_home: crate::transcript::codex_home().filter(|_| !cfg!(test)),
             transcript_pages: HashMap::new(),
             all_turns: None,
             source_search: None,
@@ -13188,6 +13192,48 @@ impl App {
         format!("{keep}; Stop and Quit stops {them} now, and keeps {whose} to resume next time.")
     }
 
+    /// Finds the conversation each stopped Codex tab held, where its hooks never said, as
+    /// when Cellix's Codex plugin isn't installed: Codex's latest of its own here, written to
+    /// while the tab ran and begun before it stopped, one each, oldest tab first. Kept beside
+    /// the tab's record, so Resume picks it up (`codex resume <id>`) rather than leaving Start
+    /// Again, which began a blank Codex while the conversation went on out of sight.
+    fn find_codex_conversations(&self, stopped: &mut [crate::hold::Stopped]) {
+        let Some(home) = &self.codex_home else {
+            return;
+        };
+        let codex = |record: &crate::hold::Stopped| {
+            crate::agents::program_of(&record.job.name) == Some("codex")
+                || record
+                    .job
+                    .member
+                    .as_ref()
+                    .is_some_and(|m| m.kind == "codex")
+        };
+        let mut taken: Vec<String> = (stopped.iter())
+            .filter_map(|record| Some(record.agent.as_ref()?.session.clone()))
+            .collect();
+        for record in stopped.iter_mut() {
+            if record.agent.is_some() || !codex(record) {
+                continue;
+            }
+            let found = crate::transcript::codex_conversations(
+                home,
+                &record.job.folder,
+                record.started,
+                record.ended,
+            );
+            let Some((id, rollout)) = found.into_iter().find(|(id, _)| !taken.contains(id)) else {
+                continue;
+            };
+            taken.push(id.clone());
+            record.remember_agent(cellix_agent::hook::Resumable {
+                agent: "Codex".to_string(),
+                session: id,
+                transcript: rollout.display().to_string(),
+            });
+        }
+    }
+
     /// Picks up what the last Cellix here left running, in tabs of the side pane.
     pub fn rejoin_sessions(&mut self) {
         let folder = crate::hold::folder_of(self.workspace.root());
@@ -13209,7 +13255,8 @@ impl App {
             }
         }
         // What stopped without finishing comes back as it was left, to resume or close.
-        let stopped = crate::hold::stopped(&folder);
+        let mut stopped = crate::hold::stopped(&folder);
+        self.find_codex_conversations(&mut stopped);
         let first_stopped = self.dock.sessions.len();
         for record in stopped {
             let size = self.session_size().unwrap_or((80, 24));
@@ -34356,6 +34403,110 @@ mod tests {
         shows(&mut app, "started with resume abc-123");
         assert!(!notes.exists(), "the record goes once it's resumed");
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A Codex conversation as Codex keeps it under `home`: its first line says whose it is,
+    /// in which folder, and whether it's the person's or one of Codex's helpers', and the
+    /// file was last written `ago` before now.
+    #[cfg(unix)]
+    fn codex_rollout(home: &Path, id: &str, cwd: &Path, source: &str, ago: u64) {
+        let day = home.join("sessions/2026/12/13");
+        fs::create_dir_all(&day).unwrap();
+        let path = day.join(format!("rollout-2026-12-13T08-59-36-{id}.jsonl"));
+        let meta = serde_json::json!({
+            "timestamp": "2026-12-13T07:59:36.000Z",
+            "type": "session_meta",
+            "payload": {"id": id, "cwd": cwd, "originator": "codex-tui", "thread_source": source},
+        });
+        fs::write(&path, format!("{meta}\n")).unwrap();
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+        fs::File::options()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+
+    /// Codex's hooks only say which conversation it holds once Cellix's Codex plugin is
+    /// installed, and without it a Codex tab lost with its terminal could only be started
+    /// blank (13 December 2026: Ghostty was force-quit with Codex mid-turn, Desktop's Retry
+    /// found its tab stopped, and Start Again began an empty Codex while the conversation went
+    /// on in Codex's background server). Cellix now finds each stopped tab's conversation in
+    /// Codex's own: the person's latest in this folder written while the tab ran, never a
+    /// helper's thread, another folder's, or one untouched since before the tab started, and
+    /// never the same one twice. Resume starts `codex resume <id>`.
+    #[test]
+    #[cfg(unix)]
+    fn a_stopped_codex_whose_hooks_never_said_resumes_its_own_conversation() {
+        let (dir, mut app) = project();
+        let root = dir.path();
+        let first = left_stopped(root, "Codex", "Working on the refund route\r\n", None);
+        let second = first.with_file_name("2-5.json");
+        fs::copy(&first, &second).unwrap();
+        fs::write(second.with_extension("log"), "Reviewing the tests\r\n").unwrap();
+        // Started an hour and half an hour ago, the first one first.
+        let ago = |secs| std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        for (notes, started) in [(&first, 3600), (&second, 1800)] {
+            let file = fs::File::options().append(true).open(notes).unwrap();
+            file.set_modified(ago(started)).unwrap();
+        }
+        let home = tempfile::tempdir().unwrap();
+        codex_rollout(home.path(), "conv-older", root, "user", 600);
+        codex_rollout(home.path(), "conv-newer", root, "user", 60);
+        codex_rollout(home.path(), "helper", root, "subagent", 5);
+        codex_rollout(home.path(), "elsewhere", Path::new("/elsewhere"), "user", 5);
+        codex_rollout(home.path(), "stale", root, "user", 7200);
+        let fake = root.join("fake-agent");
+        fs::write(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        app.agent_program = Some(fake.display().to_string());
+        app.codex_home = Some(home.path().to_path_buf());
+        app.rejoin_sessions();
+
+        // Each is offered back to resume, where it said it couldn't be before.
+        assert_eq!(app.stopped_count(), 2);
+        let text = screen(&app).text();
+        assert!(text.contains("The conversation is saved"), "{text}");
+        assert!(text.contains("Resume All"), "{text}");
+        // What was found is kept with the record, as the hooks' word is.
+        let kept = |notes: &Path| -> String {
+            let word: cellix_agent::hook::Resumable =
+                serde_json::from_slice(&fs::read(notes.with_extension("agent")).unwrap()).unwrap();
+            word.session
+        };
+        let (one, two) = (kept(&first), kept(&second));
+        assert_ne!(one, two, "one conversation each");
+        for id in [&one, &two] {
+            assert!(["conv-older", "conv-newer"].contains(&id.as_str()), "{id}");
+        }
+
+        let (x, y) = find(&screen(&app), "[Resume All]");
+        app.handle(mouse(MouseKind::Left, x, y));
+        assert_eq!(app.stopped_count(), 0);
+        let started: Vec<String> = (0..2)
+            .map(|index| {
+                app.dock.active = Some(index);
+                let deadline = std::time::Instant::now() + BACKGROUND;
+                loop {
+                    app.poll();
+                    let text = screen(&app).text();
+                    if text.contains("started with") {
+                        return text;
+                    }
+                    assert!(std::time::Instant::now() < deadline, "{text}");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            })
+            .collect();
+        for id in ["conv-older", "conv-newer"] {
+            let resumed = format!("started with resume {id}");
+            assert!(started.iter().any(|t| t.contains(&resumed)), "{started:?}");
+        }
+        let _ = fs::remove_dir_all(crate::hold::folder_of(root));
     }
 
     /// Kiro CLI's chat is a command of its program, so its session's id goes after it:

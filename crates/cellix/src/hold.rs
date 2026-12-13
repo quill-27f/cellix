@@ -164,6 +164,8 @@ pub struct Stopped {
     pub agent: Option<cellix_agent::hook::Resumable>,
     /// When it last showed anything, which is about when it stopped.
     pub ended: Option<std::time::SystemTime>,
+    /// When its host started it.
+    pub started: Option<std::time::SystemTime>,
     /// Whether it was stopped by Stop and Quit, kept to be resumed, rather than by the machine
     /// or its host going.
     pub by_quit: bool,
@@ -181,6 +183,15 @@ impl Stopped {
     /// Whether the machine has started since it stopped, so the restart is what stopped it.
     pub fn by_restart(&self) -> bool {
         matches!((self.ended, booted_at()), (Some(ended), Some(booted)) if ended <= booted)
+    }
+
+    /// Keeps word of the agent's own session beside it, once Cellix has found which it was,
+    /// so it's offered to resume from here on as if the agent's hooks had said.
+    pub fn remember_agent(&mut self, word: cellix_agent::hook::Resumable) {
+        if let Ok(json) = serde_json::to_vec(&word) {
+            let _ = std::fs::write(self.notes.with_extension("agent"), json);
+        }
+        self.agent = Some(word);
     }
 
     /// Forgets it, once it has been resumed, started fresh or closed.

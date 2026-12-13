@@ -1353,6 +1353,93 @@ pub fn find(agent: &str, session: &str) -> Option<PathBuf> {
     }
 }
 
+/// Codex's own folder: `CODEX_HOME`, or `.codex` in the home folder.
+pub fn codex_home() -> Option<PathBuf> {
+    let var = |name: &str| {
+        let value = std::env::var_os(name).filter(|value| !value.is_empty());
+        value.map(PathBuf::from)
+    };
+    var("CODEX_HOME").or_else(|| Some(var("HOME").or_else(|| var("USERPROFILE"))?.join(".codex")))
+}
+
+/// How far a file's times may be from a session's and still count as within it.
+const CODEX_SLACK: std::time::Duration = std::time::Duration::from_secs(2);
+/// The most of a rollout's first line read: Codex puts its whole instructions in it.
+const CODEX_META: u64 = 4 << 20;
+
+/// The conversations Codex keeps under `home` that a Codex tab in `folder`, running from
+/// `started` until `ended`, could have held, newest written first, by id and rollout: its own
+/// top-level ones in that folder (not the threads its helpers and reviewers run) that existed
+/// before the tab stopped and were written to after it started. For a Codex tab whose hooks
+/// never said which conversation it held, as when Cellix's Codex plugin isn't installed: a
+/// tab lost with its terminal on 13 December 2026 could only be started blank, and its
+/// conversation went on unseen in Codex's background server.
+pub fn codex_conversations(
+    home: &Path,
+    folder: &Path,
+    started: Option<std::time::SystemTime>,
+    ended: Option<std::time::SystemTime>,
+) -> Vec<(String, PathBuf)> {
+    use std::io::BufRead;
+    let canonical = dunce::canonicalize(folder).ok();
+    let here = |cwd: &str| {
+        let cwd = Path::new(cwd);
+        cwd == folder || canonical.as_deref().is_some_and(|c| cwd == c)
+    };
+    let mut found = Vec::new();
+    walk(&home.join("sessions"), 4, &mut |path| {
+        let named = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !named.starts_with("rollout-") || !named.ends_with(".jsonl") {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        let Ok(written) = meta.modified() else {
+            return false;
+        };
+        if started.is_some_and(|started| written + CODEX_SLACK < started) {
+            return false;
+        }
+        // Begun after the tab stopped, it's another tab's.
+        if let (Some(ended), Ok(made)) = (ended, meta.created())
+            && made > ended + CODEX_SLACK
+        {
+            return false;
+        }
+        let Ok(file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut line = String::new();
+        if std::io::BufReader::new(file.take(CODEX_META))
+            .read_line(&mut line)
+            .is_err()
+        {
+            return false;
+        }
+        let Ok(first) = serde_json::from_str::<Value>(&line) else {
+            return false;
+        };
+        let payload = &first["payload"];
+        let own = match payload["thread_source"].as_str() {
+            Some(source) => source == "user",
+            // Before Codex said so, a helper's thread named its parent in its source.
+            None => !payload["source"].is_object(),
+        };
+        let id = payload["id"].as_str().or(payload["session_id"].as_str());
+        if first["type"] == "session_meta"
+            && own
+            && payload["cwd"].as_str().is_some_and(here)
+            && let Some(id) = id.filter(|id| !id.is_empty())
+        {
+            found.push((written, id.to_string(), path.to_path_buf()));
+        }
+        false
+    });
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
+    found.into_iter().map(|(_, id, path)| (id, path)).collect()
+}
+
 /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` in the home folder.
 pub fn claude_home() -> Option<PathBuf> {
     let var = |name: &str| {
@@ -2371,5 +2458,44 @@ pub mod tests {
         assert_eq!(tokens(41_002), "41k");
         assert_eq!(tokens(3_120_000), "3.1M");
         assert_eq!(tokens(1_000_000), "1M");
+    }
+
+    /// A Codex conversation begun after a stopped tab stopped is another tab's, however
+    /// recently it was written; one begun before is the tab's to resume. The folder is
+    /// matched as Codex wrote it or as the system names it.
+    #[test]
+    fn a_codex_conversation_begun_after_the_tab_stopped_is_not_its() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let day = home.path().join("sessions/2026/12/13");
+        std::fs::create_dir_all(&day).unwrap();
+        let cwd = dunce::canonicalize(project.path()).unwrap();
+        let meta = json_meta("conv-1", &cwd);
+        let rollout = day.join("rollout-2026-12-13T08-59-36-conv-1.jsonl");
+        std::fs::write(&rollout, meta).unwrap();
+        let now = std::time::SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let found = codex_conversations(home.path(), project.path(), Some(now - hour), Some(now));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "conv-1");
+        let earlier = Some(now - hour / 2);
+        let later = codex_conversations(home.path(), project.path(), Some(now - hour), earlier);
+        // Where the system keeps when a file was made.
+        if std::fs::metadata(&rollout)
+            .and_then(|m| m.created())
+            .is_ok()
+        {
+            assert!(later.is_empty(), "{later:?}");
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert!(codex_conversations(home.path(), elsewhere.path(), None, None).is_empty());
+    }
+
+    fn json_meta(id: &str, cwd: &Path) -> String {
+        let payload = serde_json::json!({"id": id, "cwd": cwd, "thread_source": "user"});
+        format!(
+            "{}\n",
+            serde_json::json!({"type": "session_meta", "payload": payload})
+        )
     }
 }

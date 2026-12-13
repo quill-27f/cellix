@@ -2856,6 +2856,12 @@ A host that dies without finishing, as when the machine restarts, leaves its job
 id; the next Cellix puts them aside and shows the tab as it was, with Resume (Claude Code's
 `--resume`, Codex's `resume`, and the others' as below), Start Fresh or Start Again, and Close, and with others stopped too,
 Resume All. It says "restarted" only when the machine booted after the log was last written.
+A Codex whose hooks never said its session (Cellix's Codex plugin not installed) is matched to
+Codex's own record of its conversations (`transcript::codex_conversations`): the person's latest
+in that folder, not a helper's thread, written to after the tab started and begun before it
+stopped, one per stopped tab. The match is kept beside the record as the hooks' word would be,
+so Resume starts `codex resume <id>` rather than a blank Codex. Two Codex tabs in one folder
+can still be matched the wrong way round; the plugin's word is exact.
 Stop and Quit keeps the same for each agent whose hooks left its session id, before it stops it
 (`hold::keep_to_resume`), marked as stopped by quitting: the next Cellix in that folder shows it
 "Stopped when you quit" with Resume, as after a restart. Keeping on working and being

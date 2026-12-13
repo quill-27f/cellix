@@ -241,6 +241,7 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
                 output,
                 agent,
                 ended,
+                started: when,
                 by_quit,
                 notes: path,
             },

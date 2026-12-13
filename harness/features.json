@@ -10946,5 +10946,19 @@
     "title": "Starter programs run only in empty groups and can be turned off",
     "test": "saved_layout_starts_only_empty_groups",
     "passes": true
+  },
+  {
+    "id": "codex-resume-without-hooks",
+    "milestone": 15,
+    "title": "A stopped Codex whose hooks never said its session resumes its own conversation",
+    "test": "a_stopped_codex_whose_hooks_never_said_resumes_its_own_conversation",
+    "passes": true
+  },
+  {
+    "id": "desktop-takes-over-terminal-codex",
+    "milestone": 15,
+    "title": "Desktop joins a terminal's running Codex, keeps it when the terminal ends, and resumes it after its host is lost",
+    "test": "desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_host_is_lost",
+    "passes": true
   }
 ]

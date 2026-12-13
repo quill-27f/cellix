@@ -9095,6 +9095,131 @@ fn desktop_takes_input_after_the_original_terminal_hangs_up() {
     desktop.wait_gone("Appearance");
 }
 
+/// The incident of 13 December 2026: Codex ran mid-turn in the side pane of a Cellix in
+/// Ghostty, the person opened the folder in Desktop, then Ghostty was force-quit, which took
+/// Codex's host with it. Desktop's Retry found the tab stopped and could only start a blank
+/// Codex, though the conversation went on in Codex's own server.
+///
+/// Here Desktop opens the folder while the terminal's Cellix still runs it, and joins the same
+/// Codex process, starting none of its own; the terminal's Cellix is then ended as a quitting
+/// terminal ends it, and that process runs on in Desktop. Its host is then killed outright, as
+/// the force quit killed it, and Desktop opened again offers the stopped tab back to resume:
+/// the stand-in never ran Cellix's hooks, as Codex without Cellix's plugin doesn't, and Cellix
+/// finds its conversation where Codex keeps it and starts `codex resume <id>`.
+#[test]
+#[cfg(unix)]
+fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_host_is_lost() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let codex_home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let pids = bin.path().join("pids");
+    let args = bin.path().join("args");
+    // Starts a conversation as Codex does, with no word to Cellix, and says its process.
+    let script = format!(
+        "#!/bin/sh\necho \"codex $*\" >> '{args}'\necho $$ >> '{pids}'\n\
+         if [ \"$1\" != resume ]; then\n\
+         day=\"$CODEX_HOME/sessions/2026/12/13\"; mkdir -p \"$day\"\n\
+         printf '{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"conv-pty\",\"cwd\":\"%s\",\
+         \"thread_source\":\"user\"}}}}\\n' \"$PWD\" > \"$day/rollout-2026-12-13T08-59-36-conv-pty.jsonl\"\n\
+         fi\necho \"stand-in codex $* pid $$\"\nexec sleep 600\n",
+        args = args.display(),
+        pids = pids.display()
+    );
+    let program = bin.path().join("codex");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
+    let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
+        .unwrap();
+    let path = std::path::PathBuf::from(path);
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::Builder::new()
+        .prefix("cxh")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("CODEX_HOME", codex_home.path()),
+        ("TMUX", Path::new("")),
+        ("PATH", path.as_path()),
+    ];
+    let started = || -> Vec<i32> {
+        let text = std::fs::read_to_string(&pids).unwrap_or_default();
+        text.lines()
+            .map(|line| line.trim().parse().unwrap())
+            .collect()
+    };
+    // SAFETY: a signal of 0 sends nothing; it only asks whether the process is there.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let press = |screen: &mut Screen, words: &str| {
+        let (x, y) = cell_of(screen, words).unwrap_or_else(|| panic!("no {words}"));
+        let x = x + 1;
+        screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    };
+
+    let mut terminal = Screen::start_with(&root, &["hello.txt"], &env);
+    terminal.wait_for("hello from a file");
+    terminal.send(b"\x1b[112;6u");
+    terminal.wait_for("Type to search");
+    terminal.send(b"Open Codex");
+    terminal.wait_for("Agent: Open Codex");
+    std::thread::sleep(Duration::from_millis(200));
+    terminal.send(b"\r");
+    terminal.wait_for("stand-in codex");
+    let codex = started()[0];
+
+    // Desktop opens the folder as it opens any, with the terminal's Cellix still on it.
+    let mut desktop = Screen::start_with(&root, &["--desktop", "light", "."], &env);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    desktop.wait_for(&format!("pid {codex}"));
+    assert_eq!(started(), [codex], "Desktop started a Codex of its own");
+
+    // The terminal's Cellix is ended; the Codex it showed runs on, in Desktop.
+    let pid = terminal.child.process_id().unwrap() as i32;
+    // SAFETY: kill only sends a signal to the child this test started.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    terminal.wait_exit();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(alive(codex), "Codex went with the terminal");
+    assert!(
+        desktop.child.try_wait().unwrap().is_none(),
+        "Desktop's Cellix ended"
+    );
+    desktop.wait_for(&format!("pid {codex}"));
+
+    // Its host is killed outright, and Codex with it.
+    let hosts = format!("session-host {}", cache.path().display());
+    let _ = std::process::Command::new("pkill")
+        .args(["-9", "-f", &hosts])
+        .status();
+    let deadline = Instant::now() + WAIT;
+    while alive(codex) {
+        assert!(Instant::now() < deadline, "Codex outlived its host");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    desktop.close();
+    let _ = desktop.wait_end();
+
+    // Desktop's Retry: Cellix opened again finds the tab stopped and resumes its conversation.
+    let mut retry = Screen::start_with(&root, &["--desktop", "light", "."], &env);
+    wait_written(&mut retry, b"777;cellix;1;ready;");
+    retry.wait_for("The conversation is saved");
+    press(&mut retry, "Resume");
+    retry.wait_for("stand-in codex resume conv-pty");
+    let said = std::fs::read_to_string(&args).unwrap();
+    assert_eq!(said.lines().last(), Some("codex resume conv-pty"), "{said}");
+
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    retry.close();
+    let _ = retry.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {

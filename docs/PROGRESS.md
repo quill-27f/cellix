@@ -8068,3 +8068,29 @@ the reader queue holds 1024 messages instead of 64. Test:
 `one_tick_takes_in_a_whole_frame_of_small_reads` counts ticks, not time.
 Unverified: a real hand drag in the packaged app, and GPU texture upload for
 tiles, which the headless runs skip.
+### 2026-12-13 · Resume a lost Codex on its own conversation
+
+Investigated a Codex lost while moving a Ghostty workspace into Desktop.
+Desktop had not ended it. The macOS log shows the Dock force-quitting
+Ghostty at 12:27:09. At that moment the Codex TUI, Codex's updater and
+the Cellix host all ended, and Codex's background server got a shutdown
+signal, though each ran in its own session. Desktop's window lost its
+broker and Retry found the tab stopped. Codex had no session id because
+Cellix's Codex plugin isn't installed, so Start Again ran a blank `codex`.
+Cellix now finds the conversation in Codex's own records: the person's
+latest in the folder, written while the tab ran and begun before it
+stopped, one per tab. Resume then runs `codex resume <id>`.
+
+The stuck "Reconnecting to server" was on Codex's side. Its server
+entered "graceful restart drain" on that signal and rejected new turns
+until the old turn finished. The new TUI reached it on the same socket,
+so Desktop's environment was not at fault. The second socket was the
+updater's, restarted after the old one was killed.
+
+A PTY test covers Desktop joining a terminal's Codex (same process),
+keeping it after the terminal ends, and resuming it after its host is
+killed. A probe app killed by SIGKILL, forceTerminate or launchctl
+bootout did not take its children down, so how a Dock force quit reaches
+detached processes is unverified, and nothing here stops it. Two Codex
+tabs in one folder can be matched the wrong way round. Next, decide
+whether hosts should start outside the terminal's process family.
