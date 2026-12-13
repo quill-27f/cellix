@@ -1010,7 +1010,7 @@ mod tests {
             "only what that turn changed:\n{text}"
         );
         assert!(
-            !text.contains("[Accept]"),
+            !text.contains("[Keep]"),
             "a past turn is only to read:\n{text}"
         );
 

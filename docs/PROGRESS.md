@@ -8304,3 +8304,13 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+## Review: Keep and Discard, with Undo (to-do #67)
+
+A working-tree hunk in Review says Keep (filled) and Discard (quiet), where Accept and Reject
+didn't say that Accept stages, nor let a rejected hunk back. Keep stages and says "Kept: staged
+for the next commit". Discard asks why, as Reject did, then leaves a one-row card over the
+cards, "Discarded “…” in <file>", with Undo; Undo or Ctrl+Z in Review writes the file back and
+takes the note for the agent away, only while the file is as the discard left it. An agent's
+proposed edit keeps Accept and Reject. Test `a_discarded_hunk_comes_back_with_undo`; scenes 13,
+35 and 36 wait for Discard. Unverified: the Undo row by eye in a real terminal. Next: #66.

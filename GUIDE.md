@@ -800,6 +800,7 @@ Getting Started, in the command palette or on the empty window, is a short guide
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
 - **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
+  **Keep** stages a hunk; **Discard** takes it out of the file, and **Undo** puts it back.
   Right-click a changed line to comment on it or to undo just that line.
 - **Comments** you write can be edited in place or deleted from their card.
 - **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and
@@ -1438,7 +1439,8 @@ header, tabs that don't fit fold into "N more" chips, and the page menu folds in
   needs you, and every worktree. Agents started without a plugin still show up, found by
   their working folder. Agents that are installed can be started from the list above the worktrees.
 - **Tests** an agent runs appear in review with their results.
-- **Staging**: Accept stages the hunk in git, and the Commit button commits what's staged.
+- **Staging**: Keep stages the hunk in git, and the Commit button commits what's staged. Discard
+  takes the hunk out of the file, and Undo over the changes, or Ctrl+Z, puts it back.
 
 The pane needs a terminal with Kitty graphics, such as Ghostty, Kitty or WezTerm, so it isn't
 available on Windows yet. Over SSH

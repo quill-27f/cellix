@@ -1506,7 +1506,7 @@ name too long for its room is cut in its middle, as the merge panel cuts a branc
 any after it. On cells a chip is its name on the wash. In paint the message runs to a column
 before the age's measured words; the age's count of cells left 72 px empty after it.
 
-Commits, stashes and Compare With use the diff view read-only: no Accept or Reject, a list of
+Commits, stashes and Compare With use the diff view read-only: no Keep or Discard, a list of
 what's in them, and a title naming both sides. A stash is named by its commit, never its
 place in the list, since every worktree shares one list and agents push and pop it.
 
@@ -2036,7 +2036,7 @@ ink for a while, each label had its own baseline, and a row's rode high whenever
 review); centred by a capital's top to a tail's foot, "Hg", every label without tails stood 2
 to 3 px high and segmented controls 3 px over their row's words (the release review of next). A
 button in a row of words, at the row's end or on its own, goes down with its words onto the
-row's baseline (`Grid::beside_words`), the box moving and not the words: Reject and Accept
+row's baseline (`Grid::beside_words`), the box moving and not the words: Discard and Keep
 on a hunk's heading, Keep and Dismiss on a suggestion's row, Ask Agent, Install. A button by
 itself is 38 px, one in a row 30 (32 nominal). A selection's buttons, the conflict header's,
 the pane's order, segmented controls and Check My Review stand by it too. A workspace's chip is three quarters of the bar's row, keeps 8 px from the
@@ -2423,6 +2423,16 @@ Git has two places. Source Control in the sidebar decides what goes in: a messag
 unstaged files, Commit, and Push or Pull, as in VS Code. Review reads what changed, hunk by hunk,
 and takes over the explorer's width unless Source Control is showing, in which case it stands
 beside the panel with no list of its own.
+
+A hunk of the working tree has Keep, filled, and Discard, quiet (the person's tour of 13
+December 2026: against the last commit Accept didn't say that it staged, and a rejected hunk
+couldn't be brought back). Keep stages the hunk and says so, and its heading then says Staged.
+Discard asks why, as Reject did, leaves the answer for the agent, and writes the file without
+the hunk; a one-row card over the cards then says "Discarded “…” in <file>" with Undo at its
+end, where a hunk's Keep stands, whatever file is shown, until it's undone or another discard
+takes its place. Undo, or Ctrl+Z while Review is in front, writes the file back and takes the
+note for the agent away, only while the file is still as the discard left it. An agent's
+proposed edit keeps Accept and Reject, which it shares with the proposal's own title.
 
 Cellix often lives in a pane beside an agent, so width decides the layout. Under 70
 columns the activity bar goes, the sidebar becomes a drawer over the code, splits collapse

@@ -27,6 +27,16 @@ pub const REVIEW_WITH: &str = "Review with…";
 /// What a suggestion under its line answers with.
 const KEEP: &str = "Keep";
 const DISMISS: &str = "Dismiss";
+/// A hunk's two buttons in the working tree: Keep stages it for the next commit, Discard puts
+/// the file back as it was there. Accept and Reject said neither, against the last commit
+/// (the person's tour of 13 December 2026), and stay for an agent's proposed edit, which is
+/// accepted or rejected as a whole as well.
+pub const KEEP_HUNK: &str = "Keep";
+pub const DISCARD_HUNK: &str = "Discard";
+const ACCEPT_HUNK: &str = "Accept";
+const REJECT_HUNK: &str = "Reject";
+/// What the row over the cards offers once a hunk is discarded.
+pub const UNDO_DISCARD: &str = "Undo";
 /// Between who suggests and what, in cells: about 13 px.
 const SUGGESTION_GAP: f32 = 1.5;
 const NUMBER_WIDTH: u16 = 5;
@@ -78,6 +88,8 @@ pub enum Hit {
     Close,
     /// Review with…, its menu dropping from the place given.
     ReviewWith((u16, u16)),
+    /// Puts back the hunk discarded last.
+    UndoDiscard,
     /// A suggestion's Keep or Dismiss, by its comment's id.
     KeepSuggestion(u32),
     DismissSuggestion(u32),
@@ -106,6 +118,19 @@ enum Stacked<'a> {
     Suggested(usize),
     /// After a file's last change, what's next: the next file, or that it's all been seen.
     End,
+    /// Over the cards: the hunk discarded last, with Undo.
+    Discarded,
+}
+
+/// A hunk the person discarded, kept so Undo can put it back: the file, its text before and
+/// after, what the hunk's card was called, and the note it left for the agent, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discarded {
+    pub path: PathBuf,
+    pub before: String,
+    pub after: String,
+    pub label: String,
+    pub note: Option<Comment>,
 }
 
 /// A row of the column beside the diff.
@@ -209,6 +234,8 @@ pub struct Review {
     hover: Cell<Option<(u16, u16)>>,
     /// A commit, stash or comparison to read, in place of the working tree.
     pub fixed: Option<Fixed>,
+    /// The hunk discarded last, which Undo puts back.
+    pub discarded: Option<Discarded>,
 }
 
 /// What git says about the tree, gathered off the main thread: several git commands take
@@ -382,6 +409,7 @@ impl Review {
             suggested: RefCell::new(Vec::new()),
             wanted: None,
             fixed: None,
+            discarded: None,
         };
         review.refresh();
         review
@@ -448,6 +476,7 @@ impl Review {
             suggested: RefCell::new(Vec::new()),
             wanted: None,
             fixed: None,
+            discarded: None,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -893,6 +922,12 @@ impl Review {
             .current_path()
             .map(|p| p.to_string_lossy().into_owned());
         let mut rows = Vec::new();
+        // What was discarded last stays in view over the cards until it's undone or another
+        // takes its place, so putting it back is a press away, whatever file is shown.
+        if self.discarded.is_some() && self.fixed.is_none() && !self.is_proposal() {
+            rows.push(Stacked::Gap);
+            rows.push(Stacked::Discarded);
+        }
         let suggested = self.suggested.borrow();
         let note = |rows: &mut Vec<Stacked<'a>>, side: &Side| {
             let here = |c: &&Comment| Some(&c.file) == file.as_ref() && c.line == side.number;
@@ -933,7 +968,7 @@ impl Review {
                 }
             }
         }
-        if !rows.is_empty() {
+        if !self.diff.rows.is_empty() {
             rows.push(Stacked::Gap);
             rows.push(Stacked::End);
         }
@@ -954,7 +989,7 @@ impl Review {
         }
         match &self.fixed {
             None => {
-                "That's every change. Accept what you want, then Git: Commit Staged Changes \
+                "That's every change. Keep what you want, then Git: Commit Staged Changes \
                  in the palette."
             }
             Some(Fixed::Commit(_)) => "That's every change in this commit.",
@@ -1008,13 +1043,24 @@ impl Review {
         }
     }
 
+    /// A hunk's two buttons, as (the one that takes it, the one that drops it): Keep and
+    /// Discard in the working tree, Accept and Reject on a proposed edit.
+    pub fn hunk_words(&self) -> (&'static str, &'static str) {
+        if self.is_proposal() {
+            (ACCEPT_HUNK, REJECT_HUNK)
+        } else {
+            (KEEP_HUNK, DISCARD_HUNK)
+        }
+    }
+
     /// The two buttons at the end of a row, as (accept x, reject x).
     fn button_spots(&self, body: Rect) -> (u16, u16) {
         let width = |label: &str| self.cells_of(label).chars().count() as u16;
+        let (take, drop) = self.hunk_words();
         // As far in from the card's right as its name is from its left.
-        let accept = body.right().saturating_sub(width("Accept") + 2);
+        let accept = body.right().saturating_sub(width(take) + 2);
         let gap = crate::measures::BUTTON_GAP;
-        (accept, accept.saturating_sub(width("Reject") + gap))
+        (accept, accept.saturating_sub(width(drop) + gap))
     }
 
     /// The body with its width cut to what the title row may use.
@@ -1067,9 +1113,10 @@ impl Review {
             Stacked::Header(hunk) => {
                 let (accept, reject) = self.button_spots(body);
                 let width = |label: &str| self.cells_of(label).chars().count() as u16;
-                if x >= accept && x < accept + width("Accept") {
+                let (take, drop) = self.hunk_words();
+                if x >= accept && x < accept + width(take) {
                     Some(Hit::Accept(*hunk))
-                } else if x >= reject && x < reject + width("Reject") {
+                } else if x >= reject && x < reject + width(drop) {
                     Some(Hit::Reject(*hunk))
                 } else {
                     None
@@ -1100,8 +1147,22 @@ impl Review {
                     None
                 }
             }
+            Stacked::Discarded => {
+                let (cells, at) = self.undo_button(body);
+                (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::UndoDiscard)
+            }
             Stacked::Gap | Stacked::Note(_) => None,
         }
+    }
+
+    /// Undo at the end of the row over the cards, as its cells and where it starts: as far in
+    /// from the card's right as a hunk's buttons are.
+    fn undo_button(&self, card: Rect) -> (String, u16) {
+        let cells = self.cells_of(UNDO_DISCARD);
+        let at = card
+            .right()
+            .saturating_sub(cells.chars().count() as u16 + 2);
+        (cells, at)
     }
 
     /// A suggestion's Keep and Dismiss, as the cells each takes and where it starts, at the
@@ -1375,7 +1436,8 @@ impl Review {
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
             return;
         }
-        // Accept is what a hunk is there for: the primary, filled with the accent.
+        // Keep is what a hunk is there for: the primary, filled with the accent.
+        let (take, drop) = self.hunk_words();
         let primary = Style {
             fg: theme.button_text,
             ..theme.text
@@ -1384,37 +1446,74 @@ impl Review {
             fg: theme.text.fg,
             ..theme.text
         };
-        let accept_fill = if self.on_button(accept, y, &self.cells_of("Accept")) {
+        let accept_fill = if self.on_button(accept, y, &self.cells_of(take)) {
             theme.quiet_button(theme.button)
         } else {
             theme.button
         };
         // The secondary button every other surface has.
         let rest = theme.quiet_button(theme.text.bg);
-        let reject_fill = if self.on_button(reject, y, &self.cells_of("Reject")) {
+        let reject_fill = if self.on_button(reject, y, &self.cells_of(drop)) {
             theme.quiet_button(rest)
         } else {
             rest
         };
         // On the hunk's heading's baseline (`Grid::beside_words`): they rode 3 px over it.
         let from = grid.painted_so_far();
-        grid.button(
-            accept,
-            y,
-            &self.cells_of("Accept"),
-            "Accept",
-            accept_fill,
-            primary,
-        );
-        grid.button(
-            reject,
-            y,
-            &self.cells_of("Reject"),
-            "Reject",
-            reject_fill,
-            quiet,
-        );
+        grid.button(accept, y, &self.cells_of(take), take, accept_fill, primary);
+        grid.button(reject, y, &self.cells_of(drop), drop, reject_fill, quiet);
         grid.beside_words(from);
+    }
+
+    /// The row over the cards once a hunk is discarded: a card of its own saying which, in
+    /// which file, with Undo at its end where a hunk's Keep stands.
+    fn draw_discarded(&self, grid: &mut Grid, card: Rect, (y, first): (u16, bool), theme: &Theme) {
+        let Some(discarded) = &self.discarded else {
+            return;
+        };
+        grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
+        if !first {
+            let edge = Bounds::cells(
+                card.x as f32,
+                y as f32 - HEADER_REACH,
+                card.w as f32,
+                1.0 + HEADER_REACH,
+            );
+            grid.panel(edge, CARD_RADIUS, Some(theme.text.bg), None);
+        }
+        let from = grid.painted_so_far();
+        let (cells, at) = self.undo_button(card);
+        let dim = Style {
+            fg: theme.status.fg,
+            ..theme.text
+        };
+        let words = format!(
+            "Discarded \u{201c}{}\u{201d} in {}",
+            discarded.label,
+            discarded.path.display()
+        );
+        grid.label(card.x + 2, y, &words, dim, at.saturating_sub(2));
+        let rest = theme.quiet_button(theme.text.bg);
+        let fill = if self.on_button(at, y, &cells) {
+            theme.quiet_button(rest)
+        } else {
+            rest
+        };
+        let quiet = Style {
+            fg: theme.text.fg,
+            ..theme.text
+        };
+        let buttons = grid.painted_so_far();
+        grid.button(at, y, &cells, UNDO_DISCARD, fill, quiet);
+        grid.beside_words(buttons);
+        if !first {
+            grid.lift_since(from, HEADER_LIFT);
+        }
+    }
+
+    /// The label a hunk's card goes by, for what's said once it's discarded.
+    pub fn hunk_name(&self, hunk: usize) -> String {
+        self.hunk_label(hunk)
     }
 
     fn draw_note(&self, grid: &mut Grid, card: Rect, y: u16, text: &str, theme: &Theme) {
@@ -1542,6 +1641,7 @@ impl Review {
                     self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme)
                 }
                 Stacked::Note(text) => self.draw_note(grid, body, y, text, theme),
+                Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
                 Stacked::Line(side, kind) => {
                     let bg = match kind {
@@ -1565,7 +1665,7 @@ impl Review {
             }
             let bounds = Bounds::inset(row, 0.0, 0.0);
             // Its top edge is in the gap above, unless that's out of view.
-            if matches!(entry, Stacked::Header(_)) && y == top {
+            if matches!(entry, Stacked::Header(_) | Stacked::Discarded) && y == top {
                 grid.corners(bounds, CARD_RADIUS, ground, TOP_LEFT | TOP_RIGHT);
             }
             if matches!(rows.get(index + 1), None | Some(Stacked::Gap)) {
