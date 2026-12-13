@@ -10,7 +10,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         .join("orchard");
     std::fs::create_dir(&dir)?;
     let mut app = Desktop::load(dir.join("desktop.json"), ctx)?;
-    app.library.theme = if matches!(scene, "settings" | "details" | "machine" | "close" | "exit") {
+    app.library.theme = if matches!(
+        scene,
+        "settings" | "details" | "machine" | "close" | "exit" | "local-agents"
+    ) {
         Theme::Light
     } else {
         Theme::Dark
@@ -142,8 +145,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.draft.host = "staging.example.org".into();
             app.draft.directory = "/srv/orchard".into();
         }
-        "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus" | "dock"
-        | "details" | "close" | "machine" | "exit" | "remove" => {
+        "local-agents" | "agents" | "pair" | "cellix" | "shell" | "compass" | "split" | "focus"
+        | "dock" | "details" | "close" | "machine" | "exit" | "remove" => {
             std::fs::write(
                 dir.join("harvest.py"),
                 r#""""Plan the next harvest by orchard block."""
@@ -181,7 +184,12 @@ if __name__ == "__main__":
                 client.tick(ctx);
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            if scene != "shell" {
+            if scene == "local-agents" {
+                client.send(b"\x1b[112;6u".to_vec());
+                settle(ctx, &mut client);
+                client.send(b"List Agents\r".to_vec());
+                settle(ctx, &mut client);
+            } else if scene != "shell" {
                 client.send(vec![16]);
                 std::thread::sleep(std::time::Duration::from_millis(180));
                 client.send(b"harvest.py".to_vec());

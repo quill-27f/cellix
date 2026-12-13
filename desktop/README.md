@@ -20,6 +20,18 @@ The updater checks the platform, release digest and SHA-256 manifest. On macOS
 it also verifies the application signature. The preview is ad hoc signed and
 has not been notarized by Apple.
 
+## Open local agents on macOS
+
+When you open Desktop from Finder or the Dock, local workspaces and shells
+also look for tools in your user bin directories and both Homebrew locations.
+This includes Codex in `~/.local/bin` and Claude Code in `/opt/homebrew/bin`.
+Your existing absolute PATH entries take priority. Agent switches in
+**Settings → Integrations** still apply.
+
+To move from Ghostty to Desktop, choose **Keep Running** when closing
+Cellix, then open the same folder under **This Mac**. **Stop and Quit**
+ends the processes. Use **Resume** for a saved conversation when available.
+
 ## Connect a Linux workspace
 
 **New machine** saves a connection without creating a workspace. The optional

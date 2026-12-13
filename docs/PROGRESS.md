@@ -8018,3 +8018,12 @@ manual input, legacy SSH entries and forgetting logins. Reviewed four
 Desktop screens and corrected the sign-in status and field alignment.
 The tests used a mock vault and a simulated guest. Next, check a fresh
 sign-in with the real guest and macOS Keychain.
+
+### 2026-12-13 · Find local agents when starting Desktop from Finder
+
+Reproduced the empty Agents list with a system-only PATH. Desktop now adds
+user and Homebrew tool directories on macOS for local opens, reattachments
+and shells. The same visual check then showed Codex, Claude Code and a
+custom runner. An isolated PTY test reattached to a running agent after a
+terminal hangup and started another from a fresh Desktop workspace. The
+test used stand-ins. Next, check a real conversation after reopening Desktop.

@@ -123,6 +123,64 @@ impl State {
     }
 }
 
+// Finder starts Desktop with a system-only PATH. Pass one search path to
+// the local client, its broker and the programs they spawn. Keep explicit
+// terminal choices first, without sourcing shell startup files in a project.
+#[cfg(target_os = "macos")]
+fn local_path(
+    inherited: Option<&std::ffi::OsStr>,
+    home: Option<&std::path::Path>,
+) -> std::ffi::OsString {
+    use std::env::{join_paths, split_paths};
+    let system = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
+    let mut dirs: Vec<_> = split_paths(inherited.unwrap_or(system))
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    if dirs.is_empty() {
+        dirs.extend(split_paths(system));
+    }
+    let mut append = |dir: PathBuf| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    if let Some(home) =
+        home.filter(|p| p.is_absolute() && !p.as_os_str().as_encoded_bytes().contains(&b':'))
+    {
+        for bin in [
+            ".local/bin",
+            "bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".bun/bin",
+            ".cargo/bin",
+            ".local/share/mise/shims",
+        ] {
+            append(home.join(bin));
+        }
+    }
+    append("/opt/homebrew/bin".into());
+    append("/usr/local/bin".into());
+    join_paths(dirs).expect("all PATH components are separator-free")
+}
+
+fn local_command(executable: &std::path::Path) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new(executable);
+        command.env(
+            "PATH",
+            local_path(
+                std::env::var_os("PATH").as_deref(),
+                std::env::home_dir().as_deref(),
+            ),
+        );
+        command
+    }
+    #[cfg(not(target_os = "macos"))]
+    Command::new(executable)
+}
+
 impl Profile {
     fn ssh(&self) -> bool {
         matches!(self, Self::Ssh { .. } | Self::Vitrine { .. })
@@ -142,7 +200,7 @@ impl Profile {
                 executable,
                 directory,
             } if identity.is_none() => {
-                let mut cmd = Command::new(executable);
+                let mut cmd = local_command(executable);
                 cmd.current_dir(directory);
                 Some(cmd)
             }
@@ -156,7 +214,7 @@ impl Profile {
                 directory,
                 theme,
             } if theme_ok(theme) => {
-                let mut cmd = Command::new(executable);
+                let mut cmd = local_command(executable);
                 cmd.args(mode).arg(theme).arg(directory);
                 Some(cmd)
             }
@@ -817,6 +875,37 @@ impl Recovery {
 mod tests {
     use super::*;
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_local_launch_preserves_configured_tools_and_adds_user_and_brew_bins() {
+        use std::{ffi::OsStr, path::Path};
+        let path = local_path(
+            Some(OsStr::new("/chosen/tools:/usr/bin::.:/opt/homebrew/bin")),
+            Some(Path::new("/Users/Local User")),
+        );
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs[0], Path::new("/chosen/tools"));
+        assert!(dirs.iter().all(|dir| dir.is_absolute()));
+        for bin in [
+            "/Users/Local User/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ] {
+            assert_eq!(
+                dirs.iter()
+                    .filter(|d| d.as_path() == Path::new(bin))
+                    .count(),
+                1
+            );
+        }
+        let paths = local_path(None, Some(Path::new("/Users/invalid:name")));
+        let mut paths = std::env::split_paths(&paths);
+        assert!(paths.any(|d| d == Path::new("/usr/bin")));
+        assert!(!paths.any(|d| d.starts_with("/Users")));
+        let remote = ssh().command(None, false).unwrap();
+        assert!(!remote.get_envs().any(|(name, _)| name == "PATH"));
+    }
 
     fn ssh() -> Profile {
         Profile::Ssh {

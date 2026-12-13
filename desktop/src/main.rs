@@ -43,13 +43,10 @@ fn main() -> eframe::Result {
         viewport: window::viewport(cfg!(target_os = "macos"))
             .with_icon(app_icon())
             .with_inner_size(if cfg!(feature = "visual") {
-                if matches!(
-                    std::env::args().nth(1).as_deref(),
-                    Some("--visual=launcher" | "--visual=profile")
-                ) {
-                    [938., 760.]
-                } else {
-                    [1024., 640.]
+                match std::env::args().nth(1).as_deref() {
+                    Some("--visual=launcher" | "--visual=profile") => [938., 760.],
+                    Some("--visual=local-agents") => [1480., 920.],
+                    _ => [1024., 640.],
                 }
             } else {
                 [1190., 780.]

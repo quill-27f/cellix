@@ -5352,6 +5352,12 @@ Desktop on Unix receives Cellix's compressed RGB tiles over
 the PTY and composites them as textures. Pointer events use the same pixel scale.
 Shells and Windows ConPTY use terminal cells. The CLI has no dependency on a desktop or graphics library.
 
+On macOS, Desktop adds common user tool directories and Homebrew to the
+search path for local workspaces and shells. Finder can start an app with
+only system directories. The local client sees the same tools for agent
+discovery and launch, including after reconnect. Existing absolute search
+paths take priority. This leaves remote commands and custom programs alone.
+
 A Unix broker has a random identity for its lifetime. A restored desktop client
 requests that exact identity on the attach socket before becoming the front window.
 No process starts when a reconnect cannot find that broker. A new interactive open

@@ -2225,3 +2225,153 @@ fn login_buttons_send_one_field_per_click_only_to_the_live_guest() {
     assert!(term.login.is_none());
     term.disconnect();
 }
+
+// Finder supplies no shell profile. Use a child test process to reproduce
+// its environment without changing HOME or PATH under concurrent tests.
+#[cfg(all(target_os = "macos", feature = "cli-smoke"))]
+#[test]
+fn finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup() {
+    use std::{path::PathBuf, time::Instant};
+    let Some(home) = std::env::var_os("CELLIX_FINDER_TEST_HOME").map(PathBuf::from) else {
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let project = home.join("project");
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        for program in ["codex", "claude"] {
+            crate::bootstrap::tests::executable(
+                &bin,
+                program,
+                r#"
+echo "$$" >> "$HOME/starts"
+echo "fixture-agent-$$"
+i=0
+while [ -d "$HOME" ] && [ ! -f "$HOME/done" ] && [ "$i" -lt 200 ]; do
+    i=$((i + 1))
+    sleep 0.1
+done
+"#,
+            );
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "terminal::finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("CELLIX_FINDER_TEST_HOME", &home)
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("SHELL", "/bin/sh")
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .current_dir(project)
+            .status()
+            .unwrap();
+        std::fs::write(home.join("done"), "").unwrap();
+        assert!(status.success());
+        let starts = std::fs::read_to_string(home.join("starts")).unwrap();
+        assert_eq!(starts.lines().count(), 2, "one agent per project");
+        return;
+    };
+
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    let project = home.join("project");
+    // Fail before invoking an agent if Desktop would resolve a real tool.
+    std::os::unix::fs::symlink(&cli, home.join("cellix")).unwrap();
+    crate::bootstrap::tests::executable(
+        &home,
+        "checked-client",
+        r#"
+[ "$(command -v codex)" = "$HOME/.local/bin/codex" ] || exit 91
+[ "$(command -v claude)" = "$HOME/.local/bin/claude" ] || exit 92
+exec "$HOME/cellix" "$@"
+"#,
+    );
+    let local = |directory| Profile::Local {
+        executable: home.join("checked-client"),
+        directory,
+        theme: "light".into(),
+    };
+    let ctx = Context::default();
+    let wait = |term: &mut Terminal, needle: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            term.tick(&ctx);
+            let mut display = String::new();
+            for row in 0..term.screen.screen_lines() {
+                for col in 0..term.screen.columns() {
+                    display.push(
+                        term.screen.grid()
+                            [Point::new(alacritty_terminal::index::Line(row as i32), Column(col))]
+                        .c,
+                    );
+                }
+                display.push('\n');
+            }
+            if display.contains(needle) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "missing {needle} in {display}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let palette = |term: &mut Terminal, action: &str| {
+        term.send(b"\x1b[112;6u".to_vec());
+        wait(term, "Type to search");
+        term.send(action.as_bytes().to_vec());
+        wait(term, action);
+        term.send(vec![13]);
+    };
+
+    // Launch from an ordinary terminal first. Only the fixture programs and
+    // system tools are on its path, so no installed agent can start.
+    let mut first = Terminal::with_pixels(
+        Profile::Custom {
+            executable: "/usr/bin/env".into(),
+            args: vec![
+                format!("PATH={}/.local/bin:/usr/bin:/bin", home.display()),
+                cli.display().to_string(),
+                project.display().to_string(),
+            ],
+        },
+        None,
+        false,
+    );
+    wait(&mut first, "Getting Started");
+    palette(&mut first, "Open Codex");
+    wait(&mut first, "fixture-agent-");
+    let started = std::fs::read_to_string(home.join("starts")).unwrap();
+    first.disconnect();
+    let sessions = Command::new(&cli)
+        .arg("--desktop-sessions")
+        .output()
+        .unwrap();
+    let sessions: Vec<(PathBuf, String)> = serde_json::from_slice(&sessions.stdout).unwrap();
+    let (_, id) = sessions
+        .into_iter()
+        .find(|(path, _)| path == &project)
+        .unwrap();
+    let mut attached = Terminal::with_pixels(local(project), Some(id.clone()), false);
+    wait(&mut attached, &format!("fixture-agent-{}", started.trim()));
+    assert_eq!(attached.identity(), Some(id.as_str()));
+    attached.disconnect();
+
+    // A folder with no remaining jobs must still list installed agents.
+    let fresh = home.join("fresh");
+    std::fs::create_dir(&fresh).unwrap();
+    let mut next = Terminal::with_pixels(local(fresh), None, false);
+    wait(&mut next, "Getting Started");
+    palette(&mut next, "List Agents");
+    wait(&mut next, "Claude Code");
+    wait(&mut next, "Codex");
+    palette(&mut next, "Open Claude Code");
+    wait(&mut next, "fixture-agent-");
+    std::fs::write(home.join("done"), "").unwrap();
+    next.disconnect();
+}
