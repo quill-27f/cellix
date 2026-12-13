@@ -316,9 +316,23 @@ impl App {
     }
     pub(super) fn split_zoom_at(&self, x: u16, y: u16) -> bool {
         self.group_rects().iter().any(|(g, r)| {
-            let end = self.strip_end(*r);
-            y == r.y && x >= end - 6 && x < end - 2 && self.visible_tab(*g).is_some()
+            let cell = self.pane_buttons(*g, *r).1;
+            y == r.y && cell.is_some_and(|c| c.contains(x, y)) && self.visible_tab(*g).is_some()
         })
+    }
+    /// The + and, with a session shown, the button that maximizes its pane, each a
+    /// three-column cell. They stand from the row's right end, as the side pane's
+    /// buttons do, so an empty pane's + takes the last place.
+    fn pane_buttons(&self, g: usize, r: Rect) -> (Rect, Option<Rect>) {
+        let last = self.strip_end(r).saturating_sub(4);
+        if self.visible_tab(g).is_some() {
+            (
+                Rect::new(last - 3, r.y, 3, 1),
+                Some(Rect::new(last, r.y, 3, 1)),
+            )
+        } else {
+            (Rect::new(last, r.y, 3, 1), None)
+        }
     }
     fn strip_end(&self, r: Rect) -> u16 {
         self.pane_actions()
@@ -495,35 +509,86 @@ impl App {
                 theme.border,
             );
             let tabs = self.group_tabs(g, r);
-            let end = self.strip_end(r);
             let quiet = Style {
                 fg: theme.tab.fg,
                 ..theme.sidebar
             };
             if tabs.len() < self.members(g).len() {
-                let x = end - 11;
+                let x = self.pane_buttons(g, r).0.x - 3;
                 grid.label(x, r.y, "⌄", quiet, x + 2);
             }
             for (i, t) in tabs {
                 self.draw_group_tab(grid, i, t, Some(i) == shown, focused);
             }
-            grid.label(end - 8, r.y, "+", quiet, end - 6);
-            if shown.is_some() {
-                grid.glyph(
-                    (end - 5) as f32,
-                    r.y,
-                    if self.dock.splits.zoom {
-                        Icon::Minimize
-                    } else {
-                        Icon::Maximize
-                    },
-                    quiet.fg,
-                    "↗",
-                    quiet,
+            let (plus, zoom) = self.pane_buttons(g, r);
+            let hover = self.hover;
+            let on = |cell: Rect| hover.is_some_and(|(x, y)| cell.contains(x, y));
+            // The + the side pane's tab row draws: a bigger plus sign, a chip under the pointer.
+            let font = Font {
+                size: 125,
+                ..Default::default()
+            };
+            let wide = self.measure.width("+", font);
+            let middle = plus.x as f32 + plus.w as f32 / 2.0;
+            if on(plus) {
+                let chip = crate::dock::ACTION_PILL.0;
+                crate::measures::bar_chip(
+                    grid,
+                    (middle - chip / 2.0, r.y, chip),
+                    (16, theme.row_hover),
+                    self.measure.as_ref(),
+                );
+            }
+            let plus_style = Style {
+                fg: if on(plus) {
+                    theme.text.fg
+                } else {
+                    theme.gutter.fg
+                },
+                ..theme.sidebar
+            };
+            grid.label_at(
+                middle - wide / 2.0,
+                middle as u16,
+                r.y,
+                "+",
+                plus_style,
+                r.right(),
+                font.size,
+            );
+            if let Some(cell) = zoom {
+                if on(cell) {
+                    let chip = crate::dock::ACTION_PILL.0;
+                    let at = cell.x as f32 + cell.w as f32 / 2.0 - chip / 2.0;
+                    crate::measures::bar_chip(
+                        grid,
+                        (at, r.y, chip),
+                        (30, theme.row_hover),
+                        self.measure.as_ref(),
+                    );
+                }
+                let fg = if on(cell) {
+                    theme.text.fg
+                } else {
+                    theme.gutter.fg
+                };
+                crate::toolbar::draw_icon(
+                    grid,
+                    (
+                        if self.dock.splits.zoom {
+                            Icon::Minimize
+                        } else {
+                            Icon::Maximize
+                        },
+                        crate::dock::ACTION_ICON,
+                    ),
+                    cell,
+                    fg,
+                    theme.sidebar,
                 );
             } else {
                 if r.w >= 22 {
-                    grid.label(r.x + 2, r.y, "New session", quiet, end - 8);
+                    grid.label(r.x + 2, r.y, "New session", quiet, plus.x);
                 }
                 let label = if r.w >= 20 {
                     "+ Start session"
@@ -630,10 +695,9 @@ impl App {
         ) {
             return false;
         }
-        let end = self.strip_end(r);
         if y == r.y
-            && x >= end - 11
-            && x < end - 9
+            && x >= self.pane_buttons(g, r).0.x - 3
+            && x < self.pane_buttons(g, r).0.x - 1
             && self.group_tabs(g, r).len() < self.members(g).len()
         {
             let items = self

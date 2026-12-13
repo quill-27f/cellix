@@ -8162,3 +8162,15 @@ for a 600 px grid, while the gap left the grid 592 px, so Cellix's layout and
 the file row moved. It now keeps its grid at 600 px and hands the click the
 same shrunk rect `show` does. `harness/x verify` doesn't build Desktop; run
 its tests with `--features cli-smoke` after a merge that touches it.
+### 2026-12-13 · Agent pane header buttons stand from the right end
+
+In the agent layout the + in a pane header was a text label placed 8 columns from
+the end, so an empty pane left a gap where the maximize icon only shows with a
+session. The + and the maximize icon are now three-column cells counted from the
+row's right end: an empty pane's + takes the last place, a pane with a session
+has + then the icon. They draw as the side pane's tab row does (larger plus sign,
+hover chip, 16 px icon, same chip) and one function places both for drawing, the
+overflow marker and clicks. App test
+`agent_pane_plus_stands_at_the_right_end_and_starts_a_session` checks positions
+and clicks in both cases. Unverified: pictures in a real terminal beyond the tour
+scenes. Next, none.

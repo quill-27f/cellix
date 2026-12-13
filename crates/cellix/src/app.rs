@@ -33741,6 +33741,73 @@ mod tests {
         }
     }
 
+    /// Where the header's + and maximize icon stand on a pane's first row, in columns.
+    fn header_marks(app: &App, r: Rect) -> (Option<f32>, Option<f32>) {
+        let grid = screen(app);
+        let unit = cellix_render::UNIT as f32;
+        let mut plus = None;
+        let mut icon = None;
+        for p in grid.paint_on_row(r.y) {
+            match p {
+                Paint::Text { x, text, .. }
+                    if text == "+"
+                        && (r.x as f32..r.right() as f32).contains(&(*x as f32 / unit)) =>
+                {
+                    plus = Some(*x as f32 / unit);
+                }
+                Paint::Icon { bounds, .. } if bounds.x as f32 / unit >= (r.right() - 8) as f32 => {
+                    icon = Some((bounds.x + bounds.w / 2) as f32 / unit);
+                }
+                _ => {}
+            }
+        }
+        (plus, icon)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agent_pane_plus_stands_at_the_right_end_and_starts_a_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().into(), (190, 44));
+        app.tab_for("Codex", "one");
+        app.run(Command::Layout(2));
+        let groups = app.group_rects();
+        assert_eq!(groups.len(), 4);
+        let shown = groups
+            .iter()
+            .find(|(g, _)| app.visible_tab(*g).is_some())
+            .copied()
+            .unwrap();
+        let empty = groups
+            .iter()
+            .find(|(g, _)| app.visible_tab(*g).is_none())
+            .copied()
+            .unwrap();
+        // Empty: the + is the last control, with the standard room after it.
+        let (plus, icon) = header_marks(&app, empty.1);
+        let plus = plus.expect("a + in the empty pane");
+        assert!(icon.is_none());
+        let room = empty.1.right() as f32 - plus;
+        assert!((3.0..=4.5).contains(&room), "room after the +: {room}");
+        click(&mut app, empty.1.right() - 3, empty.1.y);
+        assert!(screen(&app).text().contains("Terminal"), "menu opens");
+        key(&mut app, Key::Esc);
+        // With a session: + then maximize, the icon in the last place.
+        let (plus, icon) = header_marks(&app, shown.1);
+        let (plus, icon) = (plus.unwrap(), icon.expect("maximize icon"));
+        assert!(plus + 1.0 < icon, "the + comes before the icon");
+        assert!(
+            (1.5..=3.5).contains(&(shown.1.right() as f32 - icon)),
+            "icon room {}",
+            shown.1.right() as f32 - icon
+        );
+        click(&mut app, shown.1.right() - 7, shown.1.y);
+        assert!(screen(&app).text().contains("Terminal"), "menu opens");
+        key(&mut app, Key::Esc);
+        click(&mut app, shown.1.right() - 3, shown.1.y);
+        assert_eq!(app.group_rects().len(), 1, "the icon maximizes");
+    }
+
     #[cfg(unix)]
     #[test]
     fn saved_layout_keeps_its_divider_after_an_agent_exits() {
