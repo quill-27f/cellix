@@ -256,6 +256,23 @@ fn category(kind: &str) -> &'static str {
     }
 }
 
+/// The bundle Cellix.app is packaged as (`.github/package-desktop.py`). macOS
+/// shows a notification as coming from an app, and Desktop names its own.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const BUNDLE: &str = "com.quill27f.cellix";
+
+/// Names the app notifications come from, once, before the first. Left to
+/// itself, notify-rust looks for an app called "use_default" with AppleScript,
+/// and macOS answers that with a "Where is use_default?" dialog asking the
+/// person to choose an application.
+#[cfg(target_os = "macos")]
+fn name_the_sender() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = notify_rust::set_application(BUNDLE);
+    });
+}
+
 impl Desktop {
     pub(super) fn notify(&mut self, ctx: &Context) {
         #[cfg(all(feature = "visual", unix))]
@@ -285,6 +302,8 @@ impl Desktop {
             self.alerts.worker = std::thread::Builder::new()
                 .name("cellix-notify".into())
                 .spawn(move || {
+                    #[cfg(target_os = "macos")]
+                    name_the_sender();
                     let _ = notify_rust::Notification::new()
                         .summary("Cellix")
                         .body(body)
@@ -485,6 +504,22 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
+
+    /// Notifications name the bundle Cellix.app is packaged with, so macOS
+    /// never asks the person to choose an application for them.
+    #[test]
+    fn notifications_name_the_bundle_cellix_app_is_packaged_as() {
+        let packaging = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/package-desktop.py"),
+        )
+        .expect("the packaging script");
+        let line = format!("\"CFBundleIdentifier\": \"{}\"", super::BUNDLE);
+        assert!(
+            packaging.contains(&line),
+            "Info.plist's bundle is not {}",
+            super::BUNDLE
+        );
+    }
     use super::*;
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
 

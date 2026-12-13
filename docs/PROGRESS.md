@@ -8304,3 +8304,16 @@ terminal-browser socket back when a newer window on the folder closes, and
 Desktop's notice rows share one framed banner with 8 px gaps. Test runs now
 keep their sockets in their own TMPDIR. Unverified: the real Ghostty plus
 Desktop case on one folder.
+
+## Desktop: no "choose an application" dialog before the first notification
+
+After the person started a harness, macOS asked them to choose an application,
+then asked whether Cellix may send notifications. The first agent alert while
+Desktop wasn't focused went through notify-rust, which on macOS looks up an
+app called "use_default" with AppleScript when none is named, and macOS
+answers that with a "Where is use_default?" dialog. Desktop now names its own
+bundle, `com.quill27f.cellix` as packaged, once before the first notification.
+The permission prompt that follows is macOS's own, asked once; Settings'
+"System notifications for agent activity" turns them off. Test: the bundle
+named matches the packaging script's Info.plist. Unverified: a real first
+notification from the installed app (the dialog only shows once per app).
