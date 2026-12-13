@@ -66,7 +66,7 @@ Use the right-click menu or keyboard shortcuts to copy and paste between your co
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
 On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
 A Vitrine machine signs in once: every workspace and terminal you open on it shares that console.
-**Notifications** brings agent requests and results from open workspaces into one inbox.
+**Notifications** brings agent requests and results from open workspaces into one inbox. **Clear finished** removes finished turns and updates, as the terminal's Notifications does; what needs you stays until it's answered.
 
 Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Quit** or **Keep Running**.
 Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the

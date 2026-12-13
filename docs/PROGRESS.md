@@ -8317,3 +8317,13 @@ The permission prompt that follows is macOS's own, asked once; Settings'
 "System notifications for agent activity" turns them off. Test: the bundle
 named matches the packaging script's Info.plist. Unverified: a real first
 notification from the installed app (the dialog only shows once per app).
+
+## Desktop: Clear finished on Notifications, as the terminal has
+
+Desktop's Notifications kept every finished turn and update under Updates and
+Earlier after Mark all as read, while the terminal's Notifications has Clear
+finished. Desktop now has Clear finished beside Mark all as read: it dismisses
+every row but a current request that needs the person, and a cleared row
+stays cleared when the next snapshot repeats it. Test: a unit test of the
+alert centre (an earlier row and an update cleared, the ask kept, nothing
+back after another sync). Unverified: the button in the packaged app.

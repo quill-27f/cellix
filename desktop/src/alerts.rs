@@ -187,6 +187,32 @@ impl Center {
         }
     }
 
+    /// Whether a row is finished news rather than something still waiting on
+    /// the person: everything but a request that's current.
+    fn finished(row: &Row) -> bool {
+        !row.dismissed && !(row.item.needs && row.current)
+    }
+
+    /// How many rows Clear finished would take away.
+    fn finished_count(&self) -> usize {
+        self.sources
+            .iter()
+            .flat_map(|s| &s.rows)
+            .filter(|r| Self::finished(r))
+            .count()
+    }
+
+    /// Clear finished, as the terminal's Notifications has it: finished turns,
+    /// updates and earlier history go, and what still needs the person stays
+    /// until it's answered.
+    fn clear_finished(&mut self) {
+        for row in self.sources.iter_mut().flat_map(|s| &mut s.rows) {
+            if Self::finished(row) {
+                row.dismiss();
+            }
+        }
+    }
+
     // One generic notification for a burst across all Spaces. No workspace
     // names, remote titles, hostnames or terminal text reach the lock screen.
     fn due(&mut self, now: Instant, enabled: bool) -> Option<&'static str> {
@@ -323,6 +349,7 @@ impl Desktop {
         let card = ui.visuals().window_fill();
         let line = ui.visuals().widgets.noninteractive.bg_stroke;
         let count = self.alert_count();
+        let finished = self.alerts.finished_count();
         ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
             ui.heading("Notifications");
@@ -338,8 +365,21 @@ impl Desktop {
                                 .color(accent),
                         );
                     });
+            }
+            if count > 0 || finished > 0 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Mark all as read").clicked() {
+                    // Right to left: the first added stands at the right end.
+                    if finished > 0
+                        && ui
+                            .button("Clear finished")
+                            .on_hover_text(
+                                "Remove finished turns and updates; what needs you stays",
+                            )
+                            .clicked()
+                    {
+                        self.alerts.clear_finished();
+                    }
+                    if count > 0 && ui.button("Mark all as read").clicked() {
                         self.alerts.mark_all_read();
                     }
                 });
@@ -579,6 +619,37 @@ mod tests {
         center.sync(&remote, &[item("new", false)], Some(later + GAP), true);
         assert_eq!(center.unread(), 1);
         assert!(!center.sources[1].rows[0].current);
+    }
+
+    /// Clear finished takes away finished news and history, as the terminal's
+    /// does, and keeps a request that still needs the person; what it took
+    /// doesn't come back with the next snapshot.
+    #[test]
+    fn clear_finished_keeps_what_needs_you_and_takes_the_rest_for_good() {
+        let start = Instant::now();
+        let mut center = Center::default();
+        let local = bookmark("");
+        center.sync(&local, &[item("old", false)], Some(start), true);
+        let later = start + GAP;
+        let now = [item("ask", true), item("done", false)];
+        center.sync(&local, &now, Some(later), true);
+        assert_eq!(center.finished_count(), 2, "the earlier row and the update");
+        center.clear_finished();
+        assert_eq!(center.finished_count(), 0);
+        let left: Vec<_> = center.sources[0]
+            .rows
+            .iter()
+            .filter(|r| !r.dismissed)
+            .map(|r| r.item.id.as_str())
+            .collect();
+        assert_eq!(left, ["ask"]);
+        center.sync(&local, &now, Some(later + GAP), true);
+        let left = center.sources[0]
+            .rows
+            .iter()
+            .filter(|r| !r.dismissed)
+            .count();
+        assert_eq!(left, 1, "a cleared update stays cleared");
     }
 
     #[test]
