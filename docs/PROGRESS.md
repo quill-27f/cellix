@@ -8071,26 +8071,31 @@ tiles, which the headless runs skip.
 ### 2026-12-13 · Resume a lost Codex on its own conversation
 
 Investigated a Codex lost while moving a Ghostty workspace into Desktop.
-Desktop had not ended it. The macOS log shows the Dock force-quitting
-Ghostty at 12:27:09. At that moment the Codex TUI, Codex's updater and
-the Cellix host all ended, and Codex's background server got a shutdown
-signal, though each ran in its own session. Desktop's window lost its
-broker and Retry found the tab stopped. Codex had no session id because
-Cellix's Codex plugin isn't installed, so Start Again ran a blank `codex`.
-Cellix now finds the conversation in Codex's own records: the person's
-latest in the folder, written while the tab ran and begun before it
-stopped, one per tab. Resume then runs `codex resume <id>`.
+The person remembers quitting Ghostty normally and choosing to stop
+background work. The logs show Ghostty's exit at 12:27:09 as the trigger.
+The Dock logged "Calling force quit" and "Did force quit" for Ghostty.
+6 ms earlier, Codex's server got a shutdown signal while still connected
+to the TUI. Then the TUI and Codex's updater ended, and Cellix's host with
+them. A Cellix Stop signals only the agent's process group, and would have
+cut the TUI off before any server signal. The live updater runs in its
+own session and group, where a Cellix Stop can't reach. A normal Ghostty
+quit on 12 December at 15:52:45 shows the same pattern, so Ghostty's exit
+signals what it started. How it reaches detached processes is unverified:
+a probe app killed three ways left its children alone. Codex had no
+session id because Cellix's Codex plugin isn't installed, so Start Again
+ran a blank `codex`. Cellix now finds the conversation in Codex's records:
+the person's latest in the folder, written while the tab ran and begun
+before it stopped, one per tab. Resume then runs `codex resume <id>`.
 
 The stuck "Reconnecting to server" was on Codex's side. Its server
 entered "graceful restart drain" on that signal and rejected new turns
-until the old turn finished. The new TUI reached it on the same socket,
-so Desktop's environment was not at fault. The second socket was the
-updater's, restarted after the old one was killed.
+until the old turn finished. The new TUI reached it on the same socket.
 
-A PTY test covers Desktop joining a terminal's Codex (same process),
-keeping it after the terminal ends, and resuming it after its host is
-killed. A probe app killed by SIGKILL, forceTerminate or launchctl
-bootout did not take its children down, so how a Dock force quit reaches
-detached processes is unverified, and nothing here stops it. Two Codex
-tabs in one folder can be matched the wrong way round. Next, decide
-whether hosts should start outside the terminal's process family.
+Quitting a terminal's Cellix while Desktop shows the same workspace now
+says "Cellix Desktop is also showing this workspace". The first choice,
+Close Here Only, leaves the agents running there; Stop Everywhere stays
+on offer. The broker counts attached windows and Desktop's says it is
+Desktop as it attaches. PTY tests cover that quit, Desktop joining a
+terminal's Codex, and resuming it after its host is killed. Two Codex tabs
+in one folder can be matched the wrong way round. Next, decide whether
+hosts should start outside the terminal app's process family.

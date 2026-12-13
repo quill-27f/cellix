@@ -2123,6 +2123,9 @@ pub struct App {
     /// Codex's own folder, where it keeps its conversations, to find the one a stopped Codex
     /// tab held when its hooks never said. None in tests unless one gives its own.
     pub(crate) codex_home: Option<PathBuf>,
+    /// What the broker says of the other windows showing this workspace, in tests.
+    #[cfg(test)]
+    pub(crate) showing_answer: Option<(usize, usize)>,
     /// Each transcript page made, by its file: the transcript it shows, and how long that was
     /// when the page was last written.
     transcript_pages: crate::transcript::Sources,
@@ -2325,6 +2328,8 @@ impl App {
             claude_sessions: Arc::default(),
             claude_home: crate::transcript::claude_home().filter(|_| !cfg!(test)),
             codex_home: crate::transcript::codex_home().filter(|_| !cfg!(test)),
+            #[cfg(test)]
+            showing_answer: None,
             transcript_pages: HashMap::new(),
             all_turns: None,
             source_search: None,
@@ -11431,6 +11436,30 @@ impl App {
         match command {
             Command::Quit if !self.stop_confirmed && !self.dock.busy().is_empty() => {
                 let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
+                // Another window shows the same agents: closing this one leaves them there,
+                // and stopping them for it too is a choice of its own, never the first one.
+                let (desktop, others) = if can_keep {
+                    self.others_showing()
+                } else {
+                    (0, 0)
+                };
+                if desktop + others > 0 {
+                    self.overlay = Overlay::Confirm(Confirm {
+                        title: if desktop > 0 {
+                            "Cellix Desktop is also showing this workspace".to_string()
+                        } else {
+                            "Another Cellix is also showing this workspace".to_string()
+                        },
+                        detail: self.shared_quit_detail(desktop > 0),
+                        buttons: vec![
+                            ("Cancel", Choice::Cancel),
+                            ("Close Here Only", Choice::KeepRunning),
+                            ("Stop Everywhere", Choice::Stop),
+                        ],
+                        selected: 1,
+                    });
+                    return;
+                }
                 let mut buttons = vec![("Cancel", Choice::Cancel)];
                 if can_keep {
                     buttons.push(("Keep Running", Choice::KeepRunning));
@@ -13144,6 +13173,44 @@ impl App {
             .and_then(|socket| std::fs::read(socket.with_extension("agent")).ok())
             .and_then(|bytes| serde_json::from_slice::<cellix_agent::hook::Resumable>(&bytes).ok());
         word.is_some_and(|w| self.resume_args_for(&session.name, &w.session).is_some())
+    }
+
+    /// How many other windows show this workspace, as its broker counts them: Cellix
+    /// Desktop's, and the rest (terminals, an agent's own window). None where no broker
+    /// answers, or one from before it counted them.
+    fn others_showing(&self) -> (usize, usize) {
+        #[cfg(test)]
+        if let Some(showing) = self.showing_answer {
+            return showing;
+        }
+        #[cfg(unix)]
+        if let Some(showing) = cellix_agent::route::showing(self.workspace.root()) {
+            // This window is one of them.
+            return if self.desktop {
+                (showing.desktop.saturating_sub(1), showing.terminal)
+            } else {
+                (showing.desktop, showing.terminal.saturating_sub(1))
+            };
+        }
+        (0, 0)
+    }
+
+    /// What quitting says while another window shows the same agents: that closing here
+    /// leaves them running there, and that stopping them stops them for it too. On 13
+    /// December 2026 a Codex Desktop was showing was stopped by quitting the terminal's Cellix.
+    fn shared_quit_detail(&self, desktop: bool) -> String {
+        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        let names = and_list(busy.iter().map(|s| s.name.as_str()));
+        let them = if busy.len() == 1 { "it" } else { "them" };
+        let there = if desktop {
+            "in Cellix Desktop"
+        } else {
+            "in the other window"
+        };
+        format!(
+            "Close Here Only leaves {names} running {there}. Stop Everywhere stops {them} \
+             there too."
+        )
     }
 
     /// What the dialog asking before quitting says: that Keep Running lets what's running go

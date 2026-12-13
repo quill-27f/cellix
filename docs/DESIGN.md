@@ -2868,7 +2868,11 @@ Stop and Quit keeps the same for each agent whose hooks left its session id, bef
 remembered are two things, and a user who stopped to restart his machine read Stop as
 forgetting his agents, so the dialog keeps the two apart: Keep Running lets them go on working
 while Cellix is closed; Stop and Quit stops them now; either way they're here next time, with
-their conversations. "Stops", not "ends", which read as ending the conversation. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+their conversations. "Stops", not "ends", which read as ending the conversation. While
+another window shows the same workspace (the broker counts its attached windows, and Desktop's
+says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
+this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
+from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
 ### Where the keys are

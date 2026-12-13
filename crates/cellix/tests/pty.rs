@@ -9220,6 +9220,85 @@ fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_ho
     let _ = retry.wait_end();
 }
 
+/// Quitting a terminal's Cellix while Desktop shows the same workspace says so, and its first
+/// choice closes the terminal's window only: the agent runs on, the same process, on screen in
+/// Desktop. Stopping it everywhere is still offered, but never first. On 13 December 2026 the
+/// person quit the terminal's Cellix with Stop while Desktop showed its Codex, and lost it.
+#[test]
+#[cfg(unix)]
+fn quitting_a_terminal_while_desktop_shows_the_workspace_leaves_its_agents_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let pids = bin.path().join("pids");
+    let script = format!(
+        "#!/bin/sh\necho $$ >> '{}'\necho \"stand-in codex pid $$\"\nexec sleep 600\n",
+        pids.display()
+    );
+    let program = bin.path().join("codex");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
+    let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
+        .unwrap();
+    let path = std::path::PathBuf::from(path);
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::Builder::new()
+        .prefix("cxs")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("TMUX", Path::new("")),
+        ("PATH", path.as_path()),
+    ];
+    // SAFETY: a signal of 0 sends nothing; it only asks whether the process is there.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+
+    let mut terminal = Screen::start_with(&root, &["hello.txt"], &env);
+    terminal.wait_for("hello from a file");
+    terminal.send(b"\x1b[112;6u");
+    terminal.wait_for("Type to search");
+    terminal.send(b"Open Codex");
+    terminal.wait_for("Agent: Open Codex");
+    std::thread::sleep(Duration::from_millis(200));
+    terminal.send(b"\r");
+    terminal.wait_for("stand-in codex");
+    let codex: i32 = std::fs::read_to_string(&pids)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut desktop = Screen::start_with(&root, &["--desktop", "light", "."], &env);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    desktop.wait_for(&format!("pid {codex}"));
+
+    // Quitting the terminal's Cellix says Desktop shows the workspace too, and Enter takes
+    // the first choice, which closes this window only.
+    terminal.send(b"\x11");
+    terminal.wait_for("Cellix Desktop is also showing this workspace");
+    terminal.wait_for("Close Here Only");
+    terminal.wait_for("Stop Everywhere");
+    terminal.send(b"\r");
+    terminal.wait_exit();
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(alive(codex), "the agent Desktop showed was stopped");
+    assert!(
+        desktop.child.try_wait().unwrap().is_none(),
+        "Desktop's Cellix ended"
+    );
+    desktop.wait_for(&format!("pid {codex}"));
+
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+    desktop.close();
+    let _ = desktop.wait_end();
+}
+
 #[test]
 #[cfg(unix)]
 fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {

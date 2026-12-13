@@ -59,6 +59,28 @@ pub struct Attach {
     /// it whichever window is in front.
     #[serde(default)]
     pub pane: bool,
+    /// Cellix Desktop's window, rather than one in a terminal.
+    #[serde(default)]
+    pub desktop: bool,
+}
+
+/// Whether this process is Cellix Desktop's window, which it says as it attaches.
+static DESKTOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks this process as Cellix Desktop's window, before it attaches.
+pub fn mark_desktop() {
+    DESKTOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What a window, or anything else here, asks a broker to hear which windows show the folder.
+pub const WINDOWS: &str = "windows";
+
+/// The windows showing a folder, as its broker counts them: Cellix Desktop's and the others,
+/// in terminals or in an agent's own window. Editors for another program aren't counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Showing {
+    pub desktop: usize,
+    pub terminal: usize,
 }
 
 /// What the broker does with a request before any window sees it.
@@ -191,6 +213,7 @@ enum FromWindow {
 struct Window {
     id: u64,
     passive: bool,
+    desktop: bool,
     always: bool,
     pane: bool,
     out: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -395,6 +418,18 @@ fn request(
     line: &str,
     peer: Option<u32>,
 ) -> io::Result<()> {
+    if line == WINDOWS {
+        let showing = state.lock().map(|state| {
+            let shown = state.windows.iter().filter(|w| !w.passive);
+            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+            Showing {
+                desktop: desktop.len(),
+                terminal: terminal.len(),
+            }
+        });
+        let showing = showing.map_err(|_| io::Error::other("poisoned"))?;
+        return writeln!(out, "{}", serde_json::to_string(&showing)?);
+    }
     match desk.as_ref().and_then(|desk| (desk.own)(line, peer)) {
         Some(Own::Answer(answered)) => {
             if let Ok(mut state) = state.lock() {
@@ -521,6 +556,7 @@ fn attached(
         state.windows.push(Window {
             id,
             passive: attach.passive,
+            desktop: attach.desktop,
             always: attach.always,
             pane: attach.pane,
             out: out.clone(),
@@ -761,6 +797,7 @@ pub(crate) fn attach(
         passive,
         always,
         pane,
+        desktop: DESKTOP.load(Ordering::Relaxed),
     };
     // One that answers but runs from a program an upgrade took away is ended, and started
     // again from the program installed now.
@@ -840,6 +877,20 @@ pub(crate) fn attach(
     ))
 }
 
+/// Which windows show `root`, as its broker counts them, asked without attaching: None where
+/// no broker answers in a moment, or one from before it counted them.
+#[cfg(unix)]
+pub fn showing(root: &Path) -> Option<Showing> {
+    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
+    let timeout = Some(Duration::from_millis(300));
+    stream.set_read_timeout(timeout).ok()?;
+    stream.set_write_timeout(timeout).ok()?;
+    writeln!(stream, "{WINDOWS}").ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    serde_json::from_str(line.trim()).ok()
+}
+
 /// Discover a live broker without taking focus, retiring it or starting a replacement.
 /// A broker without an identity cannot be reattached by Desktop.
 #[cfg(unix)]
@@ -855,6 +906,7 @@ pub fn running_runtime(root: &Path) -> Option<String> {
         passive: true,
         always: false,
         pane: false,
+        desktop: false,
     })
     .ok()?;
     writeln!(stream, "{ATTACH} {message}").ok()?;

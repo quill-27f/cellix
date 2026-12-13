@@ -1751,6 +1751,12 @@ pub fn run(options: Options) -> io::Result<()> {
     // machine comes first, if anything is.
     let home = std::env::var_os("HOME").and_then(|h| dunce::canonicalize(h).ok());
     let desktop = options.desktop.is_some();
+    // Desktop's window says so as it attaches, so a terminal's Cellix quitting can tell the
+    // person their agents are also on screen in Desktop.
+    #[cfg(unix)]
+    if desktop {
+        cellix_agent::route::mark_desktop();
+    }
     let away =
         !desktop && named.is_none() && paths.is_empty() && home.as_deref() == Some(root.as_path());
     let left: Left = Default::default();

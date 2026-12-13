@@ -10960,5 +10960,12 @@
     "title": "Desktop joins a terminal's running Codex, keeps it when the terminal ends, and resumes it after its host is lost",
     "test": "desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_host_is_lost",
     "passes": true
+  },
+  {
+    "id": "quit-while-desktop-shows",
+    "milestone": 15,
+    "title": "Quitting while Desktop shows the workspace offers Close Here Only first and keeps the agents running there",
+    "test": "quitting_a_terminal_while_desktop_shows_the_workspace_leaves_its_agents_running",
+    "passes": true
   }
 ]
