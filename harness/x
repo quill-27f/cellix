@@ -2,6 +2,7 @@
 # Task runner. Everything that compiles or runs Rust goes through the guard.
 #
 #   harness/x check            fmt, clippy, all tests: the gate before every commit
+#   harness/x desktop          Desktop's fmt and tests, with the CLI it runs built first
 #   harness/x test [args]      cargo test
 #   harness/x build [args]     cargo build
 #   harness/x run [args]       cargo run -p cellix
@@ -18,7 +19,7 @@
 #                              PERF_BASELINE=none measures just the working binary
 #                              PERF_CASES=bare,bare-lines,hidden,hidden-lines compares writers
 #                              PERF_CASES=paper,todos-many,todos-history measures input latency
-#   harness/x verify           check, then prove every passing feature has its test
+#   harness/x verify           check and desktop, then prove every passing feature has its test
 #   harness/x next             the next unfinished feature
 #   harness/x status           machine state, feature counts, recent guarded jobs
 #   harness/x bump <version>   set the version everywhere; pushed to main, it releases itself
@@ -53,6 +54,14 @@ case $task in
       cargo clippy --workspace --all-targets -- -D warnings &&
       cargo test --workspace' ;;
   test) own_cache; guard test cargo test --workspace "$@" ;;
+  desktop)
+    # Desktop is a Cargo workspace of its own, so check's commands never reach it, and it
+    # broke after a merge while verify passed. Its guest tests run the CLI at
+    # target/debug/cellix, which has to be the version Desktop is: built here first.
+    own_cache
+    guard build cargo build -q -p cellix || exit $?
+    guard desktop sh -c 'cargo fmt --manifest-path desktop/Cargo.toml --all --check &&
+      cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke' ;;
   build) guard build cargo build --workspace "$@" ;;
   run)
     guard build cargo build -p cellix || exit $?
@@ -101,6 +110,9 @@ case $task in
     "$0" check 2>&1 | tee "$log"
     code=${PIPESTATUS[0]}
     [ "$code" = 0 ] || exit "$code"
+    "$0" desktop 2>&1 | tee -a "$log"
+    code=${PIPESTATUS[0]}
+    [ "$code" = 0 ] || { echo "verify failed: Desktop's fmt or tests"; exit "$code"; }
     missing=0
     unproven=
     for t in $(jq -r '.[] | select(.passes) | .test' "$features"); do
@@ -136,5 +148,5 @@ case $task in
   notes) python3 -I harness/notes.py "$@" ;;
   reserve-name)
     cd harness/reserve-crate && exec ../guard.sh --label reserve -- cargo publish "$@" ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# *//'; exit 2 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# *//'; exit 2 ;;
 esac

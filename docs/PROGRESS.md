@@ -8318,3 +8318,16 @@ both have it. It checks itself first on made-up files (a bare macOS test, a wrap
 modules and files gated each way, a test defined once per system), so a reader that found
 nothing can't pass. Put back on 0.35.0's `hold.rs`, it fails on the launchd test. AGENTS.md
 says how to wrap one. Unverified: cfgs on features (`feature = "…"`) count as on. Next: none.
+
+## 2026-12-13 · verify builds and tests Desktop
+
+Desktop broke after a merge while verify passed: it is a Cargo workspace of its own, so
+`check` never compiled it, and its tests were a command to remember after verify. `harness/x
+desktop` now runs Desktop's `cargo fmt --check` and `cargo test --locked --features cli-smoke`
+in a run cache of its own, after building `target/debug/cellix` first: Desktop's guest tests run
+that CLI, which has to be Desktop's version. `harness/x verify` runs it after `check`, into
+the same log, and stamps the tree only when both passed, so the pre-commit hook refuses a
+commit that broke Desktop. Desktop's tests aren't features, so nothing in features.json
+changes; the proof is verify's log. Unverified: CI's desktop job still runs without
+`cli-smoke`, since its runners don't build the CLI first. Next: none.
+

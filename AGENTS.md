@@ -66,7 +66,8 @@ present it, so a feature never talks to a backend directly.
 
 ## Finishing a change
 
-1. `harness/x verify` passes.
+1. `harness/x verify` passes. It runs `check`, then `desktop` (Desktop's fmt and its tests with
+   `cli-smoke`, against the CLI it has just built), then proves each passing feature's test.
 2. Commit one feature per commit, with a plain message saying what changed and why.
 3. Add a short entry to `docs/PROGRESS.md`: what was done, what is unverified, what is next.
 
