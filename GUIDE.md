@@ -1371,6 +1371,22 @@ open here, the tab opens in it; otherwise it prints how to watch the agent
 password, and the machine needs Cellix and the agent installed (Cellix Desktop installs Cellix
 when it connects).
 
+### Moving an agent keeps its conversation
+
+An agent keeps its conversation wherever it goes. Quit Cellix in your terminal with Stop and Quit
+and open the folder in Cellix Desktop, or the other way round, or restart the machine: its tab
+offers **Resume**, which picks up the same conversation (Claude Code's `--resume`, Codex's
+`resume`, Gemini CLI's `--resume`). Claude Code is resumed even without Cellix's plugin. Where
+Cellix never learned which conversation an agent held, its card says so and how to fix it for
+next time, rather than starting it blank.
+
+To move an agent to another machine, right-click its tab and pick one under **Move to Machine**.
+Cellix asks that machine first whether it has the folder, the branch and the agent, stops the
+agent here, takes its conversation there, where that agent keeps them, and starts it there on it;
+the tab then shows it there. **Move to This Machine** on that tab brings it back the same way.
+What it changed there stays in that machine's copy of the project: **Review Changes from** the
+machine reads it.
+
 ## The web
 
 `Open in Browser` in the palette, or Ctrl+click on a link, opens the link at the cursor, the

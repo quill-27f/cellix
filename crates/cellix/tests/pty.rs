@@ -7521,6 +7521,10 @@ mod compass_operator;
 #[path = "pty/handoff.rs"]
 mod handoff;
 
+#[cfg(unix)]
+#[path = "pty/moves.rs"]
+mod moves;
+
 #[test]
 #[cfg(unix)]
 fn requesting_compass_recommendations_pins_the_displayed_criteria_without_duplicate_work() {

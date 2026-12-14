@@ -2940,6 +2940,33 @@ in that folder, not a helper's thread, written to after the tab started and begu
 stopped, one per stopped tab. The match is kept beside the record as the hooks' word would be,
 so Resume starts `codex resume <id>` rather than a blank Codex. Two Codex tabs in one folder
 can still be matched the wrong way round; the plugin's word is exact.
+
+Every move keeps the conversation (to-do #33, 14 December 2026). Claude Code says of each of
+its processes which conversation it holds (`~/.claude/sessions/<pid>.json`), which Cellix read
+only to name and follow the tab; it now keeps that word beside the host too, as the hooks'
+would be, so a Claude Code without Cellix's plugin is resumed after Stop and Quit, a restart,
+or in another window (Ghostty's Cellix to Desktop's and back: both are windows on the same
+hosts). Where even that wasn't read before the host went, its latest conversation in the
+project's own folder of transcripts, written while the tab ran, is matched as Codex's is
+(`transcript::claude_conversations`). Gemini CLI resumes as `gemini --resume <id>`, the id its
+hooks give. Where nothing can bring the conversation back the card says why in plain words
+("Cellix never learned which conversation Gemini CLI held, so Start Again begins a new one. To resume it next time, run
+cellix setup gemini in a terminal."), where it said only "can't be resumed from here". Move to Machine is
+greyed for an agent whose conversation Cellix doesn't know.
+
+Moving to another machine (a tab's Move to Machine) asks that machine first, as a plan sent there
+is (folder, branch, agent), and stops nothing until it says yes. The agent then stops here, kept
+to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here; its
+transcript, and for Claude Code the folder beside it with its helpers' transcripts and long tool
+output, goes after the work's header in the same SSH crossing, to where that agent keeps
+conversations there: under its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini`) at
+the same path, the folder Claude Code names after the project and the one Gemini CLI names by the
+project's hash renamed for the project's folder there, and the project's path inside the
+transcript rewritten to the one there. The agent starts there resumed, and the tab here shows it.
+Move to This Machine is the same the other way: the far Cellix stops it (keeping nothing there to
+resume), writes its conversation to SSH's output after a header, and the window here writes it
+under its own agent's folder and starts the agent resumed in the tab's place. The agent's changes
+stay in that machine's copy of the project, which Review Changes from the machine reads.
 Stop and Quit keeps the same for each agent whose hooks left its session id, before it stops it
 (`hold::keep_to_resume`), marked as stopped by quitting: the next Cellix in that folder shows it
 "Stopped when you quit" with Resume, as after a restart. Keeping on working and being

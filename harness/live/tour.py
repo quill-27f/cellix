@@ -1354,16 +1354,18 @@ def handoff_machines(scratch):
     home of its own (`build-box`), with a copy of the project, Cellix as built and a stand-in
     Claude Code there. Gives the project here, the PATH here, and the other home."""
     relay = f"{scratch}/relay"
-    os.makedirs(f"{relay}/src", exist_ok=True)
-    with open(f"{relay}/src/relay.rs", "w") as f:
-        f.write("/// Passes each message on, in order.\npub fn relay(messages: &[String]) {}\n")
-    with open(f"{relay}/PLAN.md", "w") as f:
-        f.write("# Retry failed sends\n\n## Steps\n\n1. Keep each failed message with its "
-                "attempt count.\n2. Retry after 1, 4 and 16 seconds, then give up and log it.\n"
-                "3. Test a send that fails twice, then lands.\n")
-    git(relay, "init", "-q", "-b", "main")
-    git(relay, "add", "-A")
-    git(relay, "commit", "-qm", "First")
+    # Made once; the other machine is made afresh each time, from it.
+    if not os.path.isdir(f"{relay}/.git"):
+        os.makedirs(f"{relay}/src", exist_ok=True)
+        with open(f"{relay}/src/relay.rs", "w") as f:
+            f.write("/// Passes each message on, in order.\npub fn relay(messages: &[String]) {}\n")
+        with open(f"{relay}/PLAN.md", "w") as f:
+            f.write("# Retry failed sends\n\n## Steps\n\n1. Keep each failed message with its "
+                    "attempt count.\n2. Retry after 1, 4 and 16 seconds, then give up and log it.\n"
+                    "3. Test a send that fails twice, then lands.\n")
+        git(relay, "init", "-q", "-b", "main")
+        git(relay, "add", "-A")
+        git(relay, "commit", "-qm", "First")
     other = tempfile.mkdtemp(prefix="cxr", dir="/tmp")
     os.makedirs(f"{other}/dev")
     subprocess.run(["git", "clone", "-q", relay, f"{other}/dev/relay"], check=True)
@@ -1420,6 +1422,52 @@ def handoff_scenes(scratch):
     subprocess.run(["pkill", "-9", "-f", f"session-host {cache}"])
     shoot("304-not-connected", [["wait", 1.0], ["until", "Not connected to build-box"]],
           "src/relay.rs", cwd=relay, size="150x44", expect="Reconnect", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    subprocess.run(["pkill", "-9", "-f", other])
+    shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(other, ignore_errors=True)
+
+
+def moves_scenes(scratch):
+    """An agent moved keeps its conversation: the tab's Move to Machine and the machines it
+    lists, and the card of an agent stopped whose conversation can't be resumed, saying why in
+    plain words rather than starting it blank."""
+    names = ["305-move-to-machine", "306-cant-resume-why"]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(n in only.split(",") for n in names):
+        return
+    relay, path, other = handoff_machines(scratch)
+    tools = f"{scratch}/moves-bin"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/claude", "w") as f:
+        # It says which conversation it holds as Claude Code does, so it can move with it.
+        f.write("#!/bin/sh\nmkdir -p \"$HOME/.claude/sessions\"\n"
+                "printf '{\"pid\":%s,\"sessionId\":\"tour-1\",\"cwd\":\"%s\"}' $$ \"$PWD\" "
+                "> \"$HOME/.claude/sessions/$$.json\"\n"
+                "printf 'Claude Code (stand-in)\\n\\n  Working on the retry queue\\n'\n"
+                "while :; do sleep 600; done\n")
+    with open(f"{tools}/gemini", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Gemini CLI (stand-in), no hooks\\n'\nexec sleep 600\n")
+    for name in ("claude", "gemini"):
+        os.chmod(f"{tools}/{name}", 0o755)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
+    opened = [*command("Open Claude Code"), ["until", "Working on the retry queue"], ["wait", 4.0]]  # until Cellix has read which conversation it holds
+    shoot("305-move-to-machine",
+          [*opened, ["right", *ON("Claude Code", 1, 0, 0)], ["until", "Move to Machine"],
+           ["move", *ON("Move to Machine")], ["until", "gpu-rig"], ["wait", 0.6]],
+          "src/relay.rs", cwd=relay, size="150x44", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    shutil.rmtree(cache, ignore_errors=True)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
+    shoot("306-cant-resume-setup",
+          [*command("Open Gemini CLI"), ["until", "no hooks"], ["wait", 0.6]],
+          "src/relay.rs", cwd=relay, size="150x44", setup_for=["306-cant-resume-why"], **space)
+    # Its host goes as at a restart, and nothing ever said which conversation it held.
+    subprocess.run(["pkill", "-9", "-f", f"session-host {cache}"])
+    shoot("306-cant-resume-why", [["wait", 1.0], ["until", "Cellix never learned"]],
+          "src/relay.rs", cwd=relay, size="150x44", expect="Start Again", **space)
     subprocess.run(["pkill", "-9", "-f", cache])
     subprocess.run(["pkill", "-9", "-f", other])
     shutil.rmtree(cache, ignore_errors=True)
@@ -3642,6 +3690,7 @@ with tempfile.TemporaryDirectory() as made:
     agent_tabs(scratch)
     stop_and_resume(scratch)
     handoff_scenes(scratch)
+    moves_scenes(scratch)
     side_pane_left(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)

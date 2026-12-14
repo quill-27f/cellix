@@ -647,6 +647,10 @@
     "'Ed' left of a line": 4,
     "'Re' left of a line": 4
   },
+  "305-move-to-machine": {
+    "'Wo' left of a line": 4,
+    "'eue' right of a line": 2
+  },
   "31-hover-palette": {
     "''t outrun its c' left of a line": 1,
     "'•' above a line": 4,

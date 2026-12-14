@@ -170,7 +170,8 @@ pub fn first_prompt(program: &str, prompt: &str) -> Option<Vec<String>> {
 /// (`launch_args`): the agents that can be told which session to pick up.
 pub fn resume_args(name: &str, session: &str) -> Option<Vec<String>> {
     let words: &[&str] = match name {
-        "Claude Code" | "Copilot CLI" | "Cursor CLI" => &["--resume"],
+        // Gemini CLI's `--resume` takes a session's id as well as `latest` or a number.
+        "Claude Code" | "Copilot CLI" | "Cursor CLI" | "Gemini CLI" | "Gemini" => &["--resume"],
         "Codex" => &["resume"],
         "OpenCode" => &["--session"],
         // `kiro-cli chat --resume-id <id>`, which Kiro CLI prints as it exits.

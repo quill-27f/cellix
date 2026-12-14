@@ -12769,7 +12769,19 @@ impl App {
             .collect();
         if let Ok(found) = self.claude_sessions.try_lock() {
             for (session, pid) in self.dock.sessions.iter_mut().zip(&pids) {
-                session.take_registered(pid.and_then(|pid| found.get(pid)).cloned());
+                let now = pid.and_then(|pid| found.get(pid)).cloned();
+                // What Claude Code says of its conversation is kept beside its host as its
+                // hooks' word would be, so Stop and Quit, a restart, or another window keeps
+                // it to resume even where Cellix's hooks aren't installed: it was only shown.
+                if let (Some(word), Some(socket)) = (&now, session.socket())
+                    && !session.shell
+                    && now != session.registered
+                {
+                    let transcript = word.transcript.as_deref().map(Path::display);
+                    let transcript = transcript.map_or_else(String::new, |p| p.to_string());
+                    cellix_agent::hook::remember(socket, "Claude Code", &word.session, &transcript);
+                }
+                session.take_registered(now);
             }
         }
         let pids: Vec<u32> = pids.into_iter().flatten().collect();
@@ -13386,44 +13398,46 @@ impl App {
         format!("{keep}; Stop and Quit stops {them} now, and keeps {whose} to resume next time.")
     }
 
-    /// Finds the conversation each stopped Codex tab held, where its hooks never said, as
-    /// when Cellix's Codex plugin isn't installed: Codex's latest of its own here, written to
-    /// while the tab ran and begun before it stopped, one each, oldest tab first. Kept beside
-    /// the tab's record, so Resume picks it up (`codex resume <id>`) rather than leaving Start
-    /// Again, which began a blank Codex while the conversation went on out of sight.
-    fn find_codex_conversations(&self, stopped: &mut [crate::hold::Stopped]) {
-        let Some(home) = &self.codex_home else {
-            return;
-        };
-        let codex = |record: &crate::hold::Stopped| {
-            crate::agents::program_of(&record.job.name) == Some("codex")
-                || record
-                    .job
-                    .member
-                    .as_ref()
-                    .is_some_and(|m| m.kind == "codex")
+    /// Finds the conversation each stopped Codex or Claude Code tab held, where nothing said
+    /// which before its host went, as when Cellix's Codex plugin isn't installed, or Claude
+    /// Code's word of its process wasn't read in time: that agent's latest of its own here,
+    /// written to while the tab ran and begun before it stopped, one each, oldest tab first.
+    /// Kept beside the tab's record, so Resume picks it up (`codex resume <id>`, `claude
+    /// --resume <id>`) rather than leaving Start Again, which began a blank Codex while the
+    /// conversation went on out of sight.
+    fn find_conversations(&self, stopped: &mut [crate::hold::Stopped]) {
+        let of = |record: &crate::hold::Stopped, program: &str| {
+            crate::agents::program_of(&record.job.name) == Some(program)
+                || (record.job.member.as_ref()).is_some_and(|m| m.kind == program)
         };
         let mut taken: Vec<String> = (stopped.iter())
             .filter_map(|record| Some(record.agent.as_ref()?.session.clone()))
             .collect();
         for record in stopped.iter_mut() {
-            if record.agent.is_some() || !codex(record) {
+            if record.agent.is_some() || away_record(record) {
                 continue;
             }
-            let found = crate::transcript::codex_conversations(
-                home,
-                &record.job.folder,
-                record.started,
-                record.ended,
-            );
-            let Some((id, rollout)) = found.into_iter().find(|(id, _)| !taken.contains(id)) else {
+            let (agent, found) = if let (true, Some(home)) = (of(record, "codex"), &self.codex_home)
+            {
+                let (folder, started, ended) = (&record.job.folder, record.started, record.ended);
+                let found = crate::transcript::codex_conversations(home, folder, started, ended);
+                ("Codex", found)
+            } else if let (true, Some(home)) = (of(record, "claude"), &self.claude_home) {
+                let (folder, started, ended) = (&record.job.folder, record.started, record.ended);
+                let found = crate::transcript::claude_conversations(home, folder, started, ended);
+                ("Claude Code", found)
+            } else {
+                continue;
+            };
+            let Some((id, transcript)) = found.into_iter().find(|(id, _)| !taken.contains(id))
+            else {
                 continue;
             };
             taken.push(id.clone());
             record.remember_agent(cellix_agent::hook::Resumable {
-                agent: "Codex".to_string(),
+                agent: agent.to_string(),
                 session: id,
-                transcript: rollout.display().to_string(),
+                transcript: transcript.display().to_string(),
             });
         }
     }
@@ -13450,7 +13464,7 @@ impl App {
         }
         // What stopped without finishing comes back as it was left, to resume or close.
         let mut stopped = crate::hold::stopped(&folder);
-        self.find_codex_conversations(&mut stopped);
+        self.find_conversations(&mut stopped);
         let first_stopped = self.dock.sessions.len();
         for record in stopped {
             let size = self.session_size().unwrap_or((80, 24));
@@ -14139,11 +14153,24 @@ impl App {
                     ("Close", Revive::Close),
                 ],
             )
-        } else if crate::agents::program_of(name).is_some() {
-            (
+        } else if let Some(program) = crate::agents::program_of(name) {
+            // Why its conversation can't come back, in plain words, so Start Again is known to
+            // begin a new one rather than seeming to resume it.
+            let detail = if self.resume_args_for(name, "-").is_none() {
                 format!(
-                    "Start {name} again in the same folder. Its conversation can't be resumed from here."
-                ),
+                    "{name} can't be told which conversation to pick up, so Start Again begins \
+                     a new one."
+                )
+            } else {
+                let setup = setup_word(program);
+                format!(
+                    "Cellix never learned which conversation {name} held, so Start Again \
+                     begins a new one. To resume it next time, run cellix setup {setup} in a \
+                     terminal."
+                )
+            };
+            (
+                detail,
                 vec![("Start Again", Revive::Fresh), ("Close", Revive::Close)],
             )
         } else {
@@ -28792,6 +28819,15 @@ enum Revive {
     All,
 }
 
+/// The word `cellix setup` takes for an agent, by its program.
+fn setup_word(program: &str) -> &str {
+    match program {
+        "cursor-agent" => "cursor",
+        "kiro-cli" => "kiro",
+        other => other,
+    }
+}
+
 /// Whether a stopped tab only showed an agent that runs on another machine.
 fn away_record(record: &crate::hold::Stopped) -> bool {
     record.job.member.as_ref().is_some_and(|m| m.away.is_some())
@@ -35797,7 +35833,7 @@ mod tests {
     fn a_stopped_terminal_starts_again_or_closes() {
         let (dir, mut app) = project();
         left_stopped(dir.path(), "Terminal", "$ cargo watch\r\n", None);
-        left_stopped(dir.path(), "Gemini CLI", "thinking\r\n", Some("g-1"));
+        left_stopped(dir.path(), "Gemini CLI", "thinking\r\n", None);
         app.rejoin_sessions();
         app.poll();
         assert_eq!(
@@ -35813,10 +35849,12 @@ mod tests {
             text.contains("Start Again") && !text.contains("Resume"),
             "{text}"
         );
-        // Nor can an agent Cellix doesn't know how to resume, even with its session.
+        // Nor can an agent whose session nothing ever said, and its card says why in plain
+        // words. (It was Gemini CLI with its session, which Cellix couldn't resume before
+        // `gemini --resume <id>` was taken in; that one resumes now.)
         app.dock.active = Some(1);
         let text = screen(&app).text();
-        assert!(text.contains("resumed from here"), "{text}");
+        assert!(text.contains("Cellix never learned"), "{text}");
         let (x, y) = find(&screen(&app), "[Close]");
         app.handle(mouse(MouseKind::Left, x, y));
         assert_eq!(app.stopped_count(), 1);

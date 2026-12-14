@@ -260,7 +260,9 @@ impl App {
             return Vec::new();
         }
         let machines = self.machine_items(|machine| MenuAction::MoveTo(index, machine));
-        vec![MenuItem::submenu("Move to Machine", machines)]
+        // Only an agent whose conversation is known can take it along.
+        let known = self.agent_word(index).is_some();
+        vec![MenuItem::submenu("Move to Machine", machines).when(known)]
     }
 
     /// Move to Machine: the agent in tab `index` stops here and starts again on `machine` on
