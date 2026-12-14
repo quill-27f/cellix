@@ -12242,5 +12242,19 @@
     "title": "An old broker must confirm its protocol before it can be retired after a failed view greeting",
     "test": "a_failed_view_handshake_alone_never_identifies_an_old_broker",
     "passes": true
+  },
+  {
+    "id": "server-stdio-bridge",
+    "milestone": 16,
+    "title": "Desktop can discover a workspace opened over stdio and continue editing it through an armored connection",
+    "test": "the_bridge_relays_a_whole_session_over_stdio",
+    "passes": true
+  },
+  {
+    "id": "server-stdio-identity",
+    "milestone": 16,
+    "title": "A missing folder or runtime ends the bridge without opening a different workspace or writing diagnostics to stdout",
+    "test": "the_bridge_never_starts_a_server_for_a_missing_identity",
+    "passes": true
   }
 ]

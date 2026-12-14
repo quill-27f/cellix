@@ -4346,3 +4346,9 @@ given out, which Doing then lists one after the other.
 - Time to Welcome on this Mac in release was 952 ms on the first process, 69 ms on the next and 117 ms for the alias. Only the warm starts met the 150 ms goal. The first debug launch took 2.29 s, with 2.21 s before main in a temporary trace. Linux peer credentials and replacement of a deleted executable await CI.
 - The Keep Running smoke test failed in verify and alone. It launched the built CLI first and reopened with the installed CLI on PATH, whose protocol 1 editing attach the new server refuses. Both launches now use the same local profile and the built CLI through `TEST_CLI`, like the idle reopen test. The original identity and recovery assertions passed unchanged.
 - Next is the stdio bridge for Desktop.
+
+## 2026-12-14 · Reach a workspace over stdio (#78, B2 step 4)
+
+- Added `cellix attach --stdio` with console armor, theme and runtime selection. The bridge checks both sources of the identity before connecting. A version refusal leaves the connection open briefly for a requested restart. A wrong identity ends the relay.
+- The first discovery check returned an empty list. The server now marks the folder before Welcome. All four process tests passed, including a binary edit, discovery, an armored reconnect and a further edit in the same unsaved buffer. The missing identity and folder cases exited 78 with empty stdout.
+- Windows runs an in-process workspace. Windows, actual SSH and the Vitrine console remain untested. Next are the process lifetime, upgrade and agent continuity tests.

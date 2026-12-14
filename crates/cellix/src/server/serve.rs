@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use cellix_wire::{ClientMsg, ServerMsg, Stream, StreamOptions};
 
-use super::Core;
+use super::{Core, read_raw};
 use crate::App;
 
 /// How long the route has to let go of the socket once the server has ended.
@@ -33,6 +33,9 @@ fn workspace(root: &Path) -> io::Result<Core> {
     if let Some(words) = server.words() {
         app.attach_team(words);
     }
+    // A view reached through the stdio bridge has no terminal workspace list.
+    // Mark the folder for passive Desktop discovery before sending Welcome.
+    crate::hold::mark_project(root);
     app.restore_unsent();
     let kept = crate::hold::folder_of(root).join("ide.json");
     app.ide = cellix_agent::ide::IdeServer::start_kept(root, &kept).ok();
@@ -144,32 +147,6 @@ pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
 
 /// How long a client waits for a server it started to answer.
 const START_TIME: Duration = Duration::from_secs(5);
-
-/// One frame read whole, as it came: its kind, its length and its payload.
-pub(crate) fn read_raw(r: &mut impl io::Read) -> io::Result<Option<Vec<u8>>> {
-    let mut head = [0u8; 5];
-    let mut got = 0;
-    while got < head.len() {
-        match r.read(&mut head[got..]) {
-            Ok(0) if got == 0 => return Ok(None),
-            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(n) => got += n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
-    let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
-    if length > cellix_wire::MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "not the server's protocol",
-        ));
-    }
-    let mut frame = head.to_vec();
-    frame.resize(5 + length as usize, 0);
-    r.read_exact(&mut frame[5..])?;
-    Ok(Some(frame))
-}
 
 /// The message a whole frame holds, if it's one.
 fn message_of(frame: &[u8]) -> Option<ServerMsg> {

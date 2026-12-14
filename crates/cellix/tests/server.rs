@@ -5,10 +5,13 @@
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use cellix_wire::{Caps, ClientKind, ClientMsg, Display, Hello, ServerMsg};
+use cellix_wire::{
+    Caps, ClientKind, ClientMsg, Display, Hello, Input, Key, Mods, ServerMsg, WireCommand, grid,
+    ledger,
+};
 
 /// How long a test waits for what it expects, as the PTY tests do: a loaded machine is slow.
 const WAIT: Duration = Duration::from_secs(60);
@@ -62,6 +65,8 @@ impl Place {
             .env("CELLIX_APART", "session")
             .env_remove("CELLIX_WIRE_MAJOR_FOR_TEST")
             .env_remove("CELLIX_AGENT")
+            .env_remove("CELLIX_WORKSPACE")
+            .env_remove("CELLIX_HELD")
             .env_remove("CELLIX_NAME");
         command
     }
@@ -78,6 +83,17 @@ impl Place {
             .join(format!("cellix-{uid}"))
             .join(format!("{hash:016x}.sock"))
     }
+}
+
+/// A client attached through the bridge, keeping its grid as Desktop does.
+struct Client {
+    child: Child,
+    input: Box<dyn Write + Send>,
+    said: Receiver<ServerMsg>,
+    grid: grid::Mirror,
+    bitmaps: ledger::Held,
+    /// What came besides frames, in order.
+    heard: Vec<ServerMsg>,
 }
 
 fn hello(size: (u16, u16), major: u16) -> ClientMsg {
@@ -97,6 +113,126 @@ fn hello(size: (u16, u16), major: u16) -> ClientMsg {
             ..Caps::default()
         },
     })
+}
+
+impl Client {
+    fn attach(place: &Place, args: &[&str], env: &[(&str, &str)], major: u16) -> Self {
+        let mut command = place.cellix();
+        command
+            .args(["attach", "--stdio"])
+            .args(args)
+            .arg(&place.root)
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let armored = args.contains(&"--armor");
+        let mut input: Box<dyn Write + Send> = if armored {
+            Box::new(cellix_wire::armor::Writer::new(stdin))
+        } else {
+            Box::new(stdin)
+        };
+        let (sender, said) = channel();
+        std::thread::spawn(move || {
+            let mut reader: Box<dyn Read> = if armored {
+                Box::new(cellix_wire::armor::Reader::new(stdout))
+            } else {
+                Box::new(stdout)
+            };
+            while let Ok(msg) = next(&mut reader) {
+                if sender.send(msg).is_err() {
+                    break;
+                }
+            }
+        });
+        cellix_wire::write(&mut input, &hello((100, 30), major), false).unwrap();
+        input.flush().unwrap();
+        Self {
+            child,
+            input,
+            said,
+            grid: grid::Mirror::new(),
+            bitmaps: ledger::Held::new(),
+            heard: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, msg: &ClientMsg) {
+        cellix_wire::write(&mut self.input, msg, false).unwrap();
+        self.input.flush().unwrap();
+    }
+
+    fn key(&mut self, c: char) {
+        self.send(&ClientMsg::Input(Input::Key {
+            key: Key::Char(c),
+            mods: Mods::default(),
+            repeat: false,
+        }));
+    }
+
+    /// Takes what came, applying frames and acknowledging them.
+    fn take(&mut self, msg: ServerMsg) {
+        match msg {
+            ServerMsg::Frame(frame) => {
+                let seq = self.grid.apply(frame, &self.bitmaps).unwrap();
+                self.send(&ClientMsg::Ack { seq });
+            }
+            ServerMsg::Bitmap(head) => self.bitmaps.take(head).unwrap(),
+            ServerMsg::ForgetBitmaps(ids) => self.bitmaps.forget(&ids),
+            other => self.heard.push(other),
+        }
+    }
+
+    fn text(&self) -> String {
+        self.grid.grid().text()
+    }
+
+    fn receive(&mut self, left: Duration) {
+        let msg = self.said.recv_timeout(left).unwrap_or_else(|e| {
+            panic!(
+                "bridge {e}, status {:?}, heard {:?}, screen {:#?}",
+                self.child.try_wait(),
+                self.heard,
+                self.text()
+            )
+        });
+        self.take(msg);
+    }
+
+    /// Waits for the screen to show `words`.
+    fn wait_for(&mut self, words: &str) {
+        let deadline = Instant::now() + WAIT;
+        while !self.text().contains(words) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never showed {words:?}:\n{}", self.text());
+            self.receive(left);
+        }
+    }
+
+    /// Waits for a message other than a frame that `matches`.
+    fn wait_heard(&mut self, matches: impl Fn(&ServerMsg) -> bool) -> ServerMsg {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(at) = self.heard.iter().position(&matches) {
+                return self.heard.remove(at);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "never heard it: {:?}", self.heard);
+            self.receive(left);
+        }
+    }
+
+    /// Lets go, as a closed Desktop tab does, and gives the bridge's exit code.
+    fn detach(mut self) -> i32 {
+        drop(std::mem::replace(
+            &mut self.input,
+            Box::new(std::io::sink()),
+        ));
+        wait_exit(&mut self.child)
+    }
 }
 
 fn next(reader: &mut impl Read) -> std::io::Result<ServerMsg> {
@@ -125,6 +261,109 @@ fn wait_exit(child: &mut Child) -> i32 {
         assert!(Instant::now() < deadline, "never ended");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Opens the project's file with the keyboard in it, and types `text` at its start.
+fn type_into_notes(client: &mut Client, place: &Place, text: &str) {
+    let path = place.root.join("notes.txt").display().to_string();
+    client.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    client.wait_for("one");
+    for c in text.chars() {
+        client.key(c);
+    }
+    client.wait_for(&format!("{text}one"));
+}
+
+/// The bridge relays a whole session both ways: a hello answered with the server's welcome,
+/// frames that make the client's grid the server's, keys that come back typed, and a clean
+/// exit once the client goes. With `--armor` the same goes as lines of base64.
+#[test]
+fn the_bridge_relays_a_whole_session_over_stdio() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let welcome = client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let ServerMsg::Welcome(welcome) = welcome else {
+        unreachable!()
+    };
+    assert_eq!(welcome.runtime.len(), 32);
+    assert_eq!(Path::new(&welcome.folder), place.root);
+    let list = place.cellix().arg("--desktop-sessions").output().unwrap();
+    assert!(list.status.success(), "{list:?}");
+    let sessions: Vec<(PathBuf, String)> = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(sessions, [(place.root.clone(), welcome.runtime.clone())]);
+    type_into_notes(&mut client, &place, "ab");
+    assert_eq!(client.detach(), 0, "detached");
+
+    // Armored, as on a Vitrine console, to the same server by its identity.
+    let mut again = Client::attach(
+        &place,
+        &["--armor", "--runtime", &welcome.runtime],
+        &[],
+        cellix_wire::MAJOR,
+    );
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime == welcome.runtime));
+    again.wait_for("abone");
+    again.key('c');
+    again.wait_for("abcone");
+    assert_eq!(again.detach(), 0);
+
+    // Another identity, or one whose server is gone, is never this server or a replacement.
+    let mut other = Client::attach(
+        &place,
+        &["--runtime", &"f".repeat(32)],
+        &[],
+        cellix_wire::MAJOR,
+    );
+    let refused = other.wait_heard(|m| matches!(m, ServerMsg::Refused(_)));
+    assert!(
+        matches!(refused, ServerMsg::Refused(r) if r.reason == cellix_wire::RefuseReason::WrongRuntime)
+    );
+    assert_eq!(other.detach(), 78, "that identity is gone");
+}
+
+/// A greeting pinned to an identity cannot launch a fresh workspace, even
+/// when the runtime was specified only in the wire greeting.
+#[test]
+fn the_bridge_never_starts_a_server_for_a_missing_identity() {
+    let place = Place::new();
+    let mut child = place
+        .cellix()
+        .args(["attach", "--stdio"])
+        .arg(&place.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ClientMsg::Hello(mut asked) = hello((86, 27), cellix_wire::MAJOR) else {
+        unreachable!()
+    };
+    asked.runtime = Some("1".repeat(32));
+    let mut input = child.stdin.take().unwrap();
+    cellix_wire::write(&mut input, &ClientMsg::Hello(asked), false).unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(78));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mismatch"));
+    assert!(!place.socket().exists());
+
+    let gone = place
+        .cellix()
+        .args(["attach", "--stdio"])
+        .arg(place.root.join("missing"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(gone.status.code(), Some(78));
+    assert!(gone.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&gone.stderr).contains("missing"));
+    let help = place.cellix().arg("--help").output().unwrap();
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        text.contains("attach --stdio") && text.contains("--desktop-attach "),
+        "{text}"
+    );
 }
 
 /// A legacy passive window can still discover the workspace. An old editing

@@ -238,6 +238,11 @@ impl Core {
         self.app.has_session()
     }
 
+    #[cfg(not(unix))]
+    pub(crate) fn greeting_pending(&self) -> bool {
+        !self.greetings.is_empty()
+    }
+
     pub fn ended(&self) -> bool {
         self.ended.is_some()
     }
@@ -938,7 +943,7 @@ impl Core {
 
 /// Whether a client may attach, by its `Hello`: the same major, and this server if it asked
 /// for one by its identity.
-fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
+pub(crate) fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
     let major = major();
     let refuse = |reason| Refused {
         reason,
@@ -967,6 +972,32 @@ fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
         view: 0,
         folder: String::new(),
     })
+}
+
+/// One frame read whole, as it came: its kind, its length and its payload.
+pub(crate) fn read_raw(r: &mut impl io::Read) -> io::Result<Option<Vec<u8>>> {
+    let mut head = [0u8; 5];
+    let mut got = 0;
+    while got < head.len() {
+        match r.read(&mut head[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
+    if length > cellix_wire::MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not the server's protocol",
+        ));
+    }
+    let mut frame = head.to_vec();
+    frame.resize(5 + length as usize, 0);
+    r.read_exact(&mut frame[5..])?;
+    Ok(Some(frame))
 }
 
 fn paste_into(app: &mut App, paste: Paste) {

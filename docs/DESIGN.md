@@ -4304,6 +4304,15 @@ external windows are gone, no request is underway and nothing in the folder is r
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
 
+Desktop can reach the same workspace through a child running `cellix attach --stdio`.
+The bridge reads the client's Hello before starting a server. A runtime in the greeting
+or on the command line pins the connection to that identity. If both are given they
+must agree. A missing folder or identity exits with 78. A refused version exits with
+75 and reports the server version on stderr. Only frames go to stdout. On a console
+`--armor` carries a frame per base64 line. A new workspace marks its folder for
+`--desktop-sessions` before answering the first client, even when opened only through
+the bridge. On Windows the bridge runs the workspace itself for the life of the client.
+
 An editing window must speak attach protocol 2. A passive protocol 1 probe can still
 learn the workspace identity for Desktop discovery. Windows attached through the broker
 keep one connection each. The most recent active window answers requests.

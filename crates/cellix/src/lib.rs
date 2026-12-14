@@ -8,6 +8,7 @@ pub mod apart;
 mod app;
 pub mod ask;
 mod brackets;
+pub mod bridge;
 pub mod broker;
 #[cfg(unix)]
 mod browser_socket;

@@ -180,6 +180,9 @@ Usage: cellix [--wait] [files]
   cellix --desktop-pick dark|light|auto FOLDER
   cellix --desktop-attach TOKEN dark|light|auto FOLDER
   cellix --desktop-sessions List live workspace folders and broker identities as JSON
+  cellix attach --stdio [--armor] [--runtime TOKEN] [--theme dark|light|auto] FOLDER
+                            Relay workspace frames over stdin and stdout. With --runtime
+                            only an existing server with that identity can answer.
   cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
@@ -1663,6 +1666,18 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             };
+        }
+        // Desktop's bridge to the folder's server: nothing but frames on stdout.
+        ["attach", "--stdio", rest @ ..] => {
+            let Some(args) = cellix::bridge::parse(rest) else {
+                eprintln!(
+                    "cellix: attach --stdio [--armor] [--runtime TOKEN] [--theme dark|light|auto] FOLDER"
+                );
+                return ExitCode::from(2);
+            };
+            #[cfg(unix)]
+            take_shell_path();
+            return ExitCode::from(cellix::bridge::run(&args));
         }
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
         ["agent", rest @ ..] => return agent(rest),
