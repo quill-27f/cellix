@@ -3982,6 +3982,10 @@ impl App {
                 self.sync_remote();
                 return;
             }
+            Some(SourceHit::Review) => {
+                self.review_pass();
+                return;
+            }
             Some(SourceHit::Open(path)) => {
                 self.show_change(path);
                 return;
@@ -11997,6 +12001,7 @@ impl App {
                 }
             }
             Command::ReviewWith => self.review_with_menu(),
+            Command::ReviewPass => self.review_pass(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
             Command::Commit => self.ask("Commit message", PromptAction::Commit),

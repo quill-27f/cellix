@@ -8336,3 +8336,13 @@ checkpoints first, so it can be undone. The step's menu keeps Undo From Here, th
 rewind, with its warning about other agents' turns. Tests `undo_turn_takes_back_only_what_that_turn_wrote`
 and `undoing_one_turn_keeps_what_came_after`. Unverified: binary files and renames, which are
 left untouched when changed since. Next: #19.
+
+## A reviewer pass before commit or push, one press (to-do #19)
+
+Source Control's buttons have Review after Commit, and the palette Git: Review Before Commit or
+Push. It starts the Reviewer role on what's staged (`git diff --cached`), else every change
+since the last commit, else the commits not pushed yet, in the agent last picked in Review
+with… (kept as `review_agent`), else the first installed; with none it drops Review with…'s
+menu. Findings land as suggestions, as Review with…'s do. Test
+`one_press_beside_commit_reviews_what_is_staged`. Unverified: the unpushed range against a real
+remote, and the button in a narrow sidebar, where it drops before Push. Next: #16.

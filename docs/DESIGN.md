@@ -3492,6 +3492,16 @@ Kept, it's the person's comment, and goes to the agent as theirs do, one on code
 and one on a document as a thread (a kept one on a document was left as told, so it never went); dismissed,
 it's resolved and gone. The Comments list's Keep and Dismiss do the same.
 
+A pass before a commit or a push is one press (to-do #19, after Cursor's /review before a
+push): Source Control's row of buttons has Review, quiet, after Commit, wherever there's
+something Commit or Push would take and no merge or rebase is under way, and the palette has
+Git: Review Before Commit or Push. It starts the reviewer as Review with… does, on what's staged
+where anything is (`git diff --cached`), else every change since the last commit, else the
+commits not pushed yet (`git diff @{upstream}...HEAD`), and says which on the bar. The agent is
+the one last picked in Review with…, kept machine-wide as `review_agent`, else the first
+installed; with none installed it drops Review with…'s menu, whose last row sets one up. What
+it finds lands as suggestions, in Review under their lines and in Comments.
+
 ### Workspaces, in place of tmux
 
 Cellix keeps the open tabs, cursors and unsaved edits of each folder in `state.json` beside its

@@ -35,6 +35,8 @@ const BOX_ROOM: f32 = 0.12;
 pub const MORE_FROM_RIGHT: u16 = 4;
 /// Commits the graph lists.
 const GRAPH_COMMITS: usize = 100;
+/// The button beside Commit that has an agent review what Commit or Push would take.
+pub const REVIEW: &str = "Review";
 /// A stash row's actions on hover, each a word, from the right.
 const STASH_ACTIONS: [(&str, StashAction); 3] = [
     ("Drop", StashAction::Drop),
@@ -48,6 +50,8 @@ pub enum Hit {
     Message,
     Commit,
     Sync,
+    /// Has an agent review what Commit or Push would take, before either.
+    Review,
     StageAll,
     UnstageAll,
     Open(PathBuf),
@@ -335,24 +339,45 @@ impl Source {
         }
     }
 
-    /// Where the Commit and Sync buttons stand on their row.
-    fn buttons(&self, area: Rect, y: u16, measure: &dyn Measure) -> (Rect, Option<Rect>) {
+    /// Whether Review stands beside Commit: there's something Commit or Push would take, and
+    /// no merge or rebase is under way.
+    pub fn reviewable(&self) -> bool {
+        self.underway.is_none()
+            && (!self.entries.is_empty() || self.remote.counts.is_some_and(|(ahead, _)| ahead > 0))
+    }
+
+    /// Where Commit, Review and Sync stand on their row: Commit from the panel's text edge,
+    /// then Review and Sync each a button's gap on, where there's room for them.
+    fn all_buttons(
+        &self,
+        area: Rect,
+        y: u16,
+        measure: &dyn Measure,
+    ) -> (Rect, Option<Rect>, Option<Rect>) {
         let left = area.x + SIDE;
         let width = area.w.saturating_sub(SIDE * 2);
-        // Each as wide as its words with a button's room, from the panel's text edge:
-        // Commit, then Sync a button's gap on, where there's room for it.
+        // Each as wide as its words with a button's room.
         let wide = |label: &str| {
             let cells = crate::measures::button_cells(label, measure);
             (cells.chars().count() as u16).min(width)
         };
         let commit = Rect::new(left, y, wide(self.commit_label()), 1);
+        let mut end = commit.right();
+        let review = self.reviewable().then(|| {
+            let x = end + crate::measures::BUTTON_GAP;
+            Rect::new(x, y, wide(REVIEW), 1)
+        });
+        let review = review.filter(|r| r.right() <= left + width);
+        if let Some(review) = review {
+            end = review.right();
+        }
         let sync = self.sync_label().and_then(|label| {
-            let x = commit.right() + crate::measures::BUTTON_GAP;
+            let x = end + crate::measures::BUTTON_GAP;
             // Room for the spinner beside its words while it pushes or pulls.
             let w = wide(&label) + if self.busy.is_some() { 2 } else { 0 };
             (x + w <= left + width).then(|| Rect::new(x, y, w, 1))
         });
-        (commit, sync)
+        (commit, review, sync)
     }
 
     fn commit_label(&self) -> &'static str {
@@ -426,9 +451,12 @@ impl Source {
             }
             Line::Message(_) => Some(Hit::Message),
             Line::Buttons => {
-                let (commit, sync) = self.buttons(area, y, measure);
+                let (commit, review, sync) = self.all_buttons(area, y, measure);
                 if sync.is_some_and(|b| b.contains(x, y)) {
                     return Some(Hit::Sync);
+                }
+                if review.is_some_and(|b| b.contains(x, y)) {
+                    return Some(Hit::Review);
                 }
                 commit.contains(x, y).then_some(Hit::Commit)
             }
@@ -850,7 +878,22 @@ impl Source {
     ) {
         let in_cells = measure.in_cells();
         let ground = |fill| if in_cells { fill } else { theme.sidebar.bg };
-        let (commit, sync) = self.buttons(area, y, measure);
+        let (commit, review, sync) = self.all_buttons(area, y, measure);
+        // Review, quiet as Sync is: an agent reads what Commit or Push would take first.
+        if let Some(button) = review {
+            let on_it = hover.is_some_and(|h| button.contains(h.0, h.1));
+            let fill = if on_it {
+                theme.row_hover
+            } else {
+                theme.quiet_button(theme.sidebar.bg)
+            };
+            let label = Style {
+                bg: ground(fill),
+                ..theme.sidebar
+            };
+            let cells = crate::measures::button_cells(REVIEW, measure);
+            grid.large_button(button.x, y, &cells, REVIEW, fill, label);
+        }
         let ready = !self.entries.is_empty();
         let fill = if ready {
             theme.button

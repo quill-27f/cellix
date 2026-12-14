@@ -101,6 +101,9 @@ pub struct Settings {
     /// The agent each role opens in from Manage harness's Team, by the role's file name:
     /// `claude` or `codex`. Picked there, it's kept here for every session on the machine.
     pub team_agents: HashMap<String, String>,
+    /// The agent last picked in Review with…, by its program: the one Source Control's Review
+    /// starts on what a commit or a push would take. Kept for every session on the machine.
+    pub review_agent: Option<String>,
 }
 
 /// One of the person's own agent runners, from the `agents` setting: `command` runs the

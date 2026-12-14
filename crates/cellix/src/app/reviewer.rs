@@ -74,26 +74,85 @@ impl App {
 
     /// Starts `program` reviewing the changes Review compares, or those since the last
     /// commit with Review closed: the Reviewer role's prompt, its first line saying which
-    /// changes, as the agent called reviewer.
+    /// changes, as the agent called reviewer. The agent picked is kept for the one-press pass
+    /// before a commit or a push.
     pub(super) fn review_with(&mut self, program: &str) {
+        let range = self.review.as_ref().map(Review::agent_range);
+        if self.start_reviewer(program, range.as_deref()) {
+            let name = self.agent_called(program);
+            self.say(format!(
+                "{name} is reviewing: what it finds shows in Review, to keep or dismiss"
+            ));
+        }
+        if self.settings.review_agent.as_deref() != Some(program) {
+            self.settings.review_agent = Some(program.to_string());
+            let _ = crate::settings::Settings::store("review_agent", program.into());
+        }
+    }
+
+    /// The Reviewer role's prompt with `range` as its first line, started in `program` as the
+    /// agent called reviewer. Says whether there was a Reviewer to start.
+    fn start_reviewer(&mut self, program: &str, range: Option<&str>) -> bool {
         let roles = roles::find(self.workspace.root(), self.personal_roles().as_deref());
         let Some(role) = roles.iter().find(|r| r.name.eq_ignore_ascii_case(REVIEWER)) else {
-            return;
+            return false;
         };
-        let range = self.review.as_ref().map(Review::agent_range);
-        let prompt = with_range(&role.prompt, range.as_deref());
+        let prompt = with_range(&role.prompt, range);
         self.team.wanted.replace(Some(REVIEWER.to_string()));
         self.start_role(program, &prompt);
         self.team.wanted.replace(None);
-        let name = self
-            .agents
+        true
+    }
+
+    /// What an installed agent is called, by its program.
+    fn agent_called(&self, program: &str) -> String {
+        self.agents
             .installed_agents()
             .iter()
             .find(|o| o.program == program)
-            .map_or_else(|| crate::agents::display_name(program), |o| o.name.as_str());
-        self.say(format!(
-            "{name} is reviewing: what it finds shows in Review, to keep or dismiss"
-        ));
+            .map_or_else(
+                || crate::agents::display_name(program).to_string(),
+                |o| o.name.clone(),
+            )
+    }
+
+    /// One press before a commit or a push: the reviewer reads what that would take, and what
+    /// it finds lands as suggested comments, in Review and in Comments. It reads what's staged
+    /// where anything is, else every change since the last commit, else the commits not pushed
+    /// yet. The agent is the one last picked in Review with…, else the first installed; with
+    /// none installed, Review with…'s menu says how to set one up.
+    pub(super) fn review_pass(&mut self) {
+        let root = self.workspace.root().to_path_buf();
+        let Some((range, what)) = pass_range(&root) else {
+            self.say("Nothing to review: no changes, and nothing to push");
+            return;
+        };
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        let installed: Vec<String> = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.program != crate::agents::SHELL.1)
+            .map(|o| o.program.clone())
+            .collect();
+        let remembered = self.settings.review_agent.clone();
+        let program = remembered
+            .filter(|p| installed.contains(p))
+            .or_else(|| installed.first().cloned());
+        let Some(program) = program else {
+            self.review_with_menu();
+            return;
+        };
+        if self.start_reviewer(&program, Some(&range)) {
+            let name = self.agent_called(&program);
+            self.say(format!(
+                "{name} is reviewing {what}: what it finds shows in Review and Comments"
+            ));
+        }
     }
 
     /// What agents have suggested that nobody has kept or dismissed yet, for Review.
@@ -148,6 +207,31 @@ impl App {
             app.save_threads();
         });
     }
+}
+
+/// What a pass before a commit or a push reads, as the reviewer's first line and as said
+/// on the bar: what's staged, else every change since the last commit, else the commits not
+/// pushed yet. None with nothing to commit or push.
+pub(super) fn pass_range(root: &Path) -> Option<(String, &'static str)> {
+    if cellix_review::staged_count(root) > 0 {
+        return Some((
+            "Review the changes staged for the next commit in this folder: see them with `git diff --cached`.".to_string(),
+            "the staged changes",
+        ));
+    }
+    if !cellix_review::changed_files(root).is_empty() {
+        return Some((
+            "Review the changes in this folder since the last commit: see them with `git diff HEAD`, and `git status` for files that are new.".to_string(),
+            "the changes since the last commit",
+        ));
+    }
+    let ahead = cellix_review::ahead_behind(root).is_some_and(|(ahead, _)| ahead > 0);
+    ahead.then(|| {
+        (
+            "Review the commits not pushed yet in this folder: see them with `git diff @{upstream}...HEAD`, and `git log @{upstream}..HEAD` for what each says.".to_string(),
+            "the commits not pushed yet",
+        )
+    })
 }
 
 /// The reviewer's prompt with its first line saying which changes: `range` in place of the
@@ -394,6 +478,64 @@ mod tests {
         let thread = app.threads.iter().find(|t| t.id == dropped).unwrap();
         assert!(thread.resolved);
         assert!(!screen(&app).text().contains("Name it."));
+    }
+
+    /// Review beside Commit is one press: the reviewer reads what's staged, else what changed
+    /// since the last commit, in the agent last picked in Review with…, else the first
+    /// installed, and what it finds lands as suggestions.
+    #[cfg(unix)]
+    #[test]
+    fn one_press_beside_commit_reviews_what_is_staged() {
+        let (dir, _aside, mut app, file) = project();
+        // The agent picked last in Review with… is the one the pass uses.
+        app.settings.review_agent = Some("gemini".to_string());
+        git(dir.path(), &["add", "queue.txt"]);
+        app.run(Command::ShowSourceControl);
+        // On Commit's row, after it, once the panel has read git.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (x, y) = loop {
+            app.poll();
+            let grid = screen(&app);
+            let found = (0..grid.height()).find_map(|y| {
+                let row = grid.row_text(y);
+                let commit = row.find("Commit")?;
+                let at = commit + row[commit..].find("Review")?;
+                Some((row[..at].chars().count() as u16 + 1, y))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Review stands beside Commit:\n{}",
+                grid.text()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        press(&mut app, (x, y));
+        assert_eq!(app.dock.sessions.len(), 1, "one press starts it");
+        assert_eq!(app.dock.sessions[0].called(), Some("reviewer"));
+        let said = heard(&mut app, &file);
+        assert!(said.contains("staged for the next commit"), "{said}");
+        assert!(said.contains("`git diff --cached`"), "{said}");
+        assert!(said.contains("cellix suggest"), "{said}");
+        let told = app.message.borrow().clone();
+        assert!(
+            told.contains("Gemini CLI is reviewing the staged changes"),
+            "{told}"
+        );
+        // What it finds lands as a suggestion, as any reviewer's does.
+        suggest(&mut app, 3, "Bound the queue.");
+        assert!(app.threads.iter().any(|t| t.suggested_by == "Codex"));
+
+        // With nothing staged, it reads every change since the last commit.
+        git(dir.path(), &["reset", "-q"]);
+        assert_eq!(
+            pass_range(dir.path()).map(|(_, what)| what),
+            Some("the changes since the last commit")
+        );
+        git(dir.path(), &["commit", "-qam", "done"]);
+        assert_eq!(pass_range(dir.path()), None, "no remote: nothing to push");
     }
 
     /// From the palette, with Review closed: it opens on the changes and the menu drops

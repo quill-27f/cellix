@@ -950,7 +950,10 @@ which git ignores.
 
 The Git icon on the left lists staged and unstaged files with a box for the message, and hovering
 over a file offers stage, unstage and discard. Enter commits what's staged, or everything if nothing
-is. The button beside Commit pushes, pulls or publishes, and clicking a file shows its diff. Ctrl+G
+is. **Review** beside Commit has an agent read what's staged (or every change, or the commits not
+pushed yet) before you commit or push, in one press: the agent you last picked in Review with…,
+and what it finds lands as suggestions to keep or dismiss. The button after it pushes, pulls or
+publishes, and clicking a file shows its diff. Ctrl+G
 opens the full Review beside Source Control, with its own list of files, turns to compare against and
 test runs, and reads what changed hunk by hunk; the × after its title or Esc closes it.
 
