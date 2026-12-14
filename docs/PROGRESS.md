@@ -8714,3 +8714,185 @@ dot of the attention colour, no longer a whole heading in it), the queue's count
 end, a waiting turn's words before its agent, and the shared-file row a tinted strip with a bar
 and the words in the words' colour. The #16 and #18 tests changed with it. Unverified: these by
 eye in a real terminal (seen in `harness/x snapshot` pictures only). Next: the lead's integration.
+### 2026-12-13 · To assign in the order work was made, and Assign's answer where it was pressed
+
+The person, in adpilot: the lead pinned #1 (merge M8.6) and #2 (build M8.7, which
+needs #1), said "Assign #1 first", and Assign "did nothing". The harness record
+shows #2 bound to the lead three minutes after that answer, and #1 never bound.
+To assign listed pins in their id order (`History::pins` is a BTreeMap), so #2's
+id, `2e550b04f0`, stood above #1's, `ff6f8ec83c0`, and the top row gave out #2,
+which the lead wouldn't start before #1. #1 then couldn't go out beside it: the
+revision allows one at a time, the scheduler refused with "project native
+concurrency conflict", and that was said in red at the page's top while the press
+was at To assign. To assign now lists work by the to-do's number and shows it
+("#1 Merge…"); what an Assign came to, given out or refused, is said under its
+rows and the question in the foot goes, scrolled into view (the PTY test's short
+window first showed the press doing nothing at all: the note was laid below the
+last row shown); and a refusal for work already out names
+it and says to tell the lead in its tab instead ("Not assigned: #1 “…” is out,
+and this harness takes no more at once.").
+
+And the given-out work has to start: the person said assigning a to-do must have
+the session start on it right away. Assign types a note into the lead's tab, but
+a message waits while the person types in that tab (in the screenshot they were
+writing to the lead), and one still waiting after 120 s was dropped with nobody
+told. The note now says to start on it now, waits up to ten minutes, and its
+answer is heard: under To assign, "Told harness-lead-… to start on it.", or that
+telling it didn't reach it, why, and to tell it in its tab to run `cellix harness
+native inbox`. Tests:
+`to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to`
+(App, with adpilot's ids); the PTY
+`a_pinned_to_do_is_given_to_the_lead_from_manage_harness` now sees the lead told
+to start and the page say so, then pins a second to-do and sees the refusal; tour
+scene 297 shows the note. In adpilot, `cellix harness native reconcile
+2e550b04f0 "assigned before #1"` lets #2 go. Unverified: the tell that doesn't
+reach the tab (no test types into the tab for ten minutes), and Desktop's pixel
+view of the note.
+
+### 2026-12-13 · Harness work starts two ways: typed to the lead, or a to-do assigned
+
+The person: "Why it depends on tasks? … we said explicitly that they should not
+depend on tasks", and then "if I want a task to be covered I can assign it
+explicitly or I can prompt the lead to work on it". Since 8 December the lead,
+finding its inbox empty, pinned work and waited for the person to assign it; in
+adpilot it said "Assign #1 first … once one reaches my inbox, I'll start" and sat.
+
+What others do (read 13 December 2026):
+- Claude Code agent teams: the person describes the work in natural language to
+  the lead, which spawns teammates and writes the shared task list itself; the
+  list is coordination, not the trigger (https://code.claude.com/docs/en/agent-teams).
+  Subagents are delegated from the prompt, no list (https://code.claude.com/docs/en/sub-agents).
+- Codex orchestrates subagents from the prompt or AGENTS.md, with no board
+  (https://learn.chatgpt.com/docs/agent-configuration/subagents).
+- OpenAI Agents SDK: the user's message goes to a triage agent, which hands off
+  (https://openai.github.io/openai-agents-python/handoffs/).
+- AutoGen Magentic-One: the orchestrator takes the user's task and keeps its own
+  task and progress ledgers
+  (https://microsoft.github.io/autogen/stable/user-guide/agentchat-user-guide/magentic-one.html).
+- Task-first, the minority: Vibe Kanban (issues, then workspaces; sunsetting,
+  https://github.com/BloopAI/vibe-kanban) and CrewAI (tasks defined in the crew,
+  a manager for the hierarchical process, https://docs.crewai.com/en/learn/hierarchical-process).
+  claude-squad has no lead: each session is prompted by the person
+  (https://github.com/smtg-ai/claude-squad). Conductor's page says nothing on
+  orchestration (https://www.conductor.build/), not checked further.
+So a prompt to the lead, which delegates, is the common start, and a board is the
+lead's tracking. Cellix differs in opening the roles itself from Team, which the
+person asked for.
+
+Now: the lead's role says both ways, to start on either at once; typed work needs
+no to-do and comes from what the person says or, left to it, the plans, progress
+notes and open to-dos; it hands the other roles parts with `cellix agent send`,
+`wait` and `read`, the reviewer reviewing what it changes; to-dos are optional, for
+tracking and for the person to assign. Its first turn: start on what's in its
+inbox, else say where the project stands and ask what to work on, typed or
+assigned. The other roles take work the lead sends, the person types or the
+harness assigns, and answer by message, reversing 13 December's "never by
+message". Role files approval wrote with the old words stay on disk; what the
+lead's first turn and the roles Team opens are told has them replaced
+(`roles::prompt_first`), and a file the person changed is told the new words after
+its own. Team says "Opens the lead first.", or
+with the lead open "Tell the lead what to do in its tab, or assign a to-do below.";
+To assign with nothing pinned says "None pinned yet. You or the lead pin to-dos to
+assign here." Consent and approval steps are unchanged. Tests:
+`a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do`,
+`a_role_written_before_is_told_how_work_starts_now`, and updated
+`each_role_says_its_stages_and_how_to_take_work`,
+`manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned`,
+`survey_opens_one_subscription_lead_with_its_role_as_its_first_turn`. Unverified:
+a real lead and reviewer on a real account taking a typed request and handing the
+review over by message; a harness role started from the Agents tab or + (not
+Team) still gets its file's old words; the Team line for a running lead has no
+test (the broker's lead tab isn't in App tests) and is seen only in the tour if a
+scene has one.
+
+Two points from a usability walk folded in (to-dos #59 and part of #60): Work's
+State, and the tag beside the title, come from the sessions, not the record alone:
+"Not started: open the lead", "Starting the lead…", "Lead failed to start" (in the
+error's colour), "Working on #1" from the work given out and not reported, "Paused
+by you", and "Running" only with the lead open and nothing out. And Assign speaks
+of tabs as the person knows them: "Give “…” to the Project lead tab?", "Gave “…” to
+the Project lead tab. Told it to start.", or "…, but couldn't tell it to start. Tell
+it in the Project lead tab.", a role's tab by its role ("the Tester tab"), never
+the broker's `harness-lead-ed7a41364c1b`, and in one short line with no CLI text
+or team error (the ui-expert found the three-line red note unreadable). Team's
+line beside Open is "Opens the lead first.", short enough not to wrap at 72
+columns. Tests: `manage_harness_is_a_page_whose_changes_are_asked_in_its_foot`
+and `manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned`
+(Not started), `a_lead_that_does_not_start_leaves_the_other_roles_unopened` (Lead
+failed), the PTY `a_pinned_to_do_is_given_to_the_lead_from_manage_harness` (the
+Tester tab, Working on #1). Left of #60 for its own change: revision hashes,
+"not reported", "pinned to-dos", internal codes and "harness inbox" elsewhere on the
+page. Not done: the walk's point that work the lead pins for itself should go to
+it without an Assign round-trip; that changes what To assign lists and the
+assign-work-the-lead-pinned feature, and with the lead now told to start typed work
+at once it is less pressing; to-do #62's "after #1" needs a dependency between
+to-dos that the to-do list doesn't hold yet.
+The ui-expert's review of scenes 254 to 297: the Assign note and Team's wrap are
+fixed as above. Left open, older than this change: at 72 columns a To assign title
+is cut short beside the agent's name and the button; Pause… stands beside "Not
+started" with nothing running; the title's tag repeats the State row; the foot's
+focused button has a ring Pause's doesn't. To-do #61's "Now" block is the place for
+the first three. Next: #60's remaining plain words, then #58, #61, #71, #75.
+
+### 2026-12-13 · Plain words in the harness (to-do #60)
+
+A usability walk listed what Manage harness said that the person couldn't use:
+"approved at revision ada24c52c130", "not reported", "pinned to-dos",
+"(native_output_unavailable)", "harness stage: review", and "harness inbox" in the
+Assign question. Now: "Single lead · approved today" (or a date; from the
+revision's first coordination record, made as approval records who leads; with
+none, just "approved"); the approved Review says "Approved. Change it in Manage
+harness."; an agent nobody reported on is "availability unknown"; How it's going
+says "Done 0 of 1"; a failed lead start gives no probe code; Assign's question
+ends "The Tester tab is told to start on it."; a role approval writes describes
+itself as "does the harness's review". The tab names came with the previous
+change. Test: `manage_harness_says_things_in_plain_words`, and the updated
+`lead_start` explain test. Unverified: Desktop's pixel view. Left: the revision
+hash still shows in the CLI and the Review's own details, where it identifies the
+record. A role file written before is no longer "as approval wrote it", so
+Remove keeps it as the person's (true since the previous change too). Next:
+#62, #71, #75, #61, #58.
+
+### 2026-12-13 · To assign puts work after what it waits on (to-do #62)
+
+In adpilot the lead said #2 needed #1 only in words, and #2 went out first.
+Work can now say what it waits on: `cellix harness pin N REV --after M` records
+each to-do on the pin (the dependencies a Brief recommendation already carried),
+and the scheduler already refuses it until each is accepted. To assign lists it
+after what it waits on, marked "#1 Build … · after #2", and its Assign… says
+"#1 waits on #2, not done yet. Assign that first, or tell the lead in its tab."
+in place of asking. The lead's role says to add `--after` when one to-do needs
+another. Numbers on the rows came with the first change. Test:
+`to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then`.
+Unverified: a real lead using `--after`. Not done: a way to say what work waits on
+from the page itself; it comes from the lead or the CLI.
+
+### 2026-12-13 · GUIDE: the harness in six steps first (to-do #75)
+
+From a new folder to the first work given out took about 12 presses and 13
+concepts, and the guide's harness section was mostly CLI with sequence and
+revision ids. It now opens with six steps on Cellix's own pages: open the folder,
+say what it's for, choose the team, review and approve, open the team, and start
+the work either way (tell the lead, or assign a to-do). The rest of the section
+is reference, the CLI included. Docs only: no feature or test. Not done: the
+reference below is still in its old order; moving the CLI parts after every
+screen's description is a larger rewrite.
+
+### 2026-12-14 · Setup says which agent "Same as lead" is (to-do #71, part)
+
+The Review's role choices said "As lead" without saying which agent that is. They
+now say "Same as lead (Claude Code)", or "Same as lead" while Cellix is to pick
+the lead; where a role's work and its choices no longer fit on one row, the work
+goes under its name rather than be cut to a word. In a narrow page it stays "As
+lead": the long words stacked the choices one to a row. The ui-expert's review: in the
+wide Review the Reviewer's work now sits under its name while the Project lead's stays
+beside it, and the Reviewer's choices start further right than the page's other
+choices; one layout for every role (work under the name, choices at the value
+column) is left for a pass on the whole section. Test:
+`a_new_project_is_set_up_on_the_page_saved_and_approved`. Not done, and why:
+"Recommended (Claude Code)" for the lead, since which agent Recommended becomes is
+settled only when the lead starts (the one signed in), so naming one at setup
+could be wrong; the resolved path in New Workspace, since a full path at the
+row's end cut the row's own words short in a narrow palette, and it needs its own
+place (the input's hint, say) and a design pass; git and harness as two
+checkboxes, which the palette's rows don't have.

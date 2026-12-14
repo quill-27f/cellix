@@ -108,8 +108,8 @@ pub enum Origin {
     Saved(Proposal),
     /// An agent's proposal, and the draft that was saved when it was offered, if any.
     Offered { saved: Option<Proposal> },
-    /// Approved as it's saved, at this revision: shown, not changed here.
-    Approved { revision: String },
+    /// Approved as it's saved: shown, not changed here.
+    Approved,
 }
 
 /// A text box on the page.
@@ -196,6 +196,10 @@ pub struct Manage {
     pub suggestions: Vec<String>,
     /// Work pinned to this revision that can be given out now.
     pub work: Vec<Work>,
+    /// Work given out and not reported yet, by its to-do's number ("#2").
+    pub out: Vec<String>,
+    /// When the revision was approved, in seconds, where the record says.
+    pub approved_at: Option<u64>,
 }
 
 /// A to-do pinned to the approved harness that nobody has, and the stage it's at, as
@@ -203,7 +207,12 @@ pub struct Manage {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Work {
     pub task: String,
+    /// Its number in the workspace's to-dos, `#12`, as the lead names it; None for a pin
+    /// whose to-do isn't in the list.
+    pub number: Option<u64>,
     pub title: String,
+    /// The to-dos it waits on that aren't done yet, by number ("#1"): it can't go out first.
+    pub after: Vec<String>,
     /// The workflow's stage and the role whose it is; None for work the lead does itself.
     pub stage: Option<String>,
     pub role: Option<String>,
@@ -258,11 +267,14 @@ pub enum Ask {
     StartOver,
     /// Take the harness off and work without one.
     Remove,
-    /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names.
+    /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names, and
+    /// the tabs as the person knows them ("the Project lead tab"), to say: a broker's name,
+    /// `harness-lead-ed7a41364c1b`, told them nothing (13 December 2026).
     Assign {
-        work: Work,
+        work: Box<Work>,
         leader: String,
         worker: String,
+        tabs: (String, String),
     },
 }
 
@@ -371,6 +383,14 @@ pub struct Page {
     pub after_lead: Vec<TeamRole>,
     /// What Team's last press came to, under its button, where it was pressed.
     pub team_note: Option<(String, bool)>,
+    /// What To assign's last press came to, under its rows, where it was pressed: said at
+    /// the page's top, a refusal went unseen and Assign read as doing nothing (the person, 13
+    /// December 2026).
+    pub work_note: Option<(String, bool)>,
+    /// Whether Team's last start of the lead failed, for the state to say so.
+    pub lead_failed: bool,
+    /// The lead told of work given out, and its answer to come.
+    pub telling: Option<(String, std::sync::mpsc::Receiver<String>)>,
     /// Manage harness's view of the approved harness.
     pub manage: Option<Manage>,
     /// When Manage harness last read it, to see work the lead pins as it pins it.
@@ -413,6 +433,9 @@ impl Page {
             lead_start: None,
             after_lead: Vec::new(),
             team_note: None,
+            work_note: None,
+            telling: None,
+            lead_failed: false,
             manage_read: None,
             manage: None,
             ask: None,
@@ -444,7 +467,7 @@ impl Page {
 
     /// Whether the Review only shows: an approved harness changes in Manage harness.
     pub fn read_only(&self) -> bool {
-        matches!(self.origin, Origin::Approved { .. })
+        matches!(self.origin, Origin::Approved)
     }
 
     /// The kinds of work the answers ask for, as the catalog names them.
@@ -512,7 +535,7 @@ impl Page {
             }
             Origin::Saved(_) => "Changes not saved",
             Origin::Offered { .. } => "Proposed by Harness Architect",
-            Origin::Approved { .. } => "Approved",
+            Origin::Approved => "Approved",
         }
     }
 
@@ -552,6 +575,8 @@ pub struct Laid {
     pub places: Vec<(u16, Hit)>,
     /// The foot's controls, which stay where they are.
     pub foot: Vec<Hit>,
+    /// The rows To assign's note takes on the page, first and last, to scroll it into view.
+    pub noted: Option<(u16, u16)>,
 }
 
 impl Laid {
@@ -605,6 +630,8 @@ struct Pen<'g> {
     top: u16,
     spots: Vec<(Rect, Hit)>,
     places: Vec<(u16, Hit)>,
+    /// The rows To assign's note takes on the page, first and last.
+    noted: Option<(u16, u16)>,
 }
 
 impl Pen<'_> {
@@ -1272,6 +1299,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         top: page.top,
         spots: Vec::new(),
         places: Vec::new(),
+        noted: None,
     };
     let width = match page.step {
         Step::Review | Step::Manage => REVIEW_WIDTH,
@@ -1313,6 +1341,7 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
         shown,
         places: pen.places,
         foot,
+        noted: pen.noted,
     }
 }
 
@@ -2079,6 +2108,14 @@ fn reason(pen: &mut Pen, page: &Page, key: &str, (x, r): (u16, u16), right: u16)
 /// What a guess is said in: the board's peach, the colour of what wants a look, in either
 /// theme. The dark theme's attention is the red of a block, which beside an agent's
 /// suggestion read as an error (the ui-expert's review, 279).
+/// `words` to start a sentence: its first letter a capital ("The Project lead tab").
+pub fn sentence(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 pub fn guess_colour(theme: &Theme) -> Rgb {
     if theme.is_light() {
         theme.attention
@@ -2111,10 +2148,8 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r += 1;
     let second = pen.second();
     let said = match &page.origin {
-        Origin::Approved { revision } => format!(
-            "Approved at revision {}. Change it in Manage harness.",
-            &revision[..revision.len().min(12)]
-        ),
+        // Its revision's hash told the person nothing (13 December 2026).
+        Origin::Approved => "Approved. Change it in Manage harness.".to_string(),
         Origin::Offered { .. } => {
             "Each choice says why. Change any of them; your answer wins.".into()
         }
@@ -2307,9 +2342,16 @@ fn role_row(
     pen.words((x + 2, r), &name, (fg, true, 100), x + 2 + ROLE_NAME - 1);
     let narrow = right - x < NARROW;
     let choosing = !lead && !page.read_only();
-    // One is always lit: As lead where the role names no agent of its own.
+    // One is always lit: Same as lead where the role names no agent of its own, saying which
+    // agent that is where the lead is chosen ("As lead" didn't, to-do #71). Narrow, the long
+    // words stacked the choices a row each, so there it stays "As lead".
+    let as_lead = match proposal.strategy.preferred_lead.as_deref() {
+        _ if narrow => "As lead".to_string(),
+        Some(lead) => format!("Same as lead ({})", setup::agent_name(lead)),
+        None => "Same as lead".to_string(),
+    };
     let options: Vec<(String, bool, Hit)> = [
-        (setup::AS_LEAD, "As lead"),
+        (setup::AS_LEAD, as_lead.as_str()),
         ("claude", "Claude Code"),
         ("codex", "Codex"),
     ]
@@ -2326,7 +2368,32 @@ fn role_row(
     let choice_width: u16 = options.iter().map(|(l, _, _)| pen.choice_width(l)).sum();
     let second = pen.second();
     let work = setup::role_work(proposal, id);
-    if narrow {
+    // Where its work and its choices don't fit on one row, as with "Same as lead (Claude
+    // Code)", its work goes under its name rather than be cut to a word.
+    let letters = work.chars().count() as u16;
+    let work_width = if pen.cells() {
+        letters
+    } else {
+        let font = Font {
+            size: NOTE,
+            ..Font::default()
+        };
+        (pen.measure.width(&work, font).ceil() as u16).max(letters)
+    };
+    let crowded =
+        choosing && x + 2 + ROLE_NAME + work_width + 1 > right.saturating_sub(choice_width);
+    // Crowded but wide enough: the choices stay beside the name, its work goes under it.
+    if crowded && !narrow && x + 2 + ROLE_NAME < right.saturating_sub(choice_width) {
+        pen.choices((right - choice_width, r), &options, right);
+        pen.words(
+            (x + 2, r + 1),
+            &work,
+            (second, false, NOTE),
+            right.saturating_sub(choice_width + 1),
+        );
+        return r + 2;
+    }
+    if narrow || crowded {
         // Its work under its name, with its agent after it in the same quiet words, or its
         // choices on a row of their own.
         if choosing {
@@ -2464,10 +2531,29 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let second = pen.second();
     let green = pen.theme.git_added;
     let held = guess_colour(pen.theme);
-    let (state, state_fg) = if m.paused.is_some() {
-        ("Paused", held)
+    // From the sessions, not the record alone: "Running" in green with no lead open, or after
+    // the lead didn't start, said work was going on when nothing was (13 December 2026).
+    let lead_open = page.team.iter().find(|r| r.lead).is_none_or(|r| r.running);
+    let (state, state_words, state_fg) = if m.paused.is_some() {
+        ("Paused", "Paused by you".to_string(), held)
+    } else if !lead_open && page.lead_start.is_some() {
+        ("Starting", "Starting the lead…".to_string(), quiet)
+    } else if !lead_open && page.lead_failed {
+        (
+            "Lead failed",
+            "Lead failed to start".to_string(),
+            pen.theme.error,
+        )
+    } else if !m.out.is_empty() {
+        ("Working", format!("Working on {}", m.out.join(", ")), green)
+    } else if !lead_open {
+        (
+            "Not started",
+            "Not started: open the lead".to_string(),
+            quiet,
+        )
     } else {
-        ("Running", green)
+        ("Running", "Running".to_string(), green)
     };
     let heading = pen.theme.heading;
     let tag_room = state.chars().count() as u16 + 4;
@@ -2481,12 +2567,16 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let mut r = 2;
     let open = "Open its review";
     let link = pen.ghost_words(open).ceil() as u16 + 1;
-    let revision = &m.revision[..m.revision.len().min(12)];
-    // Narrow, the revision itself is what's kept.
+    // When it was approved, not its revision's hash, which told the person nothing (13
+    // December 2026); the review behind the link has it. Narrow, the date is what's kept.
+    let approved = m.approved_at.map_or_else(
+        || "approved".to_string(),
+        |at| format!("approved {}", when(at)),
+    );
     let said = if right - x < NARROW {
-        format!("Revision {revision}")
+        sentence(&approved)
     } else {
-        format!("{} · approved at revision {revision}", m.workflow)
+        format!("{} · {approved}", m.workflow)
     };
     pen.words(
         (x, r),
@@ -2514,11 +2604,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     let (ink, cell) = pen.say(
         (f32::from(value), value),
         at,
-        if m.paused.is_some() {
-            "Paused by you"
-        } else {
-            "Running"
-        },
+        &state_words,
         (state_fg, false, 100),
         stop,
     );
@@ -2624,7 +2710,7 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         let (words, colour) = match a.available {
             Some(true) => ("available", green),
             Some(false) => ("unavailable", pen.theme.error),
-            None => ("not reported", quiet),
+            None => ("availability unknown", quiet),
         };
         let start = status.max(cell + 1);
         let from = (f32::from(start), start);
@@ -2682,8 +2768,8 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
         );
     }
     r = at + 1;
-    let at = label(pen, (x, r), "Accepted", stacked);
-    let words = format!("{} of {} pinned to-dos", m.accepted, m.pinned);
+    let at = label(pen, (x, r), "Done", stacked);
+    let words = format!("{} of {}", m.accepted, m.pinned);
     pen.words((value, at), &words, (fg, false, 100), right);
     r = at + 1;
     let at = label(pen, (x, r), "Cost", stacked);
@@ -2897,10 +2983,18 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
         }
         None => right,
     };
-    let words = if button.is_some() {
-        "Opens the ticked roles in tabs."
-    } else {
-        "Tick a role to open it."
+    // Where work starts once the team is open: typed to the lead, or a to-do assigned below.
+    // The lead waited for an assigned to-do when nothing said it could be told what to do (the
+    // person, 13 December 2026).
+    let lead = page.team.iter().find(|role| role.lead);
+    let words = match (button.is_some(), lead) {
+        (true, Some(lead)) if lead.running => "Tell the lead what to do in its tab.",
+        (false, Some(lead)) if lead.running => {
+            "Tell the lead what to do in its tab, or assign a to-do below."
+        }
+        (true, Some(lead)) if lead.ticked => "Opens the lead first.",
+        (true, _) => "Opens the ticked roles in tabs.",
+        (false, _) => "Tick a role to open it.",
     };
     let mut rows = pen.para((x, r), words, (quiet, NOTE), stop);
     // What the last press came to, where it was pressed: the note at the page's top is out
@@ -2918,21 +3012,24 @@ fn team_rows(pen: &mut Pen, page: &Page, (x, right): (u16, u16), mut r: u16, doe
 }
 
 /// Manage harness's To assign from row `r`: each pinned to-do nobody has, the stage it's at
-/// and who takes it, with a button to give it out. With none, and none out, where the next
-/// work comes from: the lead finds it. Nothing while work is out. Gives the row after it.
+/// and who takes it, with a button to give it out. With none, and none out, that pinned
+/// to-dos show here, the lead's or the person's. Nothing while work is out, but what the last
+/// press came to. Gives the row after it.
 fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     if m.work.is_empty() {
+        // What the last press came to stays where it was pressed, the work it gave out gone.
+        if page.work_note.is_some() {
+            pen.heading((x, r), "To assign", right);
+            return r + work_note(pen, page, (x, right), r) + 1;
+        }
         // Work pinned and not accepted yet is out with an agent: nothing to say here.
         if m.pinned > m.accepted || m.paused.is_some() {
             return r;
         }
         pen.heading((x, r), "To assign", right);
         r += 1;
-        let lead = page.team.iter().find(|t| t.lead);
-        let words = match lead {
-            Some(lead) if lead.running => "The lead pins work here; you assign it.",
-            _ => "Open the lead above; it pins work here.",
-        };
+        // Optional: work typed to the lead needs no to-do, so nothing here is waited on.
+        let words = "None pinned yet. You or the lead pin to-dos to assign here.";
         let quiet = pen.quiet();
         let rows = pen.para((x, r), words, (quiet, NOTE), right);
         return r + rows + 1;
@@ -2984,15 +3081,34 @@ fn work_rows(pen: &mut Pen, page: &Page, m: &Manage, (x, right): (u16, u16), mut
                 stop.saturating_sub(who.chars().count() as u16)
             }
         };
-        pen.words(
-            (x, r),
-            &work.title,
-            (fg, false, 100),
-            who_at.saturating_sub(2),
-        );
+        // Its number first, as the lead names it ("#1 first").
+        let mut title = match work.number {
+            Some(n) => format!("#{n} {}", work.title),
+            None => work.title.clone(),
+        };
+        // What it waits on, so it isn't given out first.
+        if !work.after.is_empty() {
+            title = format!("{title} · after {}", work.after.join(", "));
+        }
+        pen.words((x, r), &title, (fg, false, 100), who_at.saturating_sub(2));
         r += 1;
     }
-    r + 1
+    r + work_note(pen, page, (x, right), r) + 1
+}
+
+/// What To assign's last press came to, a row under its rows: the rows it took.
+fn work_note(pen: &mut Pen, page: &Page, (x, right): (u16, u16), r: u16) -> u16 {
+    let Some((said, problem)) = &page.work_note else {
+        return 0;
+    };
+    let fg = if *problem {
+        pen.theme.error
+    } else {
+        pen.theme.git_added
+    };
+    let rows = pen.para((x, r + 1), said, (fg, NOTE), right);
+    pen.noted = Some((r + 1, r + rows));
+    1 + rows
 }
 
 /// What Manage harness asks before a change: the question, what it does, the words for its
@@ -3046,34 +3162,35 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             work,
             leader,
             worker,
+            tabs: (lead_tab, work_tab),
         } => {
-            let to = match &work.role {
-                Some(role) if worker != leader => {
-                    format!("{} in {worker}", crate::roles::title(role))
-                }
-                _ => format!("the lead, {leader}"),
-            };
             let stage = work
                 .stage
                 .as_ref()
                 .map_or_else(String::new, |s| format!("Stage {s}. "));
             let can = if work.delegate {
-                format!(" You confirm {leader} can start its own helpers.")
+                format!(" You confirm {lead_tab} can start its own helpers.")
             } else if work.capabilities.is_empty() {
                 String::new()
             } else {
                 format!(
-                    " You confirm {worker} can supply {}.",
+                    " You confirm {work_tab} can supply {}.",
                     work.capabilities.join(", ")
                 )
             };
             let hands = if worker == leader {
-                format!("{leader} takes it from its harness inbox.")
+                format!(
+                    "{} is told to start on it.",
+                    sentence(lead_tab)
+                )
             } else {
-                format!("{leader} hands it on and {worker} takes it from its inbox.")
+                format!(
+                    "{} hands it on to {work_tab}, told to start on it.",
+                    sentence(lead_tab)
+                )
             };
             (
-                format!("Give “{}” to {to}?", work.title),
+                format!("Give “{}” to {work_tab}?", work.title),
                 format!("{stage}{hands}{can}"),
                 "Assign",
                 "",

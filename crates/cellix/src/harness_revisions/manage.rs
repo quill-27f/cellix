@@ -103,7 +103,34 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         cost: evaluation.paid_cost_per_accepted_outcome,
         suggestions,
         work: work(root, &history, &id),
+        out: out(root, &history),
+        // When it was approved, as near as the record says: its first coordination, made as
+        // approval records who leads. A revision hash told the person nothing (13 December 2026).
+        approved_at: (history.coordination.iter())
+            .map(|receipt| receipt.recorded_request())
+            .filter(|(request, _)| request.approved_revision == id)
+            .map(|(_, at)| at)
+            .min(),
     })
+}
+
+/// The work given out and not reported yet, each by its to-do's number ("#2"), or its
+/// outcome where the to-do isn't in the list: what Manage harness says the lead is working on.
+fn out(root: &Path, history: &History) -> Vec<String> {
+    let log = super::work_log(root).ok();
+    (history.bindings.iter())
+        .filter(|(_, entries)| entries.last().is_some_and(|b| b.state.active()))
+        .map(|(task, _)| {
+            let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == *task);
+            match item {
+                Some(item) => format!("#{}", item.number),
+                None => history
+                    .pins
+                    .get(task)
+                    .map_or_else(|| task.clone(), |pin| format!("“{}”", pin.outcome)),
+            }
+        })
+        .collect()
 }
 
 /// The to-dos pinned to revision `head` that can be given out now: nobody has them (or the
@@ -129,12 +156,22 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
         let Ok(step) = super::stages::eligible(root, history, task) else {
             continue;
         };
-        let title = (log.items.iter())
-            .find(|item| item.id == *task)
-            .map_or_else(|| pin.outcome.clone(), |item| item.text.clone());
+        let item = log.items.iter().find(|item| item.id == *task);
+        let title = item.map_or_else(|| pin.outcome.clone(), |item| item.text.clone());
         let role = step.as_ref().map(|s| s.role);
         found.push(Work {
             task: task.clone(),
+            number: item.map(|item| item.number),
+            after: (pin.waits_on().iter())
+                .filter(|id| {
+                    !super::outcomes::currently_accepted(root, history, id).unwrap_or(false)
+                })
+                .map(|id| {
+                    (log.items.iter())
+                        .find(|i| i.id == **id)
+                        .map_or_else(|| id.to_string(), |i| format!("#{}", i.number))
+                })
+                .collect(),
             title,
             stage: step.as_ref().map(|s| s.stage.to_string()),
             role: role.map(|r| r.id.clone()),
@@ -148,7 +185,26 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
                 .unwrap_or_default(),
         });
     }
-    found
+    // In the order they were made, as their numbers say: the pins are kept by id, and the
+    // lead's "#1 first" had To assign's top row be #2 (the person, 13 December 2026). Then
+    // what waits on another listed here goes after it.
+    found.sort_by_key(|work| (work.number.is_none(), work.number));
+    after_what_it_waits_on(found)
+}
+
+/// `work` with each piece after the listed ones it waits on, otherwise as it was.
+fn after_what_it_waits_on(mut work: Vec<Work>) -> Vec<Work> {
+    let mut ordered: Vec<Work> = Vec::new();
+    while !work.is_empty() {
+        let label = |w: &Work| w.number.map(|n| format!("#{n}"));
+        let pending: Vec<String> = work.iter().filter_map(label).collect();
+        // The first whose waits are all placed, or, in a loop, the first.
+        let at = (work.iter())
+            .position(|w| w.after.iter().all(|a| !pending.contains(a)))
+            .unwrap_or(0);
+        ordered.push(work.remove(at));
+    }
+    ordered
 }
 
 /// Gives `work` out as `cellix harness native schedule` does once it's confirmed: the lead's
@@ -158,8 +214,8 @@ fn work(root: &Path, history: &History, head: &str) -> Vec<Work> {
 pub fn assign(
     root: &Path,
     work: &Work,
-    leader: &crate::dock::Session,
-    worker: &crate::dock::Session,
+    (leader, worker): (&crate::dock::Session, &crate::dock::Session),
+    (lead_tab, work_tab): (&str, &str),
 ) -> Result<String, String> {
     use super::scheduler::{self, Constraints, Session};
     History::read(root)
@@ -179,22 +235,47 @@ pub fn assign(
         operator_declared_capabilities: declared,
     };
     let grant = scheduler::prepare(root, &work.task, a.clone(), b.clone(), constraints)
-        .map_err(|e| format!("Not assigned: {e}."))?;
-    scheduler::schedule(root, grant, a, b).map_err(|e| format!("Not assigned: {e}."))?;
+        .map_err(|e| not_assigned(root, &e))?;
+    scheduler::schedule(root, grant, a, b).map_err(|e| not_assigned(root, &e))?;
+    // The tabs as the person knows them, not the broker's names for them, in a short line.
     Ok(if leader.called() == worker.called() {
-        format!(
-            "Gave “{}” to {}: it's in its harness inbox.",
-            work.title,
-            leader.called().unwrap_or("the lead")
-        )
+        format!("Gave “{}” to {lead_tab}.", work.title)
     } else {
-        format!(
-            "Gave “{}” to {}: {} hands it on from its harness inbox.",
-            work.title,
-            worker.called().unwrap_or("the worker"),
-            leader.called().unwrap_or("the lead")
-        )
+        format!("Gave “{}” to {work_tab}, through {lead_tab}.", work.title)
     })
+}
+
+/// Why work wasn't given out, in the person's words: a harness that takes no more at once
+/// names the work that's out, and that the lead can be told what to do instead. The
+/// scheduler's "project native concurrency limit reached" told the person nothing they could
+/// act on (13 December 2026).
+fn not_assigned(root: &Path, error: &std::io::Error) -> String {
+    let said = error.to_string();
+    if !said.contains("native concurrency") {
+        return format!("Not assigned: {said}.");
+    }
+    let history = History::read(root).ok();
+    let log = super::work_log(root).ok();
+    let out: Vec<String> = (history.iter())
+        .flat_map(|h| h.bindings.iter())
+        .filter(|(_, entries)| entries.last().is_some_and(|b| b.state.active()))
+        .map(|(task, _)| {
+            let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == *task);
+            match item {
+                Some(item) => format!("#{} “{}”", item.number, item.text),
+                None => format!("“{task}”"),
+            }
+        })
+        .collect();
+    let what = if out.is_empty() {
+        "Other work is out".to_string()
+    } else {
+        format!("{} is out", out.join(" and "))
+    };
+    format!(
+        "Not assigned: {what}, and this harness takes no more at once. Tell the lead what to \
+         do in its tab, or assign this once that's done."
+    )
 }
 
 /// Records `ask` with `reason`, against what `manage` read. Says what was done.

@@ -330,6 +330,33 @@ project's Brief, its recommendations go to your Claude Code and Codex sessions, 
 such as Claude Desktop, and an outcome is accepted only with its evidence. Nothing you already
 have is overwritten.
 
+### From a new folder to the first work, in six steps
+
+Everything here happens on Cellix's pages; nothing needs a terminal.
+
+1. **Open the folder.** In **New Workspace**, type the new folder's path and choose **Create it
+   and set up a project harness**. For a folder you already have, press **Set up a harness**
+   under HARNESS in the Agents tab.
+2. **Say what it's for.** **Project setup** opens. On an existing project, **Scan with an
+   agent** has the Harness Architect read it and propose a harness with its reasons; or
+   **Answer the questions**: what the project should deliver, the kinds of work, and what
+   counts as done.
+3. **Choose the team.** Pick who leads (Claude Code or Codex) and how the agents work: a single
+   lead, or a lead with a separate reviewer.
+4. **Review and approve.** The Review shows the harness in plain words. Change any part in
+   place, then press **Approve**. With **Start the lead** on, the lead opens at once.
+5. **Open the team.** **Manage harness** (on the Brief, in the Agents tab, or **Harness: Manage
+   project** in the palette) lists the roles under **Team**, each with the agent it opens in.
+   **Open N sessions** starts the lead first, then the others once it has. **State** says
+   whether anything runs: "Not started: open the lead" until it does.
+6. **Start the work, either way.** Tell the lead what to do in its tab, as you would one agent;
+   it needs no to-do, and hands the reviewer and the other roles their parts. Or assign a
+   to-do: those you or the lead pin show under **To assign** by number; **Assign…** gives one
+   to a tab and tells it to start. State then says "Working on #1".
+
+The rest of this section is reference: what each screen does in full, and the `cellix harness`
+commands that do the same over SSH or in a script.
+
 In **New Workspace**, type a new folder path and choose **Create it and set up a project harness**.
 For an existing workspace, choose **Set up a harness** under HARNESS in the Agents tab, or
 **Workspace: Adopt harness** in the command palette; a project's Brief in Compass says when it has
@@ -434,7 +461,9 @@ and the To-do with its stable ID and current state.
 
 On Unix, `cellix harness approve` reviews the saved proposal and records an immutable local
 revision. Copy its full revision ID to `cellix harness pin '#1' REVISION_ID`. That To-do's
-brief will keep the reviewed contract and strategy across subsequent edits. Inspect the
+brief will keep the reviewed contract and strategy across subsequent edits. Add `--after N`
+for each to-do it needs done first: Manage harness lists it after them, marked "after #N",
+and won't give it out until they're accepted. Inspect the
 history with `cellix harness revisions` or read a full snapshot with `cellix harness revision ID`.
 With the workspace broker running, `cellix harness preflight TODO_ID` reports the execution
 blockers for the full stable To-do ID. Harness worker dispatch awaits verified isolation
@@ -684,7 +713,7 @@ With an approved harness on macOS or Linux, the button reads **Schedule work**, 
 
 ### Manage a project's harness
 
-**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads. **Team** lists the harness's roles and your own, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time); **Open N sessions** opens every ticked role that isn't running, the lead as the harness's lead, given its role as its first turn. **To assign** lists the to-dos pinned to the harness that nobody has; with nothing assigned, the lead reads the plans, progress, the Brief's recommendations and the open to-dos and pins the next one to three here, and the page shows them as they come. **Assign…** asks in the foot which open session takes each, and its button gives it out, as `cellix harness native schedule` does after you type confirm, and tells that session's tab it has work. The Brief's **Schedule work** makes its recommendations such to-dos and opens this page on them. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
+**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads. **Team** lists the harness's roles and your own, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time); **Open N sessions** opens every ticked role that isn't running, the lead first, as the harness's lead, given its role as its first turn, and the others once it has started. Then work starts either of two ways, as you choose. Tell the lead what to do in its tab, as you would one agent: that needs no to-do, it takes its work from what you type, or, if you leave it to it, from the plans, progress notes and open to-dos, and hands the other roles their parts with `cellix agent send`, the reviewer reviewing what it changes. Or assign it a to-do: **To assign** lists the to-dos pinned to the harness that nobody has, by number in the order they were made, and the page shows them as the lead or you pin them. **Assign…** asks in the foot which open session takes each, and its button gives it out, as `cellix harness native schedule` does after you type confirm, and tells that session's tab to start on it now; what came of it, and whether the tab was told, is said under the list. Nothing waits on a to-do unless you assign one. The harness takes as much work at once as its revision allows, so one to-do out to the lead can hold the next back: the note names it, and you can tell the lead in its tab instead. The Brief's **Schedule work** makes its recommendations such to-dos and opens this page on them. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
 
 ### Parallel work in separate checkouts
 

@@ -171,7 +171,7 @@ pub fn explain(why: &str, cli: Cli) -> String {
     if raw {
         return format!(
             "Cellix couldn't read {agent}'s sign-in. Check that {program} runs here and is \
-             signed in with a subscription, {again} ({why})"
+             signed in with a subscription, {again}"
         );
     }
     format!("{}. Fix that, {again}", why.trim_end_matches('.'))
@@ -614,7 +614,7 @@ mod tests {
         let said = explain("native_output_unavailable", Cli::Codex);
         assert!(
             said.starts_with("Cellix couldn't read Codex's sign-in. Check that codex runs")
-                && said.ends_with("(native_output_unavailable)"),
+                && !said.contains("native_output_unavailable"),
             "{said}"
         );
         let said = explain("a native subscription login was not confirmed", Cli::Codex);

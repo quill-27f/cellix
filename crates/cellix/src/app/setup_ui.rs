@@ -35,9 +35,7 @@ impl App {
                 #[cfg(not(unix))]
                 let approved: Option<String> = None;
                 match approved {
-                    Some(revision) => {
-                        SetupPage::reviewing(&root, saved, Origin::Approved { revision })
-                    }
+                    Some(_) => SetupPage::reviewing(&root, saved, Origin::Approved),
                     None => {
                         let shown = setup::copy(&saved);
                         SetupPage::reviewing(&root, shown, Origin::Saved(saved))
@@ -117,9 +115,11 @@ impl App {
             work,
             leader,
             worker,
+            tabs,
         } = &ask
         {
-            self.assign_work(work, leader, worker);
+            self.assign_work(work, (leader, worker), tabs);
+            self.reveal_work_note();
             return;
         }
         #[cfg(unix)]
@@ -180,10 +180,25 @@ impl App {
         let Some(work) = manage.work.iter().find(|w| w.task == task).cloned() else {
             return;
         };
+        // Work that waits on another isn't given out before it (in adpilot #2 went out
+        // before the #1 it needed, 13 December 2026).
+        if !work.after.is_empty() {
+            let this = work
+                .number
+                .map_or_else(|| "This".to_string(), |n| format!("#{n}"));
+            let said = format!(
+                "{this} waits on {}, not done yet. Assign that first, or tell the lead in its tab.",
+                work.after.join(" and ")
+            );
+            if let Some(page) = &mut self.setup_page {
+                page.work_note = Some((said, true));
+            }
+            return;
+        }
         if !manage.lead_recorded {
             let said = "Open the lead from Team first: starting it records who leads, who gives the work out.";
             if let Some(page) = &mut self.setup_page {
-                page.note = Some((said.into(), true));
+                page.work_note = Some((said.into(), true));
             }
             return;
         }
@@ -209,7 +224,7 @@ impl App {
             let lead = lead.as_deref().map_or("the lead", setup::agent_name);
             let said = format!("Open the lead first: {lead}, ticked in Team, then Open.");
             if let Some(page) = &mut self.setup_page {
-                page.note = Some((said, true));
+                page.work_note = Some((said, true));
             }
             return;
         };
@@ -241,7 +256,7 @@ impl App {
                         .map_or("its role".into(), crate::roles::title);
                     let said = format!("Open the {role} first, in Team, then assign it.");
                     if let Some(page) = &mut self.setup_page {
-                        page.note = Some((said, true));
+                        page.work_note = Some((said, true));
                     }
                     return;
                 }
@@ -249,32 +264,78 @@ impl App {
         } else {
             leader.clone()
         };
+        let tabs = (self.tab_as_known(&leader), self.tab_as_known(&worker));
         if let Some(page) = &mut self.setup_page {
             page.ask = Some(Ask::Assign {
-                work,
+                work: Box::new(work),
                 leader,
                 worker,
+                tabs,
             });
-            page.note = None;
+            page.work_note = None;
             page.focus = Some(SetupHit::Confirm);
+        }
+    }
+
+    /// Scrolls To assign's note into view, as little as does: below the page's last row in a
+    /// short window, a refusal went unseen and Assign read as doing nothing.
+    fn reveal_work_note(&mut self) {
+        let Some(laid) = self.setup_laid() else {
+            return;
+        };
+        let (Some((from, to)), Some(page)) = (laid.noted, &mut self.setup_page) else {
+            return;
+        };
+        let shown = laid.shown.max(1);
+        if to + 1 > page.top + shown {
+            page.top = (to + 1).saturating_sub(shown).min(from);
+        }
+        page.top = page.top.min(from).min(page_view::most(&laid));
+    }
+
+    /// The tab named `called`, as the person knows it: the lead's (the broker's
+    /// `harness-lead-` one, or one Team opened from the lead's role) "the Project lead tab", one
+    /// Team opened for another role by that role's name, any other by its own.
+    fn tab_as_known(&self, called: &str) -> String {
+        let session = (self.dock.sessions.iter()).find(|s| s.called() == Some(called));
+        let role = session.and_then(|s| {
+            let (stem, _, _) =
+                (self.agents.team_tabs.iter()).find(|(_, serial, _)| *serial == s.serial())?;
+            let page = self.setup_page.as_ref()?;
+            page.team.iter().find(|r| r.stem == *stem)
+        });
+        match role {
+            _ if called.starts_with("harness-lead-") => "the Project lead tab".into(),
+            Some(role) => format!("the {} tab", role.name),
+            None => format!("the {called} tab"),
         }
     }
 
     /// Gives the work out with the sessions the foot named, if they're still here; says what
     /// came of it and reads the harness again.
-    fn assign_work(&mut self, work: &crate::setup_page::Work, leader: &str, worker: &str) {
+    fn assign_work(
+        &mut self,
+        work: &crate::setup_page::Work,
+        (leader, worker): (&str, &str),
+        (lead_tab, work_tab): &(String, String),
+    ) {
         let find = |name: &str| {
             (self.dock.sessions.iter()).find(|s| !s.exited && s.called() == Some(name))
         };
         let root = self.workspace.root().to_path_buf();
         #[cfg(unix)]
         let done = match (find(leader), find(worker)) {
-            (Some(a), Some(b)) => crate::harness_revisions::manage::assign(&root, work, a, b),
+            (Some(a), Some(b)) => crate::harness_revisions::manage::assign(
+                &root,
+                work,
+                (a, b),
+                (lead_tab.as_str(), work_tab.as_str()),
+            ),
             _ => Err("Not assigned: a session it named has gone. Assign it again.".into()),
         };
         #[cfg(not(unix))]
         let done: Result<String, String> = {
-            let _ = (work, leader, worker, &find, &root);
+            let _ = (work, leader, worker, &find, &root, lead_tab, work_tab);
             Err("Assigning work needs Unix, as the harness's broker does".into())
         };
         let Some(page) = &mut self.setup_page else {
@@ -288,30 +349,39 @@ impl App {
                 }
                 page.ask = None;
                 page.focus = None;
-                page.note = Some((said, false));
-                self.tell_assigned(&work.title, leader, worker);
+                page.work_note = Some((said, false));
+                self.tell_assigned(&work.title, (leader, worker), lead_tab);
             }
-            Err(why) => page.note = Some((why, true)),
+            // The question goes: what it came to is said where it was pressed.
+            Err(why) => {
+                page.ask = None;
+                page.focus = None;
+                page.work_note = Some((why, true));
+            }
         }
     }
 
-    /// Tells the lead's tab that work was given out, as a message from Cellix: it looks at its
-    /// inbox now, rather than the next time it happens to, and hands work for a session of its
-    /// own on to it with word that it's there.
-    fn tell_assigned(&mut self, title: &str, leader: &str, worker: &str) {
+    /// Tells the lead's tab that work was given out, as a message from Cellix, so it starts on
+    /// it now, rather than the next time it happens to look, and hands work for a session of
+    /// its own on to it with word that it's there. What came of telling it is heard in
+    /// `poll_setup` and said under To assign: a message waits while the person types in that
+    /// tab, and one that waited past its time was dropped unseen, so assigned work sat in an
+    /// inbox nobody looked at (13 December 2026).
+    fn tell_assigned(&mut self, title: &str, (leader, worker): (&str, &str), lead_tab: &str) {
         let text = if leader == worker {
             format!(
-                "“{title}” is assigned to you in the harness. Run `cellix harness native inbox` \
-                 and take it."
+                "“{title}” is assigned to you in the harness: start on it now. Run `cellix \
+                 harness native inbox` and take it, as its next action says."
             )
         } else {
             format!(
-                "“{title}” is assigned in the harness, to {worker} through you. Run `cellix \
-                 harness native inbox` and hand it on as it says, then tell {worker} with \
-                 `cellix agent send {worker} \"Work is in your harness inbox\"`."
+                "“{title}” is assigned in the harness, to {worker} through you: hand it on now. \
+                 Run `cellix harness native inbox` and hand it on as it says, then tell {worker} \
+                 with `cellix agent send {worker} \"Work is in your harness inbox: start on it \
+                 now\"`."
             )
         };
-        let (reply, _) = std::sync::mpsc::channel();
+        let (reply, heard) = std::sync::mpsc::channel();
         let asked = cellix_agent::team::Asked {
             from: cellix_agent::team::Caller::default(),
             call: cellix_agent::team::Call::Send {
@@ -319,10 +389,59 @@ impl App {
                 text: cellix_agent::team::note(&text),
                 wait: false,
                 force: false,
-                timeout: 120,
+                // Long enough for the person to finish what they're typing in its tab.
+                timeout: 600,
             },
         };
         self.agent_call(asked, reply);
+        if let Some(page) = &mut self.setup_page {
+            page.telling = Some((lead_tab.to_string(), heard));
+        }
+    }
+
+    /// Hears whether the lead's tab was told of work given out: says so under To assign, or,
+    /// where it wasn't, that the work is in its inbox and to tell it in its tab. True when it
+    /// heard.
+    fn hear_told(&mut self) -> bool {
+        use cellix_agent::team::{Answer, code};
+        let Some(page) = &mut self.setup_page else {
+            return false;
+        };
+        let Some((leader, heard)) = &page.telling else {
+            return false;
+        };
+        let answer = match heard.try_recv() {
+            Ok(line) => serde_json::from_str::<Answer>(&line).unwrap_or_else(|_| Answer {
+                code: code::FAILED,
+                out: serde_json::Value::Null,
+                error: "its answer couldn't be read".into(),
+            }),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Answer {
+                code: code::FAILED,
+                out: serde_json::Value::Null,
+                error: "nothing answered".into(),
+            },
+        };
+        let leader = leader.clone();
+        page.telling = None;
+        let said = page
+            .work_note
+            .take()
+            .map(|(said, _)| said)
+            .unwrap_or_default();
+        // A short line either way, with nothing the person can't act on (the team's reason
+        // names Cellix's own session names).
+        page.work_note = Some(if answer.code == code::OK {
+            (format!("{said} Told it to start."), false)
+        } else {
+            let said = said.trim_end_matches('.');
+            (
+                format!("{said}, but couldn't tell it to start. Tell it in {leader}."),
+                true,
+            )
+        });
+        true
     }
 
     /// Reads Manage harness's Team: the approved workflow's roles, the lead first, then the
@@ -407,7 +526,13 @@ impl App {
                     agent: None,
                     ticked: true,
                     running: false,
-                    prompt: parsed.prompt.clone(),
+                    // A file approval wrote before work started from a prompt is told the
+                    // new words: its reviewer refused the lead's review as not assigned.
+                    prompt: crate::harness_revisions::roles::prompt_first(
+                        &parsed.prompt,
+                        is_lead,
+                        revision,
+                    ),
                 });
             }
             // The lead first.
@@ -1091,7 +1216,10 @@ impl App {
             }
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
-            SetupHit::Assign(task) => self.ask_assign(&task),
+            SetupHit::Assign(task) => {
+                self.ask_assign(&task);
+                self.reveal_work_note();
+            }
             SetupHit::StartOver => self.ask_manage(Ask::StartOver),
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {
@@ -1332,7 +1460,7 @@ impl App {
                     format!("Saved the changes to {FILE_NAME}.")
                 }
             }
-            Origin::Approved { .. } => return Ok(String::new()),
+            Origin::Approved => return Ok(String::new()),
         };
         page.origin = Origin::Saved(setup::copy(proposal));
         Ok(said)
@@ -1379,9 +1507,7 @@ impl App {
                     .find(|p| installed.iter().any(|i| i == p))
                     .map(str::to_string)
             });
-            page.origin = Origin::Approved {
-                revision: revision.clone(),
-            };
+            page.origin = Origin::Approved;
             page.focus = None;
             let mut said = format!("Approved. Compass tracks {}.", page.name);
             // Its roles, as every approval writes them: what's there already is kept.
@@ -1485,8 +1611,12 @@ impl App {
                     page.note = Some((format!("Approved, but the lead didn't start. {why}"), true));
                 }
                 // Team's press: the roles held for the lead open now it has started.
-                (Ok(_), true) => self.open_roles(after, "Started the lead.".into()),
+                (Ok(_), true) => {
+                    page.lead_failed = false;
+                    self.open_roles(after, "Started the lead.".into());
+                }
                 (Err(why), true) => {
+                    page.lead_failed = true;
                     let held = if after.is_empty() {
                         String::new()
                     } else {
@@ -1503,6 +1633,9 @@ impl App {
             return changed;
         };
         if page.step == Step::Manage && self.see_team_running() {
+            changed = true;
+        }
+        if self.hear_told() {
             changed = true;
         }
         #[cfg(unix)]

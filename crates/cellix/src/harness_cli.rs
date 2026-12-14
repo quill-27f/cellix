@@ -39,7 +39,7 @@ Unix approval records:
        cellix harness activate-strategy CANDIDATE [--base REVISION] [--preview]
        cellix harness request REVISION_ID RECOMMENDATION_ID…
        cellix harness schedule-brief REVISION_ID RECOMMENDATION_ID…
-       cellix harness pin TODO REVISION_ID
+       cellix harness pin TODO REVISION_ID [--after TODO]...
        cellix harness preflight TODO_ID
        cellix harness native bind TODO_ID LEAD_SESSION WORKER_SESSION [--depends ID]... [--requires ID]... [--capable ID]...
        cellix harness native inbox [--workspace DIR]
@@ -526,8 +526,17 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             let history = History::read(&root).map_err(|e| e.to_string())?;
             serde_json::json!(history.revision(id).map_err(|e| e.to_string())?)
         }
-        ["pin", key, revision] => {
-            let id = revisions::pin(&root, key, revision).map_err(|e| e.to_string())?;
+        ["pin", key, revision, rest @ ..] => {
+            // `--after N` for each to-do it waits on.
+            let mut after = Vec::new();
+            for pair in rest.chunks(2) {
+                let ["--after", key] = pair else {
+                    return Err(HARNESS_HELP.into());
+                };
+                after.push(*key);
+            }
+            let id =
+                revisions::pin_after(&root, key, revision, &after).map_err(|e| e.to_string())?;
             serde_json::json!({"workspace":root,"todo_id":id,"revision":revision})
         }
         ["review", "assign", key, task, reviewer, path, extra @ ..] => {

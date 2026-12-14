@@ -181,9 +181,14 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
     let grid = screen(&app);
     assert!(grid.text().contains("Workflow changed."), "{}", grid.text());
     // A reviewer that names no agent runs on the lead's, and says so.
-    on_row(&grid, "checks reported work", "As lead");
-    let at = on_row(&grid, "checks reported work", "Claude Code");
-    click(&mut app, (at.0 + 1, at.1));
+    // Which agent that is, by name (to-do #71), on a row under its work where both don't
+    // fit on one.
+    place(&grid, "checks reported work");
+    let (_, y) = place(&grid, "Same as lead (Codex)");
+    // Claude Code on its own, after the lead's.
+    let row = grid.row_text(y);
+    let at = row.rfind("Claude Code").unwrap();
+    click(&mut app, (row[..at].chars().count() as u16 + 1, y));
     assert!(screen(&app).text().contains("Reviewer changed."));
     assert!(
         !root.join(FILE_NAME).exists(),
@@ -277,7 +282,10 @@ fn a_saved_draft_reopens_on_the_review_and_an_approved_one_only_shows() {
     crate::harness_setup::activate(&root, &history, proposal).unwrap();
     app.run(Command::SetupProjectHarness);
     let text = screen(&app).text();
-    assert!(text.contains("Approved at revision"), "{text}");
+    assert!(
+        text.contains("Approved. Change it in Manage harness."),
+        "{text}"
+    );
     assert!(text.contains("[Manage harness]"), "{text}");
     for gone in ["[Approve]", "[Save draft]", "[Edit]", "Start the lead"] {
         assert!(
@@ -580,7 +588,8 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
     for words in [
         "Manage harness",
         "Manage invoice-import",
-        "Running",
+        // From the sessions: no lead is open, so nothing runs yet.
+        "Not started: open the lead",
         "[Pause…]",
         "WHO LEADS",
         "Claude Code",
@@ -662,7 +671,11 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
 
     // Open its review: the approved harness, to read.
     press(&mut app, "Open its review");
-    assert!(screen(&app).text().contains("Approved at revision"));
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Approved. Change it in Manage harness.")
+    );
     // And the palette's command opens Manage harness here too.
     app.run(Command::ManageProjectHarness);
     assert!(screen(&app).text().contains("Manage invoice-import"));
@@ -984,16 +997,25 @@ fn a_lead_that_does_not_start_leaves_the_other_roles_unopened() {
     ] {
         assert!(said.contains(words), "{words:?} missing: {said}");
     }
-    // Under Team's button, where it was pressed, not at the page's top.
+    // The state says so too, not "Running" in green (13 December 2026).
     let grid = screen(&app);
+    assert!(
+        grid.text().contains("Lead failed to start"),
+        "{}",
+        grid.text()
+    );
+    assert!(!grid.text().contains("Running"), "{}", grid.text());
+    // Under Team's button, where it was pressed, not at the page's top.
     let (_, button) = place(&grid, "[Open 2 sessions]");
     let (_, said) = place(&grid, "The lead didn't start");
     assert!(said > button + 1, "a row under the button: {}", grid.text());
 }
 
-/// With nothing pinned and nothing out, To assign says where the next work comes from: the
-/// lead, once the team is open, finds it. What the lead pins shows while the page is open,
-/// with no need to open it again.
+/// With nothing pinned and nothing out, the page says where the next work comes from: Team,
+/// that Open starts the lead and then to tell it what to do in its tab; To assign, that
+/// to-dos pinned by the person or the lead show there to assign, not that the lead pins work
+/// for the person to give out, which had the lead wait on it (13 December 2026). What the lead
+/// pins shows while the page is open, with no need to open it again.
 #[cfg(unix)]
 #[test]
 fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinned() {
@@ -1013,11 +1035,16 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
     app.agents.pretend_installed(&["claude", "codex"]);
     app.run(Command::ManageProjectHarness);
     let text = screen(&app).text();
-    assert!(text.contains("TO ASSIGN"), "{text}");
-    assert!(
-        text.contains("Open the lead above; it pins work here."),
-        "{text}"
-    );
+    for words in [
+        "Not started: open the lead",
+        "Opens the lead first.",
+        "TO ASSIGN",
+        "None pinned yet. You or the lead pin to-dos to assign here.",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Running"), "no lead is open: {text}");
+    assert!(!text.contains("pins work here"), "{text}");
     assert!(!text.contains("[Assign…]"), "{text}");
     // The lead pins a to-do from its tab, as its role tells it to.
     let task =
@@ -1031,7 +1058,101 @@ fn manage_harness_says_where_the_next_work_comes_from_and_shows_it_as_it_is_pinn
     for words in ["TO ASSIGN", "Calibrate the scale", "[Assign…]"] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    assert!(!text.contains("Open the lead above"), "{text}");
+    assert!(!text.contains("None pinned yet"), "{text}");
+}
+
+/// Work starts two ways, as the person chooses (13 December 2026: "if I want a task to be
+/// covered I can assign it explicitly or I can prompt the lead to work on it"): typed to the
+/// lead, which needs no to-do and hands parts to the other roles, or a to-do assigned. Role
+/// files approval wrote before, saying to pin work and wait for it to be assigned and to take
+/// no work that isn't, stay as they are on disk, but the lead's first turn and the roles Team
+/// opens are told the new words in their place.
+#[cfg(unix)]
+#[test]
+fn a_harness_starts_from_a_prompt_to_the_lead_or_an_assigned_to_do() {
+    use super::start::tests::{heard, stand_in};
+    let _home = Home::new();
+    let (dir, root) = project();
+    approved_with_roles(&root);
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = history.head().unwrap().to_string();
+    // The roles as approval wrote them on 8 to 13 December.
+    let folder = root.join(".cellix/roles");
+    let old_lead = format!(
+        "---\nagent: claude\ndescription: leads the harness: implement, remediate\nname: Project lead\n---\n\
+         You are the project lead in this project's approved harness, revision {revision}.\n\n\
+         To take the work assigned to you:\n\n\
+         1. Run `cellix harness native inbox` for your assigned To-do, its attempt and the next action.\n\n\
+         When the inbox has nothing for you, find the next work rather than wait. Read the \
+         project's plans and progress notes, its open to-dos (`cellix todo list`) and the \
+         approved contract, and choose one to three pieces of work that move it on most. Add \
+         each with `cellix todo add \"what\"`, which prints its number, say what done looks like \
+         with `cellix todo describe N \"…\"`, and pin it to this harness with \
+         `cellix harness pin N {revision}`; pin an open to-do that is already there as it is. \
+         Then say in a few lines what you pinned and why, and wait: the person gives pinned \
+         work out from Manage harness, and it comes to your inbox. Take no work that isn't \
+         assigned to you.\n"
+    );
+    let old_reviewer = "---\nagent: codex\ndescription: harness stage: review\nname: Reviewer\n---\n\
+         You are the reviewer role in this project's approved harness.\n\n\
+         To take the work assigned to you:\n\n\
+         1. Run `cellix harness native inbox` for your assigned To-do.\n\n\
+         When the inbox has nothing for you, say so in one line and wait: Cellix tells you \
+         here when work is assigned to you. Take no work that isn't assigned to you.\n";
+    fs::write(folder.join("lead.md"), &old_lead).unwrap();
+    fs::write(folder.join("reviewer.md"), old_reviewer).unwrap();
+
+    // The lead's first turn: both ways, start at once, nothing waited on.
+    let turn = crate::harness_revisions::roles::first_turn(&root, &revision).unwrap();
+    for words in [
+        "You are the project lead",
+        "they type to you here what to do, or they assign you a to-do in Manage harness",
+        "Start on either at once",
+        "`cellix agent send NAME",
+        "To-dos are optional",
+        "ask the person what to work on: they can tell you here, or assign you a to-do",
+    ] {
+        assert!(turn.contains(words), "{words:?} missing:\n{turn}");
+    }
+    assert!(!turn.contains("Take no work that isn't assigned"), "{turn}");
+    assert!(
+        !turn.contains("and wait: the person gives pinned"),
+        "{turn}"
+    );
+
+    // The page says both ways, and the reviewer Team opens is told the new words.
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    let file = stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let text = screen(&app).text();
+    for words in [
+        "Opens the lead first.",
+        "None pinned yet. You or the lead pin to-dos to assign here.",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "[Open 1 session]");
+    let said = heard(&mut app, &file);
+    for words in [
+        "You are the reviewer role",
+        "the lead sends it to you here",
+        "a to-do is assigned to you in the harness",
+        "Start on any of them at once",
+    ] {
+        assert!(said.contains(words), "{words:?} missing: {said}");
+    }
+    assert!(!said.contains("Take no work that isn't assigned"), "{said}");
+    // The files are the person's, never written over.
+    assert_eq!(
+        fs::read_to_string(folder.join("lead.md")).unwrap(),
+        old_lead
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("reviewer.md")).unwrap(),
+        old_reviewer
+    );
 }
 
 /// Manage harness lists the work pinned to the approved harness under To assign, and its
@@ -1107,11 +1228,16 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
     let name = app.dock.sessions[0].called().unwrap().to_string();
     press(&mut app, "[Assign…]");
     let text = screen(&app).text();
+    // The tab as the person knows it, not the name Cellix gave it.
     assert!(
-        text.contains(&format!("Give “Calibrate the scale” to the lead, {name}?")),
+        text.contains("Give “Calibrate the scale” to the Tester tab?"),
         "{text}"
     );
-    assert!(text.contains("takes it from its harness inbox"), "{text}");
+    assert!(!text.contains(&name), "{name}: {text}");
+    assert!(
+        text.contains("The Tester tab is told to start on it."),
+        "{text}"
+    );
     assert!(!text.contains("Why"), "no reason to give: {text}");
     // Escape lets it go, giving nothing out.
     key(&mut app, Key::Esc);
@@ -1120,6 +1246,244 @@ fn manage_harness_asks_who_takes_the_work_pinned_to_it() {
         crate::harness_revisions::scheduler::for_task(&root, &task)
             .unwrap()
             .is_none()
+    );
+}
+
+/// To assign lists the pinned work in the order it was made, each with its number, as the lead
+/// names it, and says what Assign came to under its rows, where it was pressed. The person, 13
+/// December 2026: the lead made #1 and #2, said "Assign #1 first", and the top row's Assign…
+/// gave out #2, which waits on #1: the pins are kept by id, and #2's sorted first. #1 then
+/// couldn't go out beside it, said only at the page's top. Assign read as doing nothing. The
+/// to-dos here have that project's ids.
+#[cfg(unix)]
+#[test]
+fn to_assign_lists_work_as_it_was_made_and_says_under_it_what_assign_came_to() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    for (id, text) in [
+        ("ff6f8ec83c0", "Merge the finished milestone"),
+        ("2e550b04f0", "Build the next milestone"),
+    ] {
+        let new = cellix_review::todos::New {
+            text,
+            owner: "Claude Code",
+            source: "agent:Claude Code",
+            parent: None,
+            active: "",
+            description: "",
+            comment: None,
+            priority: Default::default(),
+        };
+        cellix_review::todos::add_as(&root, id, new).unwrap();
+        crate::harness_revisions::pin(&root, id, &revision).unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    let grid = screen(&app);
+    let (_, first) = place(&grid, "#1 Merge the finished milestone");
+    let (_, second) = place(&grid, "#2 Build the next milestone");
+    assert_eq!(second, first + 1, "in the order made:\n{}", grid.text());
+    let (x, y) = on_row(&grid, "#1 Merge", "[Assign…]");
+    // Nobody leads yet: said under the rows, not at the page's top.
+    click(&mut app, (x + 1, y));
+    let grid = screen(&app);
+    let (_, said) = place(&grid, "Open the lead from Team first");
+    assert!(said > second, "under To assign's rows:\n{}", grid.text());
+    assert!(app.setup_page.as_ref().unwrap().note.is_none());
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "☐ Tester");
+    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    click(&mut app, (x + 1, y));
+    press(&mut app, "[Open 1 session]");
+    // The top row's Assign… asks about #1, the work it stands beside.
+    let (x, y) = on_row(&screen(&app), "#1 Merge", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Give “Merge the finished milestone” to the Tester tab?"),
+        "{text}"
+    );
+    // Refused (the stand-in isn't a session the broker holds): the question goes, and why is
+    // said under the rows, as a problem.
+    press(&mut app, "[Assign]");
+    let page = app.setup_page.as_ref().unwrap();
+    assert!(page.ask.is_none(), "the question went");
+    let (said, problem) = page.work_note.clone().unwrap();
+    assert!(problem && said.starts_with("Not assigned"), "{said}");
+    let grid = screen(&app);
+    let (_, second) = place(&grid, "#2 Build the next milestone");
+    let (_, said) = place(&grid, "Not assigned");
+    assert!(said > second, "under To assign's rows:\n{}", grid.text());
+    assert!(!grid.text().contains("Give “"), "{}", grid.text());
+}
+
+/// Manage harness says what it means in the person's words (to-do #60, 13 December 2026):
+/// when the harness was approved, not its revision's hash; an agent nobody reported on as
+/// availability unknown; how many to-dos are done, not "pinned to-dos"; and Assign's question
+/// says the tab is told to start, with no "harness inbox".
+#[cfg(unix)]
+#[test]
+fn manage_harness_says_things_in_plain_words() {
+    use super::start::tests::stand_in;
+    let _home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    crate::harness_revisions::pin(&root, &task, &revision).unwrap();
+    {
+        use crate::harness_revisions::leadership::{self, Action, Request};
+        let read = crate::harness_revisions::manage::read(&root).unwrap();
+        leadership::record(
+            &root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: revision.clone(),
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: "claude".into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    stand_in(&mut app, dir.path(), "agent");
+    app.run(Command::ManageProjectHarness);
+    press(&mut app, "☑ Project lead");
+    press(&mut app, "☐ Tester");
+    let (x, y) = on_row(&screen(&app), "☑ Tester", "Claude Code");
+    click(&mut app, (x + 1, y));
+    press(&mut app, "[Open 1 session]");
+    press(&mut app, "[Assign…]");
+    let text = screen(&app).text();
+    for words in [
+        "approved today",
+        "availability unknown",
+        "Done",
+        "0 of 1",
+        "The Tester tab is told to start on it.",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    for gone in [
+        "approved at revision",
+        &revision[..12],
+        "not reported",
+        "pinned to-dos",
+        "harness inbox",
+    ] {
+        assert!(!text.contains(gone), "{gone:?} shown:\n{text}");
+    }
+}
+
+/// Work pinned to wait on another to-do (`cellix harness pin N REV --after M`) is listed after
+/// it, says so ("after #2"), and isn't given out first: Assign… says what it waits on instead
+/// of asking (to-do #62; in adpilot #2 went out before the #1 it needed, 13 December 2026).
+#[cfg(unix)]
+#[test]
+fn to_assign_puts_work_after_what_it_waits_on_and_refuses_it_until_then() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    let revision = crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    let build =
+        cellix_review::todos::add(&root, "Build the next milestone", "you", "you", None, "")
+            .unwrap();
+    let merge = cellix_review::todos::add(
+        &root,
+        "Merge the finished milestone",
+        "you",
+        "you",
+        None,
+        "",
+    )
+    .unwrap();
+    // #1 needs #2 done first.
+    crate::harness_revisions::pin_after(&root, &build, &revision, &["2"]).unwrap();
+    crate::harness_revisions::pin(&root, &merge, &revision).unwrap();
+    // Waiting on itself, or on a to-do there isn't, is refused.
+    assert!(crate::harness_revisions::pin_after(&root, &merge, &revision, &["2"]).is_err());
+    let mut app = App::new(root.clone(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::ManageProjectHarness);
+    let grid = screen(&app);
+    let (_, first) = place(&grid, "#2 Merge the finished milestone");
+    let (_, second) = place(&grid, "#1 Build the next milestone · after #2");
+    assert_eq!(
+        second,
+        first + 1,
+        "after what it waits on:\n{}",
+        grid.text()
+    );
+    let (x, y) = on_row(&grid, "#1 Build", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    let page = app.setup_page.as_ref().unwrap();
+    assert!(page.ask.is_none(), "not asked about");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("#1 waits on #2, not done yet. Assign that first"),
+        "{text}"
+    );
+    // What it waits on goes on as before.
+    let (x, y) = on_row(&screen(&app), "#2 Merge", "[Assign…]");
+    click(&mut app, (x + 1, y));
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Open the lead from Team first"),
+        "{}",
+        screen(&app).text()
     );
 }
 
