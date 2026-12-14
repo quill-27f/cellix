@@ -1889,7 +1889,20 @@ impl Palette {
                 ..base
             };
             let room = (area.w as f32 - TEXT_INSET * 2.0 - 2.0).max(1.0);
-            let shown = path_cut_at(text, room, QUIET_SIZE, measure);
+            // A note that names a path after its words ("Makes /a/long/path") keeps the words
+            // and cuts only the path, so what it says is never the part that goes.
+            let shown = match text.find(" /").or_else(|| text.find(" ~")) {
+                Some(at) => {
+                    let (lead, path) = text.split_at(at + 1);
+                    let font = Font {
+                        size: QUIET_SIZE,
+                        ..Font::default()
+                    };
+                    let left = (room - measure.width(lead, font)).max(1.0);
+                    format!("{lead}{}", path_cut_at(path, left, QUIET_SIZE, measure))
+                }
+                None => path_cut_at(text, room, QUIET_SIZE, measure),
+            };
             grid.label_at(
                 area.x as f32 + TEXT_INSET + AFTER_ICON,
                 area.x + 2,

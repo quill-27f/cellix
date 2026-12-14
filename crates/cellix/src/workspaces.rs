@@ -3956,8 +3956,15 @@ mod tests {
         type_text(&mut spaces, "~/withrepo");
         let text = screen(&spaces).text();
         let whole = home.join("withrepo");
+        // The whole path where it fits; where it doesn't (a long temporary folder, as CI's
+        // macOS has), the folders nearest the start give way to "…", and "Makes" stays.
+        let makes = text
+            .lines()
+            .find(|line| line.contains("Makes "))
+            .unwrap_or_else(|| panic!("no Makes line: {text}"));
         assert!(
-            text.contains(&format!("Makes {}", whole.display())),
+            makes.trim_end().ends_with("/withrepo")
+                && (makes.contains(&whole.display().to_string()) || makes.contains("…/")),
             "{text}"
         );
         assert!(text.contains("☐ Start a git repository"), "{text}");

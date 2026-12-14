@@ -4220,3 +4220,8 @@ given out, which Doing then lists one after the other.
 - A press on a suggestion's Accept or Reject drawn over a typeset formula (or any picture) did nothing: the pointer on a figure's row raised the picture's own Comment button, which replaced the suggestion's buttons in both the drawing and the press (`picture_comment` is checked before them). The rule now is that what is drawn on top takes the press: `picture_comment` gives way when the pointer is on a suggestion's buttons.
 - Test: `accept_and_reject_drawn_over_a_formula_take_the_press` (ledger `change-chips-over-formula`) for a display formula under the suggestion, an inline formula, and a deletion after a display formula, with Accept and Reject each; `a_press_on_a_formula_away_from_the_buttons_still_opens_it` for the unchanged press on the formula.
 - Unverified: a tour scene (none shows suggestions on a page with a formula); the real terminal.
+
+## 2026-12-14 · 0.37.0's CI on macOS: New Workspace's path note, and a port the askpass test reused
+
+- macOS CI failed in `the_folder_finder_creates_a_folder_a_typed_path_names`: its temporary folder is long, and New Workspace's note "Makes <path>" was cut from the left as a whole, so "Makes" went first. A note that names a path after its words now keeps the words and cuts only the path; the test accepts the whole path or a left-cut one, as long as "Makes" stays.
+- Desktop's `askpass_ignores_wrong_token_then_redeems_only_once` failed there on its last line, which connected to the closed listener's port expecting a refusal: another test's listener had been given that port. `serve` owns the listener and its thread has returned (`t.join()`), which is what proves the secret is redeemed once; the connect is gone, with a comment saying why.
