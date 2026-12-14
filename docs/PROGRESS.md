@@ -8433,3 +8433,38 @@ reading is still system-wide, so other work's windows can stop a hand run; the r
 reports to `target/hand/report.txt` even then. Notices are pictured by Desktop's scenes (next
 entry). Unverified: both Desktop checks, and a CI runner with a screen (none here). Next: run
 `harness/x hand` at an unlocked screen before the next release.
+
+## 2026-12-14 · The air rule, measured in the pictures
+
+Spacing is the person's most repeated complaint, and tests passed through it. `harness/air`
+is a small crate of the harness's own (outside the workspace, built into `target/air`) that
+measures a picture for the 8 px air rule: a line or an edge is a run of one colour at least
+48 px long whose neighbouring row (or column) is mostly another colour, the top or foot of a
+hairline, a box's side, a fill's edge; ink is what differs from its row's ground beside it
+without being a run of 24 px or more (a fill, a line) or a box's side crossing it, in specks
+of six pixels or more. Ink within 8 px of a line is a finding, with its clear pixels. Each
+finding is named by the words the screen has there, from the scene's text and a new
+`<scene>.geom` that `term.py` writes beside each picture (padding, column width, row
+middles), so "'Search settings' above a line, 4 px of air" rather than a place; rows drawn
+with box letters (an agent's own screen in a terminal) aren't Cellix's to space and are left
+out. A Desktop picture has no text, so its findings are named by 32 px squares.
+
+`harness/air-baseline.json` holds what the current surfaces already have (written by the next
+commit, from a whole tour), by scene, with
+their air: the check fails only on a finding that's new or has less air than before, so it
+stands now and stops the next regression; `AIR_ACCEPT=1 harness/x air …` writes the
+baseline for the scenes given, after a fix or a reviewed change. `harness/x tour` runs it
+on the scenes it took and fails on what's new, with each such scene marked in red in
+`<out>/air/`. `harness/x scenes [scene…]` builds Desktop with `visual`, takes its scenes
+(the launcher, settings, the notices rows in both themes, the quit dialogs and more) one
+window at a time through the guard's `--gpu`, and runs the same check on them.
+`harness/x check` and CI run the crate's fmt, clippy and tests. Tests:
+`words_closer_than_eight_pixels_to_a_line_are_found_with_their_air` and four more on drawn
+pictures (words 8 px or more away pass; a box's sides and corners and a divider meeting it
+aren't ink; words near a fill's edge are found and the fill isn't ink).
+
+Tried on the tour's settings scene: it found the search field's descender 4 px over its
+box's foot, "Airy" in its segment, and the foot bar's chips 3 px from their fills in older
+pictures; it no longer counts a segmented control's rounded corners. Unverified: how many
+of the baseline's findings a designer would call faults; the ui-expert still reviews
+pictures. Next: fix the baseline's worst and shrink it.

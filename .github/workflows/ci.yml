@@ -20,6 +20,13 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace 2>&1 | tee test.log
         shell: bash -o pipefail {0}
+      # The air check's own crate, outside the workspace: harness/x check runs it too.
+      - name: The air check
+        shell: bash -o pipefail {0}
+        run: |
+          cargo fmt --manifest-path harness/air/Cargo.toml --check
+          cargo clippy --manifest-path harness/air/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path harness/air/Cargo.toml 2>&1 | tee -a test.log
       - name: Every feature marked passing passed
         shell: bash
         run: |

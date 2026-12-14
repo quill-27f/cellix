@@ -1,0 +1,18 @@
+[package]
+name = "cellix-air"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Measures, in pictures of Cellix, what stands closer than 8 px to a line or an edge"
+
+# A tool of the harness's, not part of Cellix's workspace.
+[workspace]
+
+[dependencies]
+png = "0.18.1"
+serde_json = "1.0.154"
+
+[profile.dev]
+# A picture is millions of pixels: unoptimised, a tour of them takes minutes.
+opt-level = 2

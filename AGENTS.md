@@ -65,7 +65,12 @@ fails on one that isn't.
 packaged Desktop through what a person checked by hand: Force Quit and Cmd+Q with an agent
 running, the terminal-browser socket with two windows, Desktop's Keep Running and reopening,
 and a divider drag. It opens windows, so it runs only when asked, needs the screen unlocked,
-and writes `target/hand/report.txt`.
+and writes `target/hand/report.txt`. `harness/x scenes` pictures Desktop's own surfaces.
+
+**The air rule is measured.** The tour, and `harness/x scenes`, end with `harness/x air`, which
+finds words and icons closer than 8 px to a line or edge and fails on any that is new or
+tighter against `harness/air-baseline.json`, marking them in red beside the pictures. Fix
+what it finds; accept a reviewed change with `AIR_ACCEPT=1 harness/x air <pictures>`.
 
 **Every feature must work on the cell tier.** All UI draws to the `Grid`. Backends only
 present it, so a feature never talks to a backend directly.
