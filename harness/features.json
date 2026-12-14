@@ -11807,5 +11807,19 @@
     "title": "Ctrl+J reaches an agent as a new line, including one run in a Terminal tab and when the key is bound to closing the pane",
     "test": "ctrl_j_reaches_an_agent_as_a_new_line_and_never_closes_the_pane",
     "passes": true
+  },
+  {
+    "id": "desktop-ssh-picture-paste",
+    "milestone": 15,
+    "title": "A picture copied on the person's computer and pasted into Cellix over SSH, as Desktop now sends it (a screenshot, a picture from an app, or a picture file copied in Finder), is kept in the project's pasted folder and its path pasted",
+    "test": "over_ssh_a_pasted_picture_is_kept_here_and_pasted_as_its_path",
+    "passes": true
+  },
+  {
+    "id": "desktop-ssh-paste-from-clipboard",
+    "milestone": 15,
+    "title": "Paste from Clipboard on a comment or a page, over SSH in Desktop, asks Desktop for the picture on the person's clipboard and takes it in; where the terminal doesn't hand it over it says to paste the picture instead",
+    "test": "paste_from_clipboard_over_ssh_asks_the_terminal_that_hands_it_over",
+    "passes": true
   }
 ]

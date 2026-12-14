@@ -1342,6 +1342,12 @@ fetches it over the connection and pastes its path on the server; in Ghostty ope
 copy it instead. Inside tmux or Zellij, and in other terminals, only text comes across; copy
 the file over with `scp` and paste its path. `CELLIX_PASTE_EVENTS=0` turns it off.
 
+Cellix Desktop sends pictures the same way, to a workspace on any machine: paste a screenshot or a
+picture copied from an app, or a picture file copied in Finder (up to 20 MB), and Cellix there keeps
+it in `.cellix/pasted` and pastes its path. Other files copied in Finder stay on your computer, and
+the banner says which. Paste from Clipboard on a comment's picture button, or on a page, takes the
+picture on your computer's clipboard there too.
+
 In kitty, whole files cross the connection both ways, through kitty's own file transfer: right-click
 a file in the Explorer for **Save to Local**, which sends it to your own machine, or a folder for
 **Receive Files…**, which brings files from it into that folder. Before a byte moves, Cellix checks the size kitty lists, the

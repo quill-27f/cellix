@@ -684,6 +684,7 @@ dependencies = [
  "keyring",
  "notify-rust",
  "objc2 0.6.5",
+ "png",
  "portable-pty",
  "rfd",
  "semver",

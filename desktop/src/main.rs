@@ -827,6 +827,7 @@ impl Desktop {
                                 egui::Event::Text(_)
                                     | egui::Event::Key { .. }
                                     | egui::Event::Paste(_)
+                                    | egui::Event::PasteImage(_)
                                     | egui::Event::Copy
                                     | egui::Event::Cut
                                     | egui::Event::Ime(_)
