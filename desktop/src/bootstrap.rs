@@ -2,7 +2,18 @@
 //! trusted PTY connector. No shell text is ever typed into a login prompt.
 use std::path::PathBuf;
 
+#[cfg(test)]
+thread_local! {
+    /// The Vitrine a test's guests are reached through: never the person's own.
+    pub static TEST_VITRINE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn vitrine() -> PathBuf {
+    #[cfg(test)]
+    if let Some(program) = TEST_VITRINE.with(|program| program.borrow().clone()) {
+        return program;
+    }
     // Finder-launched applications may not have /usr/local/bin on PATH.
     let installed = PathBuf::from("/Applications/Vitrine.app/Contents/MacOS/vitrine");
     if cfg!(target_os = "macos") && installed.is_file() {

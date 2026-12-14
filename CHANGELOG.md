@@ -2,6 +2,12 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.37.1] - 2026-12-14
+
+### Fixed
+- Cellix Desktop: a Vitrine workspace left with Keep Running reopens at the next launch through the guest's console, joined to what kept running, instead of stopping with an SSH error on a guest without an SSH server.
+- Cellix Desktop: a local workspace left with Keep Running that had nothing running opens its folder again at the next launch, instead of asking you to Reopen folder.
+
 ## [0.37.0] - 2026-12-14
 
 ### Added

@@ -12011,6 +12011,22 @@
     "passes": true
   },
   {
+    "id": "desktop-kept-vitrine-through-console",
+    "milestone": 15,
+    "title": "A Vitrine workspace Keep Running left comes back at the next launch through the guest's console, joined to the session still running in its folder, never by its identity over SSH, which a console-only guest doesn't have",
+    "test": "a_kept_vitrine_workspace_reopens_through_its_console_without_ssh",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-kept-local-reopens-ended",
+    "milestone": 15,
+    "title": "A local workspace Keep Running left whose session ended meanwhile (nothing in it was left running) opens its folder again at the next launch without asking to Reopen folder",
+    "test": "a_kept_local_workspace_whose_session_ended_reopens_without_asking_for_its_folder",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "wire-frames-exact",
     "milestone": 16,
     "title": "A client's grid equals the server's, field for field, after every frame: random grids and edits, scrolls, resizes, pictures and whole frames, through the real codec",
