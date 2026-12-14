@@ -4352,3 +4352,9 @@ given out, which Doing then lists one after the other.
 - Added `cellix attach --stdio` with console armor, theme and runtime selection. The bridge checks both sources of the identity before connecting. A version refusal leaves the connection open briefly for a requested restart. A wrong identity ends the relay.
 - The first discovery check returned an empty list. The server now marks the folder before Welcome. All four process tests passed, including a binary edit, discovery, an armored reconnect and a further edit in the same unsaved buffer. The missing identity and folder cases exited 78 with empty stdout.
 - Windows runs an in-process workspace. Windows, actual SSH and the Vitrine console remain untested. Next are the process lifetime, upgrade and agent continuity tests.
+
+## 2026-12-14 · Prove server lifetime and recovery (#78, B2 step 5)
+
+- Seven server process tests passed. An idle server freed its socket and left unsaved edits for the next one. A server claiming major 0 refused the newer client with exit 75, then on request told the original client it was upgrading. Its successor had a new identity and the edits, with the file on disk unchanged.
+- The agent test starts a helper through the CLI, clicks Allow through the rendered grid and kills the bridge. After the idle timeout a new client found the same runtime and unsaved edits with no question. The helper answered a new message with its original process ID.
+- These tests use stdio and the real session host. The terminal client and its own PTY crash and two-window checks are next.

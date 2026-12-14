@@ -12256,5 +12256,26 @@
     "title": "A missing folder or runtime ends the bridge without opening a different workspace or writing diagnostics to stdout",
     "test": "the_bridge_never_starts_a_server_for_a_missing_identity",
     "passes": true
+  },
+  {
+    "id": "server-idle-shutdown",
+    "milestone": 16,
+    "title": "An idle workspace ends after its last client leaves and a new server recovers unsaved edits",
+    "test": "pty_a_server_with_no_client_and_nothing_running_ends",
+    "passes": true
+  },
+  {
+    "id": "server-major-upgrade",
+    "milestone": 16,
+    "title": "An incompatible server reports its version and preserves unsaved edits through a requested restart",
+    "test": "pty_an_outdated_server_is_restarted_without_losing_edits",
+    "passes": true
+  },
+  {
+    "id": "server-client-loss",
+    "milestone": 16,
+    "title": "After a client dies a reconnect finds the same unsaved buffer and the same agent still answering messages",
+    "test": "pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running",
+    "passes": true
   }
 ]

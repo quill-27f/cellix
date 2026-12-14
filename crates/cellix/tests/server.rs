@@ -83,6 +83,16 @@ impl Place {
             .join(format!("cellix-{uid}"))
             .join(format!("{hash:016x}.sock"))
     }
+
+    /// Where the server keeps the workspace's state: its sessions folder, as `hold` names it.
+    fn state(&self) -> PathBuf {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        self.root.hash(&mut hasher);
+        (self.home.join(".cache/cellix/sessions"))
+            .join(format!("{:016x}", hasher.finish()))
+            .join("state.json")
+    }
 }
 
 /// A client attached through the bridge, keeping its grid as Desktop does.
@@ -274,6 +284,14 @@ fn type_into_notes(client: &mut Client, place: &Place, text: &str) {
     client.wait_for(&format!("{text}one"));
 }
 
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The bridge relays a whole session both ways: a hello answered with the server's welcome,
 /// frames that make the client's grid the server's, keys that come back typed, and a clean
 /// exit once the client goes. With `--armor` the same goes as lines of base64.
@@ -364,6 +382,195 @@ fn the_bridge_never_starts_a_server_for_a_missing_identity() {
         text.contains("attach --stdio") && text.contains("--desktop-attach "),
         "{text}"
     );
+}
+
+/// A server with no client attached and nothing running ends by itself, keeping the
+/// workspace's unsaved edits for the next.
+#[test]
+fn pty_a_server_with_no_client_and_nothing_running_ends() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "zz");
+    let socket = place.socket();
+    assert!(socket.exists(), "{}", socket.display());
+    assert_eq!(client.detach(), 0);
+    wait_until("the server never ended", || !socket.exists());
+    let kept = std::fs::read_to_string(place.state()).unwrap();
+    assert!(kept.contains("zzone"), "{kept}");
+    // And the next finds them.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let path = place.root.join("notes.txt").display().to_string();
+    again.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    again.wait_for("zzone");
+    again.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+    });
+    again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(again.detach(), 0);
+}
+
+/// A server of another major refuses a client, which says the server's version and exits
+/// 75; asked to step down, it writes the workspace's state and goes, and the server started
+/// next has the unsaved edits.
+#[test]
+fn pty_an_outdated_server_is_restarted_without_losing_edits() {
+    let place = Place::new();
+    // A server that claims an older major, and a client of its own major.
+    let old = [("CELLIX_WIRE_MAJOR_FOR_TEST", "0")];
+    let mut first = Client::attach(&place, &[], &old, 0);
+    type_into_notes(&mut first, &place, "kept");
+    let ServerMsg::Welcome(old) = first.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) else {
+        unreachable!()
+    };
+    assert_eq!(old.major, 0);
+
+    // This one's major is newer: refused, and it asks the old one to step down.
+    let mut newer = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let refused = newer.wait_heard(|m| matches!(m, ServerMsg::Refused(_)));
+    let ServerMsg::Refused(refused) = refused else {
+        unreachable!()
+    };
+    assert_eq!(refused.major, 0);
+    newer.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+    });
+    first.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    let mut stderr = newer.child.stderr.take().unwrap();
+    assert_eq!(newer.detach(), 75, "refused for its version");
+    let mut said = String::new();
+    stderr.read_to_string(&mut said).unwrap();
+    assert!(said.contains("cellix: server "), "{said}");
+    assert!(said.contains(" major 0"), "{said}");
+    assert_eq!(first.detach(), 0);
+    wait_until("the old server never let go", || !place.socket().exists());
+
+    // A new server, of this major, reads the state the old one wrote.
+    let mut next = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let path = place.root.join("notes.txt").display().to_string();
+    next.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    next.wait_for("keptone");
+    next.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime != old.runtime && w.major == cellix_wire::MAJOR));
+    assert_eq!(
+        std::fs::read_to_string(place.root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(next.detach(), 0);
+}
+
+/// A client that goes and comes back finds the workspace as it left it: the same unsaved
+/// text, and the agent it left running still running, with nothing asked.
+#[test]
+fn pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "mine");
+    // An agent of the folder's team, held by a host of its own, as `cellix agent run` starts.
+    let starting = place
+        .cellix()
+        .args([
+            "agent",
+            "run",
+            "--name",
+            "helper",
+            "sh",
+            "-c",
+            r#"echo "helper-ready-$$"
+while IFS= read -r line; do echo "answered-$$-$line"; done"#,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A non-interactive CLI asks before starting an agent. Give permission for this run.
+    client.wait_for("[Allow]");
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once("[Allow]")?;
+            Some((before.chars().count() as f32 + 3.5, y as f32 + 0.5))
+        })
+        .unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+    let started = starting.wait_with_output().unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let read = || {
+        place
+            .cellix()
+            .args(["agent", "read", "helper"])
+            .output()
+            .unwrap()
+    };
+    wait_until("the helper never started", || {
+        String::from_utf8_lossy(&read().stdout).contains("helper-ready")
+    });
+    let before = String::from_utf8(read().stdout).unwrap();
+    let pid: u32 = before
+        .split_once("helper-ready-")
+        .unwrap()
+        .1
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let runtime = client
+        .heard
+        .iter()
+        .find_map(|m| match m {
+            ServerMsg::Welcome(w) => Some(w.runtime.clone()),
+            _ => None,
+        })
+        .unwrap();
+    client.child.kill().unwrap();
+    client.child.wait().unwrap();
+    drop(client);
+    // Past the idle timeout a server without a running session would have gone.
+    std::thread::sleep(Duration::from_secs(3));
+    // Gone and back, to the same server.
+    let mut again = Client::attach(&place, &["--runtime", &runtime], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(w) if w.runtime == runtime));
+    again.wait_for("mineone");
+    again.wait_heard(|m| match m {
+        ServerMsg::Summary(summary) => !summary.asking,
+        _ => false,
+    });
+    let listed = place.cellix().args(["agent", "ls"]).output().unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    assert!(listed.contains("helper"), "the agent runs on: {listed}");
+    // A replay of the host's old output cannot answer a new message.
+    let sent = place
+        .cellix()
+        .args(["agent", "send", "helper", "ping"])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let expected = format!("answered-{pid}-ping");
+    wait_until("the original agent never answered", || {
+        String::from_utf8_lossy(&read().stdout).contains(&expected)
+    });
+    again.send(&ClientMsg::Shutdown {
+        keep_sessions: false,
+    });
+    again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(again.detach(), 0);
 }
 
 /// A legacy passive window can still discover the workspace. An old editing
