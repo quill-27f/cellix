@@ -6,9 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# What `cellix-wire` sends: the grid's parts, its paint and what they're made of. A bitmap's
+# pixels are left out of it, since the wire sends them once, by themselves.
+serde = ["dep:serde", "compact_str/serde"]
+
 [dependencies]
 compact_str = "0.9"
 cosmic-text = "0.19"
+serde = { version = "1.0.229", features = ["derive"], optional = true }
 unicode-script = "0.5"
 unicode-segmentation = "1"
 unicode-width = "0.2"

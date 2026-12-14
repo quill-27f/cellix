@@ -1,0 +1,535 @@
+//! Messages through the real codec: framing, deflating, armor, the pipe and the stream, and
+//! what a newer peer sends that this side doesn't know.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use cellix_render::{
+    Bitmap, Bounds, Cell, CursorShape, Font, Grid, Icon, Paint, Pixels, Rgb, Style, TermCursor,
+};
+use cellix_wire::{
+    AboveTab, AgentRow, BarPlace, BitmapHead, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Conn,
+    Display, DisplayChange, Dropped, FileItem, Hello, InboxItem, InboxKind, InboxTarget, Incoming,
+    Input, Key, Link, Mods, MouseKind, NotifyKind, Paste, Picture, Pipe, Pointer, QuitResult,
+    QuitState, RefuseReason, Refused, ServerMsg, StatusRoom, Stream, StreamOptions, Summary, Tier,
+    TileState, Urgency, Welcome, WireCommand, WorkspaceAsk, armor, frame,
+};
+use serde::Serialize;
+
+fn hello() -> Hello {
+    Hello {
+        major: cellix_wire::MAJOR,
+        minor: cellix_wire::MINOR,
+        version: "0.37.0".into(),
+        client: ClientKind::Desktop,
+        runtime: Some("0123456789abcdef0123456789abcdef".into()),
+        display: Display {
+            cols: 200,
+            rows: 60,
+            cell: Some((18, 36)),
+            scale: 2.0,
+            interface_size: 110,
+            rows_tall: 1.5,
+            tier: Tier::Desktop,
+            light: Some(false),
+            background: Some(Rgb(30, 30, 30)),
+            theme: Some("auto".into()),
+            link: Link::Remote,
+            wheel_lines: 3,
+        },
+        caps: Caps {
+            regions: true,
+            bitmaps: true,
+            clipboard_read: true,
+            files: true,
+        },
+    }
+}
+
+fn inbox_item() -> InboxItem {
+    InboxItem {
+        kind: InboxKind::Permission,
+        key: "ask:1".into(),
+        title: "Claude Code asks to run cargo".into(),
+        detail: "api-server".into(),
+        ago_ms: 1200,
+        target: InboxTarget::Session("Claude Code".into()),
+        answerable: true,
+        folder: "/home/me/api".into(),
+        place: "api".into(),
+        here: false,
+    }
+}
+
+fn client_messages() -> Vec<ClientMsg> {
+    let mods = Mods {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        cmd: true,
+    };
+    vec![
+        ClientMsg::Hello(hello()),
+        ClientMsg::Input(Input::Key {
+            key: Key::Char('j'),
+            mods,
+            repeat: true,
+        }),
+        ClientMsg::Input(Input::Key {
+            key: Key::F(12),
+            mods: Mods::default(),
+            repeat: false,
+        }),
+        ClientMsg::Input(Input::Text("héllo 👋".into())),
+        ClientMsg::Input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            x: 12.25,
+            y: 3.5,
+            mods,
+        }),
+        ClientMsg::Resize(Display::default()),
+        ClientMsg::Focus(true),
+        ClientMsg::Look {
+            light: true,
+            background: Rgb(255, 255, 255),
+        },
+        ClientMsg::Paste(Paste::Text("pasted\ntext".into())),
+        ClientMsg::Paste(Paste::Picture(Picture {
+            mime: "image/png".into(),
+            bytes: vec![0x89, b'P', b'N', b'G', 0, 255],
+        })),
+        ClientMsg::Paste(Paste::Files(vec![FileItem {
+            name: "a.pdf".into(),
+            bytes: vec![1, 2, 3],
+        }])),
+        ClientMsg::Paste(Paste::Paths(vec!["/tmp/a.png".into()])),
+        ClientMsg::Drop {
+            x: 1.5,
+            y: 2.0,
+            items: vec![
+                Dropped::Path("/tmp/b".into()),
+                Dropped::File(FileItem {
+                    name: "c".into(),
+                    bytes: vec![9; 40],
+                }),
+                Dropped::Text("words".into()),
+            ],
+        },
+        ClientMsg::ClipboardAnswer {
+            id: 7,
+            picture: None,
+        },
+        ClientMsg::Transfer("\x1b]5113;ac=send\x1b\\".into()),
+        ClientMsg::Chrome(Chrome {
+            bar: BarPlace::SharedRow { left: 2, right: 30 },
+            above: Some(AboveTab::Notifications),
+            workspaces: 3,
+            inbox_shared: vec![inbox_item()],
+            agents_column: Some(24),
+            front: true,
+        }),
+        ClientMsg::Command(WireCommand::ShowCompass(true)),
+        ClientMsg::Command(WireCommand::Answer {
+            key: "ask:1".into(),
+            allow: false,
+        }),
+        ClientMsg::Command(WireCommand::OpenFile("src/main.rs".into())),
+        ClientMsg::Ack { seq: 41 },
+        ClientMsg::Redraw,
+        ClientMsg::Shutdown {
+            keep_sessions: true,
+        },
+    ]
+}
+
+fn summary() -> Summary {
+    Summary {
+        title: "api".into(),
+        folder: "/home/me/api".into(),
+        branch: Some("main".into()),
+        tile: TileState::Done { ago_ms: 5000 },
+        agents: vec![AgentRow {
+            icon: Icon::Files,
+            name: "Claude Code".into(),
+            urgency: Urgency::NeedsYou,
+            ago_ms: Some(300),
+            detail: "Run cargo test?".into(),
+            session: "s1".into(),
+            parent: None,
+        }],
+        inbox: vec![inbox_item()],
+        stopped: 2,
+        asking: true,
+        status: StatusRoom {
+            tail: Some(150),
+            full: 80,
+        },
+        quit: QuitState {
+            can_keep: true,
+            has_jobs: true,
+            dirty: false,
+            result: QuitResult::Pending,
+        },
+        compass: true,
+        version: "0.37.0".into(),
+    }
+}
+
+fn server_messages() -> Vec<ServerMsg> {
+    vec![
+        ServerMsg::Welcome(Welcome {
+            major: 1,
+            minor: 0,
+            version: "0.37.0".into(),
+            runtime: "0123456789abcdef0123456789abcdef".into(),
+            view: 2,
+            folder: "/home/me/api".into(),
+        }),
+        ServerMsg::Refused(Refused {
+            reason: RefuseReason::TooNew,
+            major: 1,
+            minor: 0,
+            version: "0.37.0".into(),
+        }),
+        ServerMsg::Bitmap(BitmapHead {
+            id: 99,
+            width: 2,
+            height: 1,
+            kind: Pixels::Rgba,
+            deflated: false,
+            bytes: Arc::new(vec![1, 2, 3, 4, 5, 6, 7, 8]),
+        }),
+        ServerMsg::ForgetBitmaps(vec![1, 2, 3]),
+        ServerMsg::Pointer(Pointer::EwResize),
+        ServerMsg::Title("api — Cellix".into()),
+        ServerMsg::Clipboard("copied".into()),
+        ServerMsg::ReadClipboard { id: 7 },
+        ServerMsg::Notify {
+            title: "Claude Code".into(),
+            body: "finished".into(),
+            kind: NotifyKind::News,
+        },
+        ServerMsg::Summary(summary()),
+        ServerMsg::Transfer("packet".into()),
+        ServerMsg::Said("Saved".into()),
+        ServerMsg::Workspace(WorkspaceAsk::ScheduleBrief(
+            "/home/me/api".into(),
+            "abc".into(),
+            vec!["7".into()],
+        )),
+        ServerMsg::Workspace(WorkspaceAsk::Above(AboveTab::Projects)),
+        ServerMsg::Display(DisplayChange {
+            smooth: Some(false),
+            rows_tall: Some(1.25),
+            interface_size: None,
+        }),
+        ServerMsg::Bye {
+            reason: ByeReason::Upgrading,
+        },
+    ]
+}
+
+#[test]
+fn every_message_crosses_a_pipe_unchanged() {
+    for deflate in [false, true] {
+        let (mut server, mut client) = Pipe::pair_deflating(deflate);
+        for msg in client_messages() {
+            client.send(&msg).unwrap();
+            assert_eq!(server.try_recv(), Some(msg));
+        }
+        for msg in server_messages() {
+            server.send(&msg).unwrap();
+            assert_eq!(client.try_recv(), Some(msg));
+        }
+        assert_eq!(client.try_recv(), None);
+        assert!(!client.closed());
+        drop(server);
+        assert!(client.closed(), "the server's end went");
+        assert!(client.send(&ClientMsg::Redraw).is_err());
+    }
+}
+
+#[test]
+fn messages_queue_in_order_and_a_bitmap_brings_its_bytes() {
+    let (mut server, mut client) = Pipe::pair();
+    let sent = server_messages();
+    for msg in &sent {
+        server.send(msg).unwrap();
+    }
+    let got: Vec<ServerMsg> = std::iter::from_fn(|| client.try_recv()).collect();
+    assert_eq!(got, sent);
+    let bytes = got.iter().find_map(|m| match m {
+        ServerMsg::Bitmap(head) => Some(head.bytes.clone()),
+        _ => None,
+    });
+    assert_eq!(bytes.as_deref(), Some(&vec![1, 2, 3, 4, 5, 6, 7, 8]));
+}
+
+#[test]
+fn a_long_message_is_deflated_only_when_asked_and_reads_the_same() {
+    let msg = ServerMsg::Said("all work and no play ".repeat(200));
+    let mut plain = Vec::new();
+    let mut deflated = Vec::new();
+    cellix_wire::write(&mut plain, &msg, false).unwrap();
+    cellix_wire::write(&mut deflated, &msg, true).unwrap();
+    assert_eq!(plain[0], frame::MSG);
+    assert_eq!(deflated[0], frame::DEFLATED);
+    assert!(deflated.len() * 10 < plain.len(), "{}", deflated.len());
+    for bytes in [plain, deflated] {
+        let Incoming::Msg(payload) = cellix_wire::read(&mut &bytes[..]).unwrap() else {
+            panic!("a message");
+        };
+        assert_eq!(cellix_wire::decode::<ServerMsg>(&payload).unwrap(), msg);
+    }
+    // A short one isn't worth it.
+    let mut short = Vec::new();
+    cellix_wire::write(&mut short, &ServerMsg::Said("hi".into()), true).unwrap();
+    assert_eq!(short[0], frame::MSG);
+}
+
+#[test]
+fn a_frame_of_an_unknown_kind_is_passed_over_and_an_oversized_one_refused() {
+    let mut bytes = Vec::new();
+    cellix_wire::write_frame(&mut bytes, b'?', b"something new").unwrap();
+    cellix_wire::write(&mut bytes, &ClientMsg::Focus(false), false).unwrap();
+    let read = cellix_wire::read(&mut &bytes[..]).unwrap();
+    let Incoming::Msg(payload) = read else {
+        panic!("a message");
+    };
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&payload).unwrap(),
+        ClientMsg::Focus(false)
+    );
+    let mut huge = vec![frame::MSG];
+    huge.extend((cellix_wire::MAX_FRAME + 1).to_be_bytes());
+    assert!(cellix_wire::read(&mut &huge[..]).is_err());
+}
+
+/// What a newer Cellix might send: a message, a shape and a reason this one doesn't have.
+#[derive(Serialize)]
+enum NewerServerMsg {
+    Sparkle { level: u8, words: Vec<String> },
+    Pointer(&'static str),
+    Bye { reason: &'static str },
+}
+
+#[derive(Serialize)]
+enum NewerClientMsg {
+    Gesture { pinch: f32 },
+    Command(NewerCommand),
+}
+
+#[derive(Serialize)]
+enum NewerCommand {
+    Teleport { to: String },
+}
+
+#[test]
+fn an_unknown_message_from_a_newer_peer_reads_as_unknown_and_the_next_still_reads() {
+    let (mut server, mut client) = Pipe::pair();
+    let newer = [
+        NewerServerMsg::Sparkle {
+            level: 3,
+            words: vec!["new".into()],
+        },
+        NewerServerMsg::Pointer("crosshair"),
+        NewerServerMsg::Bye { reason: "Moved" },
+    ];
+    let mut bytes = Vec::new();
+    for msg in &newer {
+        cellix_wire::write(&mut bytes, msg, false).unwrap();
+    }
+    let mut got = Vec::new();
+    let mut rest = &bytes[..];
+    while let Ok(Incoming::Msg(payload)) = cellix_wire::read(&mut rest) {
+        got.push(cellix_wire::decode::<ServerMsg>(&payload).unwrap());
+    }
+    assert_eq!(
+        got,
+        vec![
+            ServerMsg::Unknown,
+            ServerMsg::Pointer(Pointer::Unknown),
+            ServerMsg::Bye {
+                reason: ByeReason::Unknown
+            },
+        ]
+    );
+    let mut up = Vec::new();
+    cellix_wire::write(&mut up, &NewerClientMsg::Gesture { pinch: 1.5 }, false).unwrap();
+    let Incoming::Msg(payload) = cellix_wire::read(&mut &up[..]).unwrap() else {
+        panic!("a message");
+    };
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&payload).unwrap(),
+        ClientMsg::Unknown
+    );
+    let mut up = Vec::new();
+    let teleport = NewerClientMsg::Command(NewerCommand::Teleport { to: "moon".into() });
+    cellix_wire::write(&mut up, &teleport, false).unwrap();
+    let Incoming::Msg(payload) = cellix_wire::read(&mut &up[..]).unwrap() else {
+        panic!("a message");
+    };
+    // A known message holding what isn't known: the connection takes it as unknown and
+    // carries on with the next.
+    assert!(cellix_wire::decode::<ClientMsg>(&payload).is_err());
+    server.send(&ServerMsg::Said("after".into())).unwrap();
+    assert_eq!(client.try_recv(), Some(ServerMsg::Said("after".into())));
+}
+
+#[test]
+fn a_stream_carries_messages_both_ways_plain_and_armored() {
+    for armor in [false, true] {
+        let options = StreamOptions {
+            deflate: true,
+            armor,
+        };
+        let (down_read, down_write) = std::io::pipe().unwrap();
+        let (up_read, up_write) = std::io::pipe().unwrap();
+        let mut server: Stream<ServerMsg, ClientMsg> = Stream::new(up_read, down_write, options);
+        let mut client: Stream<ClientMsg, ServerMsg> = Stream::new(down_read, up_write, options);
+        for msg in client_messages() {
+            client.send(&msg).unwrap();
+            assert_eq!(server.recv_timeout(Duration::from_secs(10)), Some(msg));
+        }
+        for msg in server_messages() {
+            server.send(&msg).unwrap();
+            assert_eq!(client.recv_timeout(Duration::from_secs(10)), Some(msg));
+        }
+        server.send(&ServerMsg::Said("x".repeat(5000))).unwrap();
+        assert_eq!(
+            client.recv_timeout(Duration::from_secs(10)),
+            Some(ServerMsg::Said("x".repeat(5000)))
+        );
+        drop(server);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !client.closed() && std::time::Instant::now() < deadline {
+            assert_eq!(client.recv_timeout(Duration::from_millis(50)), None);
+        }
+        assert!(client.closed(), "the server's end went");
+    }
+}
+
+#[test]
+fn armored_lines_pass_over_a_consoles_own_words() {
+    let mut frame_bytes = Vec::new();
+    cellix_wire::write(&mut frame_bytes, &ClientMsg::Focus(true), false).unwrap();
+    let mut console = b"Last login: today\r\n$ cellix attach --stdio --armor .\r\n".to_vec();
+    console.extend(armor::wrap(&frame_bytes));
+    let line = armor::wrap(&frame_bytes);
+    assert!(line.starts_with(armor::PREFIX.as_bytes()));
+    assert!(!line.contains(&0x1b), "no control sequence");
+    let mut reader = armor::Reader::new(&console[..]);
+    let Incoming::Msg(payload) = cellix_wire::read(&mut reader).unwrap() else {
+        panic!("a message");
+    };
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&payload).unwrap(),
+        ClientMsg::Focus(true)
+    );
+}
+
+fn busy_grid() -> Grid {
+    let mut grid = Grid::new(30, 6, Style::default());
+    let style = Style {
+        fg: Rgb(200, 10, 10),
+        bg: Rgb(1, 2, 3),
+        bold: true,
+        italic: false,
+        underline: true,
+        painted: false,
+    };
+    grid.put_str(1, 1, "héllo 世界 👋", style, 30);
+    grid.cursor = Some((3, 1));
+    grid.caret = Some(Bounds::cells(3.5, 1.0, 0.1, 1.0));
+    grid.bands = vec![10, 20];
+    grid.edge = Some(Rgb(9, 9, 9));
+    grid.roomy = true;
+    grid.row_air = 150;
+    grid.foot = 2;
+    grid.row_bands = Some((5, vec![4, 8]));
+    grid.cursor_shape = CursorShape::Block;
+    grid.cursor_blinks = true;
+    let from = grid.painted_so_far();
+    grid.paint.push(Paint::Text {
+        x: 64,
+        y: 128,
+        max_width: 640,
+        text: "words".into(),
+        color: Rgb(1, 1, 1),
+        font: Font {
+            mono: false,
+            bold: true,
+            italic: false,
+            size: 90,
+        },
+        align_right: false,
+        centred: true,
+        underline: false,
+        span_centred: true,
+    });
+    grid.paint.push(Paint::Image {
+        bounds: Bounds::cells(1.0, 2.0, 4.0, 2.0),
+        clip: Bounds::cells(0.0, 0.0, 30.0, 6.0),
+        bitmap: Bitmap {
+            id: 77,
+            width: 2,
+            height: 2,
+            kind: Pixels::Coverage,
+            pixels: Arc::new(vec![0, 64, 128, 255]),
+        },
+        color: Rgb(5, 5, 5),
+    });
+    grid.keep_to_rows(from, 1, 4);
+    grid.spinner(20.0, 3, 0.86, Rgb(0, 200, 0), Style::default());
+    grid.term_cursors.push(TermCursor {
+        at: (4, 4),
+        on: Cell {
+            symbol: "x".into(),
+            style,
+        },
+        off: Cell {
+            symbol: "y".into(),
+            style: Style::default(),
+        },
+        shape: CursorShape::Underline,
+        blinks: true,
+    });
+    grid.blink_cell(
+        4,
+        4,
+        Cell {
+            symbol: "z".into(),
+            style: Style::default(),
+        },
+    );
+    grid.blink_to(false);
+    grid
+}
+
+#[test]
+fn a_grids_parts_make_the_same_grid_after_crossing_the_wire() {
+    let grid = busy_grid();
+    assert_eq!(Grid::from_parts(grid.to_parts()), grid);
+    let bytes = cellix_wire::encode(&grid.to_parts()).unwrap();
+    let parts: cellix_render::GridParts = cellix_wire::decode(&bytes).unwrap();
+    let back = Grid::from_parts(parts);
+    assert_eq!(back, grid, "every field, the private ones included");
+    // A picture's pixels don't travel with it.
+    let pixels = back.paint.iter().find_map(|p| match p {
+        Paint::Image { bitmap, .. } => Some(bitmap.pixels.len()),
+        _ => None,
+    });
+    assert_eq!(pixels, Some(0));
+}
+
+#[test]
+fn parts_of_the_wrong_length_make_a_grid_of_its_size() {
+    let mut parts = Grid::new(4, 3, Style::default()).to_parts();
+    parts.cells.truncate(5);
+    let grid = Grid::from_parts(parts);
+    assert_eq!(grid.row_text(2), "    ");
+    let mut parts = Grid::new(2, 2, Style::default()).to_parts();
+    parts.cells.extend(parts.cells.clone());
+    let grid = Grid::from_parts(parts);
+    assert_eq!(grid.text(), "\n");
+}

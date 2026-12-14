@@ -1,0 +1,166 @@
+//! What a client reads from a workspace without drawing it: the terminal client's bar, its
+//! layer and Agents column, and Desktop's sidebar, alerts and quit. Times are ages in
+//! milliseconds, since an `Instant` means nothing in another process.
+
+use cellix_render::Icon;
+use serde::{Deserialize, Serialize};
+
+/// What a workspace's tile in the bar says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TileState {
+    NeedsYou,
+    Working,
+    /// An agent finished its turn this long ago.
+    Done {
+        ago_ms: u64,
+    },
+    /// This many sessions stopped with the machine.
+    Stopped(u32),
+    /// Something's running, with nothing to say about it.
+    Idle,
+    #[default]
+    Nothing,
+    #[serde(other)]
+    Unknown,
+}
+
+/// How much an agent wants the person, which is the order the list keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Urgency {
+    NeedsYou,
+    /// Finished while nobody was looking at it, until somebody does.
+    Done,
+    Working,
+    Idle,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One agent in the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRow {
+    pub icon: Icon,
+    pub name: String,
+    pub urgency: Urgency,
+    /// How long since what it's doing last changed, if it ever said.
+    pub ago_ms: Option<u64>,
+    /// What it's asking, while it needs you.
+    pub detail: String,
+    /// Its own session's id.
+    pub session: String,
+    /// The agent that started it, by session id.
+    pub parent: Option<String>,
+}
+
+/// What waits, as `inbox::Kind` has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InboxKind {
+    Permission,
+    Plan,
+    Finished,
+    Reply,
+    TestFailed,
+    Context,
+    Compass,
+    Clash,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a press on a waiting item goes, in its workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InboxTarget {
+    /// An agent's session, by the agent's name.
+    Session(String),
+    Plan,
+    /// A comment, by its number.
+    Thread(u32),
+    Tests,
+    Compass,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One thing waiting for the person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub kind: InboxKind,
+    /// Stays the same while it's the same thing.
+    pub key: String,
+    pub title: String,
+    pub detail: String,
+    pub ago_ms: u64,
+    pub target: InboxTarget,
+    /// Whether Allow and Deny on its row answer it.
+    pub answerable: bool,
+    /// The workspace's folder, which a press goes to. Empty in a workspace's own `Summary`.
+    pub folder: String,
+    /// What the workspace is called.
+    pub place: String,
+    /// Whether it's the workspace the list is shown in.
+    pub here: bool,
+}
+
+/// The tabs of the layer above the workspaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AboveTab {
+    Workspaces,
+    Projects,
+    Notifications,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The room the status bar wants, in columns: where its trailing items start, if it has
+/// them, and all it needs with nothing cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusRoom {
+    pub tail: Option<u16>,
+    pub full: u16,
+}
+
+/// Where a Quit asked in a client stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuitResult {
+    #[default]
+    Idle,
+    Pending,
+    Cancelled,
+    Stopped,
+    Kept,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What Desktop's quit reads: today's `ClientState`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuitState {
+    /// Whether the sessions can be kept running.
+    pub can_keep: bool,
+    /// Whether anything runs that Stop would end.
+    pub has_jobs: bool,
+    /// Whether a file has unsaved edits.
+    pub dirty: bool,
+    pub result: QuitResult,
+}
+
+/// A workspace as the client's chrome sees it. Sent when it changes, at most twice a second.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    pub title: String,
+    pub folder: String,
+    pub branch: Option<String>,
+    pub tile: TileState,
+    pub agents: Vec<AgentRow>,
+    pub inbox: Vec<InboxItem>,
+    /// How many sessions stopped with the machine.
+    pub stopped: u32,
+    /// Whether the workspace asks a question every client shows (`App::asking`).
+    pub asking: bool,
+    pub status: StatusRoom,
+    pub quit: QuitState,
+    /// Whether Compass is showing.
+    pub compass: bool,
+    /// The server's Cellix version.
+    pub version: String,
+}

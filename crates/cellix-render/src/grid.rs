@@ -39,9 +39,11 @@ pub const FIELD_AIR: f32 = 0.0625;
 /// icon of 0.72 of a row had it, so it grew evenly to both sides.
 pub const GLYPH_LEAD: f32 = 0.15;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Style {
     pub fg: Rgb,
@@ -76,6 +78,7 @@ fn visible(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// A screen cell. An empty symbol is the right half of a wide character.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub symbol: CompactString,
@@ -85,6 +88,7 @@ pub struct Cell {
 /// The shape a terminal's own cursor takes on the cell tier: a bar between letters for the
 /// caret in a file or a box, as an editor's, and for a program in a terminal pane what it
 /// asked for (DECSCUSR), a block unless it asked.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CursorShape {
     #[default]
@@ -97,6 +101,7 @@ pub enum CursorShape {
 /// own look (`off`), which is what shows in the half of a blink the cursor is away, and on the
 /// cell tier, where the terminal's own cursor stands there instead. `blinks` is whether its
 /// program left it blinking: DECSCUSR 2, 4 or 6, or `CSI ? 12 l`, asks for a steady one.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TermCursor {
     pub at: (u16, u16),
@@ -108,11 +113,41 @@ pub struct TermCursor {
 
 /// What a blink takes away while it's in its hidden half, to put back: the caret and the
 /// cursor's cell, and the cells that show another look, each with the look they had.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Blinked {
-    caret: Option<Bounds>,
-    cursor: Option<(u16, u16)>,
-    cells: Vec<(u16, u16, Cell)>,
+pub struct Blinked {
+    pub caret: Option<Bounds>,
+    pub cursor: Option<(u16, u16)>,
+    pub cells: Vec<(u16, u16, Cell)>,
+}
+
+/// Every part of a grid, its private ones included, for what sends a grid elsewhere and
+/// makes the same one there (`cellix-wire`): `Grid::from_parts(grid.to_parts()) == grid`.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GridParts {
+    pub width: u16,
+    pub height: u16,
+    /// Row by row, `width` to a row.
+    pub cells: Vec<Cell>,
+    pub cursor: Option<(u16, u16)>,
+    pub caret: Option<Bounds>,
+    pub paint: Vec<Paint>,
+    pub bands: Vec<u16>,
+    pub edge: Option<Rgb>,
+    pub roomy: bool,
+    pub row_air: u16,
+    pub foot: u16,
+    pub row_bands: Option<(u16, Vec<u16>)>,
+    pub turn: Option<u8>,
+    pub spinning: bool,
+    pub turning: Vec<(u16, u16)>,
+    pub kept: Vec<((usize, usize), (u16, u16))>,
+    pub cursor_shape: CursorShape,
+    pub cursor_blinks: bool,
+    pub term_cursors: Vec<TermCursor>,
+    pub blinking: Vec<(u16, u16, Cell, Cell)>,
+    pub blinked: Option<Blinked>,
 }
 
 /// Copies a run of cells within the grid's own cells. `Cell` isn't `Copy`, so this clones.
@@ -129,6 +164,7 @@ impl CopyCells for Vec<Cell> {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: u16,
@@ -257,6 +293,73 @@ impl Grid {
             for y in top..top + n {
                 self.cells[row(y)].fill(unknown.clone());
             }
+        }
+    }
+
+    /// Every part of this grid, its private ones included.
+    pub fn to_parts(&self) -> GridParts {
+        self.clone().into_parts()
+    }
+
+    /// The same, taking the grid rather than copying it.
+    pub fn into_parts(self) -> GridParts {
+        GridParts {
+            width: self.width,
+            height: self.height,
+            cells: self.cells,
+            cursor: self.cursor,
+            caret: self.caret,
+            paint: self.paint,
+            bands: self.bands,
+            edge: self.edge,
+            roomy: self.roomy,
+            row_air: self.row_air,
+            foot: self.foot,
+            row_bands: self.row_bands,
+            turn: self.turn,
+            spinning: self.spinning,
+            turning: self.turning,
+            kept: self.kept,
+            cursor_shape: self.cursor_shape,
+            cursor_blinks: self.cursor_blinks,
+            term_cursors: self.term_cursors,
+            blinking: self.blinking,
+            blinked: self.blinked,
+        }
+    }
+
+    /// The grid `parts` are of. Cells short of `width` by `height` are made up with blanks
+    /// and those past it dropped, so parts read from elsewhere can't make a grid that
+    /// indexes out of its cells.
+    pub fn from_parts(parts: GridParts) -> Self {
+        let mut cells = parts.cells;
+        let blank = Cell {
+            symbol: " ".into(),
+            style: Style::default(),
+        };
+        cells.resize(parts.width as usize * parts.height as usize, blank);
+        Self {
+            width: parts.width,
+            height: parts.height,
+            cells,
+            cursor: parts.cursor,
+            caret: parts.caret,
+            paint: parts.paint,
+            bands: parts.bands,
+            edge: parts.edge,
+            roomy: parts.roomy,
+            row_air: parts.row_air,
+            foot: parts.foot,
+            row_bands: parts.row_bands,
+            turn: parts.turn,
+            spinning: parts.spinning,
+            turning: parts.turning,
+            kept: parts.kept,
+            cursor_shape: parts.cursor_shape,
+            cursor_blinks: parts.cursor_blinks,
+            term_cursors: parts.term_cursors,
+            blinking: parts.blinking,
+            blinked: parts.blinked,
         }
     }
 

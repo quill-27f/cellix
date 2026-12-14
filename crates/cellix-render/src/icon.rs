@@ -4,6 +4,7 @@
 /// Base of the Unicode private plane used to carry icon pieces through the grid.
 const BASE: u32 = 0xF0000;
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Files = 0,

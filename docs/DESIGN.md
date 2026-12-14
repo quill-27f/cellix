@@ -4938,6 +4938,7 @@ up with an agent.
 | `cellix-input` | Simple, Vim and Neovim modes |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
 | `cellix-term` | Probing, Kitty direct, Kitty placeholder and cell backends |
+| `cellix-wire` | The protocol between a workspace's server and its clients (terminal, Desktop): handshake, input, frames as grid changes, bitmaps once per client; see `docs/plans/server-client.md` §4 |
 | `cellix-lang` | Tree-sitter, LSP, language registry |
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |

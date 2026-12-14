@@ -17,6 +17,7 @@ pub fn units(cells: f32) -> i32 {
     (cells * UNIT as f32).round() as i32
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Bounds {
     pub x: i32,
@@ -47,6 +48,7 @@ impl Bounds {
 }
 
 /// One bar in a minimap, in 256ths of its box.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Strip {
     pub x: u8,
@@ -62,6 +64,7 @@ pub const BOTTOM_LEFT: u8 = 8;
 pub const ALL_CORNERS: u8 = 15;
 
 /// What a bitmap's bytes are.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pixels {
     /// One byte a pixel of ink, drawn in a colour: a formula takes the text's.
@@ -94,6 +97,49 @@ impl Hash for Bitmap {
     }
 }
 
+/// A bitmap goes by what stands for it, without its pixels: the wire sends those once, by
+/// themselves, and what reads a grid puts them back by `id` (`cellix_wire::ledger::Held`).
+/// Read back, `pixels` is empty until then.
+#[cfg(feature = "serde")]
+mod bitmap_serde {
+    use super::{Bitmap, Pixels};
+    use std::sync::Arc;
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Named {
+        id: u64,
+        width: u32,
+        height: u32,
+        kind: Pixels,
+    }
+
+    impl serde::Serialize for Bitmap {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            Named {
+                id: self.id,
+                width: self.width,
+                height: self.height,
+                kind: self.kind,
+            }
+            .serialize(serializer)
+        }
+    }
+
+    impl<'de> serde::Deserialize<'de> for Bitmap {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let named = Named::deserialize(deserializer)?;
+            Ok(Bitmap {
+                id: named.id,
+                width: named.width,
+                height: named.height,
+                kind: named.kind,
+                pixels: Arc::new(Vec::new()),
+            })
+        }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Paint {
     Panel {

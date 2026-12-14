@@ -1,0 +1,523 @@
+//! What the server and a client say to each other: the handshake, a client's input and
+//! wishes, and what the server sends back besides frames.
+//!
+//! Every enum a newer peer may add to ends in a `#[serde(other)] Unknown` arm, and every
+//! field added after 1.0 carries `#[serde(default)]`, so a peer of the same major reads what
+//! it knows and passes over the rest (see `decode`).
+
+use cellix_render::Rgb;
+use serde::{Deserialize, Serialize};
+
+use crate::frames::{BitmapHead, Frame};
+use crate::summary::{AboveTab, InboxItem, Summary};
+
+/// Who a client is. Frozen with `Hello`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientKind {
+    Terminal,
+    Desktop,
+    Test,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a client can take, so a newer server sends nothing an older client can't read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caps {
+    /// `Frame::regions` (#80).
+    pub regions: bool,
+    /// Pictures as `ServerMsg::Bitmap` and paint that names them.
+    pub bitmaps: bool,
+    /// `ServerMsg::ReadClipboard`, answered with `ClientMsg::ClipboardAnswer`.
+    pub clipboard_read: bool,
+    /// `Paste::Files` and `Dropped::File`: files' bytes, for a server on another machine.
+    pub files: bool,
+}
+
+/// The first thing a client says. Frozen: its shape never changes in any version, so any
+/// two Cellixes can say who they are. `Display` and `Caps` inside it may only gain fields
+/// with defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub major: u16,
+    pub minor: u16,
+    /// Cellix's own version, `CARGO_PKG_VERSION`.
+    pub version: String,
+    pub client: ClientKind,
+    /// 32 hex: attach to this server only, never to a replacement.
+    pub runtime: Option<String>,
+    pub display: Display,
+    pub caps: Caps,
+}
+
+/// The server's yes. Frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub major: u16,
+    pub minor: u16,
+    pub version: String,
+    /// The server's identity for its lifetime, as `--desktop-attach` names it.
+    pub runtime: String,
+    /// The view the server keeps for this client.
+    pub view: u32,
+    /// The workspace's folder.
+    pub folder: String,
+}
+
+/// The server's no. Frozen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub reason: RefuseReason,
+    pub major: u16,
+    pub minor: u16,
+    pub version: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefuseReason {
+    /// The client's major is older than the server's.
+    TooOld,
+    /// The client's major is newer than the server's.
+    TooNew,
+    /// The client asked for another server's identity.
+    WrongRuntime,
+    Busy,
+    #[serde(other)]
+    Unknown,
+}
+
+/// How a client's text reaches the person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tier {
+    /// Text cells only.
+    #[default]
+    Cells,
+    /// Kitty's Unicode placeholders.
+    Placeholder,
+    /// Kitty graphics placed directly.
+    Direct,
+    /// Desktop drawing the grid itself.
+    Desktop,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Whether a client sits on the server's machine. Over a remote link messages over 1 KiB
+/// are deflated, and the budget for pictures is smaller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Link {
+    #[default]
+    Local,
+    Remote,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A client's display: what the server lays its view out for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Display {
+    pub cols: u16,
+    pub rows: u16,
+    /// A cell's size in device pixels; none on the cell tier.
+    pub cell: Option<(u16, u16)>,
+    /// Device pixels per point (Desktop); 1.0 in a terminal.
+    pub scale: f32,
+    /// Settings' Interface size, in percent.
+    pub interface_size: u16,
+    /// Lines a row is tall (Settings' Row height); 1.0 is the terminal's line.
+    pub rows_tall: f32,
+    pub tier: Tier,
+    /// Light or dark, as the client's terminal background or Desktop's appearance says.
+    pub light: Option<bool>,
+    pub background: Option<Rgb>,
+    /// Desktop's theme setting: dark, light or auto.
+    pub theme: Option<String>,
+    pub link: Link,
+    /// Lines a wheel notch scrolls.
+    pub wheel_lines: u8,
+}
+
+impl Default for Display {
+    fn default() -> Self {
+        Self {
+            cols: 80,
+            rows: 24,
+            cell: None,
+            scale: 1.0,
+            interface_size: 100,
+            rows_tall: 1.0,
+            tier: Tier::Cells,
+            light: None,
+            background: None,
+            theme: None,
+            link: Link::Local,
+            wheel_lines: 3,
+        }
+    }
+}
+
+/// A key, as `cellix_input::Key` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Tab,
+    BackTab,
+    Backspace,
+    Delete,
+    Esc,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    F(u8),
+}
+
+/// Modifiers held. `cmd` is the Mac's Command, which the server takes as Ctrl with a press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub cmd: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MouseKind {
+    Left,
+    Middle,
+    Right,
+    /// A button let go.
+    Up,
+    Drag,
+    /// The pointer moved with no button held.
+    Move,
+    ScrollUp,
+    ScrollDown,
+    ScrollLeft,
+    ScrollRight,
+}
+
+/// What the person did, as the client saw it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Input {
+    Key {
+        key: Key,
+        mods: Mods,
+        repeat: bool,
+    },
+    /// What the keyboard typed, an input method's commit included: taken as typing, one
+    /// character after another, not as a paste.
+    Text(String),
+    Mouse {
+        kind: MouseKind,
+        /// Columns and rows from the grid's top left, with their fractions.
+        x: f32,
+        y: f32,
+        mods: Mods,
+    },
+}
+
+/// A picture's bytes and what they are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub mime: String,
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+}
+
+/// A file's name and bytes, for a server on another machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileItem {
+    pub name: String,
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Paste {
+    Text(String),
+    Picture(Picture),
+    /// Files copied on the client's machine, sent whole to a server elsewhere.
+    Files(Vec<FileItem>),
+    /// Files copied on the server's own machine, by their paths.
+    Paths(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dropped {
+    Path(String),
+    File(FileItem),
+    Text(String),
+}
+
+/// Where the terminal client's workspace bar stands against the server's status bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarPlace {
+    /// No bar: one workspace, or Desktop.
+    #[default]
+    None,
+    /// A row of its own under the status bar.
+    OwnRow,
+    /// In the status bar's row: the server leaves these columns at its left and right.
+    SharedRow { left: u16, right: u16 },
+}
+
+/// What the terminal client draws around a workspace, which the server leaves room for.
+/// Desktop never sends it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chrome {
+    pub bar: BarPlace,
+    /// The layer above the workspaces, when it's up: the server draws only its foot.
+    pub above: Option<AboveTab>,
+    /// How many workspaces the client has open.
+    pub workspaces: u16,
+    /// Every workspace's waiting items, for the bell.
+    pub inbox_shared: Vec<InboxItem>,
+    /// The Agents layout's left column, drawn by the client, in columns.
+    pub agents_column: Option<u16>,
+    /// Whether this workspace is the one the client shows.
+    pub front: bool,
+}
+
+/// What a client asks of the workspace that isn't input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireCommand {
+    /// Show or hide Compass (Desktop's control).
+    ShowCompass(bool),
+    /// Quit was asked in the client: the server asks what it must and answers in `Summary`.
+    RequestQuit,
+    /// The answer to Quit's question: keep the sessions running.
+    KeepRunning,
+    /// The answer to Quit's question: stop the sessions and the server.
+    Stop,
+    /// This client goes; the workspace stays.
+    Detach,
+    OpenFile(String),
+    /// A word on the status bar.
+    Say(String),
+    /// Bring forward the tab of this agent, by its name and session id.
+    ShowAgent {
+        agent: String,
+        session: String,
+    },
+    /// Look at this agent's row, by its session id.
+    LookAtAgent(String),
+    /// Go to what waits under this key.
+    Attend(String),
+    /// Let go of what waits under this key.
+    Dismiss(String),
+    /// Answer the question that waits under this key.
+    Answer {
+        key: String,
+        allow: bool,
+    },
+    /// Start again every session that stopped with the machine.
+    ReviveAll,
+    /// Open the project at this folder in Compass.
+    OpenProjectCompass(String),
+    /// Brief the harness at this revision on these to-dos.
+    ScheduleBrief {
+        revision: String,
+        ids: Vec<String>,
+    },
+    SetBranch(String),
+    /// The pointer left the client's window.
+    Unpoint,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Client to server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ClientMsg {
+    /// The first message on every connection. Frozen.
+    Hello(Hello),
+    Input(Input),
+    /// The client's display changed: size, cell pixels, interface size, row height, tier, link.
+    Resize(Display),
+    /// The client's window came to the front, or went behind another.
+    Focus(bool),
+    /// The client's appearance changed.
+    Look {
+        light: bool,
+        background: Rgb,
+    },
+    Paste(Paste),
+    /// Something dropped on the window at this place, in columns and rows.
+    Drop {
+        x: f32,
+        y: f32,
+        items: Vec<Dropped>,
+    },
+    /// The answer to `ServerMsg::ReadClipboard`: a picture, or none.
+    ClipboardAnswer {
+        id: u32,
+        picture: Option<Picture>,
+    },
+    /// A kitty OSC 5113 message, from the terminal client only.
+    Transfer(String),
+    /// The terminal client's bar and layer.
+    Chrome(Chrome),
+    Command(WireCommand),
+    /// The client has applied the frame of this number.
+    Ack {
+        seq: u64,
+    },
+    /// The client couldn't apply a frame: the next is to be whole, from a blank grid.
+    Redraw,
+    /// Asks the server to end: writing its state, telling its other clients, and keeping its
+    /// sessions running in their hosts or not. Frozen.
+    Shutdown {
+        keep_sessions: bool,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// The pointer's shape over what's under it, as CSS names them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pointer {
+    #[default]
+    Default,
+    /// A hand, for what a press acts on.
+    Pointer,
+    Text,
+    Grab,
+    Grabbing,
+    EwResize,
+    NsResize,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Pointer {
+    /// The name OSC 22 and CSS give it.
+    pub fn css(self) -> &'static str {
+        match self {
+            Self::Default | Self::Unknown => "default",
+            Self::Pointer => "pointer",
+            Self::Text => "text",
+            Self::Grab => "grab",
+            Self::Grabbing => "grabbing",
+            Self::EwResize => "ew-resize",
+            Self::NsResize => "ns-resize",
+        }
+    }
+
+    /// The shape a CSS name stands for; an unknown name is the arrow.
+    pub fn from_css(name: &str) -> Self {
+        match name {
+            "pointer" => Self::Pointer,
+            "text" => Self::Text,
+            "grab" => Self::Grab,
+            "grabbing" => Self::Grabbing,
+            "ew-resize" => Self::EwResize,
+            "ns-resize" => Self::NsResize,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Whether a notification waits on the person or is news.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotifyKind {
+    NeedsYou,
+    News,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why the server is going. Frozen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ByeReason {
+    /// Quit's Stop: the sessions ended and the server with them.
+    Stopped,
+    /// Asked to step down for a newer Cellix; a new server takes the workspace on.
+    Upgrading,
+    /// Another server took the folder over.
+    Replaced,
+    /// Asked to end by `Shutdown`, or by a signal.
+    Shutdown,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the App asks of the terminal client's workspaces, which only it can do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkspaceAsk {
+    Open(String),
+    /// Bring the folder to the front before starting its survey.
+    SetupHarness(String),
+    AdoptHarness(String),
+    ManageHarness(String),
+    /// A folder, a revision and to-dos' ids.
+    ScheduleBrief(String, String, Vec<String>),
+    /// Open the folder and start this agent in its side pane, by its command.
+    OpenAndStart(String, String),
+    Next,
+    Previous,
+    /// Go to the workspace at this folder and open what waits there under this key.
+    Attend(String, String),
+    /// Let go of what waits at this folder under this key.
+    Dismiss(String, String),
+    ClearFinished,
+    /// Bring up the layer above the workspaces on this tab, or put it away.
+    Above(AboveTab),
+    #[serde(other)]
+    Unknown,
+}
+
+/// A display setting changed in the workspace, for the client to act on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisplayChange {
+    pub smooth: Option<bool>,
+    pub rows_tall: Option<f32>,
+    pub interface_size: Option<u16>,
+}
+
+/// Server to client.
+// A frame is most of what's sent and is moved once, so it isn't boxed.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ServerMsg {
+    /// The answer to `Hello`. Frozen.
+    Welcome(Welcome),
+    /// The answer to `Hello` when they can't talk. Frozen.
+    Refused(Refused),
+    Frame(Frame),
+    /// A picture's header; its bytes follow in a frame of their own.
+    Bitmap(BitmapHead),
+    /// Pictures the client may let go of: no frame names them any more.
+    ForgetBitmaps(Vec<u64>),
+    Pointer(Pointer),
+    Title(String),
+    /// Text for the person's clipboard, OSC 52's job in a terminal.
+    Clipboard(String),
+    /// Paste from Clipboard: the client answers with a picture, if one was just pressed for.
+    ReadClipboard {
+        id: u32,
+    },
+    Notify {
+        title: String,
+        body: String,
+        kind: NotifyKind,
+    },
+    Summary(Summary),
+    /// Kitty OSC 5113 packets, to the terminal client only.
+    Transfer(String),
+    /// A line for a client that shows no status bar (Desktop's banner).
+    Said(String),
+    Workspace(WorkspaceAsk),
+    Display(DisplayChange),
+    /// The server is going. Frozen.
+    Bye {
+        reason: ByeReason,
+    },
+    #[serde(other)]
+    Unknown,
+}
