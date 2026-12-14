@@ -9927,3 +9927,82 @@ fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
         .args(["-f", &cache.path().display().to_string()])
         .status();
 }
+
+/// The real binary with two stand-in agents in its pane: Claude Code's runs a server on a real
+/// port, Codex's starts one on the same port, as `--port N`. Cellix's own look finds it, and
+/// the bar says so with both names and the port, before Codex's server says anything.
+#[test]
+#[cfg(unix)]
+fn pty_two_agents_on_one_port_are_named_before_it_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let home = tempfile::tempdir().unwrap();
+    let cache = tempfile::Builder::new()
+        .prefix("cxp")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let serve = format!(
+        "#!/bin/sh\npython3 -c 'import socket,time; s=socket.socket(); \
+         s.bind((\"127.0.0.1\",{port})); s.listen(); time.sleep(120)' &\n\
+         printf 'stand-in claude serving\\n'\nwait\n"
+    );
+    let wants = format!(
+        "#!/bin/sh\npython3 -c 'import time; time.sleep(120)' --port {port} &\n\
+         printf 'stand-in codex starting\\n'\nwait\n"
+    );
+    for (name, script) in [("claude", serve), ("codex", wants)] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path =
+        std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("XDG_CACHE_HOME", cache.path()),
+            ("HOME", home.path()),
+            ("XDG_CONFIG_HOME", &home.path().join(".config")),
+            ("TMUX", Path::new("")),
+            ("CELLIX_AGENT", Path::new("")),
+            ("CELLIX_NAME", Path::new("")),
+            ("PATH", path.as_path()),
+        ],
+        (Colour::default(), Answers::default()),
+        (140, 40),
+    );
+    screen.wait_for("hello from a file");
+    for (command, said) in [
+        ("Open Claude Code", "stand-in claude serving"),
+        ("Open Codex", "stand-in codex starting"),
+    ] {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(command.as_bytes());
+        screen.wait_for(&format!("Agent: {command}"));
+        std::thread::sleep(Duration::from_millis(200));
+        screen.send(b"\r");
+        screen.wait_for(said);
+    }
+    // Said once on the bar, which other news can take over, and kept in Notifications.
+    screen.wait_for("needs you");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Show Notifications");
+    screen.wait_for("Show Notifications");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_for(&format!("Codex and Claude Code both want port {port}"));
+    drop(screen);
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", &cache.path().display().to_string()])
+        .status();
+}

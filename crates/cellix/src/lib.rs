@@ -11,6 +11,7 @@ pub mod broker;
 #[cfg(unix)]
 mod browser_socket;
 mod card_page;
+mod clash;
 mod clock;
 pub mod compass;
 pub mod compass_view;

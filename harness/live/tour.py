@@ -3141,6 +3141,39 @@ def agent_worktrees(scratch):
                                          ["wait", 0.4]], "cart.py", cwd=fresh(6), env=env, size="150x44")
 
 
+def agent_clashes(scratch):
+    """Two agents meeting on a port: a stand-in Claude Code serves on a real port, a stand-in
+    Codex starts its dev server on the same one. Cellix's own look names both and the port on
+    the bar, on each one's row in the Agents list, and in Notifications."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    fake = f"{scratch}/clash-bin"
+    os.makedirs(fake, exist_ok=True)
+    stand_ins = {
+        "claude": ("", "server.py", f"import socket,time; s=socket.socket(); s.bind((\"127.0.0.1\",{port})); "
+                   "s.listen(); time.sleep(300)", "Serving the shop"),
+        "codex": ("--agent Codex ", f"dev.py --port {port}", "import time; time.sleep(300)", "Starting the dev server"),
+    }
+    for name, (agent, args, code, said) in stand_ins.items():
+        with open(f"{fake}/{name}", "w") as f:
+            f.write("#!/bin/sh\n"
+                    f"python3 -c '{code}' {args} &\n"
+                    "printf '{\"session_id\":\"cl-%s\",\"cwd\":\"%s\"}' \"$$\" \"$PWD\" | "
+                    f"'{binary}' hook {agent}session-start > /dev/null 2>&1\n"
+                    f"printf '{said}\\n'\nwait\n")
+        os.chmod(f"{fake}/{name}", 0o755)
+    env = {"PATH": f"{fake}:{os.environ['PATH']}"}
+    both = [*command("Open Claude Code"), ["until", "Serving the shop"],
+            *command("Open Codex"), ["until", "Starting the dev server"], ["wait", 8]]
+    shoot("316-agent-clash-bar", [*both, ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+    shoot("317-agent-clash-row", [*both, *LIST_AGENTS, ["until", "which Claude Code holds"], ["wait", 0.4]], CODE_FILE,
+          env=env, size="150x44")
+    shoot("318-agent-clash-inbox", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
+                                    ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+
+
 def agents_roles(binary, scratch, code_file, note_file):
     """The Agents tab's HARNESS and ROLES: a harness to set up, the project's role, the
     person's (whose Gemini CLI isn't installed, so it's dimmed) and Cellix's own, each saying
@@ -3814,6 +3847,7 @@ with tempfile.TemporaryDirectory() as made:
                                ["until", "Remove Worktree"], ["move", *ON("Remove Worktree")], ["wait", 0.4]],
           "README.md", cwd=shop)
     agent_worktrees(scratch)
+    agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
     # Interface size: everything Cellix draws a step larger or smaller than the terminal's.

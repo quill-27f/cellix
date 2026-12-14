@@ -74,6 +74,7 @@ mod available;
 mod blink;
 mod brief;
 mod checks;
+mod clashes;
 mod comment_undo;
 mod compass_ui;
 mod context_drop;
@@ -2187,6 +2188,8 @@ pub struct App {
     /// Stands in for an agent's program in tests, so none really starts.
     #[cfg(test)]
     agent_program: Option<String>,
+    /// Where the agents here meet on a port or a file, and the look for it under way.
+    clashes: clashes::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
     /// sessions they name are joined again.
     kept_names: std::collections::BTreeMap<String, String>,
@@ -2385,6 +2388,7 @@ impl App {
             source_query: String::new(),
             #[cfg(test)]
             agent_program: None,
+            clashes: clashes::Watch::default(),
             #[cfg(test)]
             turn_at: None,
             strip_first: std::cell::Cell::new(None),
@@ -4245,7 +4249,8 @@ impl App {
             }
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let changed = self.poll_rest() || scrolled || pdf || turns;
+        let clashed = self.poll_clashes();
+        let changed = self.poll_rest() || scrolled || pdf || turns || clashed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -18805,12 +18810,20 @@ impl App {
                     // As its tab says, told apart from one that would read alike.
                     _ => index.map_or_else(|| event.agent.clone(), |i| self.dock.session_label(i)),
                 };
+                // Where it meets another agent on a port or a file, its row says so, under
+                // anything it asks.
+                let plain = name.split(" \u{b7} ").next().unwrap_or(&name);
+                let detail = match self.clash_line(plain) {
+                    Some(line) if urgency != Urgency::NeedsYou => line,
+                    _ => event.detail.clone(),
+                };
                 Row {
                     icon: tab.map_or(icon, Session::icon),
                     name,
                     urgency,
                     since: self.agents.since.get(&event.session).copied(),
-                    detail: event.detail.clone(),
+                    detail,
+
                     session: event.session.clone(),
                     parent,
                     usage: tab.and_then(|s| s.usage.clone()),
@@ -28793,6 +28806,8 @@ mod cards_tests;
 mod cell_merge_tests;
 #[cfg(test)]
 mod changes_tests;
+#[cfg(test)]
+mod clash_tests;
 #[cfg(test)]
 mod compass_tests;
 #[cfg(test)]

@@ -292,6 +292,14 @@ Resolve** then marks the conflicts in your files to resolve and commit, its work
 as Agent: Merge Agent's Work and Agent: Discard Agent's Worktree…, for a window too narrow for
 Review's list.
 
+A worktree keeps files apart, not ports or databases. While two or more tabs run, Cellix watches
+what their programs listen on and write, and says when two meet, before it shows as a strange
+failure: "Codex and Claude Code both want port 3000" when one's command names a port the
+other's server has, "… both listen on port 3000", or "Claude Code and Codex both write
+dev.sqlite". It's on the bar, in Notifications (a notification when Cellix isn't in front), and
+on both agents' rows in the Agents tab, until it's over. Give one of them another port or its
+own copy of the file. It looks on macOS and Linux.
+
 Agents can run agents. In a terminal of the side pane, an agent can use:
 
 ```bash

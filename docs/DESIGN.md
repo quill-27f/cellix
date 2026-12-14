@@ -3673,6 +3673,33 @@ still runs there, and removes the worktree (`--force`) and its branch (`-D`). In
 narrow for Review's list, the palette has Agent: Merge Agent's Work and Agent: Discard Agent's
 Worktree…, and a press on the agent's row under WORKTREES opens its branch to read.
 
+#### When two agents meet on a port or a file (to-do #23, 14 December 2026)
+
+A worktree keeps two agents' files apart, not their ports, caches or databases: two dev servers
+on one port, or two test runs on one SQLite file, fail in ways that read as bugs in the code.
+While two or more tabs of the pane run, Cellix looks every three seconds, off the main thread
+(`clash.rs`): each tab's process tree from `ps`, what each process listens on and has open to
+write (`lsof -F` on macOS, `/proc/<pid>/fd`, `fdinfo` and `/proc/net/tcp` on Linux), and the
+ports each command line names for itself (`--port 3000`, `--port=3000`, `-p 3000` with a
+number, `PORT=3000`, `localhost:3000`, `http.server 8000`). Three things are said:
+
+- two tabs' processes both listen on one port ("Codex and Claude Code both listen on port 3000");
+- one's command names a port the other's process holds ("Codex and Claude Code both want
+  port 3000", both named first, where a full bar cuts the rest), before its server fails or
+  talks to the other's;
+- two tabs' processes have one file open to write, outside the agents' own settings and logs
+  (`~/.claude`, `~/.codex`, …) and not the agent program itself, whose logs two of one agent
+  share by design ("Claude Code and Codex both write dev.sqlite").
+
+Each is said once, as attention is: on the bar, in the inbox as its own kind (`Kind::Clash`,
+in the warning colour, counted with what needs the person, a notification when Cellix isn't in
+front, Go to Tab bringing the newcomer's tab forward), with the commands, cut to the program and
+its first words, and what goes wrong under it ("Codex's npm run dev will fail to start or reach
+Claude Code's node: give it another port"), and on each agent's row in the Agents list, under its
+name, in one shape, naming the other ("Wants port 3000, which Claude Code holds", "Holds port
+3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
+finds it. Elsewhere than macOS and Linux nothing is looked at.
+
 **One count of what needs the person** (to-do 65). Each workspace's inbox is the one list every
 count reads: the status bar's "An agent needs you (n)", the Agents icon's dot, the workspace's
 tile, the bell and the Notifications tab. The bell said 2 beside a bar that said 1 and a tab that

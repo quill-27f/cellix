@@ -11660,5 +11660,33 @@
     "title": "An agent started in its own worktree reports through its real hooks to the window that started it, where no Cellix serves the worktree, and the project's files stay as they were",
     "test": "pty_an_agent_in_its_own_worktree_reports_to_the_workspace",
     "passes": true
+  },
+  {
+    "id": "agent-clash-words",
+    "milestone": 15,
+    "title": "Where two agents' process trees meet is worked out from what each listens on, writes and names: a port one holds and another's command names, both naming the two agents and the commands, and a file both write, not the agents' own logs",
+    "test": "where_two_trees_meet_is_said_with_both_names",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-port",
+    "milestone": 15,
+    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as needing the person, and on both agents' rows, both named with the port, and goes once it's over",
+    "test": "a_port_one_agent_holds_and_another_wants_is_said_with_both_names",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-file",
+    "milestone": 15,
+    "title": "With real processes, a database file two agents both hold open to write is said with both names and the file",
+    "test": "a_database_two_agents_write_is_said_with_its_name",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-real-binary",
+    "milestone": 15,
+    "title": "The real binary, with two stand-in agents in its pane on one real port, names both and the port on its bar before the second one's server fails",
+    "test": "pty_two_agents_on_one_port_are_named_before_it_fails",
+    "passes": true
   }
 ]
