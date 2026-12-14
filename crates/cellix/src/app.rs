@@ -19056,9 +19056,9 @@ impl App {
                 // Where it meets another agent on a port or a file, its row says so, under
                 // anything it asks.
                 let plain = name.split(" \u{b7} ").next().unwrap_or(&name);
-                let detail = match self.clash_line(plain) {
-                    Some(line) if urgency != Urgency::NeedsYou => line,
-                    _ => event.detail.clone(),
+                let (detail, warn) = match self.clash_line(plain) {
+                    Some(line) if urgency != Urgency::NeedsYou => (line, true),
+                    _ => (event.detail.clone(), false),
                 };
                 Row {
                     icon: tab.map_or(icon, Session::icon),
@@ -19070,6 +19070,7 @@ impl App {
                     session: event.session.clone(),
                     parent,
                     usage: tab.and_then(|s| s.usage.clone()),
+                    warn,
                 }
             })
             .collect();
@@ -25940,13 +25941,10 @@ impl App {
         };
         // Approving gives its steps out: what that does, and how the roles work on them.
         if let Some(words) = self.plan_fan_words() {
-            // Half a row up, with the choice under it, so the two read as one group, apart
-            // from the verdict under the rule.
-            let from = grid.painted_so_far();
+            // The sentence stands on the bar's own rows; the choice under it is lowered a
+            // quarter row, so a half row or more is clear above and below it, as a lone
+            // control has, and the rule under it stands apart from the verdict.
             grid.label(bar.x + 2, bar.y + 1, &words, secondary, bar.right() - 2);
-            if !self.measure.in_cells() {
-                grid.lift_since(from, 0.5);
-            }
             let rule = Bounds::cells(
                 f32::from(bar.x + 2),
                 f32::from(bar.y + 3) + 0.5,
@@ -25954,12 +25952,14 @@ impl App {
                 0.0,
             );
             grid.hairline(rule, theme.border);
+            let from = grid.painted_so_far();
             let modes = self.plan_modes();
             let segments: Vec<(Rect, &str, bool)> = (modes.iter())
                 .map(|(rect, mode, on)| (*rect, mode.label(), *on))
                 .collect();
             let cells = self.measure.in_cells();
-            crate::settings_page::draw_segments(
+            // Quietly picked: Approve is the bar's one primary fill.
+            crate::settings_page::draw_segments_quiet(
                 grid,
                 &segments,
                 (self.hover, theme.popup, cells),
@@ -25968,6 +25968,9 @@ impl App {
             if let Some((last, _, _)) = modes.last() {
                 let line = self.fanout.mode.line();
                 grid.label(last.right() + 2, bar.y + 2, line, base, bar.right() - 2);
+            }
+            if !self.measure.in_cells() {
+                grid.lift_since(from, -0.25);
             }
         }
         let y = self.plan_buttons_row();

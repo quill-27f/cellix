@@ -42,6 +42,8 @@ const NARROW: u16 = 52;
 const FOOT_ROWS: u16 = 3;
 /// A tag's air either side of its words, in columns where there are pixels: about 10 px.
 const TAG_PAD: f32 = 0.6;
+/// A tag's air either side of its words in pixels, which no column is narrower than.
+const TAG_AIR_PX: f32 = 10.0;
 /// A ghost button's air either side of its words under the pointer, in columns: 5 px.
 const GHOST_AIR: f32 = 0.3;
 /// How far the foot's controls are lowered in their row, so they stand midway between the
@@ -1064,7 +1066,19 @@ impl Pen<'_> {
 
     /// A row of choices from `x`, one of them picked, as Settings draws them. Too wide for
     /// `right`, each takes a row of its own. Gives the rows it took.
-    fn choices(&mut self, (x, r): (u16, u16), options: &[(String, bool, Hit)], right: u16) -> u16 {
+    fn choices(&mut self, at: (u16, u16), options: &[(String, bool, Hit)], right: u16) -> u16 {
+        self.choices_as(at, options, right, false)
+    }
+
+    /// As `choices`, the picked one in the selection's quiet band where a primary button
+    /// stands beside them, so the button is the one accent fill.
+    fn choices_as(
+        &mut self,
+        (x, r): (u16, u16),
+        options: &[(String, bool, Hit)],
+        right: u16,
+        quiet: bool,
+    ) -> u16 {
         let widths: Vec<u16> = options
             .iter()
             .map(|(l, _, _)| self.choice_width(l))
@@ -1103,7 +1117,12 @@ impl Pen<'_> {
                     .iter()
                     .map(|(rect, label, on, _)| (*rect, label.as_str(), *on))
                     .collect();
-                crate::settings_page::draw_segments(grid, &segments, (hover, ground, cells), theme);
+                let around = (hover, ground, cells);
+                if quiet {
+                    crate::settings_page::draw_segments_quiet(grid, &segments, around, theme);
+                } else {
+                    crate::settings_page::draw_segments(grid, &segments, around, theme);
+                }
             }
         }
         row - r + 1
@@ -1155,12 +1174,21 @@ impl Pen<'_> {
 
     /// A tag of quiet words on a chip, its ink from `x` and its letters from cell `cell`;
     /// gives where each ends.
+    /// A tag's air either side of its words in columns: `TAG_PAD`, or where columns are
+    /// narrow the columns that make 10 px, so the words keep 8 px or more from the chip's edge.
+    fn tag_pad(&self) -> f32 {
+        match self.measure.cell_pixels() {
+            Some((w, _)) if w > 0 => TAG_PAD.max(TAG_AIR_PX / w as f32),
+            _ => TAG_PAD,
+        }
+    }
+
     fn tag(&mut self, (x, cell): (f32, u16), r: u16, text: &str, fg: Rgb) -> (f32, u16) {
         let font = Font {
             size: CAPS,
             ..Font::default()
         };
-        let pad = if self.cells() { 1.0 } else { TAG_PAD };
+        let pad = if self.cells() { 1.0 } else { self.tag_pad() };
         let wide = if self.cells() {
             text.chars().count() as f32
         } else {
@@ -1184,9 +1212,9 @@ impl Pen<'_> {
         let edge = self.area.right();
         if let Some(grid) = self.grid.as_deref_mut() {
             if !cells {
-                // Just under what makes it a chip a taller row grows (`stood`): about half
-                // an airy row, its words with air over and under them.
-                let chip = Bounds::cells(x, f32::from(y) + 0.16, wide + pad * 2.0, 0.68);
+                // Most of an airy row, so its small capitals keep 8 px or more over and under
+                // them, as they keep either side.
+                let chip = Bounds::cells(x, f32::from(y) + 0.05, wide + pad * 2.0, 0.9);
                 grid.panel(chip, 20, Some(fill), None);
             }
             let first = if cells { x.ceil() as u16 + 1 } else { cell + 1 };
@@ -1630,7 +1658,11 @@ fn steps_tail(pen: &mut Pen, page: &Page, r: u16, (x, right): (u16, u16)) {
             size: CAPS,
             ..Font::default()
         };
-        let pad = if pen.cells() { 2.0 } else { TAG_PAD * 2.0 };
+        let pad = if pen.cells() {
+            2.0
+        } else {
+            pen.tag_pad() * 2.0
+        };
         let wide = if pen.cells() {
             state.chars().count() as f32
         } else {
@@ -2171,7 +2203,7 @@ fn stage_line(pen: &mut Pen, proposal: &Proposal, (x, r): (u16, u16), right: u16
                     size: CAPS,
                     ..Font::default()
                 },
-            ) + TAG_PAD * 2.0;
+            ) + pen.tag_pad() * 2.0;
             let said = pen.measure.width(
                 words,
                 Font {
@@ -2585,7 +2617,11 @@ fn tag_right(pen: &mut Pen, (right, r): (u16, u16), text: &str, fg: Rgb) {
         size: CAPS,
         ..Font::default()
     };
-    let pad = if pen.cells() { 2.0 } else { TAG_PAD * 2.0 };
+    let pad = if pen.cells() {
+        2.0
+    } else {
+        pen.tag_pad() * 2.0
+    };
     let wide = if pen.cells() {
         text.chars().count() as f32
     } else {
@@ -3832,13 +3868,20 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
                 )
             })
             .collect();
-        pen.choices((value, r + 1), &options, right.saturating_sub(wide));
+        pen.choices_as((value, r + 1), &options, right.saturating_sub(wide), true);
     }
     buttons_right(pen, (right, r + 1), &buttons);
+    // Giving work out has a sentence over its controls, which stand half a row clear of it and
+    // of the sheet's edge, the room a lone control has; the other questions' a quarter.
+    let drop = if matches!(ask, Ask::Assign { .. }) {
+        0.5
+    } else {
+        FOOT_DROP
+    };
     if let (Some(from), Some(grid)) = (from, pen.grid.as_deref_mut())
         && !pen.measure.in_cells()
     {
-        grid.lift_since(from, -FOOT_DROP);
+        grid.lift_since(from, -drop);
     }
 }
 

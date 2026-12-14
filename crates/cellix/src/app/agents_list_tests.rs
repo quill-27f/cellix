@@ -239,6 +239,7 @@ fn a_helper_stands_under_the_agent_that_started_it() {
         session: session.to_string(),
         parent: parent.map(str::to_string),
         usage: None,
+        warn: false,
     };
     let rows = vec![
         row("idle", Urgency::Idle, None),

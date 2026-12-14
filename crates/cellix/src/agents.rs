@@ -344,6 +344,9 @@ pub struct Row {
     pub parent: Option<String>,
     /// How full its context is and what its session has used, where its transcript says.
     pub usage: Option<crate::transcript::Usage>,
+    /// What `detail` says is a warning, as where it meets another agent: said in the
+    /// warning colour, not the quiet one.
+    pub warn: bool,
 }
 
 /// What hooks say that's no more than the state a row's mark already shows.
@@ -1149,7 +1152,17 @@ impl Agents {
                     if rows > 1 {
                         let x = side + 2 + 2 * u16::from(depth);
                         let at = x as f32;
-                        grid.label_at(at, x, y + 1, &row.detail, dim, area.right(), DETAIL_SIZE);
+                        // Where it meets another agent is said in the warning colour, as the
+                        // attention lines are.
+                        let style = if row.warn {
+                            Style {
+                                fg: theme.warning(),
+                                ..dim
+                            }
+                        } else {
+                            dim
+                        };
+                        grid.label_at(at, x, y + 1, &row.detail, style, area.right(), DETAIL_SIZE);
                     }
                 }
                 Line::Tree(index) => {
@@ -2125,6 +2138,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
                 session: format!("s{i}"),
                 parent: None,
                 usage: None,
+                warn: false,
             })
             .collect();
         let found = (0..area.h)
@@ -2168,6 +2182,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
             session: name.to_string(),
             parent: parent.map(str::to_string),
             usage: None,
+            warn: false,
         };
         let rows = vec![
             row("lead", Urgency::Working, None),

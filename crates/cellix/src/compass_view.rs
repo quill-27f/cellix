@@ -750,6 +750,26 @@ impl Pen<'_> {
         x + main_w + arrow_w
     }
 
+    /// A ghost button whose right edge is at `right`: no fill, the quiet words, and under the
+    /// pointer a wash and the page's words. Gives the column it starts at.
+    fn ghost_right(&mut self, (right, r): (u16, u16), label: &str, hit: Hit) -> u16 {
+        let width = self.button_width(label);
+        let x = right.saturating_sub(width);
+        let on = self.spot((x, r), (width, 1), hit);
+        let (theme, ground) = (self.theme, self.ground);
+        if on {
+            let wash = theme.quiet_button(ground);
+            self.band((x, r), (width, 1), wash);
+        }
+        let fg = if on {
+            theme.text.fg
+        } else {
+            theme.secondary_words()
+        };
+        self.words_right((right.saturating_sub(1), r), label, (fg, NOTE));
+        x
+    }
+
     /// How wide a button is.
     fn button_width(&self, label: &str) -> u16 {
         crate::measures::button_cells(label, self.measure)

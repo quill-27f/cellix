@@ -640,8 +640,6 @@
     "'▾ HARNESS SETTINGS' below a line": 0
   },
   "269-manage-harness-assign-ask": {
-    "'Not started' above a line": 5,
-    "'Not started' below a line": 5,
     "'› HARNESS SETTINGS' below a line": 0
   },
   "27-hover-rail": {
@@ -724,8 +722,6 @@
     "'Search settings' above a line": 4
   },
   "296-manage-harness-lead-failed": {
-    "'Lead failed' above a line": 5,
-    "'Lead failed' below a line": 5,
     "'› HARNESS SETTINGS' below a line": 0
   },
   "297-manage-harness-assigned": {
@@ -768,13 +764,9 @@
     "ink at 576x224 right of a line": 7
   },
   "311-manage-harness-plan-steps": {
-    "'Working' above a line": 1,
-    "'Working' below a line": 5,
     "'› HARNESS SETTINGS' below a line": 0
   },
   "312-manage-harness-assign-team": {
-    "'Not started' above a line": 5,
-    "'Not started' below a line": 5,
     "'› HARNESS SETTINGS' below a line": 0
   },
   "313-agent-worktree-branch": {
