@@ -271,7 +271,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 495
+SCENES_IN_ALL = 500
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1875,6 +1875,97 @@ def reviewer_scenes(scratch):
     shoot("177-code-comment-mark", [["wait", 1.0]], CODE_FILE, cellix=True)
     if os.path.exists(threads):
         os.unlink(threads)
+
+
+def review_release_scenes(scratch):
+    """Review's parts from 0.36.0: the TO REVIEW queue of an agent's turns, the files grouped
+    by agent where two agents' work meets, the proof an agent attached (EVIDENCE), and the
+    Discarded row with Undo. Turns are logged as the hooks log them, with real checkpoints, so
+    Review reads what each turn changed from git."""
+    import time
+
+    def make(name, turns, proof=None):
+        root = f"{scratch}/{name}"
+        os.makedirs(root)
+        project(root)
+        with open(f"{root}/.git/info/exclude", "a") as f:
+            f.write(".cellix/\n")
+        for agent, text, edits in turns:
+            now = int(time.time() * 1000)
+            event = {"kind": "prompt", "at": now, "session": agent, "agent": agent,
+                     "text": text, "threads": 0}
+            env = {**os.environ, "CELLIX_TASK_EVENT": json.dumps(event), "CELLIX_TASK_ROOT": root}
+            subprocess.run([binary, "checkpoint", text[:60]], cwd=root, env=env, capture_output=True)
+            for path, words in edits:
+                os.makedirs(os.path.dirname(f"{root}/{path}"), exist_ok=True)
+                with open(f"{root}/{path}", "a") as f:
+                    f.write(words)
+            time.sleep(1.1)
+        if proof:
+            agent, note, words = proof
+            kept = f"{scratch}/{name}-proof.txt"
+            with open(kept, "w") as f:
+                f.write(words)
+            env = {**os.environ, "CELLIX_AGENT": agent}
+            subprocess.run([binary, "evidence", kept, note], cwd=root, env=env, capture_output=True)
+        return root
+
+    one = [("Claude Code", "Bound the queue so a fast producer can't outrun it.",
+            [("src/limits.rs", "pub const LIMIT: usize = 64;\n")]),
+           ("Claude Code", "Refuse a push past the limit and test it.",
+            [("src/queue.rs", "\n#[test]\nfn refuses_past_limit() {}\n"),
+             ("src/limits.rs", "pub const BURST: usize = 8;\n")])]
+    two = [("Claude Code", "Route orders through the queue.",
+            [("src/orders.rs", "fn order() {}\n"), ("src/shared.rs", "fn one() {}\n")]),
+           ("Codex", "Add limits to the shared module.",
+            [("src/shared.rs", "fn two() {}\n"), ("src/limits.rs", "fn limit() {}\n")])]
+    queued = make("review-queue", one)
+    grouped = make("review-agents", two)
+    proved = make("review-evidence", one,
+                  ("Claude Code", "cargo test passes",
+                   "running 4 tests\ntest queue::refuses_past_limit ... ok\ntest result: ok. 4 passed\n"))
+    review = [["keys", "\u0007"], ["until", "CHANGES"], ["wait", 1.0]]
+    shoot("270-review-queue", review, cwd=queued, size="150x44", cellix=True, expect="TO REVIEW")
+    shoot("270-review-queue-light", review, cwd=queued, size="150x44", cellix=True, expect="TO REVIEW",
+          background="eff1f5")
+    shoot("271-review-agents", review, cwd=grouped, size="150x44", cellix=True,
+          expect="More than one agent")
+    shoot("272-review-evidence", review, cwd=proved, size="150x44", cellix=True, expect="EVIDENCE")
+    # Discard a change: its row stays over the cards, saying which, with Undo.
+    shoot("273-review-discarded",
+          [*review, ["click", *ON("Discard", 0)], ["until", "Why discard it?"],
+           ["keys", "\r"], ["until", "Undo"], ["wait", 0.5]],
+          CODE_FILE, size="150x44", expect="Undo")
+
+
+def usage_scene(scratch):
+    """The Agents tab's USAGE section: how full an agent's context is and what its session has
+    taken in and given out, read from its transcript. The stand-in Claude Code tells Cellix's
+    hook where its transcript is, and the transcript says what Claude Code writes."""
+    tools = f"{scratch}/usage-bin"
+    os.makedirs(tools)
+    transcript = f"{tools}/session.jsonl"
+    with open(transcript, "w") as f:
+        for n, (made, cached) in enumerate([(2000, 30000), (3000, 60000), (4000, 98000)]):
+            f.write(json.dumps({"type": "assistant", "cwd": ROOT, "message": {
+                "id": f"m{n}", "model": "claude-opus-5-5", "role": "assistant",
+                "content": [{"type": "text", "text": "Working on the queue."}],
+                "usage": {"input_tokens": 2, "cache_creation_input_tokens": made,
+                          "cache_read_input_tokens": cached, "output_tokens": 900}}}) + "\n")
+    said = f"{tools}/prompt.json"
+    with open(said, "w") as f:
+        f.write(json.dumps({"session_id": "usage-1", "cwd": ROOT, "prompt": "Bound the queue",
+                            "transcript_path": transcript}))
+    with open(f"{tools}/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\n"
+                f"sh -c \"'{binary}' hook prompt < '{said}' >/dev/null; true\"\n"
+                "exec sleep 300\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    steps = [*command("Open Claude Code", F1), ["until", "stand-in"], ["wait", 2.0],
+             *LIST_AGENTS, ["until", "USAGE"], ["wait", 0.6]]
+    with tempfile.TemporaryDirectory(prefix="cxt", dir="/tmp") as sockets:
+        env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
+        shoot("274-agents-usage", steps, CODE_FILE, size="150x44", env=env, expect="USAGE")
 
 
 def ask_scenes(scratch):
@@ -3484,6 +3575,8 @@ with tempfile.TemporaryDirectory() as made:
     task_scenes(scratch)
     team_scenes(scratch)
     reviewer_scenes(scratch)
+    review_release_scenes(scratch)
+    usage_scene(scratch)
     ask_scenes(scratch)
     remote_scenes(scratch)
     shoot("01-welcome", [])

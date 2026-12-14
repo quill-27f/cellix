@@ -22,6 +22,8 @@ const LIST_WIDTH: u16 = 24;
 /// How far in from the list's sides a picked or pointed row's band is, and how far its words
 /// keep clear of the band's end, in cells: about 16 px.
 const BAND_INSET: f32 = 0.4;
+/// The line under the list's header row: as thick as the line under the tab in front.
+const LIST_LINE: f32 = 0.06;
 const BAND_CLEAR: f32 = 0.95;
 /// The list's button that starts an agent reviewing what's listed.
 pub const REVIEW_WITH: &str = "Review with…";
@@ -300,7 +302,6 @@ impl Reading {
             (Some(commit), None) => changed_since(root, commit),
             (None, _) => changed_files(root),
         };
-        rank_changes(&mut changes);
         let stats = match (&commit, until) {
             (Some(commit), Some(until)) => numstat_between(root, commit, until),
             _ => numstat(root, commit.as_deref()),
@@ -327,6 +328,16 @@ impl Reading {
             cellix_review::tasks::evidence(&events, from, to)
         });
         let agent_order = cellix_review::tasks::agents_since(&events, head);
+        // Against the last commit with one agent or none, the files stand as Source Control
+        // lists them; the riskiest first is for where several agents' work meets and for
+        // comparisons with a turn.
+        let agents = authors
+            .values()
+            .flatten()
+            .collect::<std::collections::HashSet<_>>();
+        if commit.is_some() || agents.len() > 1 {
+            rank_changes(&mut changes);
+        }
         let path = selected
             .filter(|p| changes.iter().any(|c| c.path == *p))
             .or_else(|| changes.first().map(|c| c.path.clone()));
@@ -868,22 +879,28 @@ impl Review {
     fn list_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
         if self.is_proposal() {
-            rows.push(ListRow::Heading("PROPOSED CHANGE"));
+            rows.extend([ListRow::Heading("PROPOSED CHANGE"), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
         if let Some(fixed) = &self.fixed {
-            rows.push(ListRow::Heading(fixed.heading()));
+            rows.extend([ListRow::Heading(fixed.heading()), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
         // A row of air over every heading but the first, so each section reads as one: the
         // headings stood every row, as the rows under them do (the ui-expert, 14 December).
         let section = |rows: &mut Vec<ListRow>, heading: ListRow| {
-            if !rows.is_empty() {
+            if !rows.is_empty() && !matches!(rows.last(), Some(ListRow::Space)) {
                 rows.push(ListRow::Space);
             }
+            let first = rows.is_empty();
             rows.push(heading);
+            // The first heading stands in the strip's row, over a line as the editor's tab
+            // strip has; a row of air under it keeps the files off that line.
+            if first {
+                rows.push(ListRow::Space);
+            }
         };
         // What waits on the person first, oldest first: each a turn whose changes nobody has
         // read yet, which a press opens.
@@ -914,6 +931,11 @@ impl Review {
             rows.extend((0..self.changes.len()).map(ListRow::File));
         }
         for (index, (_, files, _)) in groups.iter().enumerate() {
+            // Air over each group's label but the first, so a label reads as the head of
+            // the files under it, not the caption of the file above (the ui-expert).
+            if index > 0 {
+                rows.push(ListRow::Space);
+            }
             rows.push(ListRow::Group(index));
             rows.extend(files.iter().copied().map(ListRow::File));
         }
@@ -2265,6 +2287,20 @@ impl Review {
         grid.fill(area, theme.sidebar);
         let (list, body) = self.layout(area);
         if let Some(list) = list {
+            // The strip's row over the list, with the line the editor's tab strip has under
+            // it, at the same height.
+            grid.fill(Rect::new(list.x, list.y, list.w, 1), theme.tab);
+            grid.panel(
+                Bounds::cells(
+                    f32::from(list.x),
+                    f32::from(list.y) + 1.0 - LIST_LINE,
+                    f32::from(list.w),
+                    LIST_LINE,
+                ),
+                0,
+                Some(theme.border),
+                None,
+            );
             for (i, row) in self.list_rows().iter().enumerate() {
                 let y = list.y + i as u16;
                 if y >= list.bottom() {
