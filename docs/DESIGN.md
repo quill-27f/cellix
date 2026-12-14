@@ -5808,11 +5808,27 @@ Desktop on Unix receives Cellix's compressed RGB tiles over
 the PTY and composites them as textures. Pointer events use the same pixel scale.
 Shells and Windows ConPTY use terminal cells. The CLI has no dependency on a desktop or graphics library.
 
-On macOS, Desktop adds common user tool directories and Homebrew to the
-search path for local workspaces and shells. Finder can start an app with
-only system directories. The local client sees the same tools for agent
-discovery and launch, including after reconnect. Existing absolute search
-paths take priority. This leaves remote commands and custom programs alone.
+Finder and the Dock start an app with launchd's PATH, `/usr/bin:/bin:/usr/sbin:/sbin`, which
+reads none of the startup files that put nvm, fnm, asdf, pnpm or `~/.local/bin` on PATH, so
+0.36.0 found no agents in Desktop on a Mac where the person's terminal ran Claude Code and
+Codex. As VS Code does, Cellix asks the person's login shell for its PATH (`shell_path.rs`):
+`$SHELL -l -i -c` printing PATH between two unique markers, so whatever the startup files print
+around them is ignored; from the home folder, not a project, so direnv and the like don't act;
+with stdin empty, in a session of its own with no terminal, and five seconds to answer, after
+which it and whatever it started are ended. On macOS Desktop asks once as it starts, off the
+window's thread, and every local workspace and shell runs with that PATH: folders an inherited
+PATH has beyond the system's first, then the shell's in its order, then the rest, then guessed
+folders (`~/.local/bin`, `~/bin`, npm-global, Volta, Bun, Cargo, mise and asdf shims, pnpm,
+nvm's versions newest first, Homebrew, `/usr/local/bin`, MacPorts). Desktop compiles the CLI's
+`shell_path.rs` by its path, so both ask the same way. The client is told what came of it in
+`CELLIX_SHELL_PATH` (`read`, or `failed:` and why), which its broker, hosts and agents inherit.
+A broker started with a thin PATH (nothing but system folders, the guesses and Cellix's own
+folder) and no `CELLIX_SHELL_PATH`, as launchd starts one, asks the shell itself. A Cellix
+started from a terminal already has the shell's PATH, and a host's program gets PATH from its
+job. Where the shell couldn't be read, the guesses stand alone and the Agents tab says so under
+Start, in plain words; where no agent Cellix knows is on PATH at all, Start says what it looked
+for and where in one row, which a press copies whole for a report. Remote commands and custom
+programs are left alone.
 
 A Unix broker has a random identity for its lifetime. A restored desktop client
 requests that exact identity on the attach socket before becoming the front window.

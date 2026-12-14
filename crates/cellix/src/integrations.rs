@@ -1123,4 +1123,130 @@ mod tests {
         assert!(on_path("codex", &var));
         assert!(!on_path("claude", &var));
     }
+
+    /// A login shell of the test's own, set as the person's: its startup files say something,
+    /// then put a folder holding a stand-in Claude Code on PATH, as nvm does; it leaves word
+    /// of where it was asked from and how; and it runs what `-c` gives it.
+    #[cfg(unix)]
+    fn login_shell(dir: &Path, startup: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let agents = dir.join("nvm/versions/node/v22.3.0/bin");
+        fs::create_dir_all(&agents).unwrap();
+        let claude = agents.join("claude");
+        fs::write(&claude, "#!/bin/sh\necho stand-in claude\n").unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        let shell = dir.join("login-shell");
+        let script = format!(
+            "#!/bin/sh\necho 'Welcome back!'\npwd > '{d}/asked-from'\necho \"$1 $2 $3\" > '{d}/flags'\n\
+             if [ -t 0 ]; then echo tty > '{d}/stdin'; fi\n{startup}\n\
+             PATH='{agents}':\"$PATH\"; export PATH\nfor last; do :; done\nexec /bin/sh -c \"$last\"\n",
+            d = dir.display(),
+            agents = agents.display(),
+        );
+        fs::write(&shell, script).unwrap();
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        shell
+    }
+
+    /// Started as Finder, launchd or a command over SSH starts it, with the system's PATH
+    /// alone, Cellix finds what the person's login shell has: an agent nvm installed, which
+    /// that PATH misses (0.36.0 found no agents on a Mac whose terminal ran both).
+    #[cfg(unix)]
+    #[test]
+    fn a_thin_path_takes_the_login_shells_and_finds_the_agent_it_has() {
+        use crate::shell_path;
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let shell = login_shell(&dir, "");
+        let thin = "/usr/bin:/bin:/usr/sbin:/sbin";
+        let on = |path: &std::ffi::OsStr| {
+            let path = path.to_string_lossy().into_owned();
+            on_path("claude", move |name| (name == "PATH").then(|| path.clone()))
+        };
+        assert!(!on(thin.as_ref()), "the system's PATH has no agent");
+        let (path, said) = shell_path::wanted(
+            (Some(thin.as_ref()), None),
+            Some(&home),
+            None,
+            &shell,
+            shell_path::WAIT,
+        )
+        .expect("a thin PATH asks the shell");
+        assert_eq!(said, shell_path::READ);
+        assert!(on(&path), "{path:?}");
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert!(
+            dirs[0].ends_with("nvm/versions/node/v22.3.0/bin"),
+            "{dirs:?}"
+        );
+        assert!(dirs.contains(&home.join(".local/bin")), "the guesses stay");
+        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+        assert_eq!(read("asked-from").trim(), home.display().to_string());
+        assert_eq!(read("flags").trim(), "-l -i -c");
+        assert_eq!(read("stdin"), "", "nothing to read");
+
+        // Asked already, or started from a terminal, it isn't asked again.
+        let asked = shell_path::wanted(
+            (Some(thin.as_ref()), Some("failed: no answer".as_ref())),
+            Some(&home),
+            None,
+            &shell,
+            shell_path::WAIT,
+        );
+        assert!(asked.is_none());
+        let terminal = format!("{}:{thin}", dir.join("go/bin").display());
+        let asked = shell_path::wanted(
+            (Some(terminal.as_ref()), None),
+            Some(&home),
+            None,
+            &shell,
+            shell_path::WAIT,
+        );
+        assert!(asked.is_none());
+    }
+
+    /// A login shell that never answers is given up on in its time, what it started with it,
+    /// and Cellix runs with the PATH it had and the guesses, saying the shell's wasn't read.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_shell_that_never_answers_falls_back_and_says_so() {
+        use crate::shell_path;
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let home = dir.join("home");
+        fs::create_dir_all(&home).unwrap();
+        // Its startup files hang, with something in the background holding its output.
+        let shell = login_shell(&dir, "sleep 60 &\nsleep 60");
+        let thin = "/usr/bin:/bin:/usr/sbin:/sbin";
+        let began = std::time::Instant::now();
+        let (path, said) = shell_path::wanted(
+            (Some(thin.as_ref()), None),
+            Some(&home),
+            None,
+            &shell,
+            std::time::Duration::from_millis(600),
+        )
+        .unwrap();
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(4),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(shell_path::failed(Some(&said)), "{said}");
+        assert!(said.contains("didn't answer"), "{said}");
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(&dirs[..2], [Path::new("/usr/bin"), Path::new("/bin")]);
+        assert!(dirs.contains(&home.join(".local/bin")));
+        assert!(!dirs.iter().any(|d| d.starts_with(dir.join("nvm"))));
+        // A shell that ends without printing a PATH is no better.
+        let quiet = dir.join("quiet-shell");
+        fs::write(&quiet, "#!/bin/sh\necho 'only noise'\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&quiet, fs::Permissions::from_mode(0o755)).unwrap();
+        let (_, said) =
+            shell_path::resolve(Some(thin.as_ref()), Some(&home), &quiet, shell_path::WAIT);
+        assert!(said.contains("printed no PATH"), "{said}");
+    }
 }

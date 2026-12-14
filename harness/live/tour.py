@@ -3706,6 +3706,17 @@ with tempfile.TemporaryDirectory() as made:
     shoot("14-agents", [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
                         *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.5]], CODE_FILE,
           env={"PATH": f"{agents_bin}:{os.environ['PATH']}"})
+    # No agent on PATH, and the login shell's PATH couldn't be read: Start says what it looked
+    # for and where, and why the list may be short. 0.36.0 said "No agents turned on" in
+    # Desktop opened from the Dock, where the terminal ran Claude Code and Codex.
+    thin = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CELLIX_SHELL_PATH": "failed: /bin/zsh didn't answer in 5 seconds"}
+    none_found = [*LIST_AGENTS, ["until", "No claude"], ["wait", 0.4]]
+    shoot("14-agents-none-found", none_found, CODE_FILE, env=thin)
+    shoot("14-agents-none-found-hover", [*none_found, ["move", *ON("No claude")], ["wait", 0.4]],
+          CODE_FILE, env=thin)
+    shoot("14-agents-none-found-light", none_found, CODE_FILE, env=thin, background="eff1f5")
+    shoot("14-agents-none-found-cells", none_found, CODE_FILE, env={**thin, "CELLIX_TIER": "cells"})
     # Replay old agent colours in a pane whose new theme is the opposite.
     # Include the blanks on either side of the text, as in a restored composer.
     for variant, background, panel, ink in [

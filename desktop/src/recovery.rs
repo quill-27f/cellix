@@ -128,58 +128,105 @@ impl State {
     }
 }
 
-// Finder starts Desktop with a system-only PATH. Pass one search path to
-// the local client, its broker and the programs they spawn. Keep explicit
-// terminal choices first, without sourcing shell startup files in a project.
+// Finder starts Desktop with launchd's PATH, which has none of what the person's shell adds:
+// nvm, fnm, asdf, pnpm, ~/.local/bin. Their login shell is asked once for its PATH, from
+// their home folder, as Desktop starts (`shell_path`); the local client, its broker, the
+// hosts and the programs they start run with it, before the folders agents are often
+// installed in. Where it couldn't be read, the guesses alone, and the client is told so, to
+// say it where agents are listed.
 #[cfg(target_os = "macos")]
 fn local_path(
     inherited: Option<&std::ffi::OsStr>,
+    shell: Option<&std::ffi::OsStr>,
     home: Option<&std::path::Path>,
 ) -> std::ffi::OsString {
-    use std::env::{join_paths, split_paths};
-    let system = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
-    let mut dirs: Vec<_> = split_paths(inherited.unwrap_or(system))
-        .filter(|dir| dir.is_absolute())
-        .collect();
-    if dirs.is_empty() {
-        dirs.extend(split_paths(system));
-    }
-    let mut append = |dir: PathBuf| {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
+    crate::shell_path::merge(inherited, shell, home)
+}
+
+/// What the login shell said of its PATH, and `shell_path::VAR` for it.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellPath {
+    pub path: Option<std::ffi::OsString>,
+    pub said: String,
+}
+
+#[cfg(target_os = "macos")]
+impl ShellPath {
+    /// Asks `shell` from `home`, giving it `wait`.
+    pub fn ask(shell: &std::path::Path, home: Option<&std::path::Path>, wait: Duration) -> Self {
+        use crate::shell_path::{FAILED, READ, ask};
+        let asked = match home {
+            Some(home) if home.is_dir() => ask(shell, home, wait),
+            _ => Err("no home folder to ask from".into()),
+        };
+        match asked {
+            Ok(path) => Self {
+                path: Some(path),
+                said: READ.into(),
+            },
+            Err(why) => Self {
+                path: None,
+                said: format!("{FAILED}{why}"),
+            },
         }
-    };
-    if let Some(home) =
-        home.filter(|p| p.is_absolute() && !p.as_os_str().as_encoded_bytes().contains(&b':'))
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+static SHELL_PATH: std::sync::OnceLock<ShellPath> = std::sync::OnceLock::new();
+
+#[cfg(all(target_os = "macos", test))]
+thread_local! {
+    /// What a test says the login shell said: a test never asks the person's own.
+    pub static TEST_SHELL_PATH: std::cell::RefCell<Option<ShellPath>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The login shell's PATH for this run of Desktop, asked the first time it's wanted; a caller
+/// meanwhile waits for that one answer, at most `shell_path::WAIT`.
+#[cfg(target_os = "macos")]
+fn shell_path() -> ShellPath {
+    #[cfg(test)]
     {
-        for bin in [
-            ".local/bin",
-            "bin",
-            ".npm-global/bin",
-            ".volta/bin",
-            ".bun/bin",
-            ".cargo/bin",
-            ".local/share/mise/shims",
-        ] {
-            append(home.join(bin));
-        }
+        TEST_SHELL_PATH
+            .with(|said| said.borrow().clone())
+            .unwrap_or(ShellPath {
+                path: None,
+                said: "failed: a test asks no login shell".into(),
+            })
     }
-    append("/opt/homebrew/bin".into());
-    append("/usr/local/bin".into());
-    join_paths(dirs).expect("all PATH components are separator-free")
+    #[cfg(not(test))]
+    SHELL_PATH
+        .get_or_init(|| {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let shell = crate::shell_path::login_shell();
+            ShellPath::ask(&shell, home.as_deref(), crate::shell_path::WAIT)
+        })
+        .clone()
+}
+
+/// Asks the login shell for its PATH off the window's thread as Desktop starts, so the first
+/// local workspace needn't wait for it.
+pub fn warm_shell_path() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    std::thread::spawn(shell_path);
 }
 
 fn local_command(executable: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     {
+        let shell = shell_path();
         let mut command = Command::new(executable);
         command.env(
             "PATH",
             local_path(
                 std::env::var_os("PATH").as_deref(),
-                std::env::home_dir().as_deref(),
+                shell.path.as_deref(),
+                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             ),
         );
+        command.env(crate::shell_path::VAR, shell.said);
         command
     }
     #[cfg(not(target_os = "macos"))]
@@ -988,6 +1035,7 @@ mod tests {
         use std::{ffi::OsStr, path::Path};
         let path = local_path(
             Some(OsStr::new("/chosen/tools:/usr/bin::.:/opt/homebrew/bin")),
+            None,
             Some(Path::new("/Users/Local User")),
         );
         let dirs: Vec<_> = std::env::split_paths(&path).collect();
@@ -1005,12 +1053,102 @@ mod tests {
                 1
             );
         }
-        let paths = local_path(None, Some(Path::new("/Users/invalid:name")));
+        let paths = local_path(None, None, Some(Path::new("/Users/invalid:name")));
         let mut paths = std::env::split_paths(&paths);
         assert!(paths.any(|d| d == Path::new("/usr/bin")));
         assert!(!paths.any(|d| d.starts_with("/Users")));
         let remote = ssh().command(None, false).unwrap();
         assert!(!remote.get_envs().any(|(name, _)| name == "PATH"));
+    }
+
+    /// Desktop opened from the Dock has launchd's PATH. Its local client runs with what the
+    /// person's login shell has instead, and finds an agent installed where only that is:
+    /// asked of a login shell of the test's own, whose startup files put a stand-in Claude
+    /// Code on PATH, as nvm does (0.36.0 found no agents where the terminal ran both). One
+    /// that never answers leaves the guesses, and the client is told it wasn't read.
+    #[test]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        ignore = "Desktop asks the login shell on macOS"
+    )]
+    fn the_local_client_runs_with_the_login_shells_path() {
+        #[cfg(target_os = "macos")]
+        local_client_runs_with_the_login_shells_path();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn local_client_runs_with_the_login_shells_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let home = dir.join("home");
+        let project = dir.join("project");
+        let agents = dir.join("nvm/versions/node/v22.3.0/bin");
+        for folder in [&home, &project, &agents] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let write = |path: &std::path::Path, text: &str| {
+            std::fs::write(path, text).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write(&agents.join("claude"), "#!/bin/sh\necho stand-in\n");
+        let shell = dir.join("login-shell");
+        write(
+            &shell,
+            &format!(
+                "#!/bin/sh\necho 'Welcome back!'\npwd > '{d}/asked-from'\n\
+                 PATH='{a}':\"$PATH\"; export PATH\nfor last; do :; done\nexec /bin/sh -c \"$last\"\n",
+                d = dir.display(),
+                a = agents.display()
+            ),
+        );
+        // The client: what it finds as `claude`, and what it was told of the shell's PATH.
+        let client = dir.join("cellix");
+        write(
+            &client,
+            "#!/bin/sh\ncommand -v claude > \"$3/found\"\nprintf %s \"$CELLIX_SHELL_PATH\" > \"$3/said\"\n",
+        );
+        let local = Profile::Local {
+            executable: client,
+            directory: project.clone(),
+            theme: "dark".into(),
+        };
+        let run = |asked: ShellPath| {
+            TEST_SHELL_PATH.with(|said| *said.borrow_mut() = Some(asked));
+            let _ = std::fs::remove_file(project.join("found"));
+            let status = local.command(None, false).unwrap().status().unwrap();
+            let read = |name: &str| std::fs::read_to_string(project.join(name)).unwrap_or_default();
+            (status, read("found"), read("said"))
+        };
+
+        let asked = ShellPath::ask(&shell, Some(&home), crate::shell_path::WAIT);
+        assert_eq!(asked.said, "read");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("asked-from"))
+                .unwrap()
+                .trim(),
+            home.display().to_string(),
+            "asked from the home folder, not a project"
+        );
+        let (status, found, said) = run(asked);
+        assert!(status.success());
+        assert_eq!(found.trim(), agents.join("claude").display().to_string());
+        assert_eq!(said, "read");
+
+        // A shell that never answers: the client still starts, with the guesses, told so.
+        let hung = dir.join("hung-shell");
+        write(&hung, "#!/bin/sh\nsleep 60 &\nexec sleep 60\n");
+        let began = Instant::now();
+        let asked = ShellPath::ask(&hung, Some(&home), Duration::from_millis(500));
+        assert!(began.elapsed() < Duration::from_secs(4));
+        assert!(asked.path.is_none());
+        let (status, found, said) = run(asked);
+        assert!(status.success());
+        assert_ne!(found.trim(), agents.join("claude").display().to_string());
+        assert!(
+            said.starts_with("failed: ") && said.contains("didn't answer"),
+            "{said}"
+        );
     }
 
     fn ssh() -> Profile {

@@ -193,6 +193,13 @@ beside it that lists every tab and starts a new agent or terminal. The ⤢ after
 the whole window and gives it back, and so does a double-click on a tab; drag the line between the file
 and the pane to size them, down to 24 columns for either.
 
+Cellix finds agents on the PATH your terminal has. Desktop opened from the Dock starts without
+it, so Cellix asks your login shell for its PATH once (`$SHELL -l -i -c`,
+from your home folder, for at most five seconds); startup files can tell by
+`CELLIX_RESOLVING_ENVIRONMENT=1`. If your shell doesn't answer, Start says "Couldn't read your
+shell's PATH". If no agent is found at all, Start says what it looked for and where; click that
+row to copy it, for a report.
+
 Set `VISUAL="cellix --wait"` so Ctrl+G in Claude Code opens plans in Cellix. Comments are
 written back into the file when you quit. Any other agent can run `cellix comments --take`
 for your comments as JSON, or `cellix open <file>` to show you something. The file comes into

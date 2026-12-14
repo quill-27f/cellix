@@ -15086,6 +15086,10 @@ impl App {
                     // The workspace is there already: setup opens on its first screen, to scan
                     // it with an agent or answer the questions.
                     Some(AgentHit::Harness) => self.run(Command::AdoptProjectHarness),
+                    // No agent found: what Cellix looked for and where, whole, for a report.
+                    Some(AgentHit::Copy(words)) => {
+                        self.copy_text(words, "Copied where Cellix looked for agents");
+                    }
                     None => {}
                 }
             }

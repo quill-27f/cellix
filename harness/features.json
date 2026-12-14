@@ -11632,5 +11632,47 @@
     "title": "Whether a folder is tracked in Compass asks git once per folder, not each time a page is drawn",
     "test": "a_folders_project_is_asked_of_git_once",
     "passes": true
+  },
+  {
+    "id": "shell-path-markers",
+    "milestone": 15,
+    "title": "The login shell's PATH is read between two unique markers, whatever its startup files print around them, and nothing without them counts",
+    "test": "the_path_between_the_last_markers_is_read_whatever_startup_files_print",
+    "passes": true
+  },
+  {
+    "id": "shell-path-merge",
+    "milestone": 15,
+    "title": "The PATH agents run with puts a folder set on purpose first, then the login shell's in its order, then the rest inherited, then the guessed install folders, each once",
+    "test": "the_shells_path_comes_before_the_guesses_and_a_chosen_folder_before_both",
+    "passes": true
+  },
+  {
+    "id": "thin-path-asks-login-shell",
+    "milestone": 15,
+    "title": "A Cellix with a thin PATH asks the person's login shell, from home, with nothing on stdin, and finds an agent only that shell's PATH has",
+    "test": "a_thin_path_takes_the_login_shells_and_finds_the_agent_it_has",
+    "passes": true
+  },
+  {
+    "id": "login-shell-timeout-fallback",
+    "milestone": 15,
+    "title": "A login shell that never answers is ended in its time with what it started, and Cellix falls back to the guessed folders and says the shell's PATH wasn't read",
+    "test": "a_login_shell_that_never_answers_falls_back_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "desktop-local-login-shell-path",
+    "milestone": 15,
+    "title": "Desktop's local client runs with the PATH the person's login shell has, and is told when it couldn't be read",
+    "test": "the_local_client_runs_with_the_login_shells_path",
+    "passes": true
+  },
+  {
+    "id": "agents-none-found-says-where",
+    "milestone": 15,
+    "title": "With no agent on PATH, Start says what it looked for and where in one row a press copies, and says plainly when the shell's PATH couldn't be read",
+    "test": "with_no_agent_found_start_says_where_it_looked_and_that_the_shells_path_was_missing",
+    "passes": true
   }
 ]
