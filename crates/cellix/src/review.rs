@@ -931,6 +931,11 @@ impl Review {
             rows.extend((0..self.changes.len()).map(ListRow::File));
         }
         for (index, (_, files, _)) in groups.iter().enumerate() {
+            // Air over each group's label but the first, so a label reads as the head of
+            // the files under it, not the caption of the file above (the ui-expert).
+            if index > 0 {
+                rows.push(ListRow::Space);
+            }
             rows.push(ListRow::Group(index));
             rows.extend(files.iter().copied().map(ListRow::File));
         }

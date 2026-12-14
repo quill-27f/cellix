@@ -750,6 +750,9 @@ mod tests {
             "{}",
             grid.text()
         );
+        // A row of air over each label after the first: the label heads its files.
+        let above: String = grid.row_text(codex - 1).chars().take(36).collect();
+        assert!(!above.contains(".rs"), "{}", grid.text());
         // The files, in the list's column.
         let file = |name: &str| at(column, name);
         assert!(shared < file("shared.rs") && file("shared.rs") < claude);

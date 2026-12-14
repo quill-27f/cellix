@@ -8910,3 +8910,18 @@ agents' groups and for comparisons with a turn. Test
 `test_results_show_in_review` now looks two rows under TESTS, for the air. Pictures:
 `13-review`. Unverified: the order's effect on a long list with hidden test rows. Next:
 tour scenes for the queue, groups, evidence, Discarded and USAGE.
+
+## Tour scenes for Review's 0.36.0 parts
+
+`harness/live/tour.py` had no scene for the TO REVIEW queue, the agent groups, EVIDENCE
+or the Discarded row. New: `270-review-queue` (+ `-light`), `271-review-agents`,
+`272-review-evidence`, `273-review-discarded`, built with real `cellix checkpoint` and
+`cellix evidence` calls on a throwaway repo, and `274-agents-usage` (a stand-in Claude Code
+whose prompt hook names a transcript; the Agents tab reads 10% and 197k in / 3k out from it).
+The ui-expert read them; fixed: a row of air over each agent-group label but the first, so
+a label heads its files (asserted in `changes_from_several_agents_are_grouped_by_agent_with_shared_files_first`).
+Not fixed, for the lead: compare choice and open file share one selection fill; TO REVIEW
+rows show no hover/selected mark; list button edge (10 px) and truncation edges ragged;
+number prefixes in COMPARE WITH not in a column; CHANGES strip has no count; the list's line
+colour is faint; USAGE's percent doesn't say "of context"; HOW IT WORKS says "Start an agent
+below" while START is above (tested wording in app.rs). Unverified: light theme of 271-274.
