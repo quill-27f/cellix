@@ -63,8 +63,8 @@ a GUI IDE to see what happened in the terminal.
 - **Where every project stands.** Compass tracks the projects you choose. Each opens on a Brief
   that says where it stands, built from its commits, releases, decisions and runs, with an agent's
   status against your plan and deadline that cites its facts and files, and three to five next
-  steps; **Schedule work** hands one to your Claude Code or Codex session with its acceptance
-  checklist. Agents add only the reason behind a change, and it waits for your yes; a project
+  steps; **Give** hands one to your Claude Code or Codex session, or through the project's
+  harness, with its acceptance checklist. Agents add only the reason behind a change, and it waits for your yes; a project
   tracked mid-life can be caught up on its history.
 - **Training, watched.** A research project's Runs tab is your monitoring, W&B's way: each run's
   loss and metrics charted step by step, a second run pinned on the same axes, the pointer saying
@@ -393,14 +393,17 @@ Everything here happens on Cellix's pages; nothing needs a terminal.
    lead, or a lead with a separate reviewer.
 4. **Review and approve.** The Review shows the harness in plain words. Change any part in
    place, then press **Approve**. With **Start the lead** on, the lead opens at once.
-5. **Open the team.** **Manage harness** (on the Brief, in the Agents tab, or **Harness: Manage
-   project** in the palette) lists the roles under **Team**, each with the agent it opens in.
-   **Open N sessions** starts the lead first, then the others once it has. **State** says
-   whether anything runs: "Not started: open the lead" until it does.
-6. **Start the work, either way.** Tell the lead what to do in its tab, as you would one agent;
-   it needs no to-do, and hands the reviewer and the other roles their parts. Or assign a
-   to-do: those you or the lead pin show under **To assign** by number; **Assign…** gives one
-   to a tab and tells it to start. State then says "Working on #1".
+5. **Start the lead.** **Manage harness** (on the Brief, in the Agents tab, or **Harness: Manage
+   project** in the palette) opens on **Now**: who leads and what its tab is doing, what's
+   being done, what's next, and one button for the next press. Until the lead runs, that's
+   **Start the lead**, which starts it and then the harness's other roles. If it doesn't start,
+   Now says why, with **Retry** and **Start in …** beside it. **Team** lists every role
+   with its agent; a role of your own opens with its **Open in …**.
+6. **Start the work, either way.** Tell the lead what to do in its tab (Now's **Go to its
+   tab**), as you would one agent; it needs no to-do, and hands the reviewer and the other
+   roles their parts. Or give it a to-do: **Give** on a to-do, or the lead's own, puts it under
+   **To assign** by number, and Now offers the next one ready, as **Give #1 to the lead** or to a role whose
+   tab is free. Now then says what's being done, and for how long.
 
 ### Plan steps that run at once
 
@@ -412,12 +415,12 @@ nothing go to free roles together, each to the role suited to it (a review to th
 tests to the Tester, a step that names a role to that role), and the bar says "Steps 1 and 3
 started together: they don't depend on each other." A step that waits goes out once what it
 waits on is done: a role is done with its step when it ends its turn. The lead is told what
-went where and as each step finishes, and **Plan**, under **State** in Manage harness, shows
+went where and as each step finishes, and Manage harness's **Now** shows, under **Doing**,
 which tab holds which step. A role whose tab closes gives its step back, to the next free role.
 A paused harness gives no steps out until you resume it.
 
 Each piece of work can run two ways, chosen where it's given out: on the plan's bar, and in
-**Assign…**'s question, beside **Run as**.
+the question **Give** asks in Manage harness's foot, beside **Run as**.
 
 - **Subagents** (the default): each role reports only to the lead, and doesn't message the
   others. For focused work where only the result matters.
@@ -779,13 +782,13 @@ with `cellix harness leadership REQUEST`.
 
 ### Act on the Brief's recommendations
 
-Request work for one recommendation or select several in Compass. In an approved workspace the resulting To-dos carry the displayed criteria into acceptance review. From its project directory, `cellix harness request REVISION_ID RECOMMENDATION_ID…` requests the same work.
+A recommendation's **Give** makes it a To-do and gives it to an agent, as Give does anywhere (see [What is left](#what-is-left)): with an approved harness running, to its lead, through Manage harness; its ▾ offers any open tab, a new agent or a role. **More › Add as a to-do** makes the To-do without giving it, and **Add as to-dos** does that for several selected. In an approved workspace the resulting To-dos carry the displayed criteria into acceptance review. From its project directory, `cellix harness request REVISION_ID RECOMMENDATION_ID…` requests the same work.
 
-With an approved harness on macOS or Linux, the button reads **Schedule work**, and **Schedule selected** for several. It opens `cellix harness schedule-brief REVISION_ID RECOMMENDATION_ID…` in the workspace's terminal: each recommendation becomes (or rejoins) its To-do, Cellix picks the lead's live session and, for a stage that needs one, a connected worker by the role's provider preference and reported availability, and shows the assignment with its acceptance checklist and the reason for the choice. Nothing is scheduled until you confirm. The worker then pulls the assignment from its own turn. A recommendation that can't be scheduled stays a To-do, listed as awaiting assignment.
+In a terminal on macOS or Linux, `cellix harness schedule-brief REVISION_ID RECOMMENDATION_ID…` schedules them through the harness: each recommendation becomes (or rejoins) its To-do, Cellix picks the lead's live session and, for a stage that needs one, a connected worker by the role's provider preference and reported availability, and shows the assignment with its acceptance checklist and the reason for the choice. Nothing is scheduled until you confirm. The worker then pulls the assignment from its own turn. A recommendation that can't be scheduled stays a To-do, listed as awaiting assignment.
 
 ### Manage a project's harness
 
-**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. It shows whether work runs or is paused and why, who leads and who the harness falls back to, each agent it can use with whether it's available and who said so, and how the approved revision is going: its reviews, the pinned to-dos accepted, the cost per accepted outcome where runs report one, and what the evaluation suggests. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads. **Team** lists the harness's roles and your own, each with a checkbox and the agent it opens in (Claude Code or Codex, kept for next time); **Open N sessions** opens every ticked role that isn't running, the lead first, as the harness's lead, given its role as its first turn, and the others once it has started. Then work starts either of two ways, as you choose. Tell the lead what to do in its tab, as you would one agent: that needs no to-do, it takes its work from what you type, or, if you leave it to it, from the plans, progress notes and open to-dos, and hands the other roles their parts with `cellix agent send`, the reviewer reviewing what it changes. Or assign it a to-do: **To assign** lists the to-dos pinned to the harness that nobody has, by number in the order they were made, and the page shows them as the lead or you pin them. **Assign…** asks in the foot which open session takes each, and its button gives it out, as `cellix harness native schedule` does after you type confirm, and tells that session's tab to start on it now; what came of it, and whether the tab was told, is said under the list. If the lead didn't start, State says so and its button becomes **Retry**, which starts the lead again; **Pause…** returns once it runs. Nothing waits on a to-do unless you assign one. The harness takes as much work at once as its revision allows, so one to-do out to the lead can hold the next back: the note names it, and you can tell the lead in its tab instead. The Brief's **Schedule work** makes its recommendations such to-dos and opens this page on them. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
+**Harness: Manage project** in the palette, **Manage harness** on an approved project's Brief, in the Agents tab or on the approved harness's Review, opens **Manage harness**, a view of the Project setup page. On top, under its title, **Now** says who leads and what its tab is doing (with **Go to its tab**), what's being done and for how long, the next to-do and whether it's ready or what it waits for, and one filled button for the next press: **Start the lead** while nothing runs, **Retry** (with **Start in …**) and why when the lead failed to start, **Give #n to …** when the next to-do is ready and the lead or the role that takes it is free, **Resume…** while paused, and none when there's nothing to press. **Team** lists the harness's roles and your own, one row each with its agent and what its tab is doing; a role of the harness's own opens once the lead has started, and one of your own that isn't open has **Open in …**. **How it's going** is one line: the to-dos done, its reviews and the cost per accepted outcome where runs report one, with what the evaluation suggests under it. **Harness settings**, folded under those until pressed, holds the rest as it was: whether work runs or is paused and why, who leads and who the harness falls back to, the agent each role of yours opens in (kept for next time), each agent the harness can use with whether it's available and who said so, and Replace or Remove. **Pause…**, **Resume…**, **Move to …** and an agent's switch each ask in the page's foot first, with a box for the reason, which is required; the foot's button records it against the approved revision, as the separate commands below do. Moving the lead records who leads; **Start in …** asks the same, with the reason filled in, and starts the lead there once you confirm. **Start the lead** starts the lead as the harness's lead, given its role as its first turn, and the harness's other roles once it has started. Then work starts either of two ways, as you choose. Tell the lead what to do in its tab, as you would one agent: that needs no to-do, it takes its work from what you type, or, if you leave it to it, from the plans, progress notes and open to-dos, and hands the other roles their parts with `cellix agent send`, the reviewer reviewing what it changes. Or assign it a to-do: **To assign** lists the to-dos pinned to the harness that nobody has, by number in the order they were made, and the page shows them as they're added. Each row's **Give to the lead** (or **Give to** the role whose stage it is) asks in the foot which open session takes it, its ▾ offering anyone else, and the foot's **Give** gives it out, as `cellix harness native schedule` does after you type confirm, and tells that session's tab to start on it now; what came of it, and whether the tab was told, is said under the list. If the lead didn't start, Now says so and why, and **Retry** starts it again; **Pause…** returns under Harness settings once it runs. Nothing waits on a to-do unless you assign one. The harness takes as much work at once as its revision allows, so one to-do out to the lead can hold the next back: the note names it, and you can tell the lead in its tab instead. A to-do given to the harness from anywhere else (the To-dos list, its dialog, the Brief) joins To assign and opens this page with the same question. **Replace…** takes the harness off and opens setup's first screen, to have an agent read the project again or answer the questions; **Remove…** takes it off and leaves the project without one. Either way `.cellix/harness.json`, the agent's draft and the roles you haven't changed are deleted, and the approval record is kept aside in Cellix's settings with your reason. In a terminal, over SSH or in a script, `cellix harness manage` does the same.
 
 ### Parallel work in separate checkouts
 
@@ -952,6 +955,8 @@ Getting Started, in the command palette or on the empty window, is a short guide
 ## Review what it did
 
 - **Plans** open as a page with Approve and Send back, and your edits and comments go with the answer.
+  **Approve on…** approves one to be carried out on another of your machines (see
+  [Plan here, run on another machine](#plan-here-run-on-another-machine)).
 - **What waits for you.** Review's list starts with TO REVIEW: every agent turn since the last
   commit that changed something and that you haven't read, oldest first, with its agent and how
   many files. Click one to read just that turn's changes, and it leaves the list; a commit clears
@@ -997,8 +1002,18 @@ what is done under **Show 2 done**:
   children, and its owner: the agent's own mark, or a quiet **you**. Every to-do has a number in
   its workspace, **#1**, **#2** and on, that never changes and is never reused, and a priority:
   none, low, medium, high or urgent, each with a mark of its own. Within each state the list goes
-  by priority, highest first. A press on the box ticks it, a press on the words renames
-  it in place, and the × at its end under the pointer removes it. **+ Add a To-do** ends the list.
+  by priority, highest first. A press on the box ticks it, a press on the words opens it, and
+  the × at its end under the pointer removes it. **+ Add a To-do** ends the list.
+- **Give** hands a to-do to an agent. On the row under the pointer, **Give to Claude Code**
+  (your Default agent; with a harness running, **Give to the lead**) gives it with one press:
+  to that agent's tab where one is open and free, else to a new one. Its ▾ lists everyone
+  else: each agent's **open tab**, with whether it's free or working; a **new** Claude Code,
+  Codex or any other agent installed; and with an approved harness, **the lead**, which picks
+  the role, and each of its roles. The agent is sent the to-do's number, title and
+  description as its prompt, and the to-do is marked in progress with the agent as its
+  **owner**; given to the harness, Manage harness asks first, as its To assign does. The
+  to-do's dialog has the same Give at its foot, which saves what you typed first, and an
+  **Owner**: who answers for it, you or an agent's tab, set to the agent's name once given.
 - One level of sub-tasks. The + on a top-level row adds a child under it; a parent's box ticks all
   of them, its chevron folds them away, and it is done only when all of them are. An item under
   way shows the agent's own active form, quiet under its words.
@@ -1011,6 +1026,7 @@ what is done under **Show 2 done**:
 cellix todo add "Read the sort code" --active "Reading the sort code" --priority high
 cellix todo add "Swap the lists" --parent 1
 cellix todo set 2 doing
+cellix todo owner 2 "Claude Code"
 cellix todo set "#2" done
 cellix todo list
 ```
@@ -1040,10 +1056,10 @@ project's progress, decisions, open questions, and recommended next actions.
 For scientific projects it compares measured candidates, reproduced baselines,
 and published values when their datasets and evaluation protocols match.
 Select a recommendation to see its acceptance criteria, discuss it, defer it,
-or request work. You can request several at once. Each request links one
+or give it to an agent. You can add several as to-dos at once. Each links one
 shared To-do that you can open directly from the Brief. With an approved
-harness the button reads **Schedule work** and hands the work to a live agent
-session once you confirm (see [A harness for each project](#a-harness-for-each-project)).
+harness running, **Give** goes to its lead once you confirm in Manage harness
+(see [A harness for each project](#a-harness-for-each-project)).
 
 The Brief opens with where the project stands, built from its evidence: what
 shipped, how its runs went and which comparison holds, what was decided and
@@ -1087,8 +1103,9 @@ the facts without invoking a model.
   summaries** lets your Default agent keep it current as work lands (a run ending, a
   release, a review), at most 1, 3 or 6 times a day. The line under the summary says which,
   with a link to the setting. Above it, the Brief says what changed since you last looked.
-- A recommendation is a row: its box picks it for **Request selected**, **Request work** gives
-  it to an agent as a to-do, and **More** has the rest: **Not now** hides it for a week,
+- A recommendation is a row: its box picks it for **Add as to-dos**, **Give** gives it to an
+  agent as a to-do (its ▾ for anyone else), and **More** has the rest: **Add as a to-do**,
+  **Not now** hides it for a week,
   **Not useful** until its evidence changes, and **Discuss**. With Compass open in the
   sidebar beside the Brief, the Brief leaves out what the sidebar's Needs you already asks you.
 - A project tracked mid-life has months of history whose reasons nobody wrote down. Compass
@@ -1415,6 +1432,52 @@ To turn off smooth scrolling on a slow link, add this to `~/.config/cellix/setti
 ```json
 { "smooth_scroll": false }
 ```
+
+## Plan here, run on another machine
+
+Plan with an agent on your laptop, then have the work done on a bigger machine. Where a plan waits
+for you, **Approve on…** beside Approve lists your machines: the SSH machines saved in Cellix Desktop
+and the hosts in `~/.ssh/config`. Pick one and Cellix approves the plan and sends it there: the
+same agent that wrote it (Claude Code, Codex or Gemini CLI) starts on that machine in its copy of
+the project, `~/dev/app` here being `~/dev/app` there, told to carry out the plan, which Cellix
+writes into `.cellix/plans` there. The agent here is told the plan was approved and sent, and not
+to do it itself.
+
+Before anything starts, the other machine is asked whether it has the folder, whether it's on the
+same branch, and whether the agent is installed, and you're told plainly if not ("~/dev/app has no
+branch retry here. Push it there, then send again."): the plan then still waits here. If it
+hasn't got your latest commit it starts anyway and says so.
+
+The agent there gets a tab here, named with the machine (**build-box · Claude Code**), which shows
+it over SSH: type in it as in any agent's tab. It runs under a host of its own there, so it goes on
+when the tab closes, the connection drops (the tab tries again every few seconds) or your laptop
+sleeps; Cellix opened again shows the tab as **Not connected to build-box**, with **Reconnect**.
+Opening the folder on that machine in Cellix Desktop, or in Cellix over SSH, shows the same agent.
+Right-click its tab for **Review Changes from build-box**: what it has changed there since it
+began comes here as a commit and opens in Review, read only.
+
+From a terminal, `cellix plan send build-box` sends the plan approved last in this folder, and
+`cellix plan send build-box --agent codex plan.md` any plan with the agent you name. With a Cellix
+open here, the tab opens in it; otherwise it prints how to watch the agent
+(`ssh -t build-box cellix attach …`). SSH has to reach the machine with your keys, without a
+password, and the machine needs Cellix and the agent installed (Cellix Desktop installs Cellix
+when it connects).
+
+### Moving an agent keeps its conversation
+
+An agent keeps its conversation wherever it goes. Quit Cellix in your terminal with Stop and Quit
+and open the folder in Cellix Desktop, or the other way round, or restart the machine: its tab
+offers **Resume**, which picks up the same conversation (Claude Code's `--resume`, Codex's
+`resume`, Gemini CLI's `--resume`). Claude Code is resumed even without Cellix's plugin. Where
+Cellix never learned which conversation an agent held, its card says so and how to fix it for
+next time, rather than starting it blank.
+
+To move an agent to another machine, right-click its tab and pick one under **Move to Machine**.
+Cellix asks that machine first whether it has the folder, the branch and the agent, stops the
+agent here, takes its conversation there, where that agent keeps them, and starts it there on it;
+the tab then shows it there. **Move to This Machine** on that tab brings it back the same way.
+What it changed there stays in that machine's copy of the project: **Review Changes from** the
+machine reads it.
 
 ## The web
 

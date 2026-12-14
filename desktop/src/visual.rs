@@ -21,6 +21,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 | "local-agents"
                 | "guest-multi"
                 | "guest-busy"
+                | "reconnecting"
         ) {
         Theme::Light
     } else {
@@ -164,6 +165,60 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.remote.preview(&entry, scene != "machine-ready");
             app.page = Page::Search;
             app.machine = Some(entry);
+        }
+        // A machine reached through a connector that never answers, or that
+        // fails at once: a workspace opened, one reopened after Keep Running,
+        // and one saved, while the machine is being reached.
+        "connecting" | "reconnecting" | "connect-failed" => {
+            use std::os::unix::fs::PermissionsExt;
+            let connector = dir.join("connector");
+            std::fs::write(
+                &connector,
+                if scene == "connect-failed" {
+                    "#!/bin/sh\nexit 255\n"
+                } else {
+                    "#!/bin/sh\nexec sleep 120\n"
+                },
+            )?;
+            std::fs::set_permissions(&connector, std::fs::Permissions::from_mode(0o700))?;
+            let host = Machine {
+                name: "Workstation".into(),
+                kind: Kind::RemoteCommand,
+                host: connector.display().to_string(),
+            };
+            let machine = host.entry(&app.space);
+            app.library.machines.push(host);
+            let at = |folder: &str| Bookmark {
+                name: folder.into(),
+                directory: format!("~/{folder}"),
+                ..machine.clone()
+            };
+            // Room under the machine for the saved row as well.
+            app.library.bookmarks.retain(|b| b.kind == Kind::Local);
+            app.library.bookmarks.push(at("notes"));
+            app.open(at("workplace"), None);
+            app.open(at("garden"), Some("c".repeat(32)));
+            app.browse_machine(machine.clone(), ctx);
+            for _ in 0..100 {
+                if scene != "connect-failed"
+                    || (app
+                        .tabs
+                        .iter()
+                        .all(|t| t.client.connection_state().couldnt_connect().is_some())
+                        && matches!(
+                            app.remote.reach(&machine),
+                            remote_sessions::Reach::Failed(_)
+                        ))
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                for tab in &mut app.tabs {
+                    tab.tick(ctx);
+                }
+                app.remote.poll(&app.library, &app.space);
+            }
+            app.select(usize::from(scene == "reconnecting"));
         }
         "new-ssh" => {
             app.edit_machine(None);

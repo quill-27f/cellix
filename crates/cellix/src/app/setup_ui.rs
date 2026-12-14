@@ -96,6 +96,7 @@ impl App {
     fn ask_manage(&mut self, ask: Ask) {
         if let Some(page) = &mut self.setup_page {
             page.ask = Some(ask);
+            page.start_after_move = false;
             page.reason.clear();
             page.note = None;
             page.focus = Some(SetupHit::Field(Field::Reason));
@@ -154,8 +155,12 @@ impl App {
                 page.focus = None;
                 page.note = Some((said, false));
                 page.top = 0;
+                let start = std::mem::take(&mut page.start_after_move);
                 // Moving the lead moves what Team opens it in.
                 self.read_team();
+                if start {
+                    self.open_team();
+                }
             }
             Err(why) => {
                 page.note = Some((why, true));
@@ -166,11 +171,30 @@ impl App {
         self.refresh_roles();
     }
 
+    /// Brings the lead's tab to the front, as Now's Go to its tab does.
+    fn show_lead_tab(&mut self) {
+        let Some(page) = &self.setup_page else {
+            return;
+        };
+        let Some(lead) = page.team.iter().find(|r| r.lead) else {
+            return;
+        };
+        let Some(index) = self.role_tab(&lead.stem.clone(), true) else {
+            return;
+        };
+        self.dock.open = true;
+        self.dock.active = Some(index);
+        self.dock.front = Front::Session;
+        self.dock.agents_tab = false;
+        self.dock.focused = true;
+    }
+
     /// Asks in the foot about giving `task` out, to the sessions here that would take it: the
-    /// lead's tab, and for a stage of its own the tab Team opened for its role, else one of
-    /// the role's preferred agents, else any other agent not marked unavailable. Says what to
-    /// open first where there's none.
-    fn ask_assign(&mut self, task: &str) {
+    /// lead's tab, and for a stage of its own `role`'s tab where one is named, else the tab
+    /// Team opened for its role, else one of the role's preferred agents, else any other agent
+    /// not marked unavailable. Says what to open first where there's none. Every Give that goes
+    /// through the harness comes here.
+    pub(super) fn give_out(&mut self, task: &str, role: Option<&str>) {
         let Some(page) = &self.setup_page else {
             return;
         };
@@ -178,6 +202,12 @@ impl App {
             return;
         };
         let Some(work) = manage.work.iter().find(|w| w.task == task).cloned() else {
+            let said = "That to-do can't go out through the harness now: it's out already, or \
+                        its stage isn't ready."
+                .to_string();
+            if let Some(page) = &mut self.setup_page {
+                page.work_note = Some((said, true));
+            }
             return;
         };
         // Work that waits on another isn't given out before it (in adpilot #2 went out
@@ -187,7 +217,7 @@ impl App {
                 .number
                 .map_or_else(|| "This".to_string(), |n| format!("#{n}"));
             let said = format!(
-                "{this} waits on {}, not done yet. Assign that first, or tell the lead in its tab.",
+                "{this} waits on {}, not done yet. Give that first, or tell the lead in its tab.",
                 work.after.join(" and ")
             );
             if let Some(page) = &mut self.setup_page {
@@ -196,7 +226,8 @@ impl App {
             return;
         }
         if !manage.lead_recorded {
-            let said = "Open the lead from Team first: starting it records who leads, who gives the work out.";
+            let said =
+                "Start the lead first: starting it records who leads, who gives the work out.";
             if let Some(page) = &mut self.setup_page {
                 page.work_note = Some((said.into(), true));
             }
@@ -222,13 +253,30 @@ impl App {
             .and_then(|s| s.called().map(str::to_string));
         let Some(leader) = leader else {
             let lead = lead.as_deref().map_or("the lead", setup::agent_name);
-            let said = format!("Open the lead first: {lead}, ticked in Team, then Open.");
+            let said = format!("Start the lead first: {lead}, with Start the lead above.");
             if let Some(page) = &mut self.setup_page {
                 page.work_note = Some((said, true));
             }
             return;
         };
-        let worker = if work.separate {
+        // A role named in Give's menu takes it in its own tab.
+        let named = role.map(|stem| {
+            self.role_tab(stem, false)
+                .and_then(|i| self.dock.sessions[i].called().map(str::to_string))
+                .ok_or_else(|| crate::roles::title(stem))
+        });
+        let worker = if let Some(named) = named {
+            match named {
+                Ok(name) => name,
+                Err(title) => {
+                    let said = format!("Open the {title} first, in Team, then give it out.");
+                    if let Some(page) = &mut self.setup_page {
+                        page.work_note = Some((said, true));
+                    }
+                    return;
+                }
+            }
+        } else if work.separate {
             let unavailable: Vec<&str> = (manage.agents.iter())
                 .filter(|a| a.available == Some(false))
                 .map(|a| a.id.as_str())
@@ -254,7 +302,7 @@ impl App {
                         .role
                         .as_deref()
                         .map_or("its role".into(), crate::roles::title);
-                    let said = format!("Open the {role} first, in Team, then assign it.");
+                    let said = format!("Open the {role} first, in Team, then give it out.");
                     if let Some(page) = &mut self.setup_page {
                         page.work_note = Some((said, true));
                     }
@@ -575,6 +623,8 @@ impl App {
                     agent: None,
                     ticked: true,
                     running: false,
+                    word: "",
+                    harness: true,
                     // A file approval wrote before work started from a prompt is told the
                     // new words: its reviewer refused the lead's review as not assigned.
                     prompt: crate::harness_revisions::roles::prompt_first(
@@ -604,6 +654,8 @@ impl App {
                 agent: None,
                 ticked: false,
                 running: false,
+                word: "",
+                harness: false,
                 prompt: role.prompt.clone(),
             });
         }
@@ -643,29 +695,27 @@ impl App {
     }
 
     /// Marks the roles open in a tab already: the lead by the broker's name for its tab, the
-    /// others by the tabs Team opened. True when that changed.
+    /// others by the tabs Team opened, each with what its tab is doing. True when that
+    /// changed.
     fn see_team_running(&mut self) -> bool {
+        let Some(page) = &self.setup_page else {
+            return false;
+        };
+        let found: Vec<Option<usize>> = (page.team.iter())
+            .map(|role| self.role_tab(&role.stem, role.lead))
+            .collect();
+        let sessions = &self.dock.sessions;
+        let tabs = &self.agents.team_tabs;
         let Some(page) = &mut self.setup_page else {
             return false;
         };
-        let sessions = &self.dock.sessions;
-        let tabs = &self.agents.team_tabs;
         let mut changed = false;
-        for role in &mut page.team {
-            // The lead as the broker opens it, or one the person opened by hand from its role.
-            let harness_lead = |s: &crate::dock::Session| {
-                !s.exited && s.called().is_some_and(|id| id.starts_with("harness-lead-"))
-            };
-            let running = if role.lead && sessions.iter().any(harness_lead) {
-                true
-            } else {
-                tabs.iter().any(|(stem, serial, _)| {
-                    *stem == role.stem
-                        && sessions.iter().any(|s| s.serial() == *serial && !s.exited)
-                })
-            };
-            if running != role.running {
+        for (role, index) in page.team.iter_mut().zip(found) {
+            let running = index.is_some();
+            let word = index.map_or("", |i| tab_word(&sessions[i]));
+            if running != role.running || word != role.word {
                 role.running = running;
+                role.word = word;
                 changed = true;
             }
             if running
@@ -678,6 +728,24 @@ impl App {
             }
         }
         changed
+    }
+
+    /// The tab a role of the harness is open in: the lead's as the broker opens it, or one the
+    /// person opened from its role; another role's, the last Team opened for it.
+    pub(super) fn role_tab(&self, stem: &str, lead: bool) -> Option<usize> {
+        let sessions = &self.dock.sessions;
+        let harness_lead = |s: &crate::dock::Session| {
+            !s.exited && s.called().is_some_and(|id| id.starts_with("harness-lead-"))
+        };
+        if lead && let Some(index) = sessions.iter().position(harness_lead) {
+            return Some(index);
+        }
+        let tabs = &self.agents.team_tabs;
+        tabs.iter().rev().find_map(|(at, serial, _)| {
+            (at == stem)
+                .then(|| (sessions.iter()).position(|s| s.serial() == *serial && !s.exited))
+                .flatten()
+        })
     }
 
     /// Picks the agent a role opens in, kept for every session on the machine.
@@ -1261,17 +1329,41 @@ impl App {
             SetupHit::Resume => self.ask_manage(Ask::Resume),
             SetupHit::MoveLead(to) => self.ask_manage(Ask::Lead(to)),
             SetupHit::Available(id, on) => self.ask_manage(Ask::Available(id, on)),
-            SetupHit::TeamTick(stem) => {
-                if let Some(role) = page.team.iter_mut().find(|r| r.stem == stem) {
-                    role.ticked = !role.ticked;
-                }
-            }
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
-            SetupHit::Assign(task) => {
-                self.ask_assign(&task);
+            SetupHit::Assign(task) | SetupHit::GiveNext(task) => {
+                self.give_out(&task, None);
                 self.reveal_work_note();
             }
+            SetupHit::GiveMenu(task) => {
+                let at = self
+                    .setup_laid()
+                    .and_then(|laid| laid.rect(&SetupHit::GiveMenu(task.clone())))
+                    .map_or(
+                        (self.view.pointer.0 as u16, self.view.pointer.1 as u16 + 1),
+                        |rect| (rect.x, rect.y + 1),
+                    );
+                self.show_give_menu(at, crate::give::Giving::Todo(task));
+            }
+            SetupHit::GoToLead => self.show_lead_tab(),
+            SetupHit::StartIn(to) => {
+                // The lead moves as Who leads moves it, asked with its reason, said for the
+                // person; once it's made, the lead starts there.
+                let from = page.manage.as_ref().and_then(|m| m.lead.clone());
+                self.ask_manage(Ask::Lead(to));
+                if let Some(page) = &mut self.setup_page {
+                    let from = from.as_deref().map_or("The lead", setup::agent_name);
+                    page.reason = crate::field::TextBox::new(format!("{from} didn't start"));
+                    page.start_after_move = true;
+                }
+            }
+            SetupHit::OpenRole(stem) => {
+                let role = page.team.iter().find(|r| r.stem == stem).cloned();
+                if let Some(role) = role {
+                    self.open_roles(vec![role], String::new());
+                }
+            }
+            SetupHit::Settings => page.settings_open = !page.settings_open,
             // The question's button keeps the keyboard, so Enter still gives the work out.
             SetupHit::GiveAs(mode) => {
                 page.give_as = mode;
@@ -1281,6 +1373,7 @@ impl App {
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
             SetupHit::CancelAsk => {
                 page.ask = None;
+                page.start_after_move = false;
                 page.reason.clear();
                 page.focus = None;
             }
@@ -1670,10 +1763,12 @@ impl App {
                 // Team's press: the roles held for the lead open now it has started.
                 (Ok(_), true) => {
                     page.lead_failed = false;
+                    page.lead_why = None;
                     self.open_roles(after, "Started the lead.".into());
                 }
                 (Err(why), true) => {
                     page.lead_failed = true;
+                    page.lead_why = Some(why.clone());
                     let held = if after.is_empty() {
                         String::new()
                     } else {
@@ -1722,5 +1817,15 @@ impl App {
             }
         }
         changed
+    }
+}
+
+/// What a tab is doing, in a word, as Manage harness's Team and Give's menu say it: free while
+/// it waits for work, working, or needs you while it asks something.
+pub(super) fn tab_word(session: &crate::dock::Session) -> &'static str {
+    match session.mark() {
+        Some(crate::dock::TabMark::Working) => "working",
+        Some(crate::dock::TabMark::NeedsYou) => "needs you",
+        _ => "free",
     }
 }

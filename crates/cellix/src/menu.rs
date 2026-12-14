@@ -134,6 +134,10 @@ pub enum Action {
     DocumentNotes(PathBuf),
     /// Removes the to-do with this id, whatever the list holds by now.
     RemoveTodo(String),
+    /// Gives a to-do, or a recommendation that becomes one, to an agent: Give's ▾.
+    Give(crate::give::Giving, crate::give::GiveTo),
+    /// Says who answers for the to-do in the dialog under the menu: you, or an agent's tab.
+    TodoOwner(String),
     /// Opens the transcript of the agent in a tab of the side pane, by its place there.
     Transcript(usize),
     /// Closes a tab of the side pane.
@@ -180,6 +184,14 @@ pub enum Action {
     PickRemoteServer,
     /// Asks to take a remote doc and its comments off this machine, by its folder's name.
     EndReview(String),
+    /// Approves the waiting plan to be carried out on this machine of the person's, by name.
+    RunOn(String),
+    /// Moves the agent in a tab of the side pane to another machine, with its conversation.
+    MoveTo(usize, String),
+    /// Brings the agent a tab shows from another machine to this one, with its conversation.
+    MoveHere(usize),
+    /// Reads what the agent a tab shows from another machine has changed there.
+    ReviewAway(usize),
 }
 
 /// What a click or a key on a menu came to.
@@ -579,7 +591,6 @@ impl Menu {
     }
 
     /// Where it stands.
-    #[cfg(test)]
     pub fn area(&self) -> Rect {
         self.area
     }

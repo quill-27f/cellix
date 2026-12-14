@@ -572,6 +572,7 @@ impl Desktop {
                         self.open(home, None);
                         return;
                     }
+                    remote_sessions::Action::Refresh => self.refresh_machine(machine, ui.ctx()),
                     remote_sessions::Action::None => {}
                 }
             }
@@ -627,7 +628,11 @@ impl Desktop {
                 if input.changed() {
                     cursor = 0;
                 }
-                input.request_focus();
+                // Not under a dialog, such as Add workspace's folder field,
+                // whose typing would otherwise land here and be dropped.
+                if ui.is_enabled() {
+                    input.request_focus();
+                }
                 if action(
                     ui,
                     Rect::from_center_size(bar.right_center() - vec2(23., 0.), vec2(44., 30.)),
@@ -656,7 +661,7 @@ impl Desktop {
                 };
                 for tab in &self.tabs {
                     if included(&tab.entry) && matches(&tab.entry) {
-                        list.push((&tab.entry, Some(tab.client.label()), None));
+                        list.push((&tab.entry, Some(tab.client.status()), None));
                     }
                 }
                 for (i, b) in self.library.bookmarks.iter().enumerate() {

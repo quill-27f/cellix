@@ -5,7 +5,7 @@
 //! person's confirmation, as typing `confirm` is in the terminal.
 use super::leadership::{self, Action, Availability, Request};
 use super::{History, evaluation, run_control};
-use crate::setup_page::{AgentState, Ask, Manage, Work};
+use crate::setup_page::{AgentState, Ask, Doing, Manage, Work};
 use std::path::Path;
 
 /// The agents a harness is offered: Claude Code and Codex, as setup offers them as leads.
@@ -104,6 +104,7 @@ pub fn read(root: &Path) -> Result<Manage, String> {
         suggestions,
         work: work(root, &history, &id),
         out: out(root, &history),
+        doing: doing(root, &history),
         // When it was approved, as near as the record says: its first coordination, made as
         // approval records who leads. A revision hash told the person nothing (13 December 2026).
         approved_at: (history.coordination.iter())
@@ -131,6 +132,31 @@ fn out(root: &Path, history: &History) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The work given out and not reported yet, as Manage harness's Now says it: each to-do's
+/// number, its title and when it went out, the first given out first.
+fn doing(root: &Path, history: &History) -> Vec<Doing> {
+    let log = super::work_log(root).ok();
+    let mut found: Vec<Doing> = (history.bindings.iter())
+        .filter_map(|(task, entries)| {
+            let binding = entries.last().filter(|b| b.state.active())?;
+            let item = log.iter().flat_map(|l| &l.items).find(|i| i.id == *task);
+            let pin = history.pins.get(task);
+            Some(Doing {
+                number: item.map(|i| i.number),
+                title: item.map_or_else(
+                    || pin.map_or_else(|| task.clone(), |p| p.outcome.clone()),
+                    |i| i.text.clone(),
+                ),
+                since: binding
+                    .operator_scheduled_at
+                    .or_else(|| binding.events.first().map(|e| e.at)),
+            })
+        })
+        .collect();
+    found.sort_by_key(|d| (d.since.is_none(), d.since, d.number));
+    found
 }
 
 /// The to-dos pinned to revision `head` that can be given out now: nobody has them (or the

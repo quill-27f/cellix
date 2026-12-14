@@ -1349,6 +1349,131 @@ def stop_and_resume(scratch):
     shutil.rmtree(cache, ignore_errors=True)
 
 
+def handoff_machines(scratch):
+    """Another machine of the person's, stood in for: `ssh` that runs what it's given under a
+    home of its own (`build-box`), with a copy of the project, Cellix as built and a stand-in
+    Claude Code there. Gives the project here, the PATH here, and the other home."""
+    relay = f"{scratch}/relay"
+    # Made once; the other machine is made afresh each time, from it.
+    if not os.path.isdir(f"{relay}/.git"):
+        os.makedirs(f"{relay}/src", exist_ok=True)
+        with open(f"{relay}/src/relay.rs", "w") as f:
+            f.write("/// Passes each message on, in order.\npub fn relay(messages: &[String]) {}\n")
+        with open(f"{relay}/PLAN.md", "w") as f:
+            f.write("# Retry failed sends\n\n## Steps\n\n1. Keep each failed message with its "
+                    "attempt count.\n2. Retry after 1, 4 and 16 seconds, then give up and log it.\n"
+                    "3. Test a send that fails twice, then lands.\n")
+        git(relay, "init", "-q", "-b", "main")
+        git(relay, "add", "-A")
+        git(relay, "commit", "-qm", "First")
+    other = tempfile.mkdtemp(prefix="cxr", dir="/tmp")
+    os.makedirs(f"{other}/dev")
+    subprocess.run(["git", "clone", "-q", relay, f"{other}/dev/relay"], check=True)
+    os.makedirs(f"{other}/bin")
+    with open(f"{other}/bin/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Claude Code (stand-in) on build-box\\n\\n'\n"
+                "printf '  Reading .cellix/plans/001.md\\n  Editing src/relay.rs\\n'\n"
+                "echo '// Retried after 1, 4 and 16 seconds.' >> src/relay.rs\nexec sleep 600\n")
+    os.chmod(f"{other}/bin/claude", 0o755)
+    tools = f"{scratch}/handoff-bin"
+    os.makedirs(tools, exist_ok=True)
+    path = f"{other}/bin:{os.path.dirname(binary)}:/usr/bin:/bin"
+    with open(f"{tools}/ssh", "w") as f:
+        f.write("#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o|-l|-p|-i) shift 2 ;; -*) shift ;; "
+                "*) break ;; esac; done\ndest=$1; shift\n"
+                "[ \"$dest\" = build-box ] || { echo \"ssh: connect to host $dest: timed out\" >&2; exit 255; }\n"
+                f"exec env -i HOME='{other}' PATH='{path}' XDG_CACHE_HOME='{other}/.cache' "
+                "TERM=\"${TERM:-dumb}\" SHELL=/bin/sh CELLIX_MACHINE=build-box sh -c \"$*\"\n")
+    os.chmod(f"{tools}/ssh", 0o755)
+    os.makedirs(f"{HOME}/.ssh", exist_ok=True)
+    with open(f"{HOME}/.ssh/config", "w") as f:
+        f.write("Host build-box\n  HostName 10.0.0.9\n\nHost gpu-rig\n  HostName 10.0.0.12\n")
+    return relay, f"{tools}:{os.environ['PATH']}", other
+
+
+def handoff_scenes(scratch):
+    """An approved plan sent to run on another machine: the plan's bar with Approve on… beside
+    Approve, the machines it lists, the agent there in a tab here named with the machine, the
+    tab's menu with Review Changes from it and Move to This Machine, and the tab after Cellix opened again,
+    not connected, to reconnect."""
+    names = ["300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
+             "303-agent-on-machine-menu", "304-not-connected"]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(n in only.split(",") for n in names):
+        return
+    relay, path, other = handoff_machines(scratch)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
+    waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
+               ["until", "Approve on…"], ["wait", 0.6]]
+    shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
+    menu = [*waiting, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.4]]
+    shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)
+    sent = [*menu, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
+            ["until", "build-box · Cl"], ["wait", 0.6]]
+    later = ["303-agent-on-machine-menu", "304-not-connected"]
+    shoot("302-agent-on-machine", sent, "src/relay.rs", cwd=relay, size="150x44",
+          setup_for=later, **space)
+    shoot("303-agent-on-machine-menu",
+          [["wait", 1.0], ["until", "build-box · Cl"], ["right", *ON("build-box · Cl")],
+           ["until", "Move to This Machine"], ["wait", 0.4]],
+          "src/relay.rs", cwd=relay, size="150x44", setup_for=["304-not-connected"], **space)
+    # The tab's own host goes, as at a restart: Cellix opened again offers to reconnect.
+    subprocess.run(["pkill", "-9", "-f", f"session-host {cache}"])
+    shoot("304-not-connected", [["wait", 1.0], ["until", "Not connected to build-box"]],
+          "src/relay.rs", cwd=relay, size="150x44", expect="Reconnect", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    subprocess.run(["pkill", "-9", "-f", other])
+    shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(other, ignore_errors=True)
+
+
+def moves_scenes(scratch):
+    """An agent moved keeps its conversation: the tab's Move to Machine and the machines it
+    lists, and the card of an agent stopped whose conversation can't be resumed, saying why in
+    plain words rather than starting it blank."""
+    names = ["305-move-to-machine", "306-cant-resume-why"]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(n in only.split(",") for n in names):
+        return
+    relay, path, other = handoff_machines(scratch)
+    tools = f"{scratch}/moves-bin"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/claude", "w") as f:
+        # It says which conversation it holds as Claude Code does, so it can move with it.
+        f.write("#!/bin/sh\nmkdir -p \"$HOME/.claude/sessions\"\n"
+                "printf '{\"pid\":%s,\"sessionId\":\"tour-1\",\"cwd\":\"%s\"}' $$ \"$PWD\" "
+                "> \"$HOME/.claude/sessions/$$.json\"\n"
+                "printf 'Claude Code (stand-in)\\n\\n  Working on the retry queue\\n'\n"
+                "while :; do sleep 600; done\n")
+    with open(f"{tools}/gemini", "w") as f:
+        f.write("#!/bin/sh\nprintf 'Gemini CLI (stand-in), no hooks\\n'\nexec sleep 600\n")
+    for name in ("claude", "gemini"):
+        os.chmod(f"{tools}/{name}", 0o755)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
+    opened = [*command("Open Claude Code"), ["until", "Working on the retry queue"], ["wait", 4.0]]  # until Cellix has read which conversation it holds
+    shoot("305-move-to-machine",
+          [*opened, ["right", *ON("Claude Code", 1, 0, 0)], ["until", "Move to Machine"],
+           ["move", *ON("Move to Machine")], ["until", "gpu-rig"], ["wait", 0.6]],
+          "src/relay.rs", cwd=relay, size="150x44", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    shutil.rmtree(cache, ignore_errors=True)
+    cache = tempfile.mkdtemp(prefix="cx", dir="/tmp")
+    space = {"env": {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{path}"}}
+    shoot("306-cant-resume-setup",
+          [*command("Open Gemini CLI"), ["until", "no hooks"], ["wait", 0.6]],
+          "src/relay.rs", cwd=relay, size="150x44", setup_for=["306-cant-resume-why"], **space)
+    # Its host goes as at a restart, and nothing ever said which conversation it held.
+    subprocess.run(["pkill", "-9", "-f", f"session-host {cache}"])
+    shoot("306-cant-resume-why", [["wait", 1.0], ["until", "Cellix never learned"]],
+          "src/relay.rs", cwd=relay, size="150x44", expect="Start Again", **space)
+    subprocess.run(["pkill", "-9", "-f", cache])
+    subprocess.run(["pkill", "-9", "-f", other])
+    shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(other, ignore_errors=True)
+
+
 def agent_tabs(scratch):
     """Agents in the side pane, each tab with its program's mark, the name its own title gives
     it, and what it's doing: working, asking, done while behind another tab, or nothing. The
@@ -2771,6 +2896,7 @@ def compass_scenes(scratch):
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+             "298-manage-harness-settings", "299-manage-harness-settings-72",
              "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
@@ -2951,6 +3077,7 @@ def compass_scenes(scratch):
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
                                               "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+                                              "298-manage-harness-settings", "299-manage-harness-settings-72",
                                               "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
                                               "312-manage-harness-assign-team"}:
         approved_brief_scene(scratch, brief)
@@ -3021,10 +3148,10 @@ def approved_brief_scene(scratch, brief):
     # Manage harness with nothing pinned yet: Team says to tell the lead what to do once it's
     # open, and To assign that pinned to-dos show there to assign.
     manage = [*command("Harness: Manage project"), ["until", "Manage warehouse"], ["until", "HOW IT'S GOING"]]
-    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="150x44", expect="None pinned yet")
-    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "None pinned yet"]],
-          cwd=root, size="72x44", expect="None pinned yet")
+    shoot("270-manage-harness-nothing-pinned", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="150x44", expect="Nothing to give out yet")
+    shoot("271-manage-harness-nothing-pinned-72", [*manage, ["until", "Nothing to give out yet"]],
+          cwd=root, size="72x44", expect="Nothing to give out yet")
     # A to-do pinned to the approved revision, for Manage harness's To assign. Written as
     # `cellix todo add` writes it: the project isn't a repository for the CLI to find.
     with open(os.path.join(root, ".cellix", "todos.jsonl"), "a") as log:
@@ -3046,16 +3173,23 @@ def approved_brief_scene(scratch, brief):
     for scene, size in [("254-project-harness-management", "150x44"), ("255-project-harness-management-narrow", "100x40"),
                         ("264-manage-harness-72", "72x44")]:
         shoot(scene, manage, cwd=root, size=size, expect="Manage warehouse")
+    # Harness settings unfolded under Now, Team and how it's going: Pause, who leads, what
+    # roles open in, the agents it can use, replace or remove.
+    unfolded = [*manage, ["click", *ON("HARNESS SETTINGS")], ["until", "WHO LEADS"]]
+    for scene, size in [("298-manage-harness-settings", "150x44"), ("299-manage-harness-settings-72", "72x44")]:
+        shoot(scene, [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 6], ["until", "AGENTS IT CAN USE"],
+                      ["wait", 0.4]], cwd=root, size=size, expect="WHO LEADS")
     shoot("263-manage-harness-pause-ask",
-          [*manage, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
+          [*unfolded, ["click", *ON("Pause…")], ["until", "Pause warehouse?"],
            ["keys", "Waiting on the ledger export"], ["until", "ledger export"], ["wait", 0.4]],
           cwd=root, size="150x44", expect="Pause warehouse?")
     shoot("265-manage-harness-ask-72",
-          [*manage, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
+          [*unfolded, ["click", *ON("Move to Claude Code…")], ["until", "Move the lead from"],
            ["keys", "Codex is over its limit"], ["until", "over its limit"], ["wait", 0.4]],
           cwd=root, size="72x44", expect="Move the lead from")
-    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the Tester
-    # (the lead itself would start through the broker), then Assign… asks who takes the to-do.
+    # To assign's question: a stand-in Codex, the lead's agent, opened from Team as the
+    # Reviewer, a role of the person's own (the lead itself would start through the broker),
+    # then Give asks who takes the to-do.
     # The stand-in sleeps a while and ends, so no session stays for the scenes after.
     tools = f"{scratch}/assign-bin"
     os.makedirs(tools, exist_ok=True)
@@ -3064,10 +3198,17 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 20\n")
         os.chmod(f"{tools}/{program}", 0o755)
     shoot("269-manage-harness-assign-ask",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
            ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          expect="Give “Reconcile")
+    # Give's question with Team picked in place of Subagents: the line above it says what
+    # that changes. Taken before the to-do is given out, below.
+    shoot("312-manage-harness-assign-team",
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
+           ["click", *ON("Team")], ["wait", 0.6]],
           cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
           expect="Give “Reconcile")
     # Its button pressed: the to-do goes to the lead's stand-in, the question goes, and what it
@@ -3081,23 +3222,13 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexec sleep 60\n")
         os.chmod(f"{told}/{program}", 0o755)
     shoot("297-manage-harness-assigned",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
-           ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
+          [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer in Codex"],
+           ["click", *ON("Give to Codex")], ["until", "Give “Reconcile"],
+           ["click", *FOOT("Give")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
-    # Assign's question with Team picked in place of Subagents: the line above it says what
-    # that changes.
-    shoot("312-manage-harness-assign-team",
-          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
-           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
-           ["click", *ON("Team")], ["wait", 0.6]],
-          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
-          expect="Give “Reconcile")
     # An approved plan's steps given out to the roles at once. The Reviewer and the Tester open
-    # from Team, stand-ins that say they're idle as an agent's hooks would; a plan whose steps
+    # from Team, each by its Open in, stand-ins that say they're idle as an agent's hooks would; a plan whose steps
     # say which wait on which comes from `cellix plan`, and its bar says what approving does,
     # with the choice of subagents or a team. Approved, Manage harness says which tab holds
     # which step, and that 1 and 3 started together.
@@ -3116,9 +3247,8 @@ def approved_brief_scene(scratch, brief):
                 "2. Write the tests for the export. After step 1.\n"
                 "3. Review the README's usage section for the export. Independent of the others.\n"
                 "4. Review the whole change. Depends on 2 and 3.\n")
-    planned = [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
-               ["click", *ON("Reviewer")], ["click", *ON("Tester")], ["until", "Open 2 sessions"],
-               ["click", *ON("Open 2 sessions")], ["until", "Opened"], ["click", *FOOT("Close")],
+    planned = [*manage, ["click", *ON("Open in Codex")], ["until", "Opened Reviewer"],
+               ["click", *ON("Open in Codex")], ["until", "Opened Tester"], ["click", *FOOT("Close")],
                ["gone", "Manage warehouse"],
                # In the background, holding none of the step's pipes: it waits for the answer.
                ["run", f"cd '{root}'; '{os.path.abspath(binary)}' plan '{plan}' </dev/null >/dev/null 2>&1 &"],
@@ -3126,14 +3256,13 @@ def approved_brief_scene(scratch, brief):
     shoot("310-plan-steps-fan-out", [*planned, ["wait", 0.4]], cwd=root, size="150x44",
           env={"PATH": f"{idle}:{os.environ['PATH']}"}, expect="Approving starts steps 1 and 3")
     shoot("311-manage-harness-plan-steps",
-          [*planned, ["click", *ON("Approve")], ["gone", "Approving starts"],
+          [*planned, *command("Approve Plan"), ["gone", "Approving starts"],
            *command("Harness: Manage project"), ["until", "Manage warehouse"],
            ["until", "Step 1 · Tester tab"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{idle}:{os.environ['PATH']}"},
           expect="started together")
-    # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
-    # doesn't start, and Team says so under its button with what to do; the Tester, ticked
-    # beside it, isn't opened without it.
+    # Start the lead with a Codex that can't say how it's signed in: the lead doesn't start,
+    # and Now says so, with why, Retry and the other agent to start it in.
     failing = f"{scratch}/lead-fails-bin"
     os.makedirs(failing, exist_ok=True)
     for program in ("claude", "codex"):
@@ -3141,13 +3270,13 @@ def approved_brief_scene(scratch, brief):
             f.write("#!/bin/sh\nexit 1\n")
         os.chmod(f"{failing}/{program}", 0o755)
     shoot("296-manage-harness-lead-failed",
-          [*manage, ["click", *ON("Tester")], ["until", "Open 2 sessions"],
-           ["click", *ON("Open 2 sessions")], ["until", "The lead didn't start"], ["wait", 0.4]],
+          [*manage, ["click", *ON("Start the lead")], ["until", "failed to start"], ["until", "Retry"],
+           ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
-          expect="The lead didn't start")
+          expect="failed to start")
     # Replace or remove, at the page's end: the section, its question, and Remove's at 72 columns.
     # Asked only: confirming takes off the harness the scenes after these use.
-    ended = [*manage, ["wheel", *ON("HOW IT'S GOING"), 12], ["until", "Remove…"], ["wait", 0.4]]
+    ended = [*unfolded, ["wheel", *ON("HOW IT'S GOING"), 20], ["until", "Remove…"], ["wait", 0.4]]
     shoot("266-manage-harness-start-over", ended, cwd=root, size="150x44", expect="REPLACE OR REMOVE")
     shoot("267-manage-harness-start-over-ask",
           [*ended, ["click", *ON("Replace…")], ["until", "Replace warehouse's"],
@@ -3171,8 +3300,8 @@ def approved_brief_scene(scratch, brief):
     confirm(["approve"], "approve")
     for scene, size in [("252-compass-schedule-work", "155x46"), ("253-compass-schedule-narrow", "100x40")]:
         shoot(scene, [*brief, ["until", "Approved objective"], ["wheel", *ON("Project brief"), 20],
-                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Schedule selected"]],
-              cwd=root, size=size, expect="Schedule work")
+                      ["until", "Select all"], ["click", *ON("Select all")], ["until", "Add as to-dos"]],
+              cwd=root, size=size, expect="Give to")
 
 
 def agent_worktrees(scratch):
@@ -3746,6 +3875,8 @@ with tempfile.TemporaryDirectory() as made:
     agent_tabs(scratch)
     acp_scenes(scratch)
     stop_and_resume(scratch)
+    handoff_scenes(scratch)
+    moves_scenes(scratch)
     side_pane_left(scratch)
     agent_names(scratch)
     agent_in_terminal(scratch)
@@ -5077,6 +5208,15 @@ with tempfile.TemporaryDirectory() as made:
     shoot("161-todos-drawer", [*LIST_AGENTS, *command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
           size="100x30", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
+    # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
+    # and with a harness its lead and roles (to-do #58).
+    seed_todos()
+    shoot("160-todos-give", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                             ["until", "Give"], ["wait", 0.4]], CODE_FILE, cellix=True, expect="Give")
+    seed_todos()
+    shoot("160-todos-give-menu", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
+                                  ["until", "Give"], ["click", *ON("▾", 1, 0, -1)], ["until", "NEW"], ["wait", 0.4]],
+          CODE_FILE, cellix=True, expect="NEW")
     seed_todos()
     shoot("163-todos-light", [*command("Show To-dos"), ["wait", 0.5]], CODE_FILE, cellix=True,
           background="eff1f5")

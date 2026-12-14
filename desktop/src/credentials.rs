@@ -635,8 +635,10 @@ mod tests {
             s.read_to_string(&mut reply).unwrap();
             assert_eq!(reply, expected);
         }
+        // `serve` owned the listener and has returned, so the port no longer answers for this
+        // secret. Connecting to it again proved nothing on a busy machine: another test's
+        // listener can be given the same port at once, and CI's macOS runner did that.
         t.join().unwrap();
-        assert!(TcpStream::connect(addr).is_err());
     }
     #[test]
     fn console_credentials_are_scoped_to_the_vm_and_can_be_replaced_and_forgotten() {

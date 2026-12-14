@@ -1440,6 +1440,59 @@ pub fn codex_conversations(
     found.into_iter().map(|(_, id, path)| (id, path)).collect()
 }
 
+/// The conversations Claude Code keeps under `home` that a Claude Code tab in `folder`, running
+/// from `started` until `ended`, could have held, newest written first, by id and transcript:
+/// those in the project's own folder of transcripts (not a helper's, which are kept apart)
+/// written to after the tab started and begun before it stopped. For a tab whose word of its
+/// conversation never reached Cellix before its host went, so it can be resumed rather than
+/// started blank, as Codex's can (`codex_conversations`).
+pub fn claude_conversations(
+    home: &Path,
+    folder: &Path,
+    started: Option<std::time::SystemTime>,
+    ended: Option<std::time::SystemTime>,
+) -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    let mut folders = vec![project_folder(&folder.display().to_string())];
+    if let Ok(real) = dunce::canonicalize(folder) {
+        folders.push(project_folder(&real.display().to_string()));
+    }
+    folders.dedup();
+    for named in folders {
+        let entries = std::fs::read_dir(home.join("projects").join(named));
+        for entry in entries.into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
+            if id.starts_with("agent-") || id.is_empty() {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let Ok(written) = meta.modified() else {
+                continue;
+            };
+            if started.is_some_and(|started| written + CODEX_SLACK < started) {
+                continue;
+            }
+            if let (Some(ended), Ok(made)) = (ended, meta.created())
+                && made > ended + CODEX_SLACK
+            {
+                continue;
+            }
+            found.push((written, id.to_string(), path));
+        }
+    }
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
+    found.into_iter().map(|(_, id, path)| (id, path)).collect()
+}
+
 /// Claude Code's own folder: `CLAUDE_CONFIG_DIR`, or `.claude` in the home folder.
 pub fn claude_home() -> Option<PathBuf> {
     let var = |name: &str| {
@@ -2489,6 +2542,34 @@ pub mod tests {
         }
         let elsewhere = tempfile::tempdir().unwrap();
         assert!(codex_conversations(home.path(), elsewhere.path(), None, None).is_empty());
+    }
+
+    /// A Claude Code conversation in the project's own folder of transcripts, written while
+    /// the tab ran, is the tab's to resume; a helper's transcript and another project's aren't.
+    #[test]
+    fn a_claude_conversation_is_found_in_its_projects_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let cwd = dunce::canonicalize(project.path()).unwrap();
+        let folder = home
+            .path()
+            .join("projects")
+            .join(project_folder(&cwd.display().to_string()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("conv-1.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("agent-a1.jsonl"), "{}\n").unwrap();
+        let now = std::time::SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let found = claude_conversations(home.path(), project.path(), Some(now - hour), Some(now));
+        let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["conv-1"]);
+        let later = claude_conversations(home.path(), project.path(), Some(now + hour), None);
+        assert!(
+            later.is_empty(),
+            "written before the tab started: {later:?}"
+        );
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert!(claude_conversations(home.path(), elsewhere.path(), None, None).is_empty());
     }
 
     fn json_meta(id: &str, cwd: &Path) -> String {

@@ -133,6 +133,10 @@ impl Desktop {
     fn drop_tab(&mut self, i: usize) {
         self.split = None;
         let mut tab = self.tabs.remove(i);
+        // Stopped, its session is gone: no row may go on offering to join it.
+        if !self.closing.keep {
+            self.remote.forget_runtime(tab.client.identity());
+        }
         tab.client.disconnect();
         if let Some(mut shell) = tab.shell.take() {
             shell.disconnect();

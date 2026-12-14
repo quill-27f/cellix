@@ -40,9 +40,19 @@ a folder. The workspace takes its name from the folder. The terminal icon
 opens a shell directly. When you add a machine or choose its heading, Desktop
 checks for the matching Cellix version and installs it if needed. The list
 includes live sessions discovered on that host. Select one to attach.
-Refresh repeats the check. On a console-only Vitrine guest, Desktop waits for
-sign-in to check Cellix and show the guest's folders and running sessions.
-Background discovery and unattended reconnects require a command channel.
+A Cellix running in the machine's home folder is listed only once you choose
+home as a workspace. A folder reached through a link, such as `~/workplace`,
+is one workspace under the name you opened it by. Refresh repeats the check.
+On a console-only Vitrine guest, Desktop waits for sign-in to check Cellix and
+show the guest's folders and running sessions. Background discovery and
+unattended reconnects require a command channel.
+
+While a machine is being reached, or a workspace's connection is made or
+remade after the network or Desktop comes back, its row in the sidebar shows
+a spinner with **Connecting…** or **Reconnecting…**, and its pane says the
+same where the workspace will be. If the connection can't be made, the row
+says **Couldn't connect** with **Retry**; hover it for the reason, which the
+pane shows too.
 
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
 running on this Mac, or **Linux connector** for your own executable.

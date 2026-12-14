@@ -77,7 +77,10 @@ impl App {
         };
         if matches!(
             hit,
-            Hit::BriefTodo(_) | Hit::BriefAction(_, BriefAction::Discuss)
+            Hit::BriefTodo(_)
+                | Hit::BriefAction(_, BriefAction::Discuss)
+                | Hit::BriefGive(_)
+                | Hit::BriefGiveMenu(_)
         ) && self.workspace.root() != root
             && !dunce::canonicalize(self.workspace.root()).is_ok_and(|workspace| {
                 dunce::canonicalize(&root).is_ok_and(|project| workspace == project)
@@ -149,6 +152,21 @@ impl App {
                             }
                         }
                         Err(error) => self.say(format!("Couldn't open evidence: {error}")),
+                    }
+                }
+            }
+            // Give: the recommendation made a to-do and given to the default agent, or the
+            // ▾'s menu of everyone else, under the pointer.
+            Hit::BriefGive(ref id) | Hit::BriefGiveMenu(ref id) => {
+                if !items.iter().any(|rec| rec.id == *id) {
+                    return;
+                }
+                let giving = crate::give::Giving::Brief(root, id.clone());
+                match (matches!(hit, Hit::BriefGive(_)), self.give_default()) {
+                    (true, Some(default)) => self.give(giving, default.to),
+                    _ => {
+                        let (x, y) = self.view.pointer;
+                        self.show_give_menu((x as u16, y as u16 + 1), giving);
                     }
                 }
             }

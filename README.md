@@ -66,8 +66,21 @@ result and production, says when a newer paper moves the bar and whether the res
 a paper, and a literature scout suggests what to try next.
 
 A [project harness](GUIDE.md#a-harness-for-each-project) opens the roles you approved, lead
-first. Tell the lead what to do in its tab, or assign a to-do from Manage harness; the lead hands
-parts to the other roles and the reviewer checks its work.
+first. Tell the lead what to do in its tab, or give it a to-do; the lead hands parts to the
+other roles and the reviewer checks its work. **Manage harness** opens on what's happening now
+and the one press that comes next. An approved plan's independent steps start together on free
+roles, run as subagents reporting to the lead or as a team that talks among itself.
+
+One **Give** action hands out work wherever it waits: a to-do's row, its dialog, Manage harness
+or a Compass recommendation. One press gives it to your default agent; the arrow beside it picks
+an open tab, a new agent or a harness role.
+
+Tick **Each in its own worktree** under Start and every agent works on a branch of its own,
+merged back through Review once you've read it. Cellix names two agents that want the same port
+or write the same database before it shows as a strange failure. **Approve on…** sends an
+approved plan to another of your machines to carry out, and moving an agent between a terminal,
+Desktop or another machine keeps its conversation. Any agent that speaks the
+[Agent Client Protocol](GUIDE.md#any-agent-that-speaks-acp) runs in a tab Cellix draws.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
@@ -92,6 +105,9 @@ at once, or **Focus** to give the current workspace the whole window.
 ![Running the Orchard project in the workspace terminal](docs/images/desktop-shell.png)
 
 Use the right-click menu or keyboard shortcuts to copy and paste between your computer and a session.
+A screenshot or picture you copy on your Mac pastes into a workspace on an SSH machine too, kept in
+the project there. Desktop finds the agents your login shell has, on this Mac and over SSH, and a
+workspace says when it's connecting or reconnecting, or why it couldn't.
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
 On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
 A Vitrine machine signs in once: every workspace and terminal you open on it shares that console.

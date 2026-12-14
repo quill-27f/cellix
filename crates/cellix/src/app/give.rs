@@ -1,0 +1,426 @@
+//! Give, in the window (to-do #58): what a press on a split button's words gives a to-do to,
+//! what its ▾ offers, and the giving itself, in one place for every surface that hands out
+//! work: the To-dos list, the to-do dialog, Manage harness's To assign and a Compass Brief's
+//! recommendation. An agent's tab is sent the to-do as its prompt, a new agent starts with it
+//! as its first, and the harness gives it out through Manage harness, which asks first as To
+//! assign always has.
+
+use super::*;
+use crate::give::{GiveTo, Giving};
+use cellix_review::todos as store;
+
+/// What a split button's words say and give to with one press.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GiveDefault {
+    pub to: GiveTo,
+    pub label: String,
+    pub icon: Option<(Icon, Rgb)>,
+}
+
+impl App {
+    /// The agent Give gives to where no harness runs, by its program and name: the Default
+    /// agent where it's installed, else the kind of agent in the side pane, else the first
+    /// installed.
+    fn default_giver(&self) -> Option<(String, String)> {
+        // Agents only: a terminal takes no to-do.
+        let installed: Vec<&crate::agents::Offered> = (self.agents.installed_agents().iter())
+            .filter(|o| o.program != crate::agents::SHELL.1 && o.name != crate::agents::SHELL.0)
+            .collect();
+        let setting = self.settings.ask_agent.as_deref().filter(|s| *s != "auto");
+        let named = setting.and_then(|set| {
+            let program = crate::ask::Cli::from_setting(set).map(|cli| cli.program());
+            installed.iter().copied().find(|o| {
+                (o.custom && o.name == set) || (!o.custom && Some(o.program.as_str()) == program)
+            })
+        });
+        let pane = self
+            .dock
+            .agent_session()
+            .and_then(|session| installed.iter().copied().find(|o| o.name == session.name));
+        let first = installed.first().copied();
+        named
+            .or(pane)
+            .or(first)
+            .map(|o| (o.program.clone(), o.name.clone()))
+    }
+
+    /// Whether the approved harness's lead runs here, so Give goes through it by default.
+    pub(super) fn harness_lead_open(&self) -> bool {
+        let broker = self.dock.sessions.iter().any(|s| {
+            !s.exited
+                && s.called()
+                    .is_some_and(|name| name.starts_with("harness-lead-"))
+        });
+        let team = self.setup_page.as_ref().is_some_and(|page| {
+            page.manage.is_some() && page.team.iter().any(|role| role.lead && role.running)
+        });
+        broker || team
+    }
+
+    /// What one press of Give does where it isn't Manage harness's To assign: to the lead
+    /// with the harness running, else to the default agent, its free tab where one is open
+    /// and a new one where not. None where no agent is installed.
+    pub(crate) fn give_default(&self) -> Option<GiveDefault> {
+        if cfg!(unix) && self.harness_lead_open() {
+            return Some(GiveDefault {
+                to: GiveTo::Lead,
+                label: "Give to the lead".into(),
+                icon: Some((Icon::Harness, self.view.theme.text.fg)),
+            });
+        }
+        let (program, name) = self.default_giver()?;
+        let free = self.dock.sessions.iter().find(|s| {
+            s.agent() && !s.exited && s.name == name && super::setup_ui::tab_word(s) == "free"
+        });
+        let to = free.map_or_else(|| GiveTo::New(program.clone()), |s| GiveTo::Tab(s.serial()));
+        let like = (self.agents.installed_agents().iter())
+            .find(|o| o.program == program)
+            .map_or(program.clone(), |o| crate::agents::like_of(o).to_string());
+        Some(GiveDefault {
+            to,
+            label: format!("Give to {name}"),
+            icon: Some(crate::agents::mark(&like, &self.view.theme)),
+        })
+    }
+
+    /// Keeps what the To-dos list's and the Brief's Give say up to date with the agents and the
+    /// harness; true when it changed.
+    pub(super) fn refresh_give(&mut self) -> bool {
+        let label = self.give_default().map(|default| crate::todos::GiveLabel {
+            label: default.label,
+            icon: default.icon,
+        });
+        let brief = label.as_ref().map(|l| (l.label.clone(), l.icon));
+        let mut changed = false;
+        if self.todos.give != label {
+            self.todos.give = label;
+            changed = true;
+        }
+        if let Some(page) = &mut self.compass_page
+            && page.brief.give != brief
+        {
+            page.brief.give = brief;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The ▾'s menu: each agent's open tab, with whether it's free; a new one of each agent
+    /// installed; and, with a harness approved, its lead, which picks the role, and each role
+    /// of its own with whether its tab is free.
+    pub(super) fn give_items(&self, giving: &Giving) -> Vec<MenuItem> {
+        let theme = &self.view.theme;
+        let mut items = Vec::new();
+        let tabs: Vec<usize> = (0..self.dock.sessions.len())
+            .filter(|i| {
+                let s = &self.dock.sessions[*i];
+                s.agent() && !s.exited && !s.browser
+            })
+            .collect();
+        if !tabs.is_empty() {
+            items.push(MenuItem::heading("Open tabs"));
+        }
+        for index in tabs {
+            let session = &self.dock.sessions[index];
+            let icon = session.icon();
+            let colour = crate::dock::icon_colour(icon, theme);
+            let to = GiveTo::Tab(session.serial());
+            items.push(
+                MenuItem::new(
+                    self.dock.session_label(index),
+                    MenuAction::Give(giving.clone(), to),
+                )
+                .icon(icon, colour)
+                .note(super::setup_ui::tab_word(session)),
+            );
+        }
+        // Agents only: a terminal takes no to-do.
+        let installed: Vec<&crate::agents::Offered> = (self.agents.installed_agents().iter())
+            .filter(|o| o.program != crate::agents::SHELL.1 && o.name != crate::agents::SHELL.0)
+            .collect();
+        if !installed.is_empty() {
+            items.push(MenuItem::heading("New"));
+        }
+        for offered in installed.iter().copied() {
+            let (icon, colour) = crate::agents::mark(crate::agents::like_of(offered), theme);
+            let to = GiveTo::New(offered.program.clone());
+            items.push(
+                MenuItem::new(offered.name.clone(), MenuAction::Give(giving.clone(), to))
+                    .icon(icon, colour),
+            );
+        }
+        #[cfg(unix)]
+        if let Some(roles) = self.harness_roles() {
+            items.push(MenuItem::heading("Harness"));
+            items.push(
+                MenuItem::new("The lead", MenuAction::Give(giving.clone(), GiveTo::Lead))
+                    .icon(Icon::Harness, theme.text.fg)
+                    .note("picks the role"),
+            );
+            for (stem, name, program) in roles {
+                let word = self.role_tab(&stem, false).map_or("not open", |i| {
+                    super::setup_ui::tab_word(&self.dock.sessions[i])
+                });
+                let (icon, colour) = crate::agents::mark(program, theme);
+                items.push(
+                    MenuItem::new(name, MenuAction::Give(giving.clone(), GiveTo::Role(stem)))
+                        .icon(icon, colour)
+                        .note(word),
+                );
+            }
+        }
+        if items.is_empty() {
+            items.push(MenuItem::new("Set Up an Agent…", MenuAction::SetUpAgents));
+        }
+        items
+    }
+
+    /// The approved harness's roles that take work in sessions of their own, by their file's
+    /// name, their name and the agent they'd open in; None where no harness is approved.
+    #[cfg(unix)]
+    fn harness_roles(&self) -> Option<Vec<(String, String, &'static str)>> {
+        use crate::harness::workflow::Execution;
+        let root = self.workspace.root();
+        let history = crate::harness_revisions::History::read(root).ok()?;
+        let head = history.head()?.to_string();
+        let revision = history.revision(&head).ok()?;
+        let workflow = revision.proposal.strategy.workflow.as_ref();
+        let roles = workflow.map_or_else(Vec::new, |w| {
+            (w.roles.iter())
+                .filter(|r| r.execution == Execution::SeparateSession)
+                .map(|r| {
+                    let program = (r.preferred_providers.iter())
+                        .find_map(|p| crate::ask::Cli::from_setting(p).map(|c| c.program()))
+                        .unwrap_or("");
+                    (r.id.clone(), crate::roles::title(&r.id), program)
+                })
+                .collect()
+        });
+        Some(roles)
+    }
+
+    /// Opens the ▾'s menu under `at`, for `giving`.
+    pub(super) fn show_give_menu(&mut self, at: (u16, u16), giving: Giving) {
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        let items = self.give_items(&giving);
+        self.show_menu(at, items);
+    }
+
+    /// Gives `giving` to `to`, and says what came of it: in Manage harness's To assign when
+    /// it's there, else on the status bar. The one place every surface's Give comes to.
+    pub(crate) fn give(&mut self, giving: Giving, to: GiveTo) {
+        match self.give_now(giving, to) {
+            Ok(Some(said)) => {
+                self.say_given(said, false);
+            }
+            Ok(None) => {}
+            Err(why) => self.say_given(why, true),
+        }
+    }
+
+    /// What Give came to, where it was pressed: under To assign on Manage harness, else on
+    /// the status bar.
+    fn say_given(&mut self, said: String, problem: bool) {
+        let quiet = self.nothing_over();
+        match &mut self.setup_page {
+            Some(page) if page.manage.is_some() && quiet => {
+                page.work_note = Some((said, problem));
+            }
+            _ => self.say(said),
+        }
+    }
+
+    /// The giving, without the saying: a to-do from a recommendation first where that's what's
+    /// given, then to an agent's tab, a new agent, or the harness.
+    fn give_now(&mut self, giving: Giving, to: GiveTo) -> Result<Option<String>, String> {
+        let id = match giving {
+            Giving::Todo(id) => id,
+            Giving::Brief(project, rec) => match self.brief_todo(&project, &rec)? {
+                Some(id) => id,
+                // Compass makes it a to-do; it's given once it's there.
+                None => {
+                    let id = format!("brief-{rec}");
+                    self.pending_give = Some((id, to, std::time::Instant::now()));
+                    return Ok(None);
+                }
+            },
+        };
+        match to {
+            GiveTo::Lead => self.give_in_harness(&id, None).map(|()| None),
+            GiveTo::Role(stem) => self.give_in_harness(&id, Some(&stem)).map(|()| None),
+            GiveTo::Tab(_) | GiveTo::New(_) => self.give_to_agent(&id, to).map(Some),
+        }
+    }
+
+    /// Gives what was waiting for its recommendation to become a to-do, once it has; says so
+    /// where Compass didn't make it in time. True when something was given or said.
+    pub(super) fn poll_pending_give(&mut self) -> bool {
+        let Some((id, _, asked)) = &self.pending_give else {
+            return false;
+        };
+        let root = self.workspace.root().to_path_buf();
+        if store::list(&root).iter().any(|item| item.id == *id) {
+            if let Some((id, to, _)) = self.pending_give.take() {
+                self.give(Giving::Todo(id), to);
+            }
+            return true;
+        }
+        if asked.elapsed() > std::time::Duration::from_secs(30) {
+            self.pending_give = None;
+            self.say("Compass didn't make the recommendation a to-do; nothing was given");
+            return true;
+        }
+        false
+    }
+
+    /// The to-do a Compass recommendation becomes as it's given, `brief-<id>`, where it's
+    /// made already; else Compass is asked to make it, as Add as a to-do does, and None.
+    fn brief_todo(&mut self, project: &Path, rec: &str) -> Result<Option<String>, String> {
+        let same =
+            dunce::canonicalize(self.workspace.root()).ok() == dunce::canonicalize(project).ok();
+        if !same {
+            return Err(format!(
+                "Open {} as a workspace to give its work to an agent.",
+                project.display()
+            ));
+        }
+        let id = format!("brief-{rec}");
+        let root = self.workspace.root().to_path_buf();
+        if store::list(&root).iter().any(|item| item.id == id) {
+            return Ok(Some(id));
+        }
+        let recommendation = (self.compass.briefs.get(project))
+            .and_then(|brief| brief.recommendations.iter().find(|r| r.id == rec).cloned())
+            .ok_or("That recommendation changed. Refresh the Brief.")?;
+        self.compass
+            .apply_brief(
+                project.to_path_buf(),
+                vec![recommendation],
+                cellix_review::brief_actions::Action::Request,
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(None)
+    }
+
+    /// Gives a to-do through the approved harness: pinned to its revision where it isn't, then
+    /// asked about in Manage harness's foot, which opens on it, as To assign's press asks:
+    /// to the session the harness would pick, or to `role`'s tab.
+    fn give_in_harness(&mut self, id: &str, role: Option<&str>) -> Result<(), String> {
+        #[cfg(unix)]
+        {
+            let root = self.workspace.root().to_path_buf();
+            let summary = crate::harness_revisions::summary(&root)
+                .ok_or("This workspace has no approved harness to give it to.")?;
+            let history =
+                crate::harness_revisions::History::read(&root).map_err(|e| e.to_string())?;
+            let pinned = history
+                .pins
+                .get(id)
+                .is_some_and(|pin| pin.revision == summary.revision);
+            if !pinned {
+                crate::harness_revisions::pin(&root, id, &summary.revision)
+                    .map_err(|e| format!("Not given to the harness: {e}."))?;
+            }
+            self.view.overlay = Overlay::None;
+            let managing = self
+                .setup_page
+                .as_ref()
+                .is_some_and(|page| page.step == crate::setup_page::Step::Manage);
+            if managing {
+                if let (Some(page), Ok(read)) = (
+                    &mut self.setup_page,
+                    crate::harness_revisions::manage::read(&root),
+                ) {
+                    page.manage = Some(read);
+                }
+            } else {
+                self.open_manage_page();
+            }
+            self.give_out(id, role);
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (id, role);
+            Err("Giving work to a harness needs Unix, as the harness's broker does".into())
+        }
+    }
+
+    /// Gives a to-do to an agent's open tab, or a new agent, as its prompt: its number, title
+    /// and description. It's marked in progress with that agent as its owner.
+    fn give_to_agent(&mut self, id: &str, to: GiveTo) -> Result<String, String> {
+        let root = self.workspace.root().to_path_buf();
+        let item = store::list(&root)
+            .into_iter()
+            .find(|item| item.id == id)
+            .ok_or("That to-do was removed.")?;
+        let prompt = give_prompt(&item);
+        let owner = match to {
+            GiveTo::Tab(serial) => {
+                let index = (self.dock.sessions.iter())
+                    .position(|s| s.serial() == serial && !s.exited)
+                    .ok_or("That tab has closed.")?;
+                let name = self.dock.session_label(index);
+                match self.dock.sessions[index].called().map(str::to_string) {
+                    Some(called) => {
+                        let (reply, _heard) = std::sync::mpsc::channel();
+                        let asked = cellix_agent::team::Asked {
+                            from: cellix_agent::team::Caller::default(),
+                            call: cellix_agent::team::Call::Send {
+                                name: called,
+                                text: prompt,
+                                wait: false,
+                                force: false,
+                                // Long enough for the person to finish what they're typing.
+                                timeout: 600,
+                            },
+                        };
+                        self.agent_call(asked, reply);
+                    }
+                    None => self.dock.sessions[index].send_line(&prompt),
+                }
+                name
+            }
+            GiveTo::New(program) => {
+                let count = self.dock.sessions.len();
+                self.start_role(&program, &prompt);
+                if self.dock.sessions.len() == count {
+                    return Err(format!(
+                        "Couldn't start {}",
+                        crate::agents::display_name(&program)
+                    ));
+                }
+                self.dock.session_label(self.dock.sessions.len() - 1)
+            }
+            GiveTo::Lead | GiveTo::Role(_) => return Err("Not an agent's tab".into()),
+        };
+        store::own(&root, id, &owner)
+            .and_then(|()| store::set(&root, id, store::State::Doing))
+            .map_err(|e| format!("Gave it to {owner}, but couldn't mark it: {e}"))?;
+        self.todos.reload(&root);
+        Ok(format!(
+            "Gave {} to {owner}.",
+            crate::todos::number_label(item.number)
+        ))
+    }
+}
+
+/// What an agent is told as it's given a to-do: its number and title, what it's about, and
+/// how to say it's done.
+pub(crate) fn give_prompt(item: &store::Item) -> String {
+    let mut text = format!("To-do #{}: {}", item.number, item.text.trim());
+    let about = item.description.trim();
+    if !about.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(about);
+    }
+    text.push_str(&format!(
+        "\n\nWhen it's done, mark it with `cellix todo set {} done`.",
+        item.number
+    ));
+    text
+}

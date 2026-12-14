@@ -3865,6 +3865,210 @@ change. Picture: `target/tour-fix-welcome/14-agents.png`.
 
 Seven branches built in parallel from the 13 Dec to-dos (#15, #26, #35, #42, #46, #57 and the harness walk), merged one at a time with a verify of each merge, then four fixes from a UI review of the merged screens (welcome walkthrough, one needs-you set, Manage harness Retry, Review's list header) and the Compass git-once fix found by Desktop's suite inside verify. Verify now builds and tests Desktop. Unverified: the Desktop hand checks (keep running, drag), which need an unlocked screen; a real lead and reviewer taking typed work; a real scout, SSH run and SageMaker job; Claude Code's real AskUserQuestion and PreCompact payloads. Not done: #58 and #61 wait for a design in Claude Design.
 
+## 2026-12-14 · A workspace on an SSH machine is one row, whatever links reach its folder
+
+The person opened ~/workplace on a Linux cloud desktop over SSH and Desktop listed two
+workspaces, "hyurts" and "workplace"; closing one left the other saying "Original session
+ended". They were one session: ~/workplace is a link (as on cloud desktops, to
+/workplace/<user>), the CLI names a workspace by its folder with links resolved, and
+`--desktop-sessions` listed it as /workplace/hyurts, which Desktop compared as text with the
+tab's ~/workplace path and showed as a second, running workspace named "hyurts". Closing the
+tab with Stop ended the session the second row pointed to. Now a remote workspace is known by
+its folder with every link resolved, the same way everywhere:
+
+- The machine check (`sessions_command`) resolves on the machine, with `cd -P`/`pwd -P`, the
+  home folder and each folder Desktop has open or saved there, in frames after the list's start
+  (the CLI is unchanged). A running row whose folder one of those resolves to, or whose session
+  an open tab holds, is that workspace and isn't listed again; it shows once, by the name it was
+  opened by, and a saved one finds its session's identity through the link.
+- The remote folder picker names folders with links resolved (`pwd -P`), as the CLI does.
+- Opening a row whose session is already open under another name selects that tab.
+- Closing a workspace with Stop forgets its session from the machine's list, so no row offers
+  to join what ended.
+- Home becomes a workspace only when chosen (DESIGN): a Cellix running in the machine's home is
+  listed only through a workspace that names home ("~" or its path), and the machine page's
+  "N running workspaces" leaves it out.
+- Typing in Add workspace's folder field, opened from a machine's page, was taken by the page's
+  search field behind the dialog, which asked for focus every frame; now only when no dialog is
+  over it.
+
+Tests: `a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none`
+(ledger `desktop-workspace-through-a-link`): a connector machine where ~/workplace links to a
+folder named hyurts; Add workspace, type workplace, Open folder: one tab and, once the machine
+lists it, one row "workplace", no "hyurts"; opening the resolved folder selects the tab; closed
+with Keep Running it's one saved row with the session's identity; reopened and closed with Stop,
+no row offers the session. `creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen`
+(`desktop-one-workspace-home-when-chosen`): HOME through a link with a Cellix running in it;
+creating ~/workplace opens one tab and one row; a home bookmark is one row with the home
+Cellix's identity. Tests changed for the new requirement, not weakened:
+`machine_setup_installs_then_lists_sessions_without_launching_a_workspace` expects the home
+frame; `connector_lists_literal_directory_without_opening_a_terminal` expects the created folder
+with its link resolved; `connector_uses_matching_cli_and_preserves_literal_project_names` gives
+its connector a HOME and checks the resolved folders.
+
+Unverified: the person's own machine. A saved folder added after the machine was last checked
+is matched by its open tab's session until the next check. Local discovery (This Mac) still
+compares paths as text; nobody reported a duplicate there.
+
+## 2026-12-14 · Desktop's workspaces say when they're connecting, reconnecting or couldn't
+
+"When I reopen the machine and SSH is trying to connect, I only see that when I click the
+machine, but the workspaces are frozen." Only the machine's page said anything (its spinner
+while Desktop checked the machine); a workspace's row said "Reattaching workspace" or
+"Connection lost · retry in 3s" in amber with a still dot, and its pane kept the last
+connection's picture under a banner, so it looked frozen. Nothing waited on the UI thread:
+each connection is its own `ssh` (or connector) process, and the machine check runs on a
+thread; a test now holds a frame under two seconds while the connector takes thirty.
+
+- A workspace row says, beside a spinner in the quiet text colour: Connecting… (opening),
+  Reconnecting… (reattaching after Keep Running, or waiting to retry), Waiting for network…,
+  then its usual words; or "Couldn't connect" in amber (darker on light) with a Retry where the
+  row's trash or dot ends, and the reason in its tip. Saved rows under a machine being checked
+  say Connecting… too, and Couldn't connect with Retry (which checks the machine again) when the
+  check fails; their trash is back once it settles. `State::progress`, `State::couldnt_connect`
+  and `Recovery::retry_in`, `Recovery::remote` give the words; the state machine is unchanged.
+- A remote workspace whose connection has nothing back yet shows, where the workspace will be,
+  a spinner, the same words, where it's going ("Opening workplace on Lab.", "garden kept running
+  on Lab. Joining it again.", "Trying again in 3s.") and Details, with Try now while an automatic
+  retry waits. Once anything comes back (an SSH password prompt, a host key question) the
+  terminal shows it as before. One that couldn't connect and printed nothing shows Couldn't
+  connect, the reason, Retry (filled) and Details there; one that printed something keeps it
+  under the banner, whose Retry is now the filled primary, 18 px from its words and Details.
+- Quick search's open workspaces use the same words.
+
+The ui-expert's review of the first pictures found the amber spinner reading as trouble (and
+under 3:1 on light) while a failure was grey, Retry ending in two places, and failure switching
+to a banner over an empty terminal; all three are fixed. Left from it: put the machine's own
+state on its heading, so rows whose only problem is the machine could say so without a Retry
+each; a Cancel while connecting (Details has Disconnect); saved rows say Connecting… while the
+machine is checked, as asked, where the review suggested Checking…; a reason from SSH itself
+rather than "Check connection and authentication" when the connection printed nothing.
+
+Tests: `a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing`
+(ledger `desktop-connecting-rows`), `a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row`
+(`desktop-couldnt-connect`), and `a_connection_says_connecting_reconnecting_or_why_it_couldnt_in_plain_words`.
+Scenes: `harness/x scenes connecting reconnecting connect-failed`, added to its default list.
+Unverified: a real SSH machine waking from sleep. Until OpenSSH's keepalives give up (about
+45 s at the default 15 s) a dropped link still reads Connected with the last picture; only then
+does it show Reconnecting…. Desktop doesn't watch the network (`Recovery::network` has no caller).
+## 2026-12-14 · Manage harness opens on Now, its settings folded below (#61)
+
+Manage harness had today's work (Team, To assign) among Pause, Move lead, the agent
+switches and Replace/Remove, every button alike. Built from the approved board
+(`ManageNow`, option A): under the title a **Now** card says who leads, with its
+agent's mark, what its tab is doing and **Go to its tab**; **Doing**, the first piece of
+work out and for how long (`manage::read` now gives `doing`, from the binding's
+scheduled time); **Next**, the next to-do To assign would give, and whether it's ready,
+after another or waiting for the lead; and one filled button for the next press with
+what it does beside it: **Start the lead** while the lead isn't open, **Retry** with the
+cause in plain words and a quiet **Start in …** after a failed start (it asks the
+move in the foot, its reason filled in, and starts the lead once confirmed), **Give #n to
+…** when the next to-do is ready and its taker is open and free (it asks in the foot as
+To assign's press does), **Resume…** while paused, none when nothing waits on the
+person. **Team** is one row a role: its agent and what its tab is doing; a role of the
+harness's own "opens once the lead starts", one of the person's own has **Open in …**.
+**How it's going** is one line. **Harness settings** folds the rest (Work, Who leads,
+Roles open in, Agents it can use, Replace or remove), unchanged in behaviour. The
+checkboxes and Open N sessions went: Start the lead starts the lead and then the
+harness's roles, as Open did with them ticked. 0.36.0's behaviour is kept: the state
+comes from the sessions, Retry restarts the lead, To assign gives out in order and
+refuses blocked work, and what a press came to is said where it was pressed.
+
+The ui-expert's review of the renders: the card's air (its words a quarter row under its
+top, its fill as strong as the board's), its values on the page's label column, the lead
+row saying "not started" whenever the lead's tab isn't open (work given through another
+tab said "working" beside Start the lead), Now's button quiet while the foot asks
+something, and the settings' summary kept when they unfold. Left from the review: wrapped
+lines in the card are a row apart, not the board's 20 px line; results still show under
+Team and To assign, where they were pressed, as 0.36.0 decided; the settings' sections
+keep their own headings; the selected segment of Roles open in uses the accent fill, as
+segments do across the app; the header tag still stands at the row's right. Air: the
+tag's words and the TT of HARNESS SETTINGS were accepted (the chip is the kit's 16 px tag;
+two crossbars read as a line). Where the board doesn't map one-to-one: buttons carry no icons (the page's buttons have
+none); the board's "opens when the lead asks" reads "opens once the lead starts", which is
+what happens; the roles' agent picks, which sat beside each Team row, moved into Harness
+settings as **Roles open in**; paused, Now's button is Resume…, which the board doesn't
+show. Tests: `manage_harness_says_what_goes_on_now_and_the_one_press_next` (new, ledger
+`manage-harness-now`). Changed for the new layout, not weakened, each still proving its
+behaviour: `manage_harness_opens_the_ticked_roles_with_one_press` (a role of the person's
+opened by its own Open in, in the agent picked under Harness settings; the lead by Start
+the lead), `a_lead_that_does_not_start_leaves_the_other_roles_unopened` (Start the lead,
+then the cause in Now, Retry filled beside a quiet Start in Codex instead), and the Manage
+tests that press Pause, Move to, Replace or Remove now unfold Harness settings first; the
+To assign tests look for their rows under TO ASSIGN, since Now's Next names the same
+to-do. The PTY tests open a role by Open in Claude Code and wait for Now's Doing.
+Unverified: Doing's time on a real long-running assignment; a real lead's tab word
+("working") from its hooks.
+
+## 2026-12-14 · One Give action for handing out work (#58)
+
+Six names handed out work (Add a To-do, Request work, Schedule work, pin, Assign…, Open N
+sessions), and a to-do couldn't be given to an agent at all outside a harness. Built from the
+approved board (`GiveSplit`, option A; `GiveMenu` was turned down): one split button, **Give to
+<who>** and a **▾**, wherever work is handed out. One press gives it to the default: with the
+harness's lead running, the lead; otherwise the Default agent (else the agent in the side
+pane, else the first installed), to its open tab where one is free and to a new one where
+not. The ▾'s menu lists OPEN TABS (each agent tab, free, working or needs you), NEW (each
+agent installed) and, with a harness approved, HARNESS (the lead, which picks the role, and
+each role of its own with whether its tab is free). It stands on the To-dos list's row under
+the pointer (a to-do with nothing under it, still to do), in the to-do dialog's foot, as the
+one filled button beside a quiet Save, with a new **Owner** field (you or an agent's open tab,
+kept on Save, the agent's name once given; `cellix todo owner N NAME`, a new `owner` line in
+the to-do log that an older Cellix skips), on Manage harness's To assign rows in place of
+Assign… (one press as Assign gave it, the first ready filled unless Now has its own button;
+the foot's button now says Give), and as a Compass recommendation's one main action (More
+holds Add as a to-do, Not now, Not useful and Discuss; the bar's Request/Schedule selected
+read Add as to-dos). Giving to a tab sends it the to-do's number, title and description,
+then how to mark it done, as the person's own message through the team (as Assign tells
+the lead); to a new agent, the same as its first prompt; either way the to-do is marked in
+progress with that tab as its owner and the status bar says so. Giving to the harness pins
+it to the approved revision where it isn't (the person never sees the word) and asks in
+Manage harness's foot, as To assign always has, so 0.36.0's rules hold (in order, refusing
+blocked work, what came of it said under To assign). The giving is one function,
+`App::give` in `app/give.rs`, for the harness fan-out branch to extend; harness internals
+are untouched but for `manage::read`'s `doing`. 'Pin' is gone from the interface: To assign's
+empty line says to give the lead a to-do from To-dos. Old harness files with pins are read
+as before; `cellix harness pin` stays for agents.
+
+Where the board doesn't map one-to-one: on the To-dos list the row keeps its + and × after
+Give, and in a narrow sidebar Give says "Give" alone; the Owner field has no person mark
+(the app has no such icon); the dialog's Give says "Give" alone where its foot is narrow.
+Tests: `a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row`,
+`the_to_do_dialog_has_an_owner_and_gives_from_its_foot`,
+`to_assigns_give_offers_the_harness_and_anyone_else`,
+`a_recommendation_is_given_to_an_agent_from_its_one_button`,
+`an_owner_set_later_is_kept_through_a_replay`. Changed for the new words, not weakened: the
+To assign tests press Give where they pressed Assign…, and the foot's Give where it was
+Assign; the Brief tests look for Give and Add as to-dos; the PTY tests click Give.
+The ui-expert's review of the renders: the split is one chip with square inner corners and
+a line of the ground between its parts, as the board's; the mark on a filled Give takes the
+words' ink (an agent's colour on the fill was hard to see); the sidebar's Give no longer
+paints a slab of the wash's colour over the row's cells; the sidebar's and a narrow
+dialog's Give says "Give" with the agent's mark; To assign's Give names a tab of the lead's
+agent ("Give to Codex") while the lead's own tab isn't open, since that's who the question
+after names; To assign's Give stays quiet while the foot asks. Left from the review: More on a
+recommendation is still a quiet chip beside Give, not the board's ghost at the row's end;
+the expanded row's buttons stand a column apart, as the Brief's always have; the Owner box has
+no person mark (the app has no such icon); the row's + is the list's own. A recommendation
+not yet a to-do is given once Compass has made it one, as Add as a to-do makes it.
+Unverified: a real Claude Code or Codex taking a given to-do from its prompt; Give on a
+recommendation of a project that isn't the open workspace says to open it as one.
+## 2026-12-14 · Plan here, run on another machine (to-do #32)
+
+- Where a plan waits, **Approve on…** stands between Send back and Approve and lists the person's machines (Cellix Desktop's SSH machines with a saved account, and `~/.ssh/config`'s hosts) over the bar. A pick sends the plan, as approving would leave it, to that machine over SSH in batch mode: Cellix there (`cellix handoff receive`, found on its PATH or where installs put it) checks the folder (`~/…` mapped to its home), the branch and the agent, writes the plan into `.cellix/plans`, takes a checkpoint and starts the agent under a host of its own in that folder, as a side pane would. Only then is the plan answered here: approved in the task log, and the agent here told not to do it (`Decision::Elsewhere`, `elsewhere` on the socket, logged as approved, answered as `send-back`). Refused, it still waits and the bar says why in plain words.
+- The agent there has a tab here, "build-box · Claude Code", running `ssh -tt … cellix attach <socket>` (a raw viewer of the host there) in a loop that tries again after a dropped connection. Stop and Quit or a restart here stops only the viewer: Cellix opened again shows "Not connected to build-box" with Reconnect. Right-click: Review Changes from build-box (the far Cellix commits the folder with the start checkpoint as parent, git fetches it over the same SSH, Review opens it as a commit, read only) and Move to This Machine (to-do #33's).
+- `cellix plan send <machine> [--agent claude|codex|gemini] [file]` does it from a terminal for the plan approved last, and opens the tab in a running Cellix or prints the `ssh -t … cellix attach` line.
+- Tests: `a_plan_runs_on_another_machine_from_where_it_was_approved` and `plan_send_runs_the_approved_plan_there_or_says_why_not` (PTY and CLI, the real binary on both sides, the other machine a stand-in `ssh` running under a home of its own), `run_on_lists_the_machines_over_the_plans_bar`, and `handoff::tests`. Tour scenes 300–304.
+- Unverified: a real SSH hop to another computer (the OrbStack Linux machine wasn't used: the stand-in exercises everything but SSH itself); a remote whose login shell is fish; Desktop password logins (refused by design: batch mode only); Vitrine consoles (not offered).
+
+## 2026-12-14 · Moving an agent keeps its conversation (to-do #33)
+
+- Claude Code's own word of its conversation (`~/.claude/sessions/<pid>.json`, read to name its tab) is now kept beside its host as the hooks' word is, so a Claude Code without Cellix's plugin comes back with Resume after Stop and Quit, a restart, or in another window: Ghostty's Cellix to Desktop's and back. Where its host went before that was read, its latest conversation in the project's folder of transcripts is matched, as Codex's already was (`transcript::claude_conversations`, `find_conversations`).
+- Gemini CLI resumes: `gemini --resume <id>`, the id its hooks give.
+- Where nothing can bring a conversation back, the stopped card says why ("Cellix never learned which conversation Gemini CLI held, so Start Again begins a new one. To resume it next time, run cellix setup gemini in a terminal."); Move to Machine is greyed for such an agent. `a_stopped_terminal_starts_again_or_closes` used Gemini CLI with its session as the agent that can't be resumed; it resumes now, so the test uses one whose session nothing said, and checks the new words.
+- Move to Machine on an agent's tab (built with #32's crossing) asks the machine first, stops the agent here kept to resume should the move fail, carries its transcript (and Claude Code's folder beside it) to where that agent keeps conversations there, with the project's folder renamed for the one there, and starts it there resumed; Move to This Machine brings it back the same way.
+- Tests: `claude_codes_conversation_is_kept_from_terminal_to_desktop_and_back`, `gemini_resumes_where_its_hooks_said_and_says_why_where_they_didnt`, `an_agent_moves_to_another_machine_and_back_with_its_conversation` (PTY, stand-in agents keeping their conversations where the real ones do), `a_claude_conversation_is_found_in_its_projects_folder`. Tour scenes 305–306.
+- Unverified: the real CLIs resuming a moved transcript (Claude Code 2.1.332 and Codex 0.177 are here, but resuming costs a real session; Gemini CLI isn't installed, and where it keeps chats, `~/.gemini/tmp/<hash>/chats`, is from its documentation); Codex resuming a rollout whose cwd was rewritten; a real SSH hop (to the OrbStack machine it got as far as "Cellix isn't installed on cellix-systemd@orb", which no Linux build of this branch could fix without building one).
 ## 2026-12-14 · Setup and New Workspace say what a choice does (to-do #71, rest)
 
 Project setup's Team and Review steps put one dim line under each lead choice and each workflow ("Recommended: starts whichever agent is signed in.", "Lead + reviewer: starts a second agent to check the lead."), the Review adds one line under ROLES for the agents' choices. New Workspace's offer shows the whole path it will make and has two ticks, "Start a git repository" and "Set up a project harness" (Enter or a click ticks; the ticks stay as the name changes), in place of the old three rows. Tests: `a_new_project_is_set_up_on_the_page_saved_and_approved`, `the_folder_finder_creates_a_folder_a_typed_path_names` (changed for the ticks), the pty harness test. The ui-expert's open points, not done: the tick glyph is small (a drawn box would read better), captions list every option rather than the picked one, roles rows' columns don't line up. Air findings in the tour are the existing stage line and tags. Unverified: light theme.
@@ -4032,3 +4236,63 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 
 - The first redraw after opening code changed one paint item (246 bytes). A steady grid sends nothing, tested on both links. The picture went once. A typed letter still misses the 1 KB remote target, with 13–33 changed cell runs and 14–37 replacement paint items.
 - Unmeasured are direct placement, live SSH latency, terminal-browser and LaTeX. Next is B2, starting with the workspace server core.
+## 2026-12-14 · Fan-out's plan and Run as fitted to Now and Give
+
+Merging release/0.37.0 (harness-fanout, acp, setup-words, parallel agents) into the Now and
+Give branch: an approved plan's steps out with the roles, which fan-out showed as a **Plan**
+row under Work's State, now stand in Now's card under **Doing**, a step a row with which tab
+holds it, then quietly what started together and how the roles work; State (under Harness
+settings) and the header's tag still say "Working on steps 1 and 3". Its **Run as**
+(subagents or a team) stays in the question Give asks in the foot, beside its buttons, the
+question saying what the choice changes, as fan-out built it. Fan-out's tests open the
+reviewer and the tester by their own Open in, after the lead from its role (Team's ticks and
+Open 2 sessions went with #61), look for the steps in Now, and press Give where they pressed
+Assign…; its scenes 310 to 312 do the same. Unverified: a real plan's steps beside to-dos
+given out, which Doing then lists one after the other.
+
+## 2026-12-14 · remote-handoff merged with release/0.37.0's fan-out
+
+- One plan bar: the Run as row (subagents or a team, #24/#25) above, and Send back · Approve on… · Approve on the button row. `click_plan_bar(x, y)` takes the Run as choice first, then the button row, and does nothing while a plan is on its way to another machine.
+- How they combine: a plan sent to another machine runs there whole, by the agent started there, so fan-out to the harness's roles here doesn't apply. `Decision::Elsewhere` isn't `approved()` (that would fan it out), and `edited()` gives nothing for it; the window keeps it as approved from its own text (`finish_plan_as`, `keep_plan(path, Option<&str>)`).
+- From ui-expert's look at the merged bar: Run on… is now **Approve on…**, so both ways of approving share the verb and nothing beside the Subagents | Team choice says "Run". Left for the fan-out's owners, from the same review: its sentence stands half a row off the bar's grid (lifted on purpose to group with its choice), and the chosen segment is filled as Approve is, so the bar shows two accent fills. Scene 311 takes Approve from the palette now, since "Approve on…" stands left of Approve on the same row. Scenes 311 and 312 have air findings on Manage harness's "Working" and "Not started" that aren't in the baseline and aren't this merge's.
+## 2026-12-14 · Merging desktop-ssh-workspaces with release/0.37.0: two Desktop tests
+
+- `finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup` waited for "Getting Started". The release's welcome now lists the agents it finds under the walkthrough's first step (the PATH work finds the test's ~/.local/bin fixtures), which pushes the walkthrough's foot, "Read the Getting Started guide", below the test's 32-row terminal. It now waits for Start's own "Start an Agent" row, which an empty window always shows. This branch touches neither the CLI nor that page; it isn't a timing change.
+- `global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor` failed in the lead's merged run with "Compass is unavailable" and passed in three runs here, alone and in the whole suite. Desktop sent the show-Compass key once and only waited; the editor drops it while it isn't ready (an open dialog, a busy moment under load), and Desktop never asked again. Hiding was already repeated until acknowledged; showing now is too, every 300 ms while Desktop's Compass page waits, and stops once shown or left. Test: `compass_asks_again_until_the_editor_shows_it` (ledger `desktop-compass-asks-again`): a stand-in editor that lets the first show go by.
+- Unverified: which moment the editor wasn't ready in the lead's run; that run isn't reproduced here.
+
+## 2026-12-14 · Polish from the 0.37.0 reviews
+
+- The plan bar's chosen segment (Subagents or Team) is the selection's quiet band, not the accent (`draw_segments_quiet`, also used by Manage harness's Run as), so Approve is the bar's one primary fill. Its sentence stands on the bar's own rows (no half-row lift); the choice and its line under it are lowered a quarter row. Manage harness's Give question lowers its controls half a row, so they have half a row clear of the sentence and of the sheet's edge.
+- Manage harness's state tag ("Working", "Not started", "Lead failed") has 10 px of air either side of its words wherever columns are narrow, and a taller chip, so the words keep 8 px from its edge. The eight baseline findings for it are gone from `harness/air-baseline.json`.
+- A Compass recommendation's More (Less) is a ghost "⋯ More" at the right of the Give row, as the approved board has it; Give is the row's one filled button.
+- An agent's row says where it meets another agent in the warning colour (`Row::warn`), as the attention lines do.
+- Unverified: scenes 236, 237 (the tour timed out before them), and other pages that use the tag chip (Review's role tags), which are slightly taller.
+
+## 2026-12-14 · Cellix 0.37.0
+
+- Released with to-dos #57 (Give to everywhere, Manage harness's Now, Setup's choices explained), #21 (a worktree per agent merged back through Review, collisions named, plan steps fanned out, subagents or a team), #30 (Approve on… another machine, conversations kept through every move, ACP agents), and the person's Desktop reports: agents found through the login shell's PATH locally and over SSH, pictures pasted into SSH workspaces, Ctrl+J a new line again, one workspace through a link, connecting states, and Compass's show asked again until it opens. Also: PTY tests run with a home of their own, a bar message is cut at a word, and four load-only flakes steadied.
+- Integrated on `release/0.37.0` by `merge --no-ff` of each agent branch, one verify per conflicted merge; two branches (remote-handoff, desktop-ssh-workspaces) were merged with the release by their own agents where the conflicts were real code.
+- Unverified by hand: real Claude Code/Codex in a worktree, a real ACP agent, a real SSH machine for Approve on… and Move to Machine, Desktop on the person's other Mac. The hand checks were skipped for this release at the person's word.
+- Left from the last ui-expert pass: card padding and the Run as hint's contrast on the plan bar, the Now card's error text contrast, the Give focus ring past the content edge, the clash rows' age column. Next: #77 (Cellix as a server) and #81 (Desktop's native surfaces), handed to Codex for 0.38.0.
+
+## 2026-12-14 · 0.37.0's CI: Desktop's own ledger entries, and the Windows CLI
+
+- CI failed on the release commit twice over. Its Linux check proves each passing feature from the workspace's test log, and six entries name tests in the `desktop` crate (`desktop-one-workspace-home-when-chosen`, `-workspace-through-a-link`, `-connecting-rows`, `-couldnt-connect`, `-local-login-shell-path`, `-compass-asks-again`), which only the `desktop` job runs. Those entries now say `"where": "desktop"`: the check job skips them and the `desktop` job on Linux proves them from its own log, as verify does here from its combined one. And the Windows CLI didn't build: `handoff::start_here` read `Held::socket`, which only Unix's host has; without Unix `Held` has no values, so that branch is now `match held {}`.
+- Unverified here: the Windows build itself (cross-compiling zstd-sys needs MSVC); CI checks it.
+## 2026-12-14 · Accept and Reject over a formula
+
+- A press on a suggestion's Accept or Reject drawn over a typeset formula (or any picture) did nothing: the pointer on a figure's row raised the picture's own Comment button, which replaced the suggestion's buttons in both the drawing and the press (`picture_comment` is checked before them). The rule now is that what is drawn on top takes the press: `picture_comment` gives way when the pointer is on a suggestion's buttons.
+- Test: `accept_and_reject_drawn_over_a_formula_take_the_press` (ledger `change-chips-over-formula`) for a display formula under the suggestion, an inline formula, and a deletion after a display formula, with Accept and Reject each; `a_press_on_a_formula_away_from_the_buttons_still_opens_it` for the unchanged press on the formula.
+- Unverified: a tour scene (none shows suggestions on a page with a formula); the real terminal.
+
+## 2026-12-14 · 0.37.0's CI on macOS: New Workspace's path note, and a port the askpass test reused
+
+- macOS CI failed in `the_folder_finder_creates_a_folder_a_typed_path_names`: its temporary folder is long, and New Workspace's note "Makes <path>" was cut from the left as a whole, so "Makes" went first. A note that names a path after its words now keeps the words and cuts only the path; the test accepts the whole path or a left-cut one, as long as "Makes" stays.
+- Desktop's `askpass_ignores_wrong_token_then_redeems_only_once` failed there on its last line, which connected to the closed listener's port expecting a refusal: another test's listener had been given that port. `serve` owns the listener and its thread has returned (`t.join()`), which is what proves the secret is redeemed once; the connect is gone, with a comment saying why.
+
+## 2026-12-14 · Merge the 0.37.0 release into the server branch
+
+- Integrated `main` at `8445daa3`. The new Give, handoff, plan and to-do controls use the active window's view. A pending assignment stays with the workspace. The wire crate now follows the released workspace version.
+- Preserved every release ledger entry, including six Desktop entries, and appended the 16 server and view entries. Kept the New Workspace path note and the PTY suite's per-test home directories.
+- Live multi-client rendering still awaits B2 and C. Next is the workspace server core.

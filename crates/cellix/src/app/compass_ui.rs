@@ -410,6 +410,8 @@ impl App {
             | CompassHit::BriefRequestSelected
             | CompassHit::BriefIgnoreSelected
             | CompassHit::BriefShowAll
+            | CompassHit::BriefGive(_)
+            | CompassHit::BriefGiveMenu(_)
             | CompassHit::BriefExpand(_) => self.brief_hit(hit),
             CompassHit::BriefSummarySettings => self.menu_action(MenuAction::SetUpAgents),
             CompassHit::BriefQuestion => {

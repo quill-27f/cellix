@@ -136,6 +136,10 @@ pub enum Hit {
     BriefEvidence(String),
     BriefTodo(String),
     BriefAction(String, BriefAction),
+    /// A recommendation's Give: its words give it to the default agent, its ▾ opens the menu
+    /// of everyone else.
+    BriefGive(String),
+    BriefGiveMenu(String),
     /// Settings at Integrations, where Compass summaries says how often the summary may
     /// update itself.
     BriefSummarySettings,
@@ -216,6 +220,9 @@ pub struct BriefPage {
     /// Ask Compass: the question being written, and whether keys go to it.
     pub question: crate::field::TextBox,
     pub typing: bool,
+    /// What a recommendation's Give says, and the mark of who it gives to: set by the app,
+    /// which knows the agents.
+    pub give: Option<(String, Option<(Icon, Rgb)>)>,
 }
 
 /// What the Runs view has picked: the run charted (its place among the table's rows), the
@@ -710,6 +717,57 @@ impl Pen<'_> {
             grid.button(x, y, &cells, label, fill, style);
         }
         x + width
+    }
+
+    /// Give's split button from column `x` on row `r`: its words give to the default, its ▾
+    /// opens the menu of everyone else. Gives the column after it.
+    fn give_split(
+        &mut self,
+        (x, r): (u16, u16),
+        (label, icon): (&str, Option<(Icon, Rgb)>),
+        primary: bool,
+        (main, arrow): (Hit, Hit),
+    ) -> u16 {
+        let (main_w, arrow_w) = crate::give::widths(label, icon.is_some(), self.measure);
+        let on_main = self.spot((x, r), (main_w, 1), main);
+        let on_arrow = self.spot((x + main_w, r), (arrow_w, 1), arrow);
+        let (theme, measure, ground) = (self.theme, self.measure, self.ground);
+        if let (Some(y), Some(grid)) = (self.y(r), self.grid.as_deref_mut()) {
+            crate::give::draw(
+                grid,
+                (x, y),
+                &crate::give::Look {
+                    label,
+                    icon,
+                    primary,
+                    ground,
+                    large: false,
+                },
+                (on_main, on_arrow),
+                (theme, measure),
+            );
+        }
+        x + main_w + arrow_w
+    }
+
+    /// A ghost button whose right edge is at `right`: no fill, the quiet words, and under the
+    /// pointer a wash and the page's words. Gives the column it starts at.
+    fn ghost_right(&mut self, (right, r): (u16, u16), label: &str, hit: Hit) -> u16 {
+        let width = self.button_width(label);
+        let x = right.saturating_sub(width);
+        let on = self.spot((x, r), (width, 1), hit);
+        let (theme, ground) = (self.theme, self.ground);
+        if on {
+            let wash = theme.quiet_button(ground);
+            self.band((x, r), (width, 1), wash);
+        }
+        let fg = if on {
+            theme.text.fg
+        } else {
+            theme.secondary_words()
+        };
+        self.words_right((right.saturating_sub(1), r), label, (fg, NOTE));
+        x
     }
 
     /// How wide a button is.

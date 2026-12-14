@@ -66,7 +66,6 @@ fn recommendation(
 ) -> u16 {
     let text = pen.theme.text.fg;
     let quiet = pen.theme.secondary_words();
-    let approved = cfg!(unix) && matches!(project.harness, Some(HarnessReport::Approved { .. }));
     let state = project.brief_states.get(&rec.id);
     let expanded = page.brief.expanded.as_ref() == Some(&rec.id);
     let action = |op| Hit::BriefAction(rec.id.clone(), op);
@@ -96,37 +95,65 @@ fn recommendation(
     r += pen.para((x, r), &rec.title, (text, 105), right);
     r += pen.para((x, r), &rec.reason, (text, NOTE), right);
     let mut actions = Vec::new();
+    // Its one main action is Give, to the default agent or the harness's lead, with its ▾ for
+    // anyone else (to-do #58): Request work and Schedule work went, and More holds Add as a
+    // to-do. One waiting to be given out in the harness keeps Give too.
+    let givable =
+        !page.brief.preview && (state.is_none() || state == Some(&State::AwaitingApproval));
+    let mut from = x;
+    if givable {
+        let (label, icon) = page
+            .brief
+            .give
+            .clone()
+            .unwrap_or_else(|| ("Give to…".to_string(), None));
+        // Picked, the bar above holds the main action for all of them, so the row's own is
+        // quiet.
+        from = pen.give_split(
+            (x, r),
+            (&label, icon),
+            !picked,
+            (
+                Hit::BriefGive(rec.id.clone()),
+                Hit::BriefGiveMenu(rec.id.clone()),
+            ),
+        ) + 2;
+    }
     if !page.brief.preview {
-        if state.is_none() {
-            // Picked, the bar above holds the main action for all of them, so the row's
-            // own is quiet.
-            actions.push(if approved {
-                ("Schedule work", action(BriefAction::Schedule), !picked)
-            } else {
-                ("Request work", action(BriefAction::Request), !picked)
-            });
+        if givable {
+            if state.is_some() {
+                actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), false));
+            }
         } else if matches!(state, Some(State::Ignored | State::Deferred)) {
             actions.push(("Restore", action(BriefAction::Restore), true));
         } else if state != Some(&State::Blocked) {
-            let schedule = approved && state == Some(&State::AwaitingApproval);
-            if schedule {
-                actions.push(("Schedule work", action(BriefAction::Schedule), true));
-            }
-            actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), !schedule));
+            actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), true));
         }
     }
-    actions.push((
-        if expanded { "Less" } else { "More" },
+    // More stands at the row's right as a ghost button, as the approved board has it, so
+    // Give is the one filled button of the row.
+    let ghost = pen.ghost_right(
+        (right, r),
+        if expanded {
+            "\u{22ef} Less"
+        } else {
+            "\u{22ef} More"
+        },
         Hit::BriefExpand(rec.id.clone()),
-        false,
-    ));
-    r = controls(pen, page, (x, r, right), actions);
+    );
+    r = controls(
+        pen,
+        page,
+        (from, r, ghost.saturating_sub(1).max(from)),
+        actions,
+    );
     let details_start = r;
     if expanded {
         // The rest of what can be done with it, each saying what it does.
         if !page.brief.preview {
             let mut more = Vec::new();
             if state.is_none() {
+                more.push(("Add as a to-do", action(BriefAction::Request), false));
                 more.push(("Not now", action(BriefAction::Defer), false));
                 more.push(("Not useful", action(BriefAction::Ignore), false));
             }
@@ -885,11 +912,7 @@ pub(super) fn project_brief(
         if total > 0 && !page.brief.preview {
             let approved =
                 cfg!(unix) && matches!(project.harness, Some(HarnessReport::Approved { .. }));
-            let request = if approved {
-                format!("Schedule selected ({selected})")
-            } else {
-                format!("Request selected ({selected})")
-            };
+            let request = format!("Add as to-dos ({selected})");
             let mut buttons = vec![(
                 if selected == total {
                     "Clear selection"

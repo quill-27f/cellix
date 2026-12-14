@@ -11634,6 +11634,122 @@
     "passes": true
   },
   {
+    "id": "desktop-one-workspace-home-when-chosen",
+    "milestone": 15,
+    "title": "Creating a workspace on a Desktop machine opens only that one: a Cellix running in the machine's home is listed only through a workspace that names home, a folder from the picker is the one its machine lists, and typing reaches the picker over the machine's page",
+    "test": "creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-workspace-through-a-link",
+    "milestone": 15,
+    "title": "A Desktop workspace opened through a link on its machine (~/workplace to /workplace/user) is one row by the name it was opened by, opening it by the folder's own name finds it, and closing it with Stop leaves no row offering to join the ended session",
+    "test": "a_workspace_opened_through_a_link_is_one_row_by_its_name_and_closing_it_leaves_none",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-connecting-rows",
+    "milestone": 15,
+    "title": "While a Desktop machine is reached or a workspace's connection is made or remade, its rows show a spinner with Connecting… or Reconnecting…, its pane says so where the workspace will be instead of the last picture, and the window keeps drawing",
+    "test": "a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-couldnt-connect",
+    "milestone": 15,
+    "title": "A Desktop workspace or machine that can't be reached says Couldn't connect with the reason on its row and in its pane, and the row's Retry tries that workspace or the machine again",
+    "test": "a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "manage-harness-now",
+    "milestone": 15,
+    "title": "Manage harness opens on Now: the lead and what its tab does, what's being done, what's next, and one filled button for the next press (Start the lead, Retry with why, Give #n to who takes it); Team one row a role with Open in; How it's going on a line; Harness settings folded until pressed",
+    "test": "manage_harness_says_what_goes_on_now_and_the_one_press_next",
+    "passes": true
+  },
+  {
+    "id": "give-on-the-row",
+    "milestone": 15,
+    "title": "Give on the To-dos row under the pointer gives a to-do to the default agent's free tab with one press, sending it the to-do as its prompt and marking it in progress with that tab as its owner; its ▾ lists the open tabs and a new agent of each kind, and a new one starts with the to-do as its first prompt",
+    "test": "a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row",
+    "passes": true
+  },
+  {
+    "id": "todo-dialog-owner-give",
+    "milestone": 15,
+    "title": "The to-do dialog has an Owner, you or an open tab, kept on Save, and Give as its one filled button, which saves and gives the to-do",
+    "test": "the_to_do_dialog_has_an_owner_and_gives_from_its_foot",
+    "passes": true
+  },
+  {
+    "id": "to-assign-give",
+    "milestone": 15,
+    "title": "Manage harness's To assign rows carry Give in place of Assign…: one press asks in the foot as before, and its ▾ offers the harness's lead, new agents and open tabs; no pin on screen",
+    "test": "to_assigns_give_offers_the_harness_and_anyone_else",
+    "passes": true
+  },
+  {
+    "id": "brief-give",
+    "milestone": 15,
+    "title": "A Compass recommendation's one main action is Give: it becomes its to-do and goes to the default agent, in progress with that agent as its owner; More holds Add as a to-do",
+    "test": "a_recommendation_is_given_to_an_agent_from_its_one_button",
+    "passes": true
+  },
+  {
+    "id": "todo-owner-line",
+    "milestone": 15,
+    "title": "Who answers for a to-do changes with an owner line in its log, as cellix todo owner and Give write it, kept through a replay",
+    "test": "an_owner_set_later_is_kept_through_a_replay",
+    "passes": true
+  },
+  {
+    "id": "plan-run-on-machine",
+    "milestone": 15,
+    "title": "Approve on… beside Approve sends the waiting plan to one of the person's machines: the agent starts there in the project's folder on the plan, a tab here named with the machine shows it over SSH and reconnects after a restart, the agent here is told not to do it, and Review Changes from the machine reads what it changed as a commit",
+    "test": "a_plan_runs_on_another_machine_from_where_it_was_approved",
+    "passes": true
+  },
+  {
+    "id": "plan-send-command",
+    "milestone": 15,
+    "title": "cellix plan send <machine> runs the last approved plan there, and says plainly when the machine lacks the folder or the branch, has it on another branch, or can't be reached, starting nothing",
+    "test": "plan_send_runs_the_approved_plan_there_or_says_why_not",
+    "passes": true
+  },
+  {
+    "id": "claude-conversation-kept-across-windows",
+    "milestone": 15,
+    "title": "Claude Code without Cellix's hooks keeps its conversation: stopped by quitting a terminal's Cellix it resumes in Desktop, and after its host is lost as at a restart it resumes in the terminal's Cellix, from what Claude Code says of its own process",
+    "test": "claude_codes_conversation_is_kept_from_terminal_to_desktop_and_back",
+    "passes": true
+  },
+  {
+    "id": "gemini-resumes-or-says-why",
+    "milestone": 15,
+    "title": "Gemini CLI resumes its own conversation after its host is lost (gemini --resume <id>), and where nothing said which conversation it held the card says so plainly rather than starting it blank",
+    "test": "gemini_resumes_where_its_hooks_said_and_says_why_where_they_didnt",
+    "passes": true
+  },
+  {
+    "id": "agent-moves-between-machines",
+    "milestone": 15,
+    "title": "Move to Machine takes an agent to another machine on its conversation, its transcript carried to where that agent keeps them there and naming the folder there, and Move to This Machine brings it back the same way",
+    "test": "an_agent_moves_to_another_machine_and_back_with_its_conversation",
+    "passes": true
+  },
+  {
+    "id": "claude-conversation-found-after-host-lost",
+    "milestone": 15,
+    "title": "A stopped Claude Code tab whose conversation was never said is matched to its latest in the project's own folder of transcripts, as Codex's is, not a helper's or another project's",
+    "test": "a_claude_conversation_is_found_in_its_projects_folder",
+    "passes": true
+  },
+  {
     "id": "setup-choices-say-what-they-do",
     "milestone": 15,
     "title": "Project setup's Team and Review steps put a line under each lead and workflow choice saying what picking it does, and the Review says once what a role's agent choices do",
@@ -11855,7 +11971,8 @@
     "milestone": 15,
     "title": "Desktop's local client runs with the PATH the person's login shell has, and is told when it couldn't be read",
     "test": "the_local_client_runs_with_the_login_shells_path",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "agents-none-found-says-where",
@@ -11876,6 +11993,21 @@
     "milestone": 15,
     "title": "A message on the bottom bar that runs out of room beside Compass's count is cut after a whole word with an ellipsis, not mid-word at Compass's item",
     "test": "a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis",
+    "passes": true
+  },
+  {
+    "id": "desktop-compass-asks-again",
+    "milestone": 15,
+    "title": "Desktop's Compass asks the editor to show its projects again until it does, as it already did to hide them, so one request the editor wasn't ready for doesn't leave Compass unavailable",
+    "test": "compass_asks_again_until_the_editor_shows_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "change-chips-over-formula",
+    "milestone": 15,
+    "title": "A suggestion's Reject and Accept drawn over a formula or picture on a page take the press, not the picture's own Comment button or the formula",
+    "test": "accept_and_reject_drawn_over_a_formula_take_the_press",
     "passes": true
   },
   {

@@ -3381,8 +3381,29 @@ type Shown<'a> = (
 pub(crate) fn draw_segments(
     grid: &mut Grid,
     segments: &[(Rect, impl AsRef<str>, bool)],
+    around: (Option<(u16, u16)>, Rgb, bool),
+    theme: &Theme,
+) {
+    draw_segments_as(grid, segments, around, theme, false);
+}
+
+/// Segments beside a primary button: the chosen one is the selection's quieter band, not the
+/// accent, so the button stays the one primary fill in view.
+pub(crate) fn draw_segments_quiet(
+    grid: &mut Grid,
+    segments: &[(Rect, impl AsRef<str>, bool)],
+    around: (Option<(u16, u16)>, Rgb, bool),
+    theme: &Theme,
+) {
+    draw_segments_as(grid, segments, around, theme, true);
+}
+
+fn draw_segments_as(
+    grid: &mut Grid,
+    segments: &[(Rect, impl AsRef<str>, bool)],
     (hover, ground, cells): (Option<(u16, u16)>, Rgb, bool),
     theme: &Theme,
+    quiet: bool,
 ) {
     if segments
         .first()
@@ -3390,7 +3411,7 @@ pub(crate) fn draw_segments(
         .is_some_and(|(a, b)| a.0.y != b.0.y)
     {
         for line in segments.chunk_by(|a, b| a.0.y == b.0.y) {
-            draw_segments(grid, line, (hover, ground, cells), theme);
+            draw_segments_as(grid, line, (hover, ground, cells), theme, quiet);
         }
         return;
     }
@@ -3409,14 +3430,19 @@ pub(crate) fn draw_segments(
     grid.panel(track, 22, None, Some(theme.field_line()));
     for (rect, label, on) in segments {
         let hovered = !on && hover.is_some_and(|h| rect.contains(h.0, h.1));
-        let fill = if *on {
+        let band = theme.selection_on(ground);
+        let fill = if *on && quiet {
+            Some(band)
+        } else if *on {
             Some(theme.button)
         } else if hovered {
             Some(theme.quiet_button(ground))
         } else {
             None
         };
-        let fg = if *on {
+        let fg = if *on && quiet {
+            theme.on_selection(theme.text.fg, band)
+        } else if *on {
             theme.button_text
         } else {
             theme.text.fg

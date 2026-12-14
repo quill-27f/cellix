@@ -2944,6 +2944,33 @@ in that folder, not a helper's thread, written to after the tab started and begu
 stopped, one per stopped tab. The match is kept beside the record as the hooks' word would be,
 so Resume starts `codex resume <id>` rather than a blank Codex. Two Codex tabs in one folder
 can still be matched the wrong way round; the plugin's word is exact.
+
+Every move keeps the conversation (to-do #33, 14 December 2026). Claude Code says of each of
+its processes which conversation it holds (`~/.claude/sessions/<pid>.json`), which Cellix read
+only to name and follow the tab; it now keeps that word beside the host too, as the hooks'
+would be, so a Claude Code without Cellix's plugin is resumed after Stop and Quit, a restart,
+or in another window (Ghostty's Cellix to Desktop's and back: both are windows on the same
+hosts). Where even that wasn't read before the host went, its latest conversation in the
+project's own folder of transcripts, written while the tab ran, is matched as Codex's is
+(`transcript::claude_conversations`). Gemini CLI resumes as `gemini --resume <id>`, the id its
+hooks give. Where nothing can bring the conversation back the card says why in plain words
+("Cellix never learned which conversation Gemini CLI held, so Start Again begins a new one. To resume it next time, run
+cellix setup gemini in a terminal."), where it said only "can't be resumed from here". Move to Machine is
+greyed for an agent whose conversation Cellix doesn't know.
+
+Moving to another machine (a tab's Move to Machine) asks that machine first, as a plan sent there
+is (folder, branch, agent), and stops nothing until it says yes. The agent then stops here, kept
+to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here; its
+transcript, and for Claude Code the folder beside it with its helpers' transcripts and long tool
+output, goes after the work's header in the same SSH crossing, to where that agent keeps
+conversations there: under its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini`) at
+the same path, the folder Claude Code names after the project and the one Gemini CLI names by the
+project's hash renamed for the project's folder there, and the project's path inside the
+transcript rewritten to the one there. The agent starts there resumed, and the tab here shows it.
+Move to This Machine is the same the other way: the far Cellix stops it (keeping nothing there to
+resume), writes its conversation to SSH's output after a header, and the window here writes it
+under its own agent's folder and starts the agent resumed in the tab's place. The agent's changes
+stay in that machine's copy of the project, which Review Changes from the machine reads.
 Stop and Quit keeps the same for each agent whose hooks left its session id, before it stops it
 (`hold::keep_to_resume`), marked as stopped by quitting: the next Cellix in that folder shows it
 "Stopped when you quit" with Resume, as after a restart. Keeping on working and being
@@ -2956,6 +2983,49 @@ says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop 
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
 from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
+
+### Work on another machine
+
+Plan locally, execute remotely, as Anthropic advises for Claude Code: an approved plan can be
+carried out on another of the person's machines (to-do #32, decided 14 December 2026). The
+machines are those Cellix Desktop saves as SSH, with the account a saved login uses, and the
+hosts `~/.ssh/config` names; or anything SSH takes, typed. Vitrine consoles and Desktop's
+password logins aren't offered: every crossing is SSH in batch mode with the person's keys, never
+a password Cellix holds (`handoff.rs`).
+
+A crossing is one SSH connection that runs the other machine's own Cellix, found on its PATH or
+where installs put it (Desktop's own among them), new enough to take work (127 and 126 say
+"isn't installed" and "is older"): `cellix handoff receive`. One line of JSON goes first, the
+work: the folder as `~/…` where it's under home, the branch and commit, the agent, the plan, a
+session to resume and the files that follow. The other side checks the folder, the branch
+(checked out, or it says to switch, or that it hasn't the branch) and the agent before it reads
+any file, and says when it lacks the commit, which doesn't stop it. It then writes the plan into
+`.cellix/plans` there, takes a checkpoint, and starts the agent under a host of its own in that
+folder's sessions, exactly as a side pane would, so a Cellix opened there (Desktop's channel, or a
+terminal over SSH) shows the same agent. It answers with one line marked `cellix-handoff ` and
+JSON, so a login's banner is never read as the answer, and every refusal is words to show as
+they are.
+
+Approve on… stands between Send back and Approve on the plan's button row, one press, under the Run as
+row where a harness gives the steps out, and lists the
+machines over the bar. Only once the agent has started there is the plan answered: approved in
+the task log and kept in `.cellix/plans` here, and the agent here told, as a plan sent back is,
+that it went elsewhere and not to do it (`Decision::Elsewhere`, `elsewhere` on the socket, which
+the hooks log as approved and answer as `send-back`). Refused, the plan still waits. `cellix plan
+send <machine> [--agent …] [file]` does the same from a terminal for the plan approved last. A
+plan sent elsewhere runs there whole, by the one agent started there: its steps go to no role
+here, whatever Run as says, since Run as gives steps to the roles of the harness here.
+
+The agent there has a tab here whose program is `ssh -tt … cellix attach <socket>`, in a loop that
+tries again five seconds after SSH's own failure (255) and stops on the viewer's answer: a viewer
+of the host as a Cellix there would be, the terminal raw, its size followed, what's typed sent
+through. The tab's member carries `away` (machine, SSH destination, folder, socket, the checkpoint
+before it began), so it's named machine first ("build-box · Claude Code"), which a tab cut short
+keeps; Stop and Quit, or a restart here, stops only the viewer, and the tab comes back as "Not
+connected to build-box" with Reconnect and Close Tab, not counted among what stopped (no Resume at the foot, no "stopped" on the tile): what it shows never stopped. Review Changes from the machine has the far Cellix commit
+the folder as it stands with the checkpoint as its parent (`refs/cellix/away/latest`), fetches it
+with git over the same SSH, and opens it in Review as a commit, read only: the agent's changes as
+any agent's, without touching the working tree here.
 
 ### Where the keys are
 
@@ -3365,6 +3435,33 @@ number, and every verb takes a number (`12` or `#12`) first, then an id or any p
 one, its hash taken or not, then the words exactly; `list` starts each line with the number.
 `add` and `set` take `--priority none|low|medium|high|urgent` (`set N --priority high` alone
 changes only that), and `list` puts a priority before the words, `[high]`, highest first.
+
+#### Give: one action that hands out work
+
+Decided 14 December 2026 (to-do #58, from the approved board `GiveSplit`, option A; a plain
+menu button, `GiveMenu`, was turned down): six names handed out work (Add a To-do, Request
+work, Schedule work, pin, Assign…, Open N sessions) and a to-do couldn't go to an agent at all
+outside a harness. Every surface that hands out work now has one split button
+(`crate::give`): **Give to <who>**, whose one press gives to the default, and a **▾** with
+everyone else. The default is the harness's lead while its tab runs, otherwise the Default
+agent (else the kind in the side pane, else the first installed), to its free tab where one
+is open and a new one where not. The menu has OPEN TABS (each agent tab and what it's doing),
+NEW (each agent installed) and, with an approved harness, HARNESS (its lead, which picks the
+role, and each role of its own with its tab's state). It stands on the To-dos list's row
+under the pointer (a leaf still to do, before its + and ×; "Give" alone where the sidebar is
+narrow), in the to-do dialog's foot as its one filled button (it saves first), on Manage
+harness's To assign rows (in place of Assign…; the foot's confirm says Give) and as a Compass
+recommendation's main action (More holds Add as a to-do; the bar's Request/Schedule selected
+became Add as to-dos). All of them come to `App::give` (`app/give.rs`): to a tab, the to-do's
+number, title, description and how to mark it done go as the person's message through the
+team, as Assign tells the lead; to a new agent, as its first prompt; then the to-do is in
+progress with that tab's name as its owner, a new `owner` line in the log (`todos::own`, `cellix
+todo owner`), which an older Cellix skips. The dialog's **Owner** field (you or an open tab)
+says who answers for it. To the harness, it's pinned to the approved revision where it isn't
+and asked about in Manage harness's foot exactly as To assign asks (`give_out`), so the
+scheduler's rules and confirmations are unchanged, and the owner is left alone (the scheduler
+refuses a to-do whose owner changed since it was pinned). "Pin" is no longer a word on screen;
+`cellix harness pin` stays for agents and old records keep their pins.
 
 ### Agents starting agents
 
@@ -5830,15 +5927,41 @@ coordination sequence it read. Moving the lead records who leads and starts noth
 agent nobody has reported on counts as usable, as the scheduler has it, so its switch rests
 on. `cellix harness manage` stays for terminals, SSH and scripts, Unix-only like the broker.
 
+**Now on top, settings folded** (decided 14 December 2026, to-do #61, from the approved
+board `ManageNow` option A; option B, tabs with Now in front, was turned down): today's work
+sat among Pause, Move lead, the agent switches and Replace/Remove, every button alike. The
+page now opens, under its title, on a **Now** card: the lead with its agent's mark, name and
+what its tab is doing ("working", "free", "not started", "failed to start") and **Go to its
+tab**; **Doing**, the first piece of work out and for how long (`manage::read`'s `doing`, from
+the binding's scheduled time); **Next**, the next to-do To assign would give and whether it's
+ready, after another, or waits for the lead; and one filled button for the next press, with
+what it does beside it: **Start the lead** while the lead isn't open; **Retry** with the cause
+in the person's words (`lead_start::explain`) and a quiet **Start in …**, which asks
+the lead's move in the foot with the reason filled in and starts the lead once confirmed;
+**Give #n to …** when the next to-do is ready and its taker (the role's own tab for a stage
+of its own, else the lead) is open and not working, which asks in the foot as To assign's
+press does; **Resume…** while paused; none when nothing waits on the person. Under it
+**Team**, one row a role: its agent's mark and name and what its tab is doing, a role of the
+harness's own saying it opens once the lead starts, and a role of the person's own that isn't
+open its **Open in …**; then To assign; **How it's going** on one line ("Done 0 of 2 · 0
+reviews · cost not recorded", "· nothing given out yet" before anything is); and **Harness
+settings**, a row that folds and unfolds, holding Work (State, Pause, Resume), Who leads, the
+agent each role of the person's opens in (the picks Team's rows had), Agents it can use and
+Replace or remove, each as it was. The checkboxes and **Open N sessions** went: Start the lead
+opens the harness's roles after the lead, as Open did with them ticked, and a role of the
+person's opens by itself.
+
 **Team** (asked for 8 December 2026: opening each role by hand was too much work) lists the
 approved workflow's roles, the lead first, then the project's, the person's and the built-in
 ones but the Harness Architect; a stage the lead's own helpers run isn't a tab and isn't
-listed. Each row is a checkbox (the workflow's roles ticked), what the role does, and the agent
-it opens in: Claude Code or Codex, as installed, picked beside it and kept machine-wide in
+listed. Each row is the role, its agent and what its tab is doing (until 14 December 2026 a
+checkbox, what the role does and the agent picked beside it). The agent it opens in is Claude
+Code or Codex, as installed, picked under Harness settings and kept machine-wide in
 `team_agents`, first from the role file's `agent:`. The Agents pane and its + menu use the same installed
 pick for the role's mark and next launch. Changing the pick leaves role files and running
 sessions alone. The lead's row in both places follows the approved harness's lead:
-moving the lead is what changes it. **Open N sessions** opens each ticked role not running:
+moving the lead is what changes it. **Start the lead** (until 14 December 2026, **Open N
+sessions**) opens the lead and then the harness's roles not running:
 the lead through the broker as Approve starts it (`lead_start::request`, again after one that
 ended, or over one whose check never finished), the others with `start_role` and their files'
 words. With the lead ticked it starts first, and the others open only once it has (decided 13
@@ -5994,9 +6117,9 @@ and decides; `app::fan_out` gives the steps out and follows them.
   depend on each other." The lead's role tells it how to write such a plan.
 - **Where it shows.** The plan's bar, while the plan waits, grows two rows: what approving does
   ("Approving starts steps 1 and 3 at once on free roles.", or to open roles in Manage harness
-  first) and the choice below. Manage harness has a **Plan** row under Work's State: which tab
-  holds which step and what waits on what, then quietly what started together and how the
-  roles work. Both are lines of their own, apart from the page's layout.
+  first) and the choice below. Manage harness's Now card has the steps under **Doing**
+  (until the Now design merged, a **Plan** row under Work's State): which tab holds which
+  step and what waits on what, then quietly what started together and how the roles work. Both are lines of their own, apart from the page's layout.
 
 ### Subagents or a team, per piece of work (decided 14 December 2026, to-do #25)
 
@@ -6018,10 +6141,10 @@ next piece starts from subagents again:
 The choice stands where work is given out, with a line saying what it changes: on the plan's
 bar, beside its line ("Each role reports only to the lead." or "Roles message each other
 directly."), the bar as wide as its words paint and two cells clear of the sheet's sides, its
-two rows over a rule and the verdict under it; and in Assign…'s question, as **Run as**, left
+two rows over a rule and the verdict under it; and in Give's question (Assign…'s until #58), as **Run as**, left
 of its buttons on their row, since giving work out takes no reason; what the question says it
 does ends with what the choice changes, and the question's button keeps the keyboard once a
-choice is picked. On Manage harness, **Plan** lists a step a row ("Step 1 · Tester tab", "Step
+choice is picked. On Manage harness, Now's **Doing** lists a step a row ("Step 1 · Tester tab", "Step
 2 · waits on 1"), and State says "Working on steps 1 and 3" while steps are out, lead open or
 not (the review of the first pictures: "Not started" stood over a Plan whose steps had
 started). Assigned work is handed on by the lead, so the lead's note says how to run it: as
@@ -6210,6 +6333,26 @@ The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
+It names the machine's home folder too, and a Cellix running there is listed
+only through a workspace that names home: home becomes a workspace only when
+chosen. A workspace is known by its folder with every link resolved, as the CLI
+names a running one's: discovery also resolves, on the machine, each folder
+Desktop has open or saved there, the picker names folders that way, and a
+session already open under another name (its identity) is that workspace. So a
+folder opened through a link (~/workplace to /workplace/user) is one row, by the
+name it was opened by, and opening its other name selects it. Closing one with
+Stop forgets its session, so no row offers to join what ended. While discovery runs, every workspace row under
+the machine shows a spinner and Connecting…; an open workspace's row follows its
+own connection: Connecting…, Reconnecting… (reattaching, or waiting to retry),
+Waiting for network…, then its usual words, or Couldn't connect in amber with
+Retry where the trash or dot ends and the reason in its tip. The spinner is in
+the quiet text colour; amber is kept for what went wrong. A remote workspace
+whose connection has nothing back yet shows the same words, where it's going
+and Details centred in its pane instead of the last connection's picture, with
+Try now while an automatic retry waits; one that couldn't connect and printed
+nothing shows Couldn't connect, the reason, Retry (filled) and Details there,
+and one that printed something keeps it under the banner. A row's Retry retries
+that workspace, or the machine's discovery for a row not open.
 Saving a machine persists its transport and optional name without creating a
 workspace. Folders determine workspace names. Bookmark names are separate. Each machine has a folder picker.
 Search spans all machines. Global Compass opens the All projects view of a connected
