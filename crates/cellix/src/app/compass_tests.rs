@@ -4872,3 +4872,39 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
 
 #[cfg(test)]
 mod standing;
+
+/// A message on the bar beside Compass's "N need you" runs out of room at 100 columns. It is
+/// cut at a word with an ellipsis, never mid-word with a cell gone from inside it, and the
+/// Compass item stays whole beside it rather than being drawn over (the PTY tests showed
+/// "open the pic ure and copy it" with a decision waiting).
+#[test]
+fn a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis() {
+    let (_dir, spaces) = tracked_window((100, 30));
+    let message = "Saved the screenshot to the folder, open the picture and copy it into the report before the review starts";
+    spaces.app().say(message);
+    let grid = window_screen(&spaces);
+    let row = grid.row_text(spaces.app().size().1 - 1);
+    assert!(row.contains("1 needs you"), "{row}");
+    let (before, after) = row
+        .split_once('…')
+        .unwrap_or_else(|| panic!("no ellipsis: {row}"));
+    // The Compass item stands whole after the cut, and nothing of the message is past it.
+    let compass = spaces.app().status_compass().expect("Compass's item");
+    assert!(
+        after.contains("Compass") && !after.contains("the report"),
+        "{row}"
+    );
+    assert!(row.chars().count() > usize::from(compass.0), "{row}");
+    let said = before
+        .split_once("main")
+        .map_or(before, |(_, rest)| rest)
+        .trim();
+    let words: Vec<&str> = message.split(' ').collect();
+    let kept: Vec<&str> = said.split(' ').filter(|w| !w.is_empty()).collect();
+    assert!(kept.len() >= 4, "most of the room is used: {row}");
+    assert!(!kept.is_empty() && kept.len() < words.len(), "{row}");
+    assert!(
+        kept.iter().zip(&words).all(|(a, b)| a == b),
+        "whole words, none with a cell gone: {row}"
+    );
+}

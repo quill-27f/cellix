@@ -64,21 +64,36 @@ fn claude_mod_bridge_loads() {
 #[test]
 fn the_mod_passes_its_own_tests_in_claude_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/claude-code");
-    let run = std::process::Command::new("claude")
-        .args(["plugin", "test"])
-        .arg(&root)
-        .output();
-    let Ok(run) = run else {
-        eprintln!("skipped: Claude Code isn't installed");
-        return;
-    };
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert!(run.status.success(), "{said}");
-    assert!(said.contains(" 0 fail"), "{said}");
+    // A test that fails fails the run at once. Only a `claude` that never got to run the
+    // tests (killed, or too slow to start on a machine at load 15 beside other builds) is
+    // asked again, up to three times: the tests themselves are never run more leniently.
+    let mut said = String::new();
+    for attempt in 1..=3 {
+        let run = std::process::Command::new("claude")
+            .args(["plugin", "test"])
+            .arg(&root)
+            .output();
+        let Ok(run) = run else {
+            eprintln!("skipped: Claude Code isn't installed");
+            return;
+        };
+        said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ran = said.contains(" pass") && said.contains(" fail");
+        if run.status.success() {
+            assert!(said.contains(" 0 fail"), "{said}");
+            return;
+        }
+        assert!(
+            !ran || attempt == 3,
+            "the mod's own tests failed (attempt {attempt}): {said}"
+        );
+        eprintln!("claude plugin test did not run the tests (attempt {attempt}): {said}");
+    }
+    panic!("claude plugin test never ran the tests: {said}");
 }
 
 /// OpenCode loads Cellix's plugin as a module and hands it its events. Run under node, as

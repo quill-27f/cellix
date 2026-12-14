@@ -345,6 +345,27 @@ const STATUS_PAD: f32 = 0.6;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
+
+/// `words` as they fit in `room` cells: whole, or cut after a whole word and ended with an
+/// ellipsis (a single long word is cut short of the room instead).
+fn cut_at_word(words: &str, room: usize) -> String {
+    if words.chars().count() <= room {
+        return words.to_string();
+    }
+    let kept: String = words.chars().take(room.saturating_sub(1)).collect();
+    // Whole words only, when the cut fell inside one and an earlier word is there to end on.
+    let at_word = words
+        .chars()
+        .nth(kept.chars().count())
+        .is_none_or(char::is_whitespace);
+    let kept = if at_word {
+        kept
+    } else {
+        kept.rsplit_once(char::is_whitespace)
+            .map_or(kept.clone(), |(whole, _)| whole.to_string())
+    };
+    format!("{}…", kept.trim_end())
+}
 /// Keep the same scaled line as other small icons. In a short status chip
 /// leave each edge a sixteenth of that line clear, including on fitted rows.
 fn status_icon(measure: &dyn Measure) -> f32 {
@@ -28108,7 +28129,11 @@ impl App {
         // By the cells a message was cut mid-word with a fifth of the bar still free.
         let limit = right_x.saturating_sub(1);
         if self.measure.in_cells() {
-            grid.label_at(x as f32, x, y, left, said, limit, 90);
+            // Cut at a word with an ellipsis where the room runs out, as painted words are,
+            // never mid-word with Compass's item standing at the cut.
+            let room = usize::from(limit.saturating_sub(x));
+            let left = cut_at_word(left, room);
+            grid.label_at(x as f32, x, y, &left, said, limit, 90);
         } else {
             let details = if right.is_empty() {
                 0.0

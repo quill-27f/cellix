@@ -9481,6 +9481,12 @@ fn desktop_reports_a_lost_broker_after_a_successful_attachment() {
         .arg("workspace-broker")
         .arg(&root)
         .env("XDG_CACHE_HOME", test_cache(dir.path()))
+        // The home Screen gives the Cellix it serves, never the person's own.
+        .env("HOME", {
+            let home = format!("{}/home", test_cache(dir.path()));
+            let _ = std::fs::create_dir_all(&home);
+            home
+        })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

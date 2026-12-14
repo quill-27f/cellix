@@ -1042,8 +1042,11 @@ exec "$base/cellix" "$@"
             {
                 return;
             }
+            // A deadline on a condition, not a wait: the real binary starts in a terminal and
+            // reads Compass's tracking on its own thread, which took over ten seconds at a
+            // load of fifteen beside other builds.
             assert!(
-                start.elapsed() < Duration::from_secs(10),
+                start.elapsed() < Duration::from_secs(90),
                 "state {:?} {text}",
                 app.tabs[0].client.compass_state()
             );

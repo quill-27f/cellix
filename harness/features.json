@@ -11870,5 +11870,12 @@
     "title": "Desktop's Cellix started with a thin PATH, as a workspace over SSH is, asks the login shell for its PATH and lists the agent only that PATH has",
     "test": "desktop_with_a_thin_path_lists_the_agent_the_login_shell_has",
     "passes": true
+  },
+  {
+    "id": "bar-message-cut-at-word",
+    "milestone": 15,
+    "title": "A message on the bottom bar that runs out of room beside Compass's count is cut after a whole word with an ellipsis, not mid-word at Compass's item",
+    "test": "a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis",
+    "passes": true
   }
 ]
