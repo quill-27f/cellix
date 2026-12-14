@@ -47,6 +47,13 @@ On a console-only Vitrine guest, Desktop waits for sign-in to check Cellix and
 show the guest's folders and running sessions. Background discovery and
 unattended reconnects require a command channel.
 
+While a machine is being reached, or a workspace's connection is made or
+remade after the network or Desktop comes back, its row in the sidebar shows
+a spinner with **Connecting…** or **Reconnecting…**, and its pane says the
+same where the workspace will be. If the connection can't be made, the row
+says **Couldn't connect** with **Retry**; hover it for the reason, which the
+pane shows too.
+
 Choose **SSH connection** for a host or an OpenSSH alias, **Vitrine** for a machine
 running on this Mac, or **Linux connector** for your own executable.
 The connector receives a single shell command as its first argument. Run it on

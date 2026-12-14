@@ -180,6 +180,71 @@ pub(super) fn remove_button(ui: &Ui, center: Pos2, entry: &Bookmark) -> bool {
     response.clicked()
 }
 
+/// What Retry on a workspace's row tries again.
+enum RowRetry {
+    Workspace(usize),
+    Machine(Bookmark),
+}
+
+struct Pressed {
+    left: f32,
+    clicked: bool,
+}
+
+/// A spinner: an arc of one length going round, so any frame of it, as a
+/// picture takes, still reads as a spinner.
+pub(super) fn spinner(ui: &Ui, center: Pos2, radius: f32, ink: Color32) {
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(33));
+    let start = ui.input(|i| i.time) * std::f64::consts::TAU * 0.8;
+    let points = (0..=24)
+        .map(|n| {
+            let angle = (start + f64::from(n) / 24. * 4.4) as f32;
+            center + radius * vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        points,
+        Stroke::new((radius * 0.32).max(1.6), ink),
+    ));
+}
+
+/// "Retry" in the accent, its right end where a row's state dot ends.
+fn retry_button(ui: &Ui, right: Pos2, (entry, host): (&Bookmark, &str)) -> Pressed {
+    let galley = ui
+        .painter()
+        .layout_no_wrap("Retry".into(), FontId::proportional(12.), accent(ui));
+    let area = Rect::from_min_max(
+        egui::pos2(right.x - galley.size().x - 8., right.y - 13.),
+        egui::pos2(right.x + 8., right.y + 13.),
+    );
+    let label = format!("Retry connecting to {host}");
+    let response = ui
+        .interact(
+            area,
+            ui.scope_id()
+                .with(("retry-workspace", entry.machine_key(), &entry.directory)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&label);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(area, 6., accent(ui).gamma_multiply(0.12));
+    }
+    let left = area.center().x - galley.size().x / 2.;
+    ui.painter().galley(
+        egui::pos2(left, right.y - galley.size().y / 2.),
+        galley,
+        accent(ui),
+    );
+    Pressed {
+        left: area.left(),
+        clicked: response.clicked(),
+    }
+}
+
 fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &tip));
@@ -931,28 +996,44 @@ impl Desktop {
                         galley,
                         heading,
                     );
+                    let machine = machine.clone();
                     for (b, index) in entries {
                         let active = index == Some(self.current) && self.page == Page::Session;
                         let shell = index.is_some_and(|i| self.tabs[i].in_shell) || standalone(&b);
                         let picker = index.is_some_and(|i| self.tabs[i].client.picker());
+                        let amber = Color32::from_rgb(223, 183, 120);
+                        let green = Color32::from_rgb(140, 196, 164);
+                        // A spinner while its connection, or its machine's, is
+                        // being made; Retry where it couldn't be.
+                        let mut busy = false;
+                        let mut retry = None;
+                        let mut reason = None;
                         let (status, color) = if let Some(i) = index {
                             let terminal = self.tabs[i].active();
-                            let status = if terminal.connection_state() == recovery::State::Picking
-                            {
-                                "Connected".to_owned()
-                            } else {
-                                terminal.label()
-                            };
+                            let state = terminal.connection_state();
+                            let status = terminal.status();
+                            busy = state.progress().is_some();
+                            if let Some(why) = state.couldnt_connect() {
+                                reason = Some(why.to_owned());
+                                retry = Some(RowRetry::Workspace(i));
+                            }
                             let color = if terminal.live() || status == "Connected" {
-                                Color32::from_rgb(140, 196, 164)
+                                green
                             } else {
-                                Color32::from_rgb(223, 183, 120)
+                                amber
                             };
                             (status, color)
+                        } else if let remote_sessions::Reach::Checking = self.remote.reach(&b) {
+                            busy = true;
+                            ("Connecting…".to_owned(), amber)
+                        } else if let remote_sessions::Reach::Failed(why) = self.remote.reach(&b) {
+                            reason = Some(why.to_owned());
+                            retry = Some(RowRetry::Machine(machine.clone()));
+                            ("Couldn't connect".to_owned(), amber)
                         } else if self.running.find(&b).is_some()
                             || self.remote.identity(&b).is_some()
                         {
-                            ("Running in Cellix".into(), Color32::from_rgb(140, 196, 164))
+                            ("Running in Cellix".into(), green)
                         } else {
                             (
                                 "Saved workspace".to_owned(),
@@ -960,10 +1041,14 @@ impl Desktop {
                             )
                         };
                         let width = ui.available_width();
+                        let tip = match &reason {
+                            Some(why) => format!("{status} · {why}"),
+                            None => status.clone(),
+                        };
                         let (r, response) = tile(
                             ui,
                             vec2(width, 51.),
-                            &format!("{} · {host}\n{}\n{status}", b.name, b.directory),
+                            &format!("{} · {host}\n{}\n{tip}", b.name, b.directory),
                             active,
                         );
                         let ink = if active && ui.visuals().dark_mode {
@@ -991,29 +1076,60 @@ impl Desktop {
                                 .iter()
                                 .any(|saved| saved.same_target(&b));
                         text.max.x -= if removable { 51. } else { 23. };
+                        let status_x = if removable { 41. } else { 13. };
+                        let mut retried = false;
+                        // Amber is for what went wrong: the words under the
+                        // name say so; the spinner stays quiet.
+                        let warn = if ui.visuals().dark_mode {
+                            amber
+                        } else {
+                            Color32::from_rgb(168, 107, 0)
+                        };
+                        if let Some(target) = &retry {
+                            // Where a row's trash or dot ends, on every row.
+                            let words =
+                                retry_button(ui, r.right_center() - vec2(9.5, 0.), (&b, &host));
+                            text.max.x = text.max.x.min(words.left - 8.);
+                            if words.clicked {
+                                retried = true;
+                                match target {
+                                    RowRetry::Workspace(i) => {
+                                        let tab = &mut self.tabs[*i];
+                                        tab.active().retry();
+                                        tab.disconnected = false;
+                                    }
+                                    RowRetry::Machine(machine) => {
+                                        self.refresh_machine(machine, ui.ctx());
+                                    }
+                                }
+                            }
+                        } else if busy {
+                            spinner(ui, r.right_center() - vec2(status_x, 0.), 4.5, muted);
+                        } else {
+                            ui.painter().circle_filled(
+                                r.right_center() - vec2(status_x, 0.),
+                                3.5,
+                                color,
+                            );
+                        }
                         caption(ui, text, vec2(34., -9.), &b.name, 13.5, ink);
                         caption(
                             ui,
                             text,
                             vec2(34., 9.),
-                            if status.starts_with("Check connection") {
-                                "Connection failed"
-                            } else {
-                                &status
-                            },
+                            &status,
                             11.5,
-                            muted,
+                            if retry.is_some() { warn } else { muted },
                         );
-                        let status_x = if removable { 41. } else { 13. };
-                        ui.painter().circle_filled(
-                            r.right_center() - vec2(status_x, 0.),
-                            3.5,
-                            color,
-                        );
-                        if removable && remove_button(ui, r.right_center() - vec2(16., 0.), &b) {
+                        // While it can't be reached, Retry stands where the
+                        // trash does; the trash is back once it settles.
+                        if removable
+                            && retry.is_none()
+                            && remove_button(ui, r.right_center() - vec2(16., 0.), &b)
+                        {
                             egui::Popup::close_id(ui.ctx(), drawer_id());
                             self.removing = Some(b);
-                        } else if response.clicked() {
+                        } else if response.clicked() && !retried {
                             if let Some(i) = index {
                                 self.select(i);
                             } else {

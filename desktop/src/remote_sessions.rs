@@ -188,6 +188,12 @@ impl Report {
     }
 }
 
+/// Where a machine's connection stands, for the rows of its workspaces.
+pub(super) enum Reach<'a> {
+    Checking,
+    Failed(&'a str),
+    Settled,
+}
 #[derive(Default)]
 pub(super) struct Catalog {
     #[cfg(test)]
@@ -277,6 +283,19 @@ impl Catalog {
             for report in self.reports.values_mut() {
                 report.rows.retain(|(_, row)| row != id);
             }
+        }
+    }
+
+    pub(super) fn reach(&self, machine: &Bookmark) -> Reach<'_> {
+        match self.reports.get(&machine.machine_key()) {
+            Some(Report {
+                request: Some(_), ..
+            }) => Reach::Checking,
+            Some(Report {
+                error: Some(message),
+                ..
+            }) => Reach::Failed(message),
+            _ => Reach::Settled,
         }
     }
 

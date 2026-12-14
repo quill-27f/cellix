@@ -5910,7 +5910,18 @@ Desktop has open or saved there, the picker names folders that way, and a
 session already open under another name (its identity) is that workspace. So a
 folder opened through a link (~/workplace to /workplace/user) is one row, by the
 name it was opened by, and opening its other name selects it. Closing one with
-Stop forgets its session, so no row offers to join what ended.
+Stop forgets its session, so no row offers to join what ended. While discovery runs, every workspace row under
+the machine shows a spinner and Connecting…; an open workspace's row follows its
+own connection: Connecting…, Reconnecting… (reattaching, or waiting to retry),
+Waiting for network…, then its usual words, or Couldn't connect in amber with
+Retry where the trash or dot ends and the reason in its tip. The spinner is in
+the quiet text colour; amber is kept for what went wrong. A remote workspace
+whose connection has nothing back yet shows the same words, where it's going
+and Details centred in its pane instead of the last connection's picture, with
+Try now while an automatic retry waits; one that couldn't connect and printed
+nothing shows Couldn't connect, the reason, Retry (filled) and Details there,
+and one that printed something keeps it under the banner. A row's Retry retries
+that workspace, or the machine's discovery for a row not open.
 Saving a machine persists its transport and optional name without creating a
 workspace. Folders determine workspace names. Bookmark names are separate. Each machine has a folder picker.
 Search spans all machines. Global Compass opens the All projects view of a connected

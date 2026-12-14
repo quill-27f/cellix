@@ -3909,3 +3909,45 @@ its connector a HOME and checks the resolved folders.
 Unverified: the person's own machine. A saved folder added after the machine was last checked
 is matched by its open tab's session until the next check. Local discovery (This Mac) still
 compares paths as text; nobody reported a duplicate there.
+
+## 2026-12-14 · Desktop's workspaces say when they're connecting, reconnecting or couldn't
+
+"When I reopen the machine and SSH is trying to connect, I only see that when I click the
+machine, but the workspaces are frozen." Only the machine's page said anything (its spinner
+while Desktop checked the machine); a workspace's row said "Reattaching workspace" or
+"Connection lost · retry in 3s" in amber with a still dot, and its pane kept the last
+connection's picture under a banner, so it looked frozen. Nothing waited on the UI thread:
+each connection is its own `ssh` (or connector) process, and the machine check runs on a
+thread; a test now holds a frame under two seconds while the connector takes thirty.
+
+- A workspace row says, beside a spinner in the quiet text colour: Connecting… (opening),
+  Reconnecting… (reattaching after Keep Running, or waiting to retry), Waiting for network…,
+  then its usual words; or "Couldn't connect" in amber (darker on light) with a Retry where the
+  row's trash or dot ends, and the reason in its tip. Saved rows under a machine being checked
+  say Connecting… too, and Couldn't connect with Retry (which checks the machine again) when the
+  check fails; their trash is back once it settles. `State::progress`, `State::couldnt_connect`
+  and `Recovery::retry_in`, `Recovery::remote` give the words; the state machine is unchanged.
+- A remote workspace whose connection has nothing back yet shows, where the workspace will be,
+  a spinner, the same words, where it's going ("Opening workplace on Lab.", "garden kept running
+  on Lab. Joining it again.", "Trying again in 3s.") and Details, with Try now while an automatic
+  retry waits. Once anything comes back (an SSH password prompt, a host key question) the
+  terminal shows it as before. One that couldn't connect and printed nothing shows Couldn't
+  connect, the reason, Retry (filled) and Details there; one that printed something keeps it
+  under the banner, whose Retry is now the filled primary, 18 px from its words and Details.
+- Quick search's open workspaces use the same words.
+
+The ui-expert's review of the first pictures found the amber spinner reading as trouble (and
+under 3:1 on light) while a failure was grey, Retry ending in two places, and failure switching
+to a banner over an empty terminal; all three are fixed. Left from it: put the machine's own
+state on its heading, so rows whose only problem is the machine could say so without a Retry
+each; a Cancel while connecting (Details has Disconnect); saved rows say Connecting… while the
+machine is checked, as asked, where the review suggested Checking…; a reason from SSH itself
+rather than "Check connection and authentication" when the connection printed nothing.
+
+Tests: `a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing`
+(ledger `desktop-connecting-rows`), `a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row`
+(`desktop-couldnt-connect`), and `a_connection_says_connecting_reconnecting_or_why_it_couldnt_in_plain_words`.
+Scenes: `harness/x scenes connecting reconnecting connect-failed`, added to its default list.
+Unverified: a real SSH machine waking from sleep. Until OpenSSH's keepalives give up (about
+45 s at the default 15 s) a dropped link still reads Connected with the last picture; only then
+does it show Reconnecting…. Desktop doesn't watch the network (`Recovery::network` has no caller).

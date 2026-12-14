@@ -1316,6 +1316,146 @@ fn connector_machine(dir: &std::path::Path, body: &str) -> Machine {
 
 #[test]
 #[cfg(unix)]
+fn a_slow_machine_shows_connecting_on_its_workspace_rows_and_pane_while_the_window_keeps_drawing() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    // Neither the machine's check nor a workspace on it ever answers.
+    let machine = connector_machine(dir.path(), "exec sleep 30");
+    app.library.machines.push(machine.clone());
+    let host = machine.entry(&app.space);
+    let at = |folder: &str| Bookmark {
+        name: folder.into(),
+        directory: format!("~/{folder}"),
+        ..host.clone()
+    };
+    app.library.bookmarks.push(at("notes"));
+    app.open(at("workplace"), None);
+    // Kept running there, and opened again, as after Keep Running.
+    app.open(at("garden"), Some("c".repeat(32)));
+    assert_eq!(app.tabs.len(), 2);
+    app.browse_machine(host.clone(), &ctx);
+    app.select(0);
+    // The first frame lays out fonts; time the ones after it.
+    painted(&mut app, &ctx, vec![]);
+    let mut slowest = Duration::ZERO;
+    let mut words = vec![];
+    for _ in 0..20 {
+        let began = Instant::now();
+        words = painted(&mut app, &ctx, vec![]);
+        slowest = slowest.max(began.elapsed());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The connections are the connector's to wait on, never the window's: a
+    // frame waiting on one would take its 30 seconds.
+    assert!(slowest < Duration::from_secs(2), "a frame took {slowest:?}");
+    let count = |words: &[(String, egui::Pos2)], word: &str| {
+        words.iter().filter(|(text, _)| text == word).count()
+    };
+    let shown =
+        |words: &[(String, egui::Pos2)], word: &str| words.iter().any(|(text, _)| text == word);
+    assert_eq!(
+        app.tabs[0].client.connection_state(),
+        recovery::State::Connecting
+    );
+    assert!(matches!(
+        app.remote.reach(&host),
+        remote_sessions::Reach::Checking
+    ));
+    // The open workspace's row and its pane, and the saved one's row while
+    // its machine is being reached; the reopened one's row.
+    assert_eq!(count(&words, "Connecting…"), 3, "{words:?}");
+    assert_eq!(count(&words, "Reconnecting…"), 1, "{words:?}");
+    assert!(shown(&words, "Opening workplace on Lab."), "{words:?}");
+    assert!(shown(&words, "Details"));
+    app.select(1);
+    let words = painted(&mut app, &ctx, vec![]);
+    assert_eq!(
+        app.tabs[1].client.connection_state(),
+        recovery::State::Reattaching
+    );
+    assert_eq!(count(&words, "Reconnecting…"), 2, "{words:?}");
+    assert!(
+        shown(&words, "garden kept running on Lab. Joining it again."),
+        "{words:?}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_machine_that_cant_be_reached_says_why_on_its_rows_and_pane_and_retries_from_a_row() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let machine = connector_machine(
+        dir.path(),
+        "echo 'Permission denied (publickey).' >&2\nexit 255",
+    );
+    app.library.machines.push(machine.clone());
+    let host = machine.entry(&app.space);
+    let at = |folder: &str| Bookmark {
+        name: folder.into(),
+        directory: format!("~/{folder}"),
+        ..host.clone()
+    };
+    app.library.bookmarks.push(at("notes"));
+    app.open(at("workplace"), None);
+    app.browse_machine(host.clone(), &ctx);
+    app.select(0);
+    let start = Instant::now();
+    while !(app.tabs[0]
+        .client
+        .connection_state()
+        .couldnt_connect()
+        .is_some()
+        && matches!(app.remote.reach(&host), remote_sessions::Reach::Failed(_)))
+    {
+        painted(&mut app, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let words = painted(&mut app, &ctx, vec![]);
+    let side = |word: &str| {
+        words
+            .iter()
+            .filter(|(text, pos)| text == word && pos.x < 263.)
+            .map(|(_, pos)| *pos)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(side("Couldn't connect").len(), 2, "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|(text, _)| text == "Couldn't connect · Check connection and authentication"),
+        "{words:?}"
+    );
+    let retries = side("Retry");
+    assert_eq!(retries.len(), 2, "{words:?}");
+    let on = |row: &str| {
+        let y = side(row)[0].y;
+        *retries.iter().find(|r| (r.y - y).abs() < 26.).unwrap()
+    };
+    let (notes, workplace) = (on("notes"), on("workplace"));
+    // The saved workspace's Retry reaches its machine again.
+    press(&mut app, &ctx, notes);
+    assert!(matches!(
+        app.remote.reach(&host),
+        remote_sessions::Reach::Checking
+    ));
+    assert_eq!(app.tabs.len(), 1, "a row's Retry opens nothing");
+    // The open workspace's Retry connects it again, in the same workspace.
+    press(&mut app, &ctx, workplace);
+    assert_eq!(
+        app.tabs[0].client.connection_state(),
+        recovery::State::Connecting
+    );
+    assert_eq!(app.tabs.len(), 1);
+}
+
+#[test]
+#[cfg(unix)]
 fn creating_a_workspace_on_a_machine_opens_only_that_one_and_home_only_when_chosen() {
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();

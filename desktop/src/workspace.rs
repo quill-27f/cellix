@@ -102,6 +102,96 @@ fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> 
     button.clicked()
 }
 
+enum Press {
+    Retry,
+    Details,
+}
+
+/// The one action a row of buttons leads with, filled in the accent.
+fn primary(ui: &Ui, label: &str) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(label).color(ui.visuals().panel_fill))
+        .fill(ui.visuals().hyperlink_color)
+}
+
+/// Where a workspace will be while its connection is made or remade: a
+/// spinner, the words its row has, where it's going, and Details, with
+/// Try now while an automatic attempt waits its turn. When it couldn't be
+/// made and nothing came back to show, the same place says so and why,
+/// with Retry.
+fn connecting(ui: &mut Ui, terminal: &Terminal, entry: &Bookmark, host: &str) -> Option<Press> {
+    use egui::{Align, Button, Layout, RichText};
+    let state = terminal.connection_state();
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0., ui.visuals().panel_fill);
+    ui.allocate_rect(rect, Sense::hover());
+    let name = &entry.name;
+    let failed = state.couldnt_connect();
+    let detail = match (state, terminal.retry_in()) {
+        _ if failed.is_some() => format!("{}.", failed.unwrap_or_default()),
+        (_, Some(seconds)) => {
+            format!("The connection to {host} dropped. Trying again in {seconds}s.")
+        }
+        (State::WaitingForNetwork, _) => {
+            format!("{host} is out of reach. Cellix reconnects when the network is back.")
+        }
+        (State::Reattaching, _) => format!("{name} kept running on {host}. Joining it again."),
+        // A guest's folder picker has no folder yet.
+        _ if entry.directory.is_empty() => format!("Reaching {host}."),
+        _ => format!("Opening {name} on {host}."),
+    };
+    let again = failed.is_some() || matches!(state, State::Retrying | State::WaitingForNetwork);
+    let width = (rect.width() - 48.).clamp(60., 460.);
+    let block = egui::Rect::from_center_size(rect.center(), vec2(width, 150.));
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(block)
+            .layout(Layout::top_down(Align::Center)),
+    );
+    let (mark, _) = child.allocate_exact_size(vec2(24., 24.), Sense::hover());
+    if failed.is_some() {
+        // A warning in amber, darker on a light ground to stay readable.
+        let warn = if child.visuals().dark_mode {
+            Color32::from_rgb(223, 183, 120)
+        } else {
+            Color32::from_rgb(168, 107, 0)
+        };
+        let p = child.painter();
+        p.circle_stroke(mark.center(), 10., egui::Stroke::new(2., warn));
+        p.line_segment(
+            [mark.center() - vec2(0., 5.), mark.center() + vec2(0., 1.5)],
+            egui::Stroke::new(2., warn),
+        );
+        p.circle_filled(mark.center() + vec2(0., 5.), 1.3, warn);
+    } else {
+        let ink = child.visuals().text_color();
+        crate::chrome::spinner(&child, mark.center(), 10., ink);
+    }
+    child.add_space(14.);
+    let title = match failed {
+        Some(_) => "Couldn't connect",
+        None => state.progress().unwrap_or_default(),
+    };
+    child.label(RichText::new(title).size(17.).strong());
+    child.add_space(6.);
+    child.add(egui::Label::new(RichText::new(detail).size(13.).weak()).wrap());
+    child.add_space(16.);
+    let buttons = if again { 2. } else { 1. };
+    let size = vec2(96., 30.);
+    let row = vec2(buttons * size.x + (buttons - 1.) * 18., size.y);
+    let mut pressed = None;
+    child.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 18.;
+        let retry = if failed.is_some() { "Retry" } else { "Try now" };
+        if again && ui.add(primary(ui, retry).min_size(size)).clicked() {
+            pressed = Some(Press::Retry);
+        }
+        if ui.add(Button::new("Details").min_size(size)).clicked() {
+            pressed = Some(Press::Details);
+        }
+    });
+    pressed
+}
+
 impl Desktop {
     pub(super) fn toggle_split(&mut self) {
         self.tabs[self.current].active().focus_on_entry(true);
@@ -117,14 +207,21 @@ impl Desktop {
     }
 
     fn pane(&mut self, ui: &mut Ui, i: usize, size: f32) {
+        let host = self.library.machine_label(&self.tabs[i].entry).to_owned();
         let tab = &mut self.tabs[i];
         let active = self.current == i && ui.is_enabled();
         let terminal = &mut tab.client;
         let state = terminal.connection_state();
-        if !matches!(
-            state,
-            State::Connected | State::Restored | State::Manual | State::Picking
-        ) {
+        // While a remote connection is made or remade with nothing back yet,
+        // the pane says so where the workspace will be, not over the last
+        // connection's picture.
+        let waiting = terminal.waiting() || terminal.failed_blank();
+        if !waiting
+            && !matches!(
+                state,
+                State::Connected | State::Restored | State::Manual | State::Picking
+            )
+        {
             let console = state == State::Console;
             let color = if console {
                 ui.visuals().text_color()
@@ -139,6 +236,7 @@ impl Desktop {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     action_row(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 18.;
                         if console && terminal.login_action(ui) {
                             return;
                         }
@@ -160,15 +258,25 @@ impl Desktop {
                                     color,
                                     "Vitrine console in use. Leave the other console, then retry.",
                                 );
+                            } else if let Some(why) = state.couldnt_connect() {
+                                ui.colored_label(color, format!("Couldn't connect · {why}"));
                             } else {
-                                ui.colored_label(color, terminal.label());
+                                ui.colored_label(
+                                    color,
+                                    state
+                                        .progress()
+                                        .map_or_else(|| terminal.label(), str::to_owned),
+                                );
                             }
                             if matches!(state, State::Connecting | State::Reattaching) {
-                                ui.spinner();
+                                let (mark, _) =
+                                    ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
+                                let ink = ui.visuals().weak_text_color();
+                                crate::chrome::spinner(ui, mark.center(), 6., ink);
                             } else {
                                 let reopen = terminal.can_reopen_folder();
                                 let label = if reopen { "Reopen folder" } else { "Retry" };
-                                if ui.button(label).clicked() {
+                                if ui.add(primary(ui, label)).clicked() {
                                     if reopen {
                                         self.running.forget_runtime(terminal.identity());
                                         terminal.reopen_folder();
@@ -212,6 +320,7 @@ impl Desktop {
             if dock_header(ui, bar, &tab.entry, active && tab.shell_focus) {
                 tab.toggle_shell();
             } else {
+                let mut pressed = None;
                 for (r, terminal, is_shell) in [
                     (editor, &mut tab.client, false),
                     (shell, tab.shell.as_mut().unwrap(), true),
@@ -219,14 +328,43 @@ impl Desktop {
                     let mut child = ui.new_child(UiBuilder::new().id_salt(is_shell).max_rect(r));
                     child.set_clip_rect(r);
                     terminal.focus_on_entry(active && tab.shell_focus == is_shell);
-                    terminal.show(&mut child, size);
+                    if waiting && !is_shell {
+                        pressed = connecting(&mut child, terminal, &tab.entry, &host);
+                    } else {
+                        terminal.show(&mut child, size);
+                    }
                 }
+                self.pressed(i, pressed);
                 return;
             }
         }
+        let shell = tab.in_shell && tab.shell_focus && tab.shell.is_some();
+        let entry = tab.entry.clone();
         let terminal = tab.active();
         terminal.focus_on_entry(active);
-        terminal.show(ui, size);
+        if waiting && !shell {
+            let pressed = connecting(ui, terminal, &entry, &host);
+            self.pressed(i, pressed);
+        } else {
+            terminal.show(ui, size);
+        }
+    }
+
+    fn pressed(&mut self, i: usize, pressed: Option<Press>) {
+        let tab = &mut self.tabs[i];
+        match pressed {
+            Some(Press::Retry) => {
+                tab.client.retry();
+                tab.disconnected = false;
+                tab.shell_focus = false;
+            }
+            Some(Press::Details) => {
+                tab.shell_focus = false;
+                self.current = i;
+                self.page = Page::Diagnostics;
+            }
+            None => {}
+        }
     }
 
     pub(super) fn workspace(&mut self, ui: &mut Ui, size: f32) {

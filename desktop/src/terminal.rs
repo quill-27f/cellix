@@ -369,6 +369,9 @@ pub struct Terminal {
     found: bool,
     client: bool,
     sent_theme: Option<bool>,
+    // Something came back on this connection since it was (re)started, so
+    // the screen is its own and not the last one's.
+    heard: bool,
     pub(super) exited_cleanly: bool,
 }
 
@@ -439,6 +442,7 @@ impl Terminal {
             found: true,
             client,
             sent_theme: None,
+            heard: false,
             exited_cleanly: false,
         }
     }
@@ -497,6 +501,7 @@ impl Terminal {
             }
         };
         self.session = None;
+        self.heard = false;
         self.exited_cleanly = false;
         self.console = Default::default();
         self.console_starting = false;
@@ -590,16 +595,57 @@ impl Terminal {
     pub(super) fn connection_state(&self) -> State {
         self.recovery.state()
     }
-    pub fn label(&self) -> String {
-        if (self.connection_state() == State::Console || self.login.is_some())
+    fn signing_in(&self) -> bool {
+        (self.connection_state() == State::Console || self.login.is_some())
             && self.login_line().is_some_and(|line| {
                 crate::credentials::login_prompt(&line)
                     || line.trim().eq_ignore_ascii_case("password:")
             })
-        {
+    }
+    pub fn label(&self) -> String {
+        if self.signing_in() {
             return "Sign in to continue".into();
         }
         self.recovery.label()
+    }
+    /// What a workspace's row says: a connection being made or remade, that
+    /// it couldn't be, or its usual words.
+    pub(super) fn status(&self) -> String {
+        let state = self.connection_state();
+        if self.signing_in() {
+            "Sign in to continue".into()
+        } else if let Some(words) = state.progress() {
+            words.into()
+        } else if state.couldnt_connect().is_some() {
+            "Couldn't connect".into()
+        } else if state == State::Picking {
+            "Connected".into()
+        } else {
+            self.recovery.label()
+        }
+    }
+    /// A remote connection is being made or remade and nothing of its has
+    /// come back yet: what the screen holds is the last connection's, or
+    /// nothing, so the pane says what's happening instead.
+    pub(super) fn waiting(&self) -> bool {
+        self.recovery.remote()
+            && !self.console_starting
+            && match self.connection_state() {
+                State::Retrying | State::WaitingForNetwork => true,
+                State::Connecting | State::Reattaching => !self.heard,
+                _ => false,
+            }
+    }
+    /// A remote connection couldn't be made and printed nothing on its way
+    /// out, so there's nothing on the screen to keep under the reason.
+    pub(super) fn failed_blank(&self) -> bool {
+        self.recovery.remote()
+            && !self.heard
+            && !self.console_starting
+            && self.connection_state().couldnt_connect().is_some()
+    }
+    pub(super) fn retry_in(&self) -> Option<u64> {
+        self.recovery.retry_in()
     }
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
@@ -714,6 +760,7 @@ impl Terminal {
             };
             match output {
                 Ok(Output::Data(data)) => {
+                    self.heard = true;
                     if let Some(login) = &mut self.login {
                         login.observe(&data);
                     }
