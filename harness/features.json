@@ -11069,7 +11069,7 @@
   {
     "id": "compass-needs-count-agrees",
     "milestone": 15,
-    "title": "Compass's NEEDS YOU says the bar's count and lists other projects' needs as a row that opens All projects",
+    "title": "Compass's NEEDS YOU says the bar's count and holds what it counts, other projects' row last and the catch-up offer under This project; the Brief says how many are here of that count",
     "test": "compass_counts_what_needs_you_as_the_bar_does",
     "passes": true
   },
@@ -11561,6 +11561,13 @@
     "milestone": 15,
     "title": "Setup's role choices say which agent Same as lead is, and a role's work goes under its name where it and the choices don't fit on one row",
     "test": "a_new_project_is_set_up_on_the_page_saved_and_approved",
+    "passes": true
+  },
+  {
+    "id": "bell-counts-compass",
+    "milestone": 15,
+    "title": "The bell and Notifications count and list what Compass has for the person with what the agents ask; a Compass row opens the project's page and has no ×",
+    "test": "the_bell_and_notifications_count_what_compass_has_for_you",
     "passes": true
   }
 ]

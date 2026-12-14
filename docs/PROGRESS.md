@@ -8896,3 +8896,43 @@ could be wrong; the resolved path in New Workspace, since a full path at the
 row's end cut the row's own words short in a narrow palette, and it needs its own
 place (the input's hint, say) and a design pass; git and harness as two
 checkboxes, which the palette's rows don't have.
+
+### 2026-12-14 · One set of what needs you, and headings that count what's under them
+
+The 0.36.0 review found the merged counts still disagreeing: Compass's NEEDS YOU said 3
+over a row and "Other projects · 1", with the change-of-plan card after that row looking
+outside the section; the Brief said "2 things need you" beside the bar's "3 need you";
+and the bell had no count while the bar said 3 and Notifications claimed "what needs you
+first". The model now: what needs the person is one set, the agents' asks plus what
+Compass has in every tracked project. The bell and the Notifications tab count and list
+both (`Compass::listed`, read once from the workspace in front, never put in a
+workspace's own list, so nothing notifies or dismisses it twice); a Compass row sits under
+NEEDS YOU by its project's name, says "Open in Compass", has no × (it goes when it's
+answered) and opens the project's page. The bar's two items each count a part and say
+whose: "An agent needs you (1)" and "Compass · 3 need you"; the bell is their sum. The
+tile and the Agents dot stay about that workspace's agents and tabs. The other way, the
+bar counting only what the bell did, would have taken "needs you" out of Compass, whose
+open decisions are the person's as much as an agent's question. In the sidebar the other
+projects' row now comes last in NEEDS YOU, after this project's rows and cards, and the
+catch-up offer moved under This project, in the place of the row that starts one. The
+Brief, when the sidebar isn't beside it, says "1 thing here needs you, of 3 across
+tracked projects" (`compass::needs_said`, which also counts only shown needs, as every
+other count does). Tests: `compass_counts_what_needs_you_as_the_bar_does` (extended:
+order of the section, the offer under This project, the Brief's sentence with and without
+the sidebar) and `the_bell_and_notifications_count_what_compass_has_for_you` (bell,
+Notifications list, hover button and no ×, press opens the page, an agent's ask added).
+Unverified: Cellix Desktop, which has no bell; the terminal's own notifications don't
+announce Compass's needs (they never did). Next: whether a long-open decision keeping the
+bell red is wanted, or wants a quieter state of its own.
+The ui-expert's review of scenes 201, 202 (new: Notifications with Compass's rows),
+235, 297, 300, 140, 141 and 146 found every count agreeing. It also found, and these are fixed: the
+needs sentence read "the first: decide: How long…" (now "First, Decide: How long…", the
+title as written, which changes `since` everywhere, All projects too); Compass's rows in
+Notifications all said "Compass" under them (now "An open decision, in Compass", "A note
+to confirm, in Compass"); and "Nothing more than the sidebar's cards ask of you" left out
+the open decision, a row (now "the sidebar's Needs you"). Left, as design calls outside
+this fix: the Brief's "Since you last looked" line is quieter than the paragraph under it;
+"Other projects" has no chevron and reads as more on top of the heading's count; the
+catch-up offer card is styled like a Needs you card; a card's "Written by …" footnote is
+spaced at the full line pitch; "Finished 0" stays amber; the bell's hover could say how its
+number splits.

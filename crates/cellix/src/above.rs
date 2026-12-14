@@ -1432,9 +1432,13 @@ fn notification(
     let text_x = x + 4;
     // At the end of the first line: how long ago, or under the pointer the button and the ×.
     let title_end = if on {
+        // What Compass has for the person goes when it's answered there, so it has no ×: the
+        // button's end is where the × would end.
+        let lasting = item.kind == Kind::Compass;
         let close = right.saturating_sub(2);
-        let on_close = ink.spot((close, r), (3, 1), Hit::Dismiss(index));
-        if let Some(y) = ink.y(r)
+        let on_close = !lasting && ink.spot((close, r), (3, 1), Hit::Dismiss(index));
+        if !lasting
+            && let Some(y) = ink.y(r)
             && let Some(grid) = ink.grid.as_deref_mut()
         {
             let quiet = Style {
@@ -1461,7 +1465,8 @@ fn notification(
         } else {
             let action = item.kind.action();
             let wide = ink.button_width(action);
-            let at = close.saturating_sub(wide + 1);
+            let end = if lasting { right + 1 } else { close };
+            let at = end.saturating_sub(wide + 1);
             ink.button((at, r), action, false, Hit::Attend(index));
             at.saturating_sub(1)
         }
@@ -1609,6 +1614,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
         Kind::TestFailed,
         Kind::Finished,
         Kind::Context,
+        Kind::Compass,
     ] {
         let words = match kind {
             Kind::Permission => "An agent asks permission to run something",
@@ -1617,6 +1623,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
             Kind::TestFailed => "A test run fails",
             Kind::Finished => "An agent finishes its turn",
             Kind::Context => "An agent's context nears compaction",
+            Kind::Compass => "A tracked project has a decision for you in Compass",
         };
         if let Some(y) = ink.y(r)
             && let Some(grid) = ink.grid.as_deref_mut()

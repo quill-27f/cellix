@@ -1008,6 +1008,45 @@ impl Compass {
         self.projects.iter().map(|p| p.needs_shown().len()).sum()
     }
 
+    /// What needs the person across every tracked project, as rows of the list every count
+    /// of what waits reads: the bell, the Notifications tab and the Needs you chip count these
+    /// with the agents' asks. The bar said "3 need you" beside a bell with no count, and
+    /// Notifications, "what needs you first", didn't list them (the release review of 0.36.0).
+    /// `here` is the workspace the list is read from.
+    pub fn listed(&self, here: &Path) -> Vec<crate::inbox::Listed> {
+        let now = (Instant::now(), now_ms());
+        // Its own folder, or the tracked one it's in: no git asked, as it's read every frame.
+        let found = self.tracking.find(here).map(|t| t.folder.as_path());
+        let mut rows = Vec::new();
+        for project in &self.projects {
+            for need in project.needs_shown() {
+                let ago = Duration::from_millis(now.1.saturating_sub(need.at));
+                rows.push(crate::inbox::Listed {
+                    root: project.root.clone(),
+                    place: project.name.clone(),
+                    here: here == project.root || found == Some(project.root.as_path()),
+                    answerable: false,
+                    item: crate::inbox::Waiting {
+                        kind: crate::inbox::Kind::Compass,
+                        key: format!("compass:{}:{}", project.root.display(), need.id),
+                        title: need.title.clone(),
+                        // What kind it is, where it's answered: "Compass" alone said again
+                        // what the mark says (the review of these rows).
+                        detail: match need.kind {
+                            model::NeedKind::Decide => "An open decision, in Compass",
+                            model::NeedKind::Confirm => "A note to confirm, in Compass",
+                            model::NeedKind::Review => "Notes to review, in Compass",
+                        }
+                        .to_string(),
+                        since: now.0.checked_sub(ago).unwrap_or(now.0),
+                        target: crate::inbox::Target::Compass,
+                    },
+                });
+            }
+        }
+        rows
+    }
+
     /// Asks for a figure's picture, once for each size of cell, read off this thread.
     pub fn picture(&mut self, path: &Path, cell: (u32, u32), size: (f32, f32)) {
         let key = (path.to_path_buf(), cell);

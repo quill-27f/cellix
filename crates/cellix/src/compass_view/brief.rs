@@ -688,12 +688,17 @@ pub(super) fn project_brief(
         && let Some(Some(seen)) = page.seen_before.get(&project.root)
     {
         // What needs the person is the sidebar's to say while it's beside the Brief, and a
-        // look with nothing new says nothing here.
+        // look with nothing new says nothing here. Otherwise it says how many of all that
+        // needs the person are here, beside the bar's count of every tracked project's.
+        let needs = cellix_review::compass::needs_said(project, None);
+        let scoped = cellix_review::compass::needs_said(project, Some(compass.needs_count()));
         let said: Vec<String> = cellix_review::compass::since(project, *seen)
             .into_iter()
-            .filter(|s| {
-                !(side && (s.starts_with("Needs you:") || s.contains(" need you, the first:")))
-                    && s != "Nothing has changed since then."
+            .filter_map(|s| {
+                if Some(&s) == needs.as_ref() {
+                    return if side { None } else { scoped.clone() };
+                }
+                (s != "Nothing has changed since then.").then_some(s)
             })
             .collect();
         if !said.is_empty() {
@@ -860,11 +865,13 @@ pub(super) fn project_brief(
         .filter(|rec| !(side && says_a_need(rec)))
         .collect();
     if recs.is_empty() {
-        // Where the only ones say what the sidebar's cards ask, the Brief says where they are.
+        // Where the only ones say what the sidebar asks, the Brief says where they are: under
+        // Needs you, as rows and cards both ("the sidebar's cards" left out an open decision,
+        // which is a row).
         let said = if brief.recommendations.is_empty() {
             "No recommendations from the current evidence."
         } else {
-            "Nothing more than the sidebar's cards ask of you."
+            "Nothing more than the sidebar's Needs you asks of you."
         };
         r += pen.para((x, r), said, (quiet, NOTE), right);
     } else {

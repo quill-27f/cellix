@@ -2144,7 +2144,8 @@ impl Workspaces {
     }
 
     /// What waits in every workspace, newest first, each saying whether it's in the one the
-    /// layer was opened from.
+    /// layer was opened from, and what Compass has for the person in every tracked project:
+    /// once, from the workspace in front's Compass, since each reads every project.
     fn waiting(&self) -> Vec<Listed> {
         let mut rows = Vec::new();
         for (index, workspace) in self.list.iter().enumerate() {
@@ -2159,6 +2160,9 @@ impl Workspaces {
                     item: item.clone(),
                 });
             }
+        }
+        if let Some(front) = self.list.get(self.active) {
+            rows.extend(front.app.compass().listed(front.app.workspace.root()));
         }
         crate::inbox::sorted(rows)
     }
@@ -2388,6 +2392,14 @@ impl Workspaces {
                 let Some(row) = self.waiting().into_iter().nth(index) else {
                     return;
                 };
+                // What Compass has for the person opens the project's page, as All projects'
+                // rows do, in its workspace.
+                if row.item.kind == crate::inbox::Kind::Compass {
+                    let brief = crate::compass_view::View::Brief;
+                    let open = crate::compass_view::Hit::Open(row.root, brief, None);
+                    self.layer_compass(open);
+                    return;
+                }
                 if let Some(at) = self.find(&row.root) {
                     self.layer = None;
                     self.switch(at);

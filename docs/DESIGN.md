@@ -3642,6 +3642,24 @@ tracked project's, and what waits in other projects is one row, "Other projects 
 which opens All projects; an agent's note whose event wasn't read counts nowhere, since it has
 nothing to show (`Project::needs_shown`).
 
+What needs the person is one set: what the agents ask and what Compass has in every tracked
+project (an open decision, a note to confirm, a catch-up's notes to review). The bell and the
+Notifications tab count and list both, Compass's from `Compass::listed`, read once from the
+workspace in front, since each window's Compass reads every project; Compass's rows aren't put
+in any workspace's own list, so nothing tells them twice or lets them go but answering them.
+The bar's two items each count a part and say whose it is: "An agent needs you (1)" and
+"Compass · 3 need you", the bell their sum. The workspace's tile and the Agents icon's dot stay
+the agents' and tabs' there, as they say what a workspace is doing rather than count. Beside the
+bar's "3 need you" the bell had said nothing while Notifications claimed "what needs you first"
+(the release review of 0.36.0); having the bar count only the agents' would have taken "needs
+you" out of Compass, whose open decisions are the person's to settle as much as an agent's
+question. A heading's count is what sits under it, up to the next heading: the sidebar's NEEDS
+YOU holds this project's rows and cards, then the other projects' row, and the offer to catch up
+went under This project, where a card just below the section had read as one of what it
+counted. The Brief, where the sidebar isn't beside it to say so, says how many are this
+project's of that count: "1 thing here needs you, of 3 across tracked projects"
+(`compass::needs_said`).
+
 What an agent asks is said. Claude Code's notification says only "Claude needs your permission to
 use Bash"; where that's all a notification says, the hook reads the call the transcript ends on
 that no result follows and says it, "Claude Code asks to run cargo publish" (`hook::pending_call`).
@@ -3751,7 +3769,8 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
   the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
 - **All projects**: Compass's (below), moved here whole.
-- **Notifications**: what needs the person (permission, a plan, failed tests, an answer) under
+- **Notifications**: what needs the person (permission, a plan, an answer, and what Compass
+  has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
   its newest came. Chips show All, Needs you or Finished with their counts, and "Every workspace
   ▾" opens a list to show one workspace's. Clear finished lets every finished turn go,
@@ -4417,15 +4436,16 @@ word, for those reasons.
   one: 30 commits or more, or a decision or plan file. A catch-up's notes waiting are one need,
   `NeedKind::Review` ("15 notes from the catch-up wait for you"), not one each, so the bar
   counts it once and the sidebar shows one card.
-- **The sidebar**, this workspace only, after what needs the person, since an offer is only
-  ever optional: an offer card where it's worth one, no catch-up ran and the person hasn't
+- **The sidebar**, this workspace only, under This project after its views, in the place of
+  the row that starts one, since an offer is only ever optional and isn't among what Needs you
+  counts: an offer card where it's worth one, no catch-up ran and the person hasn't
   said not now ("Catch up on this project's history", what an agent will do in a sentence,
   Start and Not now); while one runs here, its card ("Catching up", how many notes so far, "Go
   to Claude Code" for its tab, and the agent asking something in the attention colour); one
   that didn't finish says why, with Try again and Not now; one that finished with nothing to
   note says so for a day. Its notes waiting are a card under Needs you ("6 notes wait for your
   yes", read by whom and when) with Review them. Under This project a row starts one at any
-  time, hidden while a card above says the same: "Catch up with an agent", then "Catch up
+  time, in the card's place while there's no card: "Catch up with an agent", then "Catch up
   since 2 Dec"; while one runs it opens its tab. A project's page has the same as a button at
   the right of its name, and the palette has Compass: Catch up with an agent, which tracks the
   workspace first where it isn't.
@@ -4604,8 +4624,9 @@ colour (needs you in the attention colour, moving in the accent, quiet in the qu
 finished green), where it stands, then what needs the person: an agent's note as a card on the
 sheet's colour (what kind it is, its sentence, why, "Written by … · shown once you say yes",
 and "Yes, record it" and "Not a decision"), an open decision as a row with the waiting mark
-that opens Decisions at it. Then This project (Map, Decisions with its count, Plan then and
-now), this project only, and Recent: the four newest decisions and changes, each with its mark and its
+that opens Decisions at it, and last, when another project waits on the person, its row. Then
+This project (Map, Decisions with its count, Plan then and now, and the offer to catch up),
+this project only, and Recent: the four newest decisions and changes, each with its mark and its
 day, the mark saying the kind so the row keeps its room for the words. The view scrolls.
 
 **The bar's item.** At the right end of the bar at the foot, before the bell, on every screen
