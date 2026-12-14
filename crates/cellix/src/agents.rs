@@ -802,11 +802,14 @@ impl Agents {
     fn lines(&self, rows: &[Row]) -> Vec<Line> {
         // The pane's tab already says what this is.
         let mut lines = vec![Line::Gap];
-        if rows.is_empty() && self.docked {
-            lines.extend((0..DOCKED_STEPS.len()).map(Line::Step));
-        } else if rows.is_empty() {
+        if rows.is_empty() {
             lines.push(Line::Section("HOW IT WORKS"));
-            lines.extend((0..STEPS.len()).map(Line::Step));
+            let steps = if self.docked {
+                DOCKED_STEPS.len()
+            } else {
+                STEPS.len()
+            };
+            lines.extend((0..steps).map(Line::Step));
         }
         // Who wants the person most comes first, a section each with how many agents are in
         // it, and a section with nobody in it isn't there. A helper stands under its agent, in
@@ -890,6 +893,18 @@ impl Agents {
             lines.push(Line::Gap);
             lines.push(Line::Section("WORKTREES"));
             lines.extend((0..self.worktrees.len()).map(Line::Tree));
+        }
+        // With agents listed, how it goes still stands at the foot, where it's found again:
+        // with none it leads, above.
+        if !rows.is_empty() {
+            lines.push(Line::Gap);
+            lines.push(Line::Section("HOW IT WORKS"));
+            let steps = if self.docked {
+                DOCKED_STEPS.len()
+            } else {
+                STEPS.len()
+            };
+            lines.extend((0..steps).map(Line::Step));
         }
         lines
     }

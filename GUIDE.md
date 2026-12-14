@@ -149,6 +149,25 @@ Interface** step it from the palette.
 
 ![The Agents tab: the project's harness, the agents to start, and its roles](docs/images/roles-and-harness.png)
 
+**The first screen.** With nothing open, the window lists what to do as rows you press, and under
+them a **Get started** walkthrough of what makes Cellix different: open a folder, start an agent
+beside your files (each agent found on this machine has a **Start** row of its own), leave a comment
+on what you select, set up a harness, and track every project in Compass. If VS Code's settings are on
+this machine, **Import VS Code Settings** brings its keybindings and the settings Cellix has an equal
+for across (the palette has it too, as **Preferences: Import VS Code Settings and Keybindings**); what
+Cellix has no equal for is counted, not guessed. An empty folder's sidebar says so and offers
+**New Document** and **Start an Agent**. The icons at the top right and the bar at the foot are named
+when you point at them, and the layouts button is a window with a band across its top, not the table's
+grid.
+
+**Giving an agent a file.** Press a file in the Explorer, hold, and drop it on an agent's tab or its
+screen: the agent is typed `@path` (a path from outside the project is typed whole), as if you had
+mentioned it. What you send an agent while it is working shows as **Queued** chips over the top of its
+screen until its turn ends. The agent still takes each message up itself; the chips say it was sent.
+
+**Narrow windows.** Under 70 columns a file hides the sidebar behind the button at the start of the
+tabs; under 90 the pages (Review, Settings, Project setup, Compass) do the same.
+
 Cellix is young. Everything here is built and tested, and it's in daily use on macOS, over SSH and
 under tmux, but it hasn't had many users yet. Windows and the Codex and Gemini CLI plan hooks haven't
 been tried for real. [docs/PROGRESS.md](docs/PROGRESS.md) says what has and hasn't been proven, and

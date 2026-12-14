@@ -101,6 +101,9 @@ pub struct Settings {
     /// The agent each role opens in from Manage harness's Team, by the role's file name:
     /// `claude` or `codex`. Picked there, it's kept here for every session on the machine.
     pub team_agents: HashMap<String, String>,
+    /// `true` once VS Code's settings and keybindings were brought across, so the welcome
+    /// page stops offering to.
+    pub vscode_imported: Option<bool>,
 }
 
 /// One of the person's own agent runners, from the `agents` setting: `command` runs the
@@ -209,7 +212,7 @@ pub(crate) fn home() -> Option<PathBuf> {
 }
 
 impl Settings {
-    fn merge(&mut self, other: Self) {
+    pub(crate) fn merge(&mut self, other: Self) {
         self.theme = other.theme.or(self.theme.take());
         self.smooth_scroll = other.smooth_scroll.or(self.smooth_scroll.take());
         self.motion = other.motion.or(self.motion.take());
@@ -246,6 +249,7 @@ impl Settings {
         self.agents.extend(other.agents);
         self.disabled_agents.extend(other.disabled_agents);
         self.team_agents.extend(other.team_agents);
+        self.vscode_imported = other.vscode_imported.or(self.vscode_imported.take());
     }
 
     /// The words the user has said are right.

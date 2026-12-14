@@ -37,6 +37,12 @@ const KEYS_ONLY: [(&str, Command); 17] = [
 /// Pane does, and read like List Agents beside it.
 const DROPPED: [(&str, Command); 1] = [("Agent: Show Agents", Command::ShowAgents)];
 
+/// The names of the commands that have keys and no place in the palette's list.
+#[cfg(test)]
+pub fn key_only_names() -> impl Iterator<Item = &'static str> {
+    KEYS_ONLY.iter().map(|(name, _)| *name)
+}
+
 /// Every command the page lists, by name.
 fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
     COMMANDS.iter().chain(KEYS_ONLY.iter())

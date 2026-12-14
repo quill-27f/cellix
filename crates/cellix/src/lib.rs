@@ -81,6 +81,7 @@ mod todos;
 mod toolbar;
 mod transcript;
 mod transfer;
+mod vscode_import;
 mod wake;
 mod wheel;
 mod workspaces;

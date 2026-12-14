@@ -3137,11 +3137,14 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
         ("Copilot CLI", "Allow cargo publish?"),
         ("Cursor CLI", "IDLE 1"),
     ] {
+        screen.wait_for("ROLES");
         screen.wait_for(name);
         let contents = screen.contents();
         let (row, column) = contents
             .lines()
             .enumerate()
+            // Not the welcome page's own "Start ..." row, which offers the same agent.
+            .filter(|(_, line)| !line.contains(&format!("Start {name}")))
             .filter_map(|(row, line)| Some((row, line[..line.find(name)?].chars().count())))
             .last()
             .unwrap_or_else(|| panic!("no {name} to start: {contents}"));
@@ -3393,11 +3396,15 @@ sleep 60
     };
     // Installed, it's under START; started, it runs its chat and the hooks.
     list_agents(&mut screen);
+    // The list's own ROLES, not the welcome page's "Start Kiro CLI" row, which shows sooner.
+    screen.wait_for("ROLES");
     screen.wait_for("Kiro CLI");
     let contents = screen.contents();
     let (row, column) = contents
         .lines()
         .enumerate()
+        // Not the welcome page's own "Start Kiro CLI" row, which offers the same agent.
+        .filter(|(_, line)| !line.contains("Start Kiro CLI"))
         .filter_map(|(row, line)| Some((row, line[..line.find("Kiro CLI")?].chars().count())))
         .last()
         .unwrap_or_else(|| panic!("no Kiro CLI to start: {contents}"));

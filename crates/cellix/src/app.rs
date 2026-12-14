@@ -75,6 +75,7 @@ mod brief;
 mod checks;
 mod comment_undo;
 mod compass_ui;
+mod context_drop;
 mod focus;
 mod gitops;
 mod glance;
@@ -91,6 +92,7 @@ mod side;
 mod start;
 mod team;
 mod todos_form;
+mod vscode_ui;
 mod worktree;
 mod zooming;
 
@@ -166,6 +168,13 @@ const CHIP_SIDE: f32 = 0.24;
 const CHANGE_CONTEXT: usize = 2;
 /// The list an empty window shows, its width, the rows above it, and the height it needs.
 const WELCOME_WIDTH: u16 = 44;
+/// What a row of the welcome page's walkthrough does when pressed.
+#[derive(Clone)]
+enum WelcomeDo {
+    Run(Command),
+    /// Starts the agent program found on this machine.
+    Agent(String),
+}
 const WELCOME_LEAD_ROWS: u16 = 4;
 const WELCOME_MIN_HEIGHT: u16 = 20;
 /// Activity bar buttons, with what each one runs.
@@ -192,7 +201,7 @@ const PANE_ACTIONS: [(Icon, Command, &str); 5] = [
     (Icon::Globe, Command::ShowBrowser, "Browser"),
     (Icon::Agents, Command::ListAgents, "Agents"),
     (
-        Icon::Table,
+        Icon::Layout,
         Command::LayoutMenu,
         "Layouts (Ctrl+Alt+L · Ctrl+Alt+Shift+L)",
     ),
@@ -435,6 +444,10 @@ const SHOW_SIDEBAR_TIP: &str = "Show Sidebar  Ctrl+B";
 /// Below this width the window is a side pane, as beside an agent: chrome gives way to
 /// the code, and the sidebar becomes a drawer that opens over it.
 const COMPACT_WIDTH: u16 = 70;
+/// Below this a page (Settings, Review, Project setup, Compass) is laid out compact as well:
+/// its own columns need the room a sidebar at a quarter of the window would take, so the
+/// sidebar is a drawer there, as it is beside a file in a window under `COMPACT_WIDTH`.
+const PAGE_COMPACT_WIDTH: u16 = 90;
 /// Columns for the menu button at the start of the tab bar, in the compact layout.
 const MENU_BUTTON: u16 = 3;
 /// Columns either side of the words in a "‹ 2 more" chip at the end of the tabs.
@@ -1799,6 +1812,13 @@ pub struct App {
     pub(crate) blink: blink::Blink,
     /// Below this width the sidebar becomes a drawer. A pane beside an agent sets it higher.
     pub compact_width: u16,
+    /// Whether the agents on this machine were looked for, for the welcome page to offer them.
+    agents_looked: bool,
+    /// A file pressed in the Explorer, which may be dragged onto an agent as context.
+    file_drag: Option<context_drop::FileDrag>,
+    /// Whether VS Code's user folder was found under the home folder, so the welcome page
+    /// offers to bring its settings across.
+    pub(crate) vscode_found: bool,
     /// Why a pane should come forward, for the mod.
     attention: Option<&'static str>,
     /// What the wheel has moved since the last frame.
@@ -2385,6 +2405,9 @@ impl App {
             in_pane: false,
             blink: blink::Blink::default(),
             compact_width: COMPACT_WIDTH,
+            agents_looked: false,
+            file_drag: None,
+            vscode_found: false,
             attention: None,
             suggest: None,
             server_words: Vec::new(),
@@ -4172,6 +4195,16 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
+        // Once, with the first poll: the agents on this machine, for the welcome page to
+        // offer a press that starts each. Tests choose theirs with `pretend_installed`.
+        if !self.agents_looked && !cfg!(test) {
+            self.agents_looked = true;
+            let path = self.side_path();
+            let (added, disabled) = (&self.settings.agents, &self.settings.disabled_agents);
+            self.agents.look_for_agents(added, disabled, &path);
+            self.vscode_found = crate::settings::home()
+                .is_some_and(|home| crate::vscode_import::find(&home).is_some());
+        }
         self.poll_transfer();
         let turns = self.poll_all_turns() | self.poll_source_search();
         self.fit_pdf_tabs();
@@ -5276,6 +5309,16 @@ impl App {
 
     fn compact(&self) -> bool {
         self.size.0 < self.compact_width
+            || (self.size.0 < PAGE_COMPACT_WIDTH && self.on_page_view())
+    }
+
+    /// Whether a page of the app's own stands in the main area: Review, Settings, Project
+    /// setup or Compass, which keep to a reading width and need the room a sidebar takes.
+    fn on_page_view(&self) -> bool {
+        self.review.is_some()
+            || self.settings_page.is_some()
+            || self.setup_page.is_some()
+            || self.compass_page.is_some()
     }
 
     /// Whether the window is laid out to be docked, about as wide as Claude Code leaves it.
@@ -11749,6 +11792,7 @@ impl App {
                     self.say(format!("Could not open the guide: {e}"));
                 }
             }
+            Command::ImportVsCode => self.import_vscode(),
             Command::TryReview => self.try_review(),
             Command::DocumentNotes => self.open_document_notes(None),
             Command::CommentPage => self.comment_on_page(),
@@ -15887,6 +15931,7 @@ impl App {
                 let from = grid.painted_so_far();
                 session.draw(grid, screen, theme, self.has_keys(self.dock.active));
                 self.inset_program(grid, screen, from);
+                self.draw_queued(grid, screen, session);
                 if let Some(line) = self.dock.active.and_then(|i| self.asking_line(i)) {
                     self.draw_asking_line(grid, screen, &line);
                 }
@@ -18546,7 +18591,7 @@ impl App {
             AgentState::Idle if finished => session.done_unseen = !front,
             _ => {}
         }
-        session.doing = doing;
+        session.set_doing(doing);
     }
 
     /// What Cellix itself is waiting on, in the words its status bar item says, the one most
@@ -20203,6 +20248,15 @@ impl App {
             self.pane_pressed = self
                 .dock_area()
                 .is_some_and(|area| area.contains(mouse.x, mouse.y));
+        }
+        if mouse.kind == MouseKind::Left {
+            self.file_drag = None;
+        }
+        if self.file_drag.is_some()
+            && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up)
+            && self.drag_file(mouse)
+        {
+            return;
         }
         if self.tab_drag.is_some() && matches!(mouse.kind, MouseKind::Drag | MouseKind::Up) {
             self.drag_tab(mouse);
@@ -22347,6 +22401,13 @@ impl App {
         let Some(area) = self.sidebar_area() else {
             return;
         };
+        if let Some(action) = self.explorer.empty_action_at(area, y) {
+            self.run(match action {
+                0 => Command::NewDocument,
+                _ => Command::ShowAgents,
+            });
+            return;
+        }
         let Some(index) = self.explorer.entry_at(area, y) else {
             return;
         };
@@ -22380,6 +22441,11 @@ impl App {
             self.say(format!("Could not open {}: {e}", entry.name));
         } else {
             self.drawer = false;
+            // Held and dragged on, the file goes to an agent it's dropped on.
+            self.file_drag = Some(context_drop::FileDrag {
+                path: entry.path.clone(),
+                moved: false,
+            });
         }
     }
 
@@ -23269,7 +23335,10 @@ impl App {
             self.draw_tooltip(grid);
             return;
         }
-        if let Some(page) = &self.settings_page {
+        // A drawer that covers the window leaves nothing of a page to draw: the page's own
+        // painting would stand over it.
+        let page_hidden = drawer_over_main && self.compact();
+        if let Some(page) = self.settings_page.as_ref().filter(|_| !page_hidden) {
             self.draw_settings_tab(grid);
             let (chosen, keymap, smooth_scroll, minimap, inlay_hints) = self.settings_values();
             let auto_save = self.settings.auto_save.as_deref().unwrap_or("off");
@@ -23330,7 +23399,7 @@ impl App {
             self.draw_tooltip(grid);
             return;
         }
-        if self.draw_compass_page(grid) || self.draw_setup_page(grid) {
+        if !page_hidden && (self.draw_compass_page(grid) || self.draw_setup_page(grid)) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -23338,7 +23407,7 @@ impl App {
             self.draw_tooltip(grid);
             return;
         }
-        if let Some(review) = &self.review {
+        if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
             let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
             review.title_room.set(self.actions_over_main());
             // The list and the column after it make one sidebar's width.
@@ -23355,7 +23424,7 @@ impl App {
             self.draw_tooltip(grid);
             return;
         }
-        if self.draw_task_page(grid, theme) {
+        if !page_hidden && self.draw_task_page(grid, theme) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -23624,6 +23693,14 @@ impl App {
                 let icon = status_icon(self.measure.as_ref());
                 let middle = f32::from(at + SETTINGS_WIDTH) - icon - STATUS_PAD;
                 let name = settings_tip.as_str();
+                let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
+                Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
+            }
+            // The icons before Settings: Workspaces, Compass and the bell, each named over its
+            // middle, since an icon alone says nothing to someone who hasn't met it.
+            Overlay::None if self.status_icon_name(x, y).is_some() => {
+                let (name, at, end) = self.status_icon_name(x, y).unwrap_or_default();
+                let middle = (f32::from(at) + f32::from(end)) / 2.0;
                 let left = (middle - wide(name) / 2.0).min(self.size.0 as f32 - wide(name) - 0.5);
                 Some((name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT))
             }
@@ -26886,6 +26963,11 @@ impl App {
             rows.push(("Start an Agent", None, Command::ShowAgents));
         }
         rows.push(("Open a Terminal", Some("Ctrl+J"), Command::ToggleTerminal));
+        // Coming from VS Code: its settings and keys come across in a press, offered until
+        // they have.
+        if self.vscode_found && self.settings.vscode_imported != Some(true) {
+            rows.push(("Import VS Code Settings", None, Command::ImportVsCode));
+        }
         rows.extend([
             (
                 crate::palette::bare(crate::palette::RUN_PROJECT_COMMAND),
@@ -26909,6 +26991,62 @@ impl App {
             .filter(|(_, _, command)| !self.desktop_command(*command))
             .enumerate()
             .map(|(i, (name, keys, command))| (top + i as u16, *name, *keys, *command))
+            .collect()
+    }
+
+    /// The walkthrough under the welcome page's Start: what makes Cellix different, as steps
+    /// that are buttons. The agents found on this machine each get a row that starts them in
+    /// one press. A row, with its place, its words, its keys and what it does; those that
+    /// don't fit the window's height are left out.
+    fn welcome_walk(&self) -> Vec<(u16, String, Option<&'static str>, WelcomeDo)> {
+        let main = self.main_area();
+        let Some(last) = self.welcome_rows().last().map(|row| row.0) else {
+            return Vec::new();
+        };
+        let has_agent = self.dock.sessions.iter().any(Session::agent);
+        let run = |words: &str, keys: Option<&'static str>, command: Command| {
+            (words.to_string(), keys, WelcomeDo::Run(command))
+        };
+        let mut all = vec![run("1  Open a folder", None, Command::OpenWorkspace)];
+        if !has_agent {
+            all.push(run(
+                "2  Start an agent beside your files",
+                None,
+                Command::ShowAgents,
+            ));
+            let found = self.agents.installed_agents().iter();
+            for offered in found
+                .filter(|o| o.program != crate::agents::SHELL.1)
+                .take(3)
+            {
+                let words = format!("     Start {}", offered.name);
+                all.push((words, None, WelcomeDo::Agent(offered.program.clone())));
+            }
+        }
+        all.push(run(
+            "3  Leave a comment on what you select",
+            Some("Alt+C"),
+            Command::ShowComments,
+        ));
+        all.push(run(
+            "4  Set up a harness for the agents",
+            None,
+            Command::SetupProjectHarness,
+        ));
+        all.push(run(
+            "5  Track every project in Compass",
+            None,
+            Command::ShowCompass,
+        ));
+        all.retain(|(_, _, what)| match what {
+            WelcomeDo::Run(command) => !self.desktop_command(*command),
+            WelcomeDo::Agent(_) => true,
+        });
+        let floor = main.bottom().saturating_sub(1);
+        all.into_iter()
+            .enumerate()
+            .map(|(i, (words, keys, what))| (last + 3 + i as u16, words, keys, what))
+            .filter(|row| row.0 < floor)
             .collect()
     }
 
@@ -26939,7 +27077,15 @@ impl App {
         }
         let rows = self.welcome_rows();
         let Some((.., command)) = rows.iter().find(|row| row.0 == y) else {
-            return false;
+            let walk = self.welcome_walk();
+            let Some((.., what)) = walk.into_iter().find(|row| row.0 == y) else {
+                return false;
+            };
+            match what {
+                WelcomeDo::Run(command) => self.run(command),
+                WelcomeDo::Agent(program) => self.open_agent(&program),
+            }
+            return true;
         };
         self.run(*command);
         true
@@ -26980,7 +27126,24 @@ impl App {
         let first = self.welcome_rows().first().map_or(y + 5, |row| row.0);
         grid.label_at(x as f32, x, first - 1, "START", heading, area.right(), 80);
         self.draw_welcome_recent(grid, area, first);
-        for (line, name, keys, _) in self.welcome_rows() {
+        let walk = self.welcome_walk();
+        if let Some(top) = walk.first().map(|row| row.0) {
+            grid.label_at(
+                x as f32,
+                x,
+                top - 1,
+                "GET STARTED",
+                heading,
+                area.right(),
+                80,
+            );
+        }
+        let rows = self
+            .welcome_rows()
+            .into_iter()
+            .map(|(y, name, keys, _)| (y, name.to_string(), keys));
+        let walked = walk.into_iter().map(|(y, words, keys, _)| (y, words, keys));
+        for (line, name, keys) in rows.chain(walked) {
             let row = Rect::new(area.x, line, area.w, 1);
             if self.hover.is_some_and(|h| row.contains(h.0, h.1)) {
                 let wash = Bounds::cells(
@@ -26995,7 +27158,7 @@ impl App {
                 fg: theme.accent,
                 ..theme.text
             };
-            grid.label_at(x as f32, x, line, name, link, area.right(), 95);
+            grid.label_at(x as f32, x, line, &name, link, area.right(), 95);
             if let Some(keys) = keys {
                 grid.label_right(area.right(), line, keys, quiet, 90);
             }
@@ -27601,6 +27764,23 @@ impl App {
                 grid.drop_last(level - (y as f32 + 0.5));
             }
         }
+    }
+
+    /// The name of the icon in the status bar under (`x`, `y`), with the columns it spans.
+    pub(crate) fn status_icon_name(&self, x: u16, y: u16) -> Option<(&'static str, u16, u16)> {
+        if y + 1 != self.size.1 {
+            return None;
+        }
+        [
+            (self.status_workspaces(), "Workspaces"),
+            (self.status_compass(), "Compass: where every project stands"),
+            (self.status_bell(), "Notifications"),
+        ]
+        .into_iter()
+        .find_map(|(span, name)| {
+            let (at, end) = span?;
+            (x >= at && x < end).then_some((name, at, end))
+        })
     }
 
     /// Where the bell sits in the status bar, as (start, end) columns: at the far right,
@@ -28314,6 +28494,8 @@ mod changes_tests;
 #[cfg(test)]
 mod compass_tests;
 #[cfg(test)]
+mod context_tests;
+#[cfg(test)]
 mod docflow_tests;
 #[cfg(test)]
 mod file_clipboard_tests;
@@ -28326,11 +28508,15 @@ mod foot_settings_tests;
 #[cfg(test)]
 mod glance_tests;
 #[cfg(test)]
+mod icon_names_tests;
+#[cfg(test)]
 mod interface_size_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
 mod motion_tests;
+#[cfg(test)]
+mod narrow_page_tests;
 #[cfg(test)]
 mod needs_count_tests;
 #[cfg(test)]
@@ -28370,7 +28556,11 @@ mod tree_select_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
+mod vscode_tests;
+#[cfg(test)]
 mod waits_tests;
+#[cfg(test)]
+mod welcome_tests;
 #[cfg(test)]
 mod zoom_tests;
 
@@ -34032,7 +34222,7 @@ mod tests {
             app.run(Command::Layout(2));
             let grid = screen(&app);
             let row = grid.row_text(0);
-            let (x, y) = find(&grid, "▦");
+            let (x, y) = find(&grid, "▥");
             assert_eq!(y, 0);
             let (changes, _) = find(&grid, "Changes");
             assert!((11..=13).contains(&(x - changes)), "{row}");
@@ -34061,7 +34251,7 @@ mod tests {
                 .paint_on_row(0)
                 .find_map(|p| match p {
                     Paint::Icon {
-                        icon: Icon::Table,
+                        icon: Icon::Layout,
                         bounds,
                         ..
                     } => Some(*bounds),
@@ -34110,7 +34300,7 @@ mod tests {
             app.run(Command::Layout(2));
             let grid = screen(&app);
             let (file, y) = find(&grid, "alpha.txt");
-            let (menu, _) = find(&grid, "▦");
+            let (menu, _) = find(&grid, "▥");
             assert_eq!(y, 0);
             assert_eq!(menu - file, "alpha.txt".len() as u16 + 3);
             assert_eq!(grid.row_text(0).contains("Changes"), width == 190);
@@ -51686,7 +51876,8 @@ while True:
             !text.contains("on the left"),
             "no explorer to point at: {text}"
         );
-        assert!(!text.contains("HOW IT WORKS"), "{text}");
+        // The two short steps stand under their heading, as the wider pane's three do.
+        assert!(text.contains("HOW IT WORKS"), "{text}");
         // One row each: what it is, and what it runs at the end of the row.
         let (_, y) = find(&grid, "> Terminal");
         assert!(grid.row_text(y).contains("shell"), "{}", grid.row_text(y));

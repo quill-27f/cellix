@@ -9,6 +9,9 @@ use crate::theme::Theme;
 /// Rows above the tree: the EXPLORER title and the folder name.
 const HEADER_ROWS: u16 = 1;
 const BRANCH_SIZE: u8 = 90;
+/// What an empty folder offers under its name: what to press next, each a row that does it.
+pub const EMPTY_ACTIONS: [(&str, Option<&str>); 2] =
+    [("New Document", Some("Ctrl+N")), ("Start an Agent", None)];
 
 /// The file tree sidebar.
 #[derive(Default)]
@@ -133,6 +136,58 @@ impl Explorer {
         (row < self.entries.len()).then_some(row)
     }
 
+    /// A folder with nothing in it says so, and offers what to press next.
+    fn draw_empty(&self, grid: &mut Grid, area: Rect, hover: Option<(u16, u16)>, theme: &Theme) {
+        let quiet = Style {
+            fg: theme.status.fg,
+            ..theme.sidebar
+        };
+        let link = Style {
+            fg: theme.accent,
+            ..theme.sidebar
+        };
+        let x = area.x + 2;
+        let first = area.y + HEADER_ROWS;
+        grid.label_at(
+            x as f32,
+            x,
+            first,
+            "This folder is empty.",
+            quiet,
+            area.right(),
+            95,
+        );
+        for (i, (name, keys)) in EMPTY_ACTIONS.iter().enumerate() {
+            let y = first + 2 + i as u16;
+            if y >= area.bottom() {
+                break;
+            }
+            if hover.is_some_and(|h| h.1 == y && area.contains(h.0, h.1)) {
+                let line = Rect::new(area.x, y, area.w, 1);
+                grid.panel(
+                    Bounds::inset(line, 0.4, 0.055),
+                    18,
+                    Some(theme.row_hover),
+                    None,
+                );
+            }
+            grid.label_at(x as f32, x, y, name, link, area.right(), 95);
+            if let Some(keys) = keys {
+                grid.label_right(area.right().saturating_sub(1), y, keys, quiet, 90);
+            }
+        }
+    }
+
+    /// Which of `EMPTY_ACTIONS` is on row `y`, in a folder with nothing in it.
+    pub fn empty_action_at(&self, area: Rect, y: u16) -> Option<usize> {
+        if !self.entries.is_empty() {
+            return None;
+        }
+        let first = area.y + HEADER_ROWS + 2;
+        let at = usize::from(y.checked_sub(first)?);
+        (at < EMPTY_ACTIONS.len() && y < area.bottom()).then_some(at)
+    }
+
     pub fn scroll_by(&mut self, delta: isize) {
         let last = self.entries.len().saturating_sub(1) as isize;
         self.top = (self.top as isize + delta).clamp(0, last.max(0)) as usize;
@@ -186,6 +241,9 @@ impl Explorer {
                 icon: Icon::ChevronDown,
                 color: theme.status.fg,
             });
+        }
+        if self.entries.is_empty() {
+            self.draw_empty(grid, area, hover, theme);
         }
         // The selection's wash, joined across rows chosen side by side, as VS Code's tree
         // joins them, so they read as one block and not a stack of chips. Each row is the
