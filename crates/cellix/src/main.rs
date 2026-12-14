@@ -290,13 +290,16 @@ fn plan(file: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (verdict, text) = reply.split_once(' ').unwrap_or((&reply, "null"));
-    let text: Option<String> = serde_json::from_str(text).unwrap_or(None);
-    match verdict {
+    let (verdict, text, handed) = cellix_agent::plan_answer(&reply);
+    match verdict.as_str() {
         "approve" => {
             println!("Approved.");
             if let Some(text) = text {
                 println!("The reviewer edited the plan to read:\n{text}");
+            }
+            // Its steps went to the harness's roles: what went where, and not to do them too.
+            if let Some(handed) = handed {
+                println!("{handed}");
             }
             ExitCode::SUCCESS
         }

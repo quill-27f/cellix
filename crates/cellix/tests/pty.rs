@@ -171,6 +171,15 @@ impl Screen {
         if !env.iter().any(|(name, _)| *name == "XDG_CACHE_HOME") {
             command.env("XDG_CACHE_HOME", test_cache(dir));
         }
+        // Never the person's own settings either: they hold what Compass tracks, and a
+        // decision waiting there put "3 need you" on the bar and cut a test's message short
+        // once Compass loaded before the test looked. A test that names a home keeps its own.
+        if !env
+            .iter()
+            .any(|(name, _)| matches!(*name, "HOME" | "XDG_CONFIG_HOME"))
+        {
+            command.env("XDG_CONFIG_HOME", format!("{}/config", test_cache(dir)));
+        }
         let child = pty.slave.spawn_command(command).unwrap();
         let reader = pty.master.try_clone_reader().unwrap();
         let input: Input = Arc::new(Mutex::new(pty.master.take_writer().unwrap()));
@@ -8892,6 +8901,38 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     screen.wait_for("running in Claude Code");
     click_on(&mut screen, "[Assign…]");
     screen.wait_for("Give “Calibrate the scale” to the Tester tab");
+    // Run as a team, picked in the question beside Subagents: the lead is told so.
+    screen.wait_for("Subagents");
+    let contents = screen.contents();
+    let (x, y) = contents
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            let from = line.find("Subagents")?;
+            let at = from + line[from..].find("Team")?;
+            Some((line[..at].chars().count(), row))
+        })
+        .unwrap_or_else(|| panic!("no Team beside Subagents:\n{contents}"));
+    let (x, y) = (x + 2, y + 1);
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    // What it changes, said over the rows the narrow foot wraps it to.
+    let until = Instant::now() + WAIT;
+    loop {
+        let words = screen
+            .contents()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if words.contains("As a team: the roles open here message each other directly.") {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "Team wasn't picked:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     click_on(&mut screen, "[Assign]");
     screen.wait_for("Gave “Calibrate the scale”");
     let shown = json(&["native", "show", &task]);
@@ -8908,6 +8949,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         let text = std::fs::read_to_string(&typed).unwrap_or_default();
         if text.contains("“Calibrate the scale” is assigned to you in the harness: start on it now")
             && text.contains("cellix harness native inbox")
+            && text.contains("Run it as a team:")
         {
             break;
         }

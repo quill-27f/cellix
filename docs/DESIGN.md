@@ -5824,6 +5824,85 @@ commands, against the approved head and the observed coordination sequence, with
 the same reason and confirmation they ask for on their own. It is Unix-only, like
 the broker it talks to.
 
+### A plan's steps given out at once (decided 14 December 2026, to-do #24)
+
+An approved plan whose steps say which wait on which is given out to the harness's roles, the
+steps that wait on nothing together and the others as what they wait on finishes: Cursor's
+Build in Parallel runs a plan's independent steps at once, and Claude Code's agent teams
+unblock a task "when a teammate completes a task that other tasks depend on"
+([agent teams](https://code.claude.com/docs/en/agent-teams)). `crate::fanout` reads the plan
+and decides; `app::fan_out` gives the steps out and follows them.
+
+- **Which plans.** A workspace with an approved harness, a plan answered with Approve (on its
+  bar, the Task page or the palette), and numbered steps (list items at the margin, or headings
+  "Step 3: …") of which at least one says what it waits on ("after step 1", "depends on 2 and
+  3", "waits on #2") or that it waits on nothing ("independent", "in parallel"). A number
+  followed by an amount ("after 2 minutes") isn't a step, and a plan whose steps wait on each
+  other round in a circle isn't given out. Where a plan has more than one numbered list, the
+  first that says what waits on what is its steps. A plan that says nothing of order goes to
+  its agent as before.
+- **Which roles.** The tabs Team opened (`Agents::team_tabs`), but the lead's, which gives the
+  work out, and the agent that sent the plan where its hooks say which it is: open, not working
+  or asking, holding no step, and not resting after one it didn't take. A step goes to the role
+  it suits best: one it names ("(Tester)") or whose work it's about (its stages, or its name's
+  root: "review" for the Reviewer, "test" for the Tester), and such a step waits for that role
+  while it's busy rather than go to another; any other step goes to a free role, the reviewer
+  last. Steps suited to a role are placed first, so a general one doesn't take it.
+- **Done.** A step is done when the role holding it ends a turn begun after the step went in
+  (`Team::turns`, as `cellix agent wait` reads it), and stopped where that turn ended on an
+  error; what waits on a stopped step stays waiting, for the lead to settle. A role whose tab
+  closes gives its step back to Waiting, for the next free role; one whose message wasn't taken
+  (the person kept typing there, it closed first) does the same and rests thirty seconds.
+- **Never twice.** A step leaves Waiting only to be sent, is held by one role, and a role holds
+  one step at a time across every plan given out: the two bugs the harness had before were work
+  handed out twice and assignments stuck on nobody. A paused harness gives nothing out until
+  it's resumed. Nothing is kept past the window: a step out when Cellix quits stays with its
+  role, and the lead knows of it.
+- **Who's told.** Each role is typed its step, where the approved plan is kept
+  (`.cellix/plans/NNN.md`) and how it works with the others. The agent that sent the plan is
+  answered with what went where and not to do those steps itself: `cellix plan` prints it after
+  `Approved.` (the socket's `approve` line carries it after a tab, `Decision::Handed`); through
+  a hook, whose answer can't carry it, it's typed into the agent's tab. The lead hears, in one
+  note per change, which step finished (and `cellix agent read NAME` for its report), which
+  started, and where the rest stand; at the end, that all are done and to have the work
+  reviewed. The status bar says it in plain words: "Steps 1 and 3 started together: they don't
+  depend on each other." The lead's role tells it how to write such a plan.
+- **Where it shows.** The plan's bar, while the plan waits, grows two rows: what approving does
+  ("Approving starts steps 1 and 3 at once on free roles.", or to open roles in Manage harness
+  first) and the choice below. Manage harness has a **Plan** row under Work's State: which tab
+  holds which step and what waits on what, then quietly what started together and how the
+  roles work. Both are lines of their own, apart from the page's layout.
+
+### Subagents or a team, per piece of work (decided 14 December 2026, to-do #25)
+
+Claude Code draws the line this way: "Use subagents when you need quick, focused workers that
+report back. Use agent teams when teammates need to share findings, challenge each other, and
+coordinate on their own"; teams cost more, as each teammate reads more, and suit research,
+review and work whose parts meet rather than sequential steps
+([agent teams](https://code.claude.com/docs/en/agent-teams),
+[Addy Osmani](https://addyosmani.com/blog/claude-code-agent-teams/)). Cellix offers both for each
+piece of work it gives out (`fanout::Mode`), subagents unless the person picks a team, and the
+next piece starts from subagents again:
+
+- **Subagents**: each role reports only to the lead and doesn't message the others. A plan's
+  step tells its role so, and to end its turn with a short report, which Cellix tells the lead.
+- **Team**: the roles message each other through Cellix's agent messaging (`cellix agent
+  send`). A plan's step names the roles holding the other steps, and as a step starts, the
+  roles already on the plan are told who joined. They still tell the lead when they're done.
+
+The choice stands where work is given out, with a line saying what it changes: on the plan's
+bar, beside its line ("Each role reports only to the lead." or "Roles message each other
+directly."), the bar as wide as its words paint and two cells clear of the sheet's sides, its
+two rows over a rule and the verdict under it; and in Assign…'s question, as **Run as**, left
+of its buttons on their row, since giving work out takes no reason; what the question says it
+does ends with what the choice changes, and the question's button keeps the keyboard once a
+choice is picked. On Manage harness, **Plan** lists a step a row ("Step 1 · Tester tab", "Step
+2 · waits on 1"), and State says "Working on steps 1 and 3" while steps are out, lead open or
+not (the review of the first pictures: "Not started" stood over a Plan whose steps had
+started). Assigned work is handed on by the lead, so the lead's note says how to run it: as
+subagents, that the role reports only to it; as a team, the roles open here by name, to message
+each other.
+
 ### Where a harness is set up (decided 6 December 2026)
 
 A harness is how the agents work in a project, so it's set up and managed where they are: the

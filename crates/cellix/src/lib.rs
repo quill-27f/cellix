@@ -23,6 +23,7 @@ mod editorconfig;
 mod emoji;
 mod exercise;
 mod explorer;
+mod fanout;
 mod field;
 mod files;
 mod find;

@@ -2771,6 +2771,7 @@ def compass_scenes(scratch):
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+             "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -2949,7 +2950,9 @@ def compass_scenes(scratch):
                                               "265-manage-harness-ask-72", "266-manage-harness-start-over",
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
-                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned"}:
+                                              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+                                              "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
+                                              "312-manage-harness-assign-team"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -3084,6 +3087,50 @@ def approved_brief_scene(scratch, brief):
            ["click", *FOOT("Assign")], ["until", "Gave “Reconcile"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{told}:{os.environ['PATH']}"},
           expect="Gave “Reconcile")
+    # Assign's question with Team picked in place of Subagents: the line above it says what
+    # that changes.
+    shoot("312-manage-harness-assign-team",
+          [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
+           ["click", *ON("Tester")], ["until", "Open 1 session"], ["click", *ON("Open 1 session")],
+           ["until", "running in Codex"], ["click", *ON("Assign…")], ["until", "Give “Reconcile"],
+           ["click", *ON("Team")], ["wait", 0.6]],
+          cwd=root, size="150x44", env={"PATH": f"{tools}:{os.environ['PATH']}"},
+          expect="Give “Reconcile")
+    # An approved plan's steps given out to the roles at once. The Reviewer and the Tester open
+    # from Team, stand-ins that say they're idle as an agent's hooks would; a plan whose steps
+    # say which wait on which comes from `cellix plan`, and its bar says what approving does,
+    # with the choice of subagents or a team. Approved, Manage harness says which tab holds
+    # which step, and that 1 and 3 started together.
+    idle = f"{scratch}/fan-out-bin"
+    os.makedirs(idle, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{idle}/{program}", "w") as f:
+            # Said again every second, as a word said before its tab is named goes unheard.
+            f.write("#!/bin/sh\nfor _ in $(seq 120); do printf '\\033]7501;state=idle\\033\\\\'; "
+                    "sleep 1; done\n")
+        os.chmod(f"{idle}/{program}", 0o755)
+    plan = f"{scratch}/csv-export-plan.md"
+    with open(plan, "w") as f:
+        f.write("# Plan: CSV export\n\nPeople want their invoices in a spreadsheet.\n\n## Steps\n\n"
+                "1. Add the export in src/export.rs.\n"
+                "2. Write the tests for the export. After step 1.\n"
+                "3. Review the README's usage section for the export. Independent of the others.\n"
+                "4. Review the whole change. Depends on 2 and 3.\n")
+    planned = [*manage, ["click", *ON("Project lead")], ["until", "Tick a role"],
+               ["click", *ON("Reviewer")], ["click", *ON("Tester")], ["until", "Open 2 sessions"],
+               ["click", *ON("Open 2 sessions")], ["until", "Opened"], ["click", *FOOT("Close")],
+               ["gone", "Manage warehouse"],
+               # In the background, holding none of the step's pipes: it waits for the answer.
+               ["run", f"cd '{root}'; '{os.path.abspath(binary)}' plan '{plan}' </dev/null >/dev/null 2>&1 &"],
+               ["until", "Approving starts"]]
+    shoot("310-plan-steps-fan-out", [*planned, ["wait", 0.4]], cwd=root, size="150x44",
+          env={"PATH": f"{idle}:{os.environ['PATH']}"}, expect="Approving starts steps 1 and 3")
+    shoot("311-manage-harness-plan-steps",
+          [*planned, ["click", *ON("Approve")], ["gone", "Approving starts"],
+           *command("Harness: Manage project"), ["until", "Manage warehouse"],
+           ["until", "Step 1 · Tester tab"], ["wait", 0.4]],
+          cwd=root, size="150x44", env={"PATH": f"{idle}:{os.environ['PATH']}"},
+          expect="started together")
     # Open with the lead ticked and a Codex that can't say how it's signed in: the lead
     # doesn't start, and Team says so under its button with what to do; the Tester, ticked
     # beside it, isn't opened without it.
