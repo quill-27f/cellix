@@ -537,6 +537,9 @@ pub struct ViewFacts {
     /// What the view has still settling, by name, as the App reports it.
     #[serde(default)]
     pub settling: Vec<String>,
+    /// The client should read kitty OSC 5113 replies while a file transfer is active.
+    #[serde(default)]
+    pub transfer: bool,
 }
 
 /// A display setting changed in the workspace, for the client to act on.

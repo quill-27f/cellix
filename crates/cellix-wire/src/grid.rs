@@ -254,7 +254,18 @@ pub fn apply(grid: &mut Grid, frame: Frame, held: &ledger::Held) -> Result<(), A
             return Err(ApplyError::Range);
         }
     }
-    let kept = if whole { 0 } else { grid.paint.len() };
+    // A scroll can discard paint. Check the ranges against the shifted grid, keeping
+    // the original intact until the frame and its pictures have passed every check.
+    let shifted = frame.scroll.map(|hint| {
+        let mut next = grid.clone();
+        shift(&mut next, &hint);
+        next
+    });
+    let kept = if whole {
+        0
+    } else {
+        shifted.as_ref().unwrap_or(grid).paint.len()
+    };
     let (front, back) = (
         frame.paint.keep_front as usize,
         frame.paint.keep_back as usize,
@@ -272,8 +283,8 @@ pub fn apply(grid: &mut Grid, frame: Frame, held: &ledger::Held) -> Result<(), A
 
     if whole {
         *grid = blank(size);
-    } else if let Some(hint) = &frame.scroll {
-        shift(grid, hint);
+    } else if let Some(next) = shifted {
+        *grid = next;
     }
     let mut parts = std::mem::replace(grid, blank((0, 0))).into_parts();
     for run in frame.runs {

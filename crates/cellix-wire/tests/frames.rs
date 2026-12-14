@@ -504,6 +504,37 @@ fn editor(first: usize) -> Grid {
 }
 
 #[test]
+fn a_scroll_cannot_keep_paint_that_left_the_grid() {
+    let (mut server, mut client) = pair(false, 1 << 20);
+    let before = editor(0);
+    server.send(&before, None);
+    client.take();
+    let seq = client.mirror.seq();
+    let hint = ScrollHint {
+        area: Rect::new(30, 0, 90, 39),
+        rows: 3,
+    };
+    let (valid, _) = server
+        .sender
+        .frame(&editor(3), Some(hint), &mut server.sent)
+        .unwrap();
+    let count = before.paint.len() as u32;
+    for (front, back) in [(count, 0), (0, count), (count - 1, 1)] {
+        let mut invalid = valid.clone();
+        invalid.paint.keep_front = front;
+        invalid.paint.keep_back = back;
+        assert_eq!(
+            client.mirror.apply(invalid, &client.held),
+            Err(cellix_wire::grid::ApplyError::Range)
+        );
+        assert_eq!(client.mirror.grid(), &before);
+        assert_eq!(client.mirror.seq(), seq);
+    }
+    client.mirror.apply(valid, &client.held).unwrap();
+    assert_eq!(client.mirror.grid(), &editor(3));
+}
+
+#[test]
 fn a_scroll_sends_only_the_rows_that_came_into_view() {
     let (mut server, mut client) = pair(false, 1 << 20);
     server.send(&editor(0), None);

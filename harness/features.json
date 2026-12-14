@@ -11947,5 +11947,40 @@
     "title": "Two pixel windows reuse their page layouts and minimaps at different sizes and rebuild both after an edit",
     "test": "two_windows_reuse_their_pages_and_minimaps_until_an_edit",
     "passes": true
+  },
+  {
+    "id": "wire-golden-encoding",
+    "milestone": 16,
+    "title": "The bytes of a fixed session match the sample for this protocol version and reproduce its grid",
+    "test": "the_encoding_of_the_golden_grid_is_unchanged",
+    "passes": true
+  },
+  {
+    "id": "wire-newer-peer",
+    "milestone": 16,
+    "title": "An unknown message leaves the next one readable and an unknown paint item keeps its place",
+    "test": "an_unknown_message_or_paint_from_a_newer_peer_is_skipped",
+    "passes": true
+  },
+  {
+    "id": "wire-scroll-paint-range",
+    "milestone": 16,
+    "title": "A client rejects scroll frames that retain more paint than survived the scroll and can still apply the valid frame",
+    "test": "a_scroll_cannot_keep_paint_that_left_the_grid",
+    "passes": true
+  },
+  {
+    "id": "wire-stream-deflate",
+    "milestone": 16,
+    "title": "A stream can enable compression after the client identifies its remote link",
+    "test": "a_stream_deflates_from_when_it_learns_the_link_is_remote",
+    "passes": true
+  },
+  {
+    "id": "wire-view-transfer",
+    "milestone": 16,
+    "title": "A view from an older peer defaults to no active file transfer",
+    "test": "older_view_facts_leave_transfer_replies_off",
+    "passes": true
   }
 ]

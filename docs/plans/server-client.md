@@ -275,6 +275,7 @@ press counts as Ctrl, as `cmd_left` does now; Ctrl+J is Ctrl+J, never a line fee
 
 ```rust
 enum ServerMsg {
+    View(ViewFacts),         // changes to the view's chrome and transfer state
     Frame(Frame),
     Bitmap(BitmapHead),      // id, width, height, kind; its bytes follow as a b'b' frame
     ForgetBitmaps(Vec<u64>),
@@ -296,6 +297,11 @@ read from a workspace without drawing it: its title and branch, the tile's state
 rows, the inbox's items (ages in milliseconds, not `Instant`s), how many sessions stopped, what
 it asks, the room its status bar wants, and Desktop's quit state (today's `ClientState`: can
 keep, has jobs, dirty, the quit's result). It is sent when it changes, at most twice a second.
+
+The server sends changed `ViewFacts` before the frame they describe. The terminal client
+reads the status bar's paint range and item positions, the Agents layout, overlay and settling
+state, and whether a file transfer is active. Only an active transfer calls for reading kitty
+OSC 5113 replies. Older peers omit `transfer`, which defaults to false.
 
 ### 4.5 Frames
 
@@ -835,7 +841,7 @@ dark, so the difference is judged where it's seen. What the design has to settle
 ```rust
 // crates/cellix-wire/src/lib.rs
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 0;
+pub const MINOR: u16 = 1;
 pub const GREETING: &str = "view 1";       // first line on the folder's socket
 pub const MAX_FRAME: u32 = 64 << 20;
 
@@ -925,6 +931,8 @@ pub struct Summary {
     pub status: StatusRoom,                 // { tail: u16, full: u16 }: what the status bar needs
     pub quit: QuitState,                    // can_keep, has_jobs, dirty, result (Desktop's ClientState)
     pub version: String,
+    pub context: Option<u8>,
+    pub changes: bool,
 }
 
 pub struct Frame { /* §4.5 */ }

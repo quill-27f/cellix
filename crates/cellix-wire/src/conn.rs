@@ -211,6 +211,12 @@ impl<Out: Message, In: Message> Stream<Out, In> {
         }
     }
 
+    /// Deflates long messages from the next one on, or stops: a server learns a client's
+    /// link is remote only from its `Hello`.
+    pub fn set_deflate(&mut self, deflate: bool) {
+        self.options.deflate = deflate;
+    }
+
     /// Waits up to `wait` for the next message: for the handshake.
     pub fn recv_timeout(&mut self, wait: Duration) -> Option<In> {
         if self.ended {

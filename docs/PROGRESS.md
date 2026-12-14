@@ -4007,3 +4007,10 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - Two App tests alternate widths on the cell and pixel tiers. The comment test counts layouts. The Markdown test checks that each view reuses its rows and minimap until an edit, then rebuilds both.
 - The tour measured 6 px above the capitals inside the Comments filters in both the dock and side pane. Raised the top of those outlines by 0.06 rows while keeping the foot in place.
 - Different font measurements and changes of page appearance can still trigger layout. Live client coverage waits for the server. Next are the golden wire encoding, scroll validation and frame measurements.
+
+## 2026-12-14 · Check the protocol encoding and validate scroll frames (#79, A step 4)
+
+- Recorded a new protocol 1.1 fixture with a greeting, key, summary, view facts, bitmap and two frames. The tests compare the encoded bytes and reconstruct the grid. They also read a newer message and the next known one on the same stream, and keep the position of an unknown paint item.
+- The scroll regression reproduced a client accepting a frame that retained paint lost in the scroll. The client now checks the shifted grid before committing it. Invalid front, back and combined ranges leave the grid and sequence intact and a valid retry succeeds. This adds a temporary grid copy on scrolled frames.
+- Added `Stream::set_deflate` and `ViewFacts::transfer`. The latter defaults to false for an older peer. Tests cover changing compression and both forms of the transfer field.
+- Server integration remains to be tested. Next is measuring the wire against terminal tiles on the same grids.

@@ -3905,6 +3905,13 @@ window and several windows use the same code for input and drawing.
   different widths can take turns drawing without laying out the same content again. Changes
   to page measurements or appearance still invalidate the affected layouts.
 
+The workspace and its clients exchange versioned messages through `cellix-wire`. A checked-in
+sample records the bytes of a session for each protocol version. A client keeps its current
+grid and sequence number until it can apply a complete frame. A scroll can discard paint,
+so the client checks retained ranges against the paint left after the scroll. The server
+learns the link type from the greeting and can then compress large messages on remote links.
+The terminal reads kitty file transfer replies only while its view has a transfer in progress.
+
 ### Above the workspaces
 
 What covers many workspaces belongs to none of them, so it isn't opened inside one. The inbox

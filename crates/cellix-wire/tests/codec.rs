@@ -243,6 +243,7 @@ fn server_messages() -> Vec<ServerMsg> {
             layout_session: Some("s1".into()),
             overlay_open: true,
             settling: vec!["pages".into()],
+            transfer: true,
         }),
         ServerMsg::Bye {
             reason: ByeReason::Upgrading,
@@ -553,4 +554,41 @@ fn parts_of_the_wrong_length_make_a_grid_of_its_size() {
     parts.cells.extend(parts.cells.clone());
     let grid = Grid::from_parts(parts);
     assert_eq!(grid.text(), "\n");
+}
+
+#[test]
+fn a_stream_deflates_from_when_it_learns_the_link_is_remote() {
+    use std::io::Read;
+    let (mut raw, writer) = std::io::pipe().unwrap();
+    let mut server: Stream<ServerMsg, ClientMsg> =
+        Stream::new(std::io::empty(), writer, StreamOptions::default());
+    let long = ServerMsg::Said("all work and no play ".repeat(200));
+    let mut kind = |server: &mut Stream<ServerMsg, ClientMsg>| {
+        server.send(&long).unwrap();
+        let mut head = [0; 5];
+        raw.read_exact(&mut head).unwrap();
+        let mut payload =
+            vec![0; u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize];
+        raw.read_exact(&mut payload).unwrap();
+        head[0]
+    };
+    assert_eq!(kind(&mut server), frame::MSG);
+    // The Hello said the link is remote.
+    server.set_deflate(true);
+    assert_eq!(kind(&mut server), frame::DEFLATED);
+    server.set_deflate(false);
+    assert_eq!(kind(&mut server), frame::MSG);
+}
+
+#[test]
+fn older_view_facts_leave_transfer_replies_off() {
+    #[derive(Serialize)]
+    struct EarlierView {
+        overlay_open: bool,
+    }
+
+    let bytes = cellix_wire::encode(&EarlierView { overlay_open: true }).unwrap();
+    let facts: ViewFacts = rmp_serde::from_slice(&bytes).unwrap();
+    assert!(facts.overlay_open);
+    assert!(!facts.transfer);
 }
