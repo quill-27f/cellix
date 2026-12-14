@@ -336,6 +336,7 @@ impl App {
                     session: Self::row_key(session)?,
                     parent: self.parent_row(session),
                     usage: session.usage.clone(),
+                    warn: false,
                 })
             })
             .collect()

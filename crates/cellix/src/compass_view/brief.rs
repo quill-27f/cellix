@@ -130,12 +130,23 @@ fn recommendation(
             actions.push(("Open To-do", Hit::BriefTodo(rec.id.clone()), true));
         }
     }
-    actions.push((
-        if expanded { "Less" } else { "More" },
+    // More stands at the row's right as a ghost button, as the approved board has it, so
+    // Give is the one filled button of the row.
+    let ghost = pen.ghost_right(
+        (right, r),
+        if expanded {
+            "\u{22ef} Less"
+        } else {
+            "\u{22ef} More"
+        },
         Hit::BriefExpand(rec.id.clone()),
-        false,
-    ));
-    r = controls(pen, page, (from, r, right), actions);
+    );
+    r = controls(
+        pen,
+        page,
+        (from, r, ghost.saturating_sub(1).max(from)),
+        actions,
+    );
     let details_start = r;
     if expanded {
         // The rest of what can be done with it, each saying what it does.
