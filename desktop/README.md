@@ -185,7 +185,10 @@ The × beside Focus closes one workspace. The × beside a machine closes its
 open workspaces. Closing the window covers all machines. The dialog offers
 **Keep Running** for jobs that can continue in the background, **Stop and Quit**
 to end jobs, and **Cancel**. Cellix still asks about unsaved files. Ordinary
-shells close with their tabs.
+shells close with their tabs. After Keep Running, the next launch opens the same
+workspaces again, joined to what kept running; one with nothing left running
+opens its folder afresh, and a Vitrine workspace comes back through the guest's
+console, so a guest without an SSH server needs only its console sign-in.
 
 | Connection details | Close a workspace |
 | --- | --- |

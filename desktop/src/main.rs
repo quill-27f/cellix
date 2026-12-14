@@ -94,12 +94,27 @@ fn shell() -> PathBuf {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The CLI a test's local workspaces run: never whatever `cellix` is on PATH.
+    static TEST_CLI: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The CLI a local workspace runs: the one beside Desktop, or else on PATH.
+fn local_cli() -> PathBuf {
+    #[cfg(test)]
+    if let Some(cli) = TEST_CLI.with(|cli| cli.borrow().clone()) {
+        return cli;
+    }
+    cli(std::env::current_exe().ok().as_deref())
+}
+
 fn profile(b: &Bookmark, theme: Theme) -> Profile {
     let directory = b.directory.clone();
     let theme = theme.argument();
     match b.kind {
         Kind::Local => Profile::Local {
-            executable: cli(std::env::current_exe().ok().as_deref()),
+            executable: local_cli(),
             directory: directory.into(),
             theme,
         },
@@ -378,8 +393,19 @@ impl Desktop {
                         && s.bytes().any(|c| c != b'0')
                 })
             {
+                // A Vitrine workspace comes back through its console, as any Vitrine
+                // workspace opens: a guest may have nothing else, and joining one session
+                // by its identity needs SSH or a command connection. The Cellix there
+                // joins the session still running in the folder.
+                let id = if b.kind == Kind::Vitrine { None } else { id };
+                let before = self.tabs.len();
                 self.open(b.clone(), id);
                 positions[i] = self.tabs.iter().position(|tab| tab.entry.same_target(&b));
+                if self.tabs.len() > before
+                    && let Some(tab) = self.tabs.last_mut()
+                {
+                    tab.client.reopened = true;
+                }
                 if i == selected {
                     self.library.selected = self.current;
                 }
@@ -394,6 +420,31 @@ impl Desktop {
             {
                 self.split = Some([*left, *right]);
                 self.divider = self.library.divider.unwrap_or(0.5).clamp(0.25, 0.75);
+            }
+        }
+    }
+
+    /// A workspace Keep Running left, reopened as Desktop started, whose session has ended
+    /// since (one with nothing left running stops once Desktop lets go of it) opens its
+    /// folder again, as Reopen folder does: the person asked for it back, not to be asked.
+    fn reopen_ended(&mut self) {
+        for tab in &mut self.tabs {
+            let client = &mut tab.client;
+            if !client.reopened {
+                continue;
+            }
+            if client.can_reopen_folder() {
+                client.reopened = false;
+                self.running.forget_runtime(client.identity());
+                client.reopen_folder();
+            } else if matches!(
+                client.connection_state(),
+                recovery::State::Connected
+                    | recovery::State::Restored
+                    | recovery::State::Picking
+                    | recovery::State::Blocked(_)
+            ) {
+                client.reopened = false;
             }
         }
     }
@@ -959,6 +1010,7 @@ impl eframe::App for Desktop {
         for tab in &mut self.tabs {
             tab.tick(ctx);
         }
+        self.reopen_ended();
         self.accept_guest_folders();
         self.dismiss_finished_shells();
         self.notify(ctx);

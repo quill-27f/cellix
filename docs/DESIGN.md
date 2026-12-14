@@ -6214,7 +6214,8 @@ the login shell itself, first thing, and runs with the merged PATH; the broker a
 starts inherit it. A remote client started from a terminal's prompt isn't slowed.
 
 A Unix broker has a random identity for its lifetime. A restored desktop client
-requests that exact identity on the attach socket before becoming the front window.
+requests that exact identity on the attach socket before becoming the front window
+(a Vitrine workspace reopened at launch is the exception: see Desktop navigation).
 No process starts when a reconnect cannot find that broker. A new interactive open
 may start a broker. The client emits a ready report after its first frame. Windows
 uses a nonpersistent marker and cannot reattach to a vanished local ConPTY session.
@@ -6375,3 +6376,12 @@ and require an explicit action to create one.
 
 Retry keeps the session identity. When a local session is gone, Reopen folder
 explicitly joins the current session for the directory or starts a new one.
+
+Keep Running saves the open workspaces with their session identities, and the next
+launch opens them again. A local or SSH workspace asks for that identity. A local one
+whose session ended meanwhile (nothing was left running in it, so its broker stopped
+once Desktop let go) opens its folder again without asking, as Reopen folder would:
+the person asked for it back. A Vitrine workspace comes back through the guest's
+console, as a Vitrine workspace opens, not by its identity, which would take SSH or a
+command connection a guest may not have; the Cellix the console starts joins the
+session still running in the folder.

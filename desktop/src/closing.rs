@@ -595,6 +595,90 @@ fn keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it() {
     assert!(!stopped.kept && stopped.tabs.is_empty());
 }
 
+// The person's adpilot in 0.37.0, with the real CLI: nothing ran in the workspace,
+// so Keep Running left nothing for its broker to keep, and the broker stopped
+// two seconds after Desktop let go. The next Desktop opens the folder again by
+// itself; it used to stop at "Original session ended" and Reopen folder.
+#[test]
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn keep_running_with_nothing_running_reopens_the_folder_at_the_next_launch() {
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("desktop.json");
+    let project = dir.path().canonicalize().unwrap().join("adpilot");
+    std::fs::create_dir(&project).unwrap();
+    let entry = Bookmark {
+        name: "adpilot".into(),
+        space: "Personal".into(),
+        directory: project.display().to_string(),
+        ..Default::default()
+    };
+    let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap();
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(executable));
+    let mut app = Desktop::load(path.clone(), &ctx).unwrap();
+    app.open(entry, None);
+    let pump = |app: &mut Desktop| {
+        for t in &mut app.tabs {
+            t.tick(&ctx);
+        }
+        app.reopen_ended();
+        app.advance_close(&ctx);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    for _ in 0..400 {
+        pump(&mut app);
+        if app.tabs[0].client.live() && app.tabs[0].client.client_state().is_some() {
+            break;
+        }
+    }
+    let first = app.tabs[0].client.identity().expect("a session").to_owned();
+    app.save_changes();
+    quit::publish(true);
+    assert!(quit::request(false));
+    app.watch_quit(&ctx);
+    app.confirm_close(&ctx, true);
+    for _ in 0..400 {
+        pump(&mut app);
+        if app.tabs.is_empty() {
+            break;
+        }
+    }
+    assert!(app.tabs.is_empty(), "{}", app.error);
+    app.save_changes();
+    drop(app);
+    assert!(Library::load(&path).unwrap().kept);
+    // Its broker had nothing to keep: it stops once idle, before the next launch.
+    std::thread::sleep(Duration::from_secs(4));
+
+    let mut next = Desktop::load(path.clone(), &ctx).unwrap();
+    assert_eq!(next.tabs.len(), 1, "the workspace reopens by itself");
+    let started = Instant::now();
+    while !next.tabs[0].client.live() {
+        pump(&mut next);
+        let state = next.tabs[0].client.connection_state();
+        assert!(
+            !next.tabs[0].client.can_reopen_folder(),
+            "left asking to Reopen folder: {state:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{}",
+            next.tabs[0].client.diagnostics()
+        );
+    }
+    assert_eq!(next.tabs.len(), 1);
+    assert_ne!(next.tabs[0].client.identity(), Some(first.as_str()));
+    assert_eq!(
+        next.tabs[0].client.connection_state(),
+        recovery::State::Connected
+    );
+    next.tabs[0].client.disconnect();
+}
+
 // A hung client must not stop the Mac logging out. Its session lives outside
 // Desktop, so after the bounded wait it counts as kept and the quit goes on.
 #[test]
