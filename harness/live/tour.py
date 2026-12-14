@@ -818,7 +818,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
             why = [looked] if looked else None
             if looked:
                 # A picture of the wrong screen isn't left to stand for the right one.
-                for bad in (f"{out}/{name}.png", f"{out}/{name}.txt"):
+                for bad in (f"{out}/{name}.png", f"{out}/{name}.txt", f"{out}/{name}.geom"):
                     if os.path.exists(bad):
                         os.unlink(bad)
         if why is None:

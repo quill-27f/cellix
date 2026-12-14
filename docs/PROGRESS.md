@@ -8955,3 +8955,183 @@ this fix: the Brief's "Since you last looked" line is quieter than the paragraph
 catch-up offer card is styled like a Needs you card; a card's "Written by …" footnote is
 spaced at the full line pitch; "Finished 0" stays amber; the bell's hover could say how its
 number splits.
+## 2026-12-13 · A lint for tests built on one system only
+
+0.35.0's Linux check failed on two launchd tests that every Mac gate passed: they were
+compiled only on macOS, so Linux's log never named them. A test,
+`every_feature_test_is_built_on_linux_and_macos` (`crates/cellix/tests/os_tests.rs`), now
+reads every test in `crates/` with the `#[cfg]`s over it (its own, its inline modules', its
+file's `#![cfg]` and the `mod` declarations that bring the file in, `#[path]` included),
+evaluates them for Linux and macOS, and fails on a passing feature's test either would leave
+out, naming the file, line and predicates. It runs in every `cargo test`, so verify and CI
+both have it. It checks itself first on made-up files (a bare macOS test, a wrapped one,
+modules and files gated each way, a test defined once per system), so a reader that found
+nothing can't pass. Put back on 0.35.0's `hold.rs`, it fails on the launchd test. AGENTS.md
+says how to wrap one. Unverified: cfgs on features (`feature = "…"`) count as on. Next: none.
+
+## 2026-12-13 · verify builds and tests Desktop
+
+Desktop broke after a merge while verify passed: it is a Cargo workspace of its own, so
+`check` never compiled it, and its tests were a command to remember after verify. `harness/x
+desktop` now runs Desktop's `cargo fmt --check` and `cargo test --locked --features cli-smoke`
+in a run cache of its own, after building `target/debug/cellix` first: Desktop's guest tests run
+that CLI, which has to be Desktop's version. `harness/x verify` runs it after `check`, into
+the same log, and stamps the tree only when both passed, so the pre-commit hook refuses a
+commit that broke Desktop. Desktop's tests aren't features, so nothing in features.json
+changes; the proof is verify's log. Unverified: CI's desktop job still runs without
+`cli-smoke`, since its runners don't build the CLI first. Next: none.
+
+## 2026-12-13 · The gate under a slow machine, and the custom-runner flake
+
+0.33.4 went out past four local gates that each hit the guard's 30 minutes (exit 124). Their
+records in `.git/cellix-guard/timeouts` show no hang: the lib tests and the PTY tests were
+still passing tests, a few seconds apart, with the load average at 2 to 3. The same lib
+binary alone took 1073 s that evening against about 140 s on other days, and a docs-only
+check that morning took 822 s; the next day checks were back to about 250 s with no change to
+the code. Samples were heavy in process starts (`posix_spawn`, `wait4`), and one caught a
+test's `git` stuck in Xcode's `xcodebuild -license check`, so starting programs was slow
+that day; why is still unknown (Xcode's license is accepted now, and the git shim starts in
+under 10 ms, with a fresh TMPDIR too).
+
+What changed: `harness/x check` runs in parts, each a guarded job with the guard's same limit:
+fmt and clippy, then `cargo test` for the workspace less cellix, cellix's lib and bins, its
+integration tests, and its doc tests. Together they are what `cargo test --workspace` ran, and
+the log verify reads is the same, with each part's time listed at its end. A machine eight
+times slower passes, where each part alone passed on 11 December; a part that hangs is still
+stopped at 30 minutes and named. The guard measures how long starting a program takes before
+each job (`spawn=` in guard.log, usually 2 to 5 ms) and says so when it's over 25 ms, runs
+two tests at a time instead of four when the load average is over the core count
+(`threads=`), and a job stopped for its timeout now lists the tests its samples caught
+running (`running-tests.txt` beside them, and the first five in the guard's message).
+
+`a_custom_runner_starts_in_the_side_pane_as_its_like_agent` failed in CI on 11 December
+reading `started.agent` (NotFound) after `started.args` appeared: the stand-in wrote the
+args before the agent's name. baa5a615 (0.34.3) made it publish `started.args` last, by a
+rename, and CI hasn't failed on it since. Run 120 times here, eight at once at a load of 12,
+it passed every time. Unverified: a machine as slow as 11 December's, which couldn't be made
+again. Next: if starts are slow again, the spawn figure says so at once.
+
+
+## 2026-12-13 · Keep Running under a real systemd, and a lead's start error kept whole
+
+Linux's way of keeping hosts apart (`apart.rs`) had unit tests only. `harness/x linux-keep`
+now builds the Linux CLI in OrbStack's Docker (`harness/linux/build.sh`, through the guard)
+and runs `harness/linux/keep.sh`: in an OrbStack machine (Debian 12, systemd 252 as init) a
+user of the check's own logs in over SSH through PAM and logind, runs Cellix in a terminal on
+a folder (`harness/linux/window.py`), holds a program in its side pane with `cellix agent
+run`, and then the SSH connection drops, as when a laptop closes. All three cases did what
+the design says:
+
+- lingering on, KillUserProcesses=yes: the host ran in
+  `user@1000.service/app.slice/dev.cellix.apart.host…scope`, the window in the login's
+  `session-N.scope`; the held program lived through the logout and the next login's Cellix
+  listed it.
+- lingering off, KillUserProcesses=no (Debian's default): the host stayed in the login's
+  scope as a session of its own and lived through the logout, listed again after.
+- lingering off, KillUserProcesses=yes: it ended with the login, as the design says nothing a
+  person starts outlives that (Cellix offers to turn lingering on).
+
+Two things the first runs taught: OrbStack turns lingering back on for its own user whenever
+it runs a command as them, so the check logs in as a user of its own (`cxcheck`); and
+`loginctl terminate-session` ends every process in a login whatever logind is set to, so the
+logout is the SSH client going, not that. Each case's journal is kept beside its result.
+
+The remote machine's lead error was never seen: the person described it, and `explain` had
+replaced the start's own words with plain ones for every known cause. A failed start now ends
+with what the start said and which Cellix said it, on one line: "Cellix's workspace broker
+didn't answer. … (Cellix 0.35.1: The broker reply is unconfirmed. …)", or just "(Cellix
+0.35.1)" where the words already show them. Test:
+`a_failed_start_keeps_its_own_words_and_the_version_for_a_report`. Unverified: the remote
+machine itself, and an SSH logout on a distribution other than Debian 12. Next: match the
+error to `explain` when a report carries it.
+
+## 2026-12-14 · The hand checks, run by the harness
+
+Nearly every entry ended "Unverified: a real Ghostty / the packaged Desktop". `harness/x hand
+[check…]` now makes those checks on the real apps, before a release and only when asked: it
+opens windows, which take focus. `harness/live/hand.py` drives them with
+`harness/live/drive.swift` (built on first use): the accessibility tree to find and press what
+a window says, keys posted to the app's own process, held mouse drags, the Dock's Quit, window
+pictures. macOS lets only a process the person trusts do that, so when the one running isn't
+(an agent's shell isn't), it runs itself again in a Ghostty window of its own, which is where
+the person gave Ghostty Accessibility and Screen Recording, and reports from there. Every
+check has a project, home, cache and TMPDIR of its own under /tmp; nothing of the person's is
+read or changed.
+
+- `ghostty-force-quit`: Cellix in a Ghostty started as the Dock starts one, a program held in
+  its side pane by `cellix agent run`, Ghostty SIGKILLed: the program lives, and a fresh
+  Cellix on the folder shows it. Passed.
+- `ghostty-quit`: the same through Cmd+Q, which takes the app's whole process family. Passed.
+- `browser-socket`: two Ghostty windows on one folder; the newer quits by Cmd+Q and the older
+  answers terminal-browser's `hello` again, 1.8 s later. Passed.
+- `desktop-keep-running`: the packaged Desktop with a workspace of the check's own; Cmd+Q
+  asks, Keep Running leaves the program running and `kept` in desktop.json, the next launch
+  reattaches it, Stop and Quit ends it.
+- `desktop-drag`: two workspaces split; a held drag of the divider must leave it where the
+  pointer let go.
+
+The two Desktop checks said NOT RUN: the screen was locked through this session, so no app's
+windows could be seen or pressed (the check says so rather than fail). They are written to
+the code's accessibility labels ("Keep Running", "Stop and Quit", "Toggle split", the
+bookmark's name) and are unverified until run at an unlocked screen. A first version posted
+Cmd+Q to whatever app was in front, which macOS doesn't let a background process change, so
+keys now go to the app's own process.
+
+The guard now runs one `--gpu` job at a time across slots: GPU memory is the machine's, and
+a second job's windows had counted against the first's budget and stopped it (137). Its GPU
+reading is still system-wide, so other work's windows can stop a hand run; the run in Ghostty
+reports to `target/hand/report.txt` even then. Notices are pictured by Desktop's scenes (next
+entry). Unverified: both Desktop checks, and a CI runner with a screen (none here). Next: run
+`harness/x hand` at an unlocked screen before the next release.
+
+## 2026-12-14 · The air rule, measured in the pictures
+
+Spacing is the person's most repeated complaint, and tests passed through it. `harness/air`
+is a small crate of the harness's own (outside the workspace, built into `target/air`) that
+measures a picture for the 8 px air rule: a line or an edge is a run of one colour at least
+48 px long whose neighbouring row (or column) is mostly another colour, the top or foot of a
+hairline, a box's side, a fill's edge; ink is what differs from its row's ground beside it
+without being a run of 24 px or more (a fill, a line) or a box's side crossing it, in specks
+of six pixels or more. Ink within 8 px of a line is a finding, with its clear pixels. Each
+finding is named by the words the screen has there, from the scene's text and a new
+`<scene>.geom` that `term.py` writes beside each picture (padding, column width, row
+middles), so "'Search settings' above a line, 4 px of air" rather than a place; rows drawn
+with box letters (an agent's own screen in a terminal) aren't Cellix's to space and are left
+out. A Desktop picture has no text, so its findings are named by 32 px squares.
+
+`harness/air-baseline.json` holds what the current surfaces already have (written by the next
+commit, from a whole tour), by scene, with
+their air: the check fails only on a finding that's new or has less air than before, so it
+stands now and stops the next regression; `AIR_ACCEPT=1 harness/x air …` writes the
+baseline for the scenes given, after a fix or a reviewed change. `harness/x tour` runs it
+on the scenes it took and fails on what's new, with each such scene marked in red in
+`<out>/air/`. `harness/x scenes [scene…]` builds Desktop with `visual`, takes its scenes
+(the launcher, settings, the notices rows in both themes, the quit dialogs and more) one
+window at a time through the guard's `--gpu`, and runs the same check on them.
+`harness/x check` and CI run the crate's fmt, clippy and tests. Tests:
+`words_closer_than_eight_pixels_to_a_line_are_found_with_their_air` and four more on drawn
+pictures (words 8 px or more away pass; a box's sides and corners and a divider meeting it
+aren't ink; words near a fill's edge are found and the fill isn't ink).
+
+Tried on the tour's settings scene: it found the search field's descender 4 px over its
+box's foot, "Airy" in its segment, and the foot bar's chips 3 px from their fills in older
+pictures; it no longer counts a segmented control's rounded corners. Unverified: how many
+of the baseline's findings a designer would call faults; the ui-expert still reviews
+pictures. Next: fix the baseline's worst and shrink it.
+
+## 2026-12-14 · The air baseline, from a whole tour and Desktop's scenes
+
+A whole tour (463 scenes) and 28 of Desktop's scenes, taken on this branch, are the air
+check's baseline: 1360 findings in 339 scenes, about three a scene, so a change that adds one
+or tightens one fails. Before accepting it the check was made to leave out the minimap: its
+bars of code, two pixels tall, read as lines with "words" beside them (a whole column of
+findings in every code scene). Ink now has to stand at least 5 px tall, upright in the
+picture, to count: letters, dots and icons do; the minimap's bars, an underline or a second
+hairline don't (test `a_minimaps_bars_of_code_are_not_words`). Looked at: the settings scene's
+search field (a descender 4 px over its box's foot), a context menu over a transcript (the
+words under the menu touch its edge: a menu over content, kept in the baseline), Desktop's
+launcher (only the app icon's own artwork). Not in the baseline: two of the tour's four parts
+stopped at the guard's 30 minutes under other agents' load, and 95-editor-maximized and
+96-tab-drag-split missed their words twice, so those scenes' findings will read as new the
+first time they're taken; Desktop's split, recovery and exit scenes wrote no picture within
+120 s. Next: take those, accept them after a look, and fix the baseline's tightest first.

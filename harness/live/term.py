@@ -302,16 +302,19 @@ def middle(row):
     return int((whole + 0.5) * ROW) + past
 
 
-def across(col):
-    """How far across the window the middle of a column is, in pixels. Under Cellix's Interface
-    size its columns are its own, and it says how wide one is beside the screen's text."""
-    width = CW
+def column_width():
+    """How wide a column is, in pixels. Under Cellix's Interface size its columns are its own,
+    and it says how wide one is beside the screen's text."""
     try:
         with open(os.path.splitext(TEXT)[0] + ".cols", encoding="utf8") as f:
-            width = int(f.read().strip())
+            return int(f.read().strip())
     except (OSError, TypeError, ValueError):
-        pass
-    return int((col + 0.5) * width)
+        return CW
+
+
+def across(col):
+    """How far across the window the middle of a column is, in pixels."""
+    return int((col + 0.5) * column_width())
 
 
 def close_inherited():
@@ -527,6 +530,17 @@ def main():
             if TEXT:
                 with open(os.path.splitext(step[1])[0] + ".txt", "w", encoding="utf8") as f:
                     f.write(said())
+                # Where the text's rows and columns stand in the picture, so a check of the
+                # picture (harness/air) can name the words a finding is on.
+                rows = []
+                try:
+                    with open(os.path.splitext(TEXT)[0] + ".rows", encoding="utf8") as f:
+                        rows = [int(n) for n in f.read().split()]
+                except (OSError, ValueError):
+                    pass
+                with open(os.path.splitext(step[1])[0] + ".geom", "w", encoding="utf8") as f:
+                    json.dump({"pad_x": PAD_X, "pad_y": PAD_Y, "column": column_width(),
+                               "row": ROW, "middles": rows}, f)
         elif kind == "log":
             print(step[1], flush=True)
         elif kind == "bytes":

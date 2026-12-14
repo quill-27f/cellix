@@ -139,9 +139,9 @@ admit() {
   done
 }
 
-record() { printf '%s\t%s\t%s\texit=%s\tpeak=%sMB\t%ss\tjobs=%s\tload_start=%s\tload_end=%s\t%s\n' \
+record() { printf '%s\t%s\t%s\texit=%s\tpeak=%sMB\t%ss\tjobs=%s\tload_start=%s\tload_end=%s\t%s\tthreads=%s\tspawn=%sms\n' \
   "$(date '+%F %T')" "${label:-$1}" "$(pwd -P | sed 's|.*/||')" "$2" "$peak" "$SECONDS" "$jobs" \
-  "${load_start:--}" "$(load1)" "$3" >> "$log"; }
+  "${load_start:--}" "$(load1)" "$3" "${threads:--}" "${spawn:--}" >> "$log"; }
 
 # Before a job is stopped for its timeout: what each of its processes was doing, with its state
 # and what it waits on, and a 3 s sample of each test binary's threads, in a folder of their
@@ -165,6 +165,9 @@ snapshot() {
   done
   # Only the samplers: a bare wait would wait for the job too.
   [ -z "$samplers" ] || wait $samplers
+  # libtest names each test's thread after the test: the ones running while it was sampled.
+  cat "$dir"/sample-*.txt 2>/dev/null | grep -oE 'Thread_[0-9]+: [A-Za-z_][A-Za-z_0-9:]*' |
+    sed 's/^Thread_[0-9]*: //' | grep -v '^DispatchQueue' | sort -u > "$dir/running-tests.txt"
   echo "$dir"
 }
 
@@ -185,18 +188,43 @@ stop_tree() {
 peak=0
 jobs=0
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
-trap 'rm -rf "$lock"' EXIT
+gpu_lock=""
+trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"}' EXIT
+# One job with windows at a time, whatever the slots: GPU memory is the machine's, so a second
+# one's windows counted against the first's budget and stopped it (137), and both take focus.
+if [ "$gpu" = 1 ]; then
+  until mkdir "$state/gpu.lock" 2>/dev/null; do
+    holder=$(cat "$state/gpu.lock/pid" 2>/dev/null)
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/gpu.lock"; continue; fi
+    [ "$SECONDS" -lt "$wait_s" ] || { echo "guard: another job held the windows for ${wait_s}s" >&2; exit 75; }
+    sleep 2
+  done
+  gpu_lock=$state/gpu.lock
+  echo $$ > "$gpu_lock/pid"
+fi
 trap '[ -n "${child:-}" ] && stop_tree; exit 130' INT TERM
 admit || { record "$1" 75 "not admitted"; exit 75; }
 load_start=$(load1)
 
 # Fewer parallel rustc processes when memory is tighter; each can peak near 1 GB.
 if [ "$free" -ge 40 ]; then jobs=4; else jobs=2; fi
+# Fewer tests at once when every core is already busy: tests that wait on the clock lose to a
+# loaded machine, and four more starting programs only load it further.
+threads=$jobs
+if over "$load_start" "$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"; then threads=2; fi
+# How long starting a program takes now. Tests start thousands; on 11 December it was slow
+# enough that the whole check ran eight times its usual length with the load average at 3,
+# and nothing said why. Usually a few milliseconds.
+spawn=$(perl -MTime::HiRes=time -e '$t = time; system("/usr/bin/true") for 1..20;
+  printf "%.0f", (time - $t) * 50' 2>/dev/null)
+if [ "${spawn:-0}" -ge 25 ] 2>/dev/null; then
+  echo "guard: starting a program takes ${spawn} ms here now, where a few is usual: tests that start many will be slow" >&2
+fi
 gpu_base=$(gpu_stat 'In use system memory'); recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
 
 set -m # the child gets its own process group, so ^C reaches the guard first
-CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$jobs CELLIX_GPU=$gpu \
+CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
   nice -n 10 taskpolicy -c utility "$@" < /dev/null &
 child=$!
 set +m
@@ -224,7 +252,12 @@ while kill -0 "$child" 2>/dev/null; do
   fi
   if [ -n "$killed" ]; then
     case $killed in
-      timeout*) if where=$(snapshot "$1"); then killed="$killed; what it was doing: $where"; fi ;;
+      timeout*)
+        if where=$(snapshot "$1"); then
+          killed="$killed; what it was doing: $where"
+          running=$(head -5 "$where/running-tests.txt" 2>/dev/null | paste -sd, - | sed 's/,/, /g')
+          [ -z "$running" ] || killed="$killed; tests running then: $running"
+        fi ;;
     esac
     echo "guard: stopping job: $killed" >&2
     stop_tree

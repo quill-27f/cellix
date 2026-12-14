@@ -78,8 +78,25 @@ fn startable(history: &History, revision: &str) -> io::Result<()> {
 }
 
 /// Why the lead didn't start, as the person reads it where they asked for it: the cause in
-/// plain words and what to do next, from the error a start gave.
+/// plain words and what to do next, then what the start itself said and which Cellix said
+/// it. A lead that didn't start on a remote Linux machine was reported in the person's words
+/// only, and the cause was never found: the words a report copies now carry both.
 pub fn explain(why: &str, cli: Cli) -> String {
+    let said = cause(why, cli);
+    let version = env!("CARGO_PKG_VERSION");
+    let raw = why.trim();
+    if raw.is_empty() || said.contains(raw) {
+        format!("{said} (Cellix {version})")
+    } else {
+        format!(
+            "{said} (Cellix {version}: {})",
+            raw.trim_end_matches('.').replace('\n', " ")
+        )
+    }
+}
+
+/// The cause in plain words and the next step.
+fn cause(why: &str, cli: Cli) -> String {
     let program = cli.program();
     let agent = crate::harness_setup::agent_name(program);
     let again = "then press Retry.";
@@ -612,14 +629,52 @@ mod tests {
         );
         assert!(said.contains("may still be running"), "{said}");
         let said = explain("native_output_unavailable", Cli::Codex);
+        let version = env!("CARGO_PKG_VERSION");
         assert!(
             said.starts_with("Cellix couldn't read Codex's sign-in. Check that codex runs")
-                && !said.contains("native_output_unavailable"),
+                && said.ends_with(&format!("(Cellix {version}: native_output_unavailable)")),
             "{said}"
         );
         let said = explain("a native subscription login was not confirmed", Cli::Codex);
         assert!(said.contains("`codex login status`"), "{said}");
         let said = explain("something new.", Cli::Claude);
-        assert_eq!(said, "something new. Fix that, then press Retry.");
+        assert_eq!(
+            said,
+            format!("something new. Fix that, then press Retry. (Cellix {version})")
+        );
+    }
+
+    /// A start explained in plain words still carries what it said, and which Cellix said it,
+    /// so a report copied from another machine has the cause: the remote lead that didn't
+    /// start was only ever described.
+    #[test]
+    fn a_failed_start_keeps_its_own_words_and_the_version_for_a_report() {
+        let version = env!("CARGO_PKG_VERSION");
+        let said = explain(
+            "The broker reply is unconfirmed. Inspect the Agents panel or repeat setup to check \
+             the durable launch receipt.",
+            Cli::Codex,
+        );
+        assert!(said.contains("workspace broker didn't answer"), "{said}");
+        assert!(
+            said.ends_with(&format!(
+                "(Cellix {version}: The broker reply is unconfirmed. Inspect the Agents panel \
+                 or repeat setup to check the durable launch receipt)"
+            )),
+            "{said}"
+        );
+        // On one line, however many the start's own words had.
+        let said = explain(
+            "native_cli_unavailable\ncodex: not found in /usr/local/bin:/usr/bin",
+            Cli::Codex,
+        );
+        assert!(said.starts_with("Cellix couldn't find codex"), "{said}");
+        assert!(
+            said.ends_with(&format!(
+                "(Cellix {version}: native_cli_unavailable codex: not found in \
+                 /usr/local/bin:/usr/bin)"
+            )),
+            "{said}"
+        );
     }
 }

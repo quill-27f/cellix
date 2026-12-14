@@ -55,12 +55,30 @@ and most of an hour: it's for a change to what every surface shares, such as the
 measures, the grid or the fonts. Then have the `ui-expert` agent review those pictures, and
 fix what it finds. Tests have repeatedly passed on things that looked wrong.
 
+**A feature's test exists on Linux and macOS alike.** CI's Linux check and the Mac's verify
+each want every passing feature's test named in their log. A test for one system is a
+wrapper built everywhere, `#[cfg_attr(not(target_os = "macos"), ignore = "why")]`, that
+calls the body under `#[cfg(target_os = "macos")]`. `every_feature_test_is_built_on_linux_and_macos`
+fails on one that isn't.
+
+**Before a release, run the hand checks.** `harness/x hand` drives a real Ghostty and the
+packaged Desktop through what a person checked by hand: Force Quit and Cmd+Q with an agent
+running, the terminal-browser socket with two windows, Desktop's Keep Running and reopening,
+and a divider drag. It opens windows, so it runs only when asked, needs the screen unlocked,
+and writes `target/hand/report.txt`. `harness/x scenes` pictures Desktop's own surfaces.
+
+**The air rule is measured.** The tour, and `harness/x scenes`, end with `harness/x air`, which
+finds words and icons closer than 8 px to a line or edge and fails on any that is new or
+tighter against `harness/air-baseline.json`, marking them in red beside the pictures. Fix
+what it finds; accept a reviewed change with `AIR_ACCEPT=1 harness/x air <pictures>`.
+
 **Every feature must work on the cell tier.** All UI draws to the `Grid`. Backends only
 present it, so a feature never talks to a backend directly.
 
 ## Finishing a change
 
-1. `harness/x verify` passes.
+1. `harness/x verify` passes. It runs `check`, then `desktop` (Desktop's fmt and its tests with
+   `cli-smoke`, against the CLI it has just built), then proves each passing feature's test.
 2. Commit one feature per commit, with a plain message saying what changed and why.
 3. Add a short entry to `docs/PROGRESS.md`: what was done, what is unverified, what is next.
 

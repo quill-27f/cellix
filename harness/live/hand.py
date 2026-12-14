@@ -1,0 +1,472 @@
+#!/usr/bin/env python3
+"""The checks a person made by hand before a release, made on the real apps: Ghostty, and
+the packaged Cellix Desktop. Windows open and take focus, and what the person types meanwhile
+lands in them, so this runs only when asked (`harness/x hand`), through the guard's --gpu.
+
+    hand.py <cellix> <Desktop.app> <out folder> [check...]
+
+    ghostty-force-quit    an agent held in Ghostty's Cellix lives through Ghostty's Force Quit
+                          (SIGKILL), and the next Cellix on the folder shows it again
+    ghostty-quit          the same through Cmd+Q, which takes the app's whole process family
+    browser-socket        two Ghostty windows on one folder; when the newer quits, the older
+                          answers on the terminal-browser socket again within 10 s
+    desktop-keep-running  Desktop's Cmd+Q asks; Keep Running leaves the agent running, the
+                          next launch reopens the workspace attached, Stop and Quit ends it
+    desktop-drag          two workspaces split side by side; a held drag of the divider moves
+                          it to where the pointer let go
+
+Every check runs on a throwaway project, home, cache and TMPDIR under /tmp, so nothing of the
+person's (their Cellix settings, their Desktop's workspaces, their sockets) is read or changed.
+Each writes pictures and a line of what it saw to the out folder, and `report.txt` there has
+every check's result. Exit 0 when all passed, 1 when one failed, 3 when one couldn't be run.
+
+macOS lets a process drive another app only if the person trusts it (Accessibility, and Screen
+Recording for pictures). When this one isn't trusted it runs itself again in a Ghostty window
+of its own, which is, where the person has given Ghostty those rights, and reports from there.
+"""
+import json, os, random, shutil, signal, socket, subprocess, sys, tempfile, time
+
+here = os.path.dirname(os.path.abspath(__file__))
+GHOSTTY = "/Applications/Ghostty.app"
+CHECKS = ["ghostty-force-quit", "ghostty-quit", "browser-socket", "desktop-keep-running", "desktop-drag"]
+
+
+def usage():
+    print(__doc__.strip())
+    sys.exit(2)
+
+
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+flags = [a for a in sys.argv[1:] if a.startswith("--")]
+if len(args) < 3:
+    usage()
+cellix, desktop_app, out = os.path.abspath(args[0]), os.path.abspath(args[1]), os.path.abspath(args[2])
+chosen = args[3:] or CHECKS
+for c in chosen:
+    if c not in CHECKS:
+        print(f"hand: no check called {c}; there are {', '.join(CHECKS)}")
+        sys.exit(2)
+os.makedirs(out, exist_ok=True)
+inside = "--inside" in flags
+
+
+def log(*words):
+    print(*words, flush=True)
+    with open(f"{out}/hand.log", "a") as f:
+        print(time.strftime("%H:%M:%S"), *words, file=f)
+
+
+# The helper that presses and drags, built from drive.swift when it's newer than the build.
+DRIVE = f"{out}/drive"
+source = f"{here}/drive.swift"
+if not os.path.exists(DRIVE) or os.path.getmtime(DRIVE) < os.path.getmtime(source):
+    built = subprocess.run(["swiftc", "-O", "-o", DRIVE, source], capture_output=True, text=True)
+    if built.returncode:
+        print("hand: drive.swift didn't build:\n" + built.stderr)
+        sys.exit(3)
+
+
+def drive(*words, check=True):
+    done = subprocess.run([DRIVE, *map(str, words)], capture_output=True, text=True, timeout=60)
+    if check and done.returncode:
+        raise Failure(f"drive {' '.join(map(str, words))}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def pids(name):
+    found = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+    return {int(p) for p in found}
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie still answers kill(0); ps says it's gone.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return bool(state.strip()) and not state.strip().startswith("Z")
+
+
+ax, post, capture = (w == "true" for w in drive("trusted").split())
+if not (ax and post) and not inside:
+    # Run again where macOS trusts the hands: a Ghostty window, which hands its rights on.
+    report = f"{out}/report.txt"
+    if os.path.exists(report):
+        os.unlink(report)
+    log("hand: not trusted to drive apps here; running inside a Ghostty window")
+    command = [sys.executable, "-I", os.path.abspath(__file__), cellix, desktop_app, out, *chosen, "--inside"]
+    # What it prints goes to inner.log: its window closes with it.
+    before = pids("ghostty")
+    # A script, since Ghostty joins what follows -e into one line for a shell.
+    import shlex
+    with open(f"{out}/inner.sh", "w") as f:
+        f.write(f"exec {shlex.join(command)} > {shlex.quote(out + '/inner.log')} 2>&1\n")
+    subprocess.run(["open", "-na", GHOSTTY, "--args", "--quit-after-last-window-closed=true",
+                    "--confirm-close-surface=false", 
+                    "-e", "/bin/sh", f"{out}/inner.sh"])
+    time.sleep(3)
+    driver = pids("ghostty") - before
+    until = time.time() + 60 * 25
+    while time.time() < until and not os.path.exists(report) and any(alive(p) for p in driver):
+        time.sleep(2)
+    for p in driver:
+        if alive(p):
+            os.kill(p, signal.SIGTERM)
+    if not os.path.exists(report):
+        print("hand: the run in Ghostty never reported; its output:")
+        if os.path.exists(f"{out}/inner.log"):
+            print(open(f"{out}/inner.log").read()[-3000:])
+        sys.exit(3)
+    with open(report) as f:
+        text = f.read()
+    print(text, end="")
+    sys.exit(1 if "FAILED" in text else 3 if "NOT RUN" in text else 0)
+
+
+class Failure(Exception):
+    pass
+
+
+class NotRun(Exception):
+    pass
+
+
+def wait(what, done, seconds=30, every=0.25):
+    until = time.time() + seconds
+    while time.time() < until:
+        value = done()
+        if value:
+            return value
+        time.sleep(every)
+    raise Failure(f"timed out after {seconds} s: {what}")
+
+
+class Scratch:
+    """A project, home, cache and TMPDIR of the check's own, under /tmp: a socket's path has
+    to fit in about a hundred bytes. Removed with whatever was left running in it."""
+
+    def __init__(self, name, folders=("project",)):
+        self.name = name
+        self.root = tempfile.mkdtemp(prefix="cxh", dir="/tmp")
+        self.projects = []
+        for folder in folders:
+            path = f"{self.root}/{folder}"
+            os.makedirs(path)
+            with open(f"{path}/hello.txt", "w") as f:
+                f.write(f"hello from {folder}\n")
+            self.projects.append(path)
+        self.project = self.projects[0]
+        self.home, self.cache, self.tmp = (f"{self.root}/{d}" for d in "hct")
+        for d in (self.home, self.cache, self.tmp):
+            os.makedirs(d, mode=0o700)
+        self.mark = str(random.randint(70000, 79999))
+        self.env = {
+            "HOME": self.home,
+            "XDG_CACHE_HOME": self.cache,
+            "TMPDIR": self.tmp,
+            "SHELL": "/bin/sh",
+            "PATH": f"{os.path.dirname(cellix)}:/usr/bin:/bin:/usr/sbin:/sbin",
+            "CELLIX_CURSOR_BLINK": "0",
+            "TERM": "xterm-256color",
+        }
+        self.started = []
+
+    def cli(self, *words, binary=None, cwd=None, timeout=60):
+        env = {**self.env}
+        return subprocess.run([binary or cellix, *words], cwd=cwd or self.project, env=env,
+                              capture_output=True, text=True, timeout=timeout)
+
+    def held(self, binary=None, cwd=None):
+        """Starts a program in the window's side pane that holds on, as an agent does, and
+        waits until it runs. Its pid."""
+        program = f"echo held-up; exec sleep {self.mark}"
+        started = self.cli("agent", "run", "--name", "held", "sh", "-c", program,
+                           binary=binary, cwd=cwd, timeout=90)
+        log(f"{self.name}: agent run: {started.returncode} {started.stdout.strip()} {started.stderr.strip()}")
+        return wait("the held program to run", self.held_pid, 30)
+
+    def held_pid(self):
+        found = subprocess.run(["pgrep", "-f", f"sleep {self.mark}$"], capture_output=True, text=True)
+        return int(found.stdout.split()[0]) if found.stdout.split() else None
+
+    def window_up(self, binary=None, cwd=None):
+        return wait("Cellix's window on the folder", lambda: self.cli("agent", "ls", binary=binary, cwd=cwd).returncode == 0, 40, 0.5)
+
+    def ghostty(self, cwd=None):
+        """A Ghostty of its own, as the Dock starts one, running Cellix on the project. Its pid."""
+        before = pids("ghostty")
+        env = [f"{k}={v}" for k, v in self.env.items()]
+        subprocess.run(["open", "-na", GHOSTTY, "--args", "--quit-after-last-window-closed=true",
+                        "--confirm-close-surface=false",
+                        f"--working-directory={cwd or self.project}",
+                        "-e", "/usr/bin/env", *env, cellix, "hello.txt"], check=True)
+        pid = wait("Ghostty to start", lambda: next(iter(pids("ghostty") - before), None), 20)
+        self.started.append(pid)
+        return pid
+
+    def desktop(self):
+        """The packaged Desktop with this home, so its workspaces are this check's. Its pid."""
+        before = pids("cellix-desktop")
+        env = []
+        for k in ("HOME", "XDG_CACHE_HOME", "TMPDIR"):
+            env += ["--env", f"{k}={self.env[k]}"]
+        subprocess.run(["open", "-na", desktop_app, *env], check=True)
+        pid = wait("Desktop to start", lambda: next(iter(pids("cellix-desktop") - before), None), 20)
+        self.started.append(pid)
+        return pid
+
+    def shot(self, pid, label):
+        if capture:
+            done = subprocess.run([DRIVE, "shot", str(pid), f"{out}/{self.name}-{label}.png"],
+                                  capture_output=True, text=True, timeout=60)
+            if done.returncode:
+                log(f"{self.name}: no picture of {label}: {done.stderr.strip()}")
+
+    def reattached(self):
+        """A fresh Cellix on the folder, in a terminal with no window, shows the held tab."""
+        screen = f"{self.root}/screen.txt"
+        script = f"{self.root}/script.json"
+        with open(script, "w") as f:
+            json.dump([["until", "held", 40], ["shot", f"{out}/{self.name}-after.png"]], f)
+        env = {**os.environ, **self.env, "CELLIX_SCREEN_TEXT": screen, "TERM_SIZE": "140x40"}
+        done = subprocess.run([sys.executable, "-I", f"{here}/term.py", script, cellix, "hello.txt"],
+                              cwd=self.project, env=env, capture_output=True, text=True, timeout=120)
+        return done.returncode == 0
+
+    def close(self):
+        for pid in self.started:
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        subprocess.run(["pkill", "-f", f"sleep {self.mark}$"])
+        subprocess.run(["pkill", "-f", self.root])
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+def quit_app(pid, seconds=8):
+    """Cmd+Q, as a person presses it, where the hands are trusted; then, if the app is still
+    there, the Dock's Quit, which AppKit takes the same way. Says which ended it."""
+    if post:
+        drive("key", pid, "cmd+q")
+        until = time.time() + seconds
+        while time.time() < until:
+            if not alive(pid):
+                return "Cmd+Q"
+            time.sleep(0.25)
+        log(f"Cmd+Q left {pid} running; the Dock's Quit next")
+    drive("quit", pid)
+    return "the Dock's Quit"
+
+
+def ask_quit(pid, answer):
+    """Cmd+Q to Desktop, which asks before it quits: waits for the answer offered."""
+    drive("key", pid, "cmd+q")
+    if not drive("find", pid, answer, check=False):
+        log(f"Cmd+Q brought no {answer}; the Dock's Quit next")
+        drive("quit", pid)
+        drive("find", pid, answer)
+
+
+def screen(name):
+    """The whole screen, for a check that went otherwise than it should."""
+    if capture:
+        subprocess.run(["screencapture", "-x", f"{out}/{name}-screen.png"], timeout=30)
+
+
+def ghostty_quit(force):
+    s = Scratch("ghostty-force-quit" if force else "ghostty-quit")
+    try:
+        pid = s.ghostty()
+        s.window_up()
+        held = s.held()
+        s.shot(pid, "before")
+        if force:
+            os.kill(pid, signal.SIGKILL)
+        else:
+            how = quit_app(pid)
+        wait("Ghostty to end", lambda: not alive(pid), 20)
+        time.sleep(3)
+        if not alive(held):
+            raise Failure(f"the held program ({held}) ended with Ghostty")
+        if not s.reattached():
+            raise Failure("the next Cellix on the folder didn't show the held agent")
+        if s.held_pid() != held:
+            raise Failure("the held program was started again rather than kept")
+        return f"held program {held} lived through Ghostty's {'Force Quit' if force else how}, and the next Cellix showed it"
+    finally:
+        s.close()
+
+
+def browser_socket():
+    s = Scratch("browser-socket")
+    try:
+        def path():
+            for folder in os.listdir(s.tmp):
+                if folder.startswith("cellix-") and "tiles" not in folder:
+                    for name in os.listdir(f"{s.tmp}/{folder}"):
+                        if name.endswith(".browser.sock"):
+                            return f"{s.tmp}/{folder}/{name}"
+            return None
+
+        def hello(where):
+            try:
+                with socket.socket(socket.AF_UNIX) as c:
+                    c.settimeout(5)
+                    c.connect(where)
+                    c.sendall(b'{"id":1,"method":"hello"}\n')
+                    return b"cellix" in c.recv(4096)
+            except OSError:
+                return False
+
+        older = s.ghostty()
+        where = wait("the older window's socket", path, 40)
+        first = os.lstat(where).st_ino
+        wait("the older window to answer", lambda: hello(where), 20)
+        newer = s.ghostty()
+        wait("the newer window to take the socket", lambda: os.path.exists(where) and os.lstat(where).st_ino != first, 40)
+        quit_app(newer)
+        wait("the newer Ghostty to end", lambda: not alive(newer), 20)
+        gone = time.time()
+        try:
+            wait("the older window to answer again", lambda: hello(where), 10)
+        except Failure:
+            # Whether the newer window's file was left behind (it ended without removing it,
+            # and the older leaves a file that isn't its own) or none is there.
+            left = os.path.exists(where) and os.lstat(where).st_ino != first
+            raise Failure("the older window didn't answer within 10 s of the newer quitting; "
+                          + ("the newer window's socket file is still there, with nothing listening"
+                             if left else "no socket file is there"))
+        took = time.time() - gone
+        s.shot(older, "older")
+        quit_app(older)
+        return f"the older window answered {took:.1f} s after the newer quit"
+    finally:
+        s.close()
+
+
+def desktop_config(s, names):
+    folder = f"{s.home}/Library/Application Support/dev.Cellix.Cellix-Desktop"
+    os.makedirs(folder)
+    marks = [{"name": name, "space": "Personal", "kind": "Local", "directory": path, "host": ""}
+             for name, path in zip(names, s.projects)]
+    with open(f"{folder}/desktop.json", "w") as f:
+        json.dump({"notify": False, "disable_updates": True, "spaces": ["Personal"], "bookmarks": marks}, f)
+    return f"{folder}/desktop.json"
+
+
+def need_hands():
+    if not (ax and post):
+        raise NotRun("needs Accessibility for the terminal this runs in (System Settings, Privacy & Security)")
+    if drive("locked") == "true":
+        raise NotRun("the screen is locked, so Desktop's windows can't be seen or pressed")
+
+
+def desktop_keep_running():
+    need_hands()
+    s = Scratch("desktop-keep-running")
+    bundled = f"{desktop_app}/Contents/MacOS/cellix"
+    try:
+        config = desktop_config(s, ["Hand check"])
+        pid = s.desktop()
+        drive("window", pid)
+        drive("press", pid, "Hand check")
+        s.window_up(binary=bundled)
+        held = s.held(binary=bundled)
+        s.shot(pid, "open")
+        ask_quit(pid, "Keep Running")
+        s.shot(pid, "asks")
+        drive("press", pid, "Keep Running")
+        wait("Desktop to end after Keep Running", lambda: not alive(pid), 20)
+        time.sleep(2)
+        if not alive(held):
+            raise Failure("Keep Running, yet the held program ended")
+        with open(config) as f:
+            saved = json.load(f)
+        if not saved.get("kept"):
+            raise Failure(f"Desktop didn't note it kept its workspaces: {saved}")
+        again = s.desktop()
+        drive("window", again)
+        listed = wait("the reopened Desktop to attach the workspace",
+                      lambda: "held" in s.cli("agent", "ls", binary=bundled).stdout, 40, 0.5)
+        s.shot(again, "reopened")
+        if s.held_pid() != held:
+            raise Failure("the reopened Desktop started the program again")
+        ask_quit(again, "Stop and Quit")
+        drive("press", again, "Stop and Quit")
+        wait("Desktop to end after Stop and Quit", lambda: not alive(again), 20)
+        wait("Stop and Quit to end the held program", lambda: not alive(held), 15)
+        return f"held program {held} kept through Cmd+Q and Keep Running, reattached on the next launch ({bool(listed)}), ended by Stop and Quit"
+    finally:
+        s.close()
+
+
+def desktop_drag():
+    need_hands()
+    s = Scratch("desktop-drag", ("left", "right"))
+    bundled = f"{desktop_app}/Contents/MacOS/cellix"
+    try:
+        desktop_config(s, ["Left check", "Right check"])
+        pid = s.desktop()
+        drive("window", pid)
+        drive("press", pid, "Left check")
+        s.window_up(binary=bundled, cwd=s.projects[0])
+        drive("press", pid, "Right check")
+        s.window_up(binary=bundled, cwd=s.projects[1])
+        drive("press", pid, "Toggle split")
+        time.sleep(1.5)
+
+        def divider():
+            # The divider is egui's only tall element 6 points wide.
+            for line in drive("said", pid).splitlines():
+                parts = line.split("|")[0].split()
+                if len(parts) == 5:
+                    x, y, w, h = map(int, parts[1:])
+                    if 4 <= w <= 8 and h > 150:
+                        return x, y, w, h
+            return None
+
+        x, y, w, h = wait("the split's divider", divider, 15, 0.5)
+        s.shot(pid, "before")
+        start = (x + w / 2, y + h / 2)
+        target = (start[0] - 160, start[1])
+        drive("drag", start[0], start[1], target[0], target[1], 400)
+        time.sleep(0.2)
+        moved = wait("the divider to stand where the pointer let go",
+                     lambda: (d := divider()) and abs(d[0] + d[2] / 2 - target[0]) <= 6 and d, 3, 0.1)
+        s.shot(pid, "after")
+        ask_quit(pid, "Stop and Quit")
+        drive("press", pid, "Stop and Quit")
+        return f"divider dragged from x {start[0]:.0f} to {target[0]:.0f}; it stands at {moved[0] + moved[2] / 2:.0f}"
+    finally:
+        s.close()
+
+
+RUN = {
+    "ghostty-force-quit": lambda: ghostty_quit(True),
+    "ghostty-quit": lambda: ghostty_quit(False),
+    "browser-socket": browser_socket,
+    "desktop-keep-running": desktop_keep_running,
+    "desktop-drag": desktop_drag,
+}
+
+lines = []
+log(f"hand: {cellix} ({subprocess.run([cellix, '--version'], capture_output=True, text=True).stdout.strip()}), "
+    f"{desktop_app}; trusted: accessibility {ax}, events {post}, pictures {capture}")
+for name in chosen:
+    log(f"{name}: starting")
+    try:
+        said = f"ok      {name}: {RUN[name]()}"
+    except NotRun as e:
+        said = f"NOT RUN {name}: {e}"
+    except Failure as e:
+        screen(name)
+        said = f"FAILED  {name}: {e}"
+    except Exception as e:  # a check that broke is a failure, said whole
+        said = f"FAILED  {name}: {type(e).__name__}: {e}"
+    log(said)
+    lines.append(said)
+with open(f"{out}/report.txt", "w") as f:
+    f.write("\n".join(lines) + "\n")
+sys.exit(1 if any(l.startswith("FAILED") for l in lines) else 3 if any(l.startswith("NOT RUN") for l in lines) else 0)
