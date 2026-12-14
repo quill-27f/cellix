@@ -350,7 +350,7 @@ fn letter_at(app: &App, grid: &Grid, y: u16, words: &str, nth: usize) -> (f32, f
         .find(|(_, text, _)| text.contains(words))
         .unwrap_or_else(|| panic!("{words:?} isn't painted on row {y}: {runs:?}"));
     let column = text.find(words).unwrap() + nth;
-    let wide = app.measure.width("M", *font);
+    let wide = app.view.measure.width("M", *font);
     (x + column as f32 * wide, wide)
 }
 
@@ -410,7 +410,7 @@ fn code_zooms_and_everything_lines_up_with_its_letters() {
         .iter()
         .find(|(_, text, _)| text.contains("total"))
         .expect("the line painted");
-    let normal = crate::zoom::code_size(100, &*app.measure);
+    let normal = crate::zoom::code_size(100, &*app.view.measure);
     assert!(
         f32::from(font.size) >= f32::from(normal) * 1.08,
         "{} against {normal}",
@@ -430,7 +430,7 @@ fn code_zooms_and_everything_lines_up_with_its_letters() {
     // Selected, "total" is covered from its first letter to its last.
     shift_right(&mut app, 5);
     let grid = screen(&app);
-    let selected = fills(&grid, row, app.theme.selection);
+    let selected = fills(&grid, row, app.view.theme.selection);
     assert!(
         selected
             .iter()
@@ -451,7 +451,7 @@ fn code_zooms_and_everything_lines_up_with_its_letters() {
     let grid = screen(&app);
     let second = code_row(&grid, "println");
     let (from, _) = letter_at(&app, &grid, second, "total", 0);
-    let marked: Vec<(f32, f32)> = [app.theme.found, app.theme.current_match()]
+    let marked: Vec<(f32, f32)> = [app.view.theme.found, app.view.theme.current_match()]
         .into_iter()
         .flat_map(|color| fills(&grid, second, color))
         .collect();
@@ -575,7 +575,7 @@ fn press_fine(app: &mut App, (x, y): (f32, f32)) {
 
 /// The rows of the menu that's open, if one is.
 fn menu_labels(app: &App) -> Option<Vec<String>> {
-    match &app.overlay {
+    match &app.view.overlay {
         super::Overlay::Menu(menu) => Some(menu.labels()),
         _ => None,
     }
@@ -625,7 +625,7 @@ fn the_bars_zoom_opens_a_menu_of_sizes() {
         _ => None,
     });
     let (color, right) = words.expect("the zoom's words painted on their own");
-    assert_eq!(color, app.theme.text.fg);
+    assert_eq!(color, app.view.theme.text.fg);
     let right = right as f32 / UNIT as f32;
     assert!(
         right > f32::from(at) && right <= f32::from(end) + 0.01,
@@ -637,7 +637,7 @@ fn the_bars_zoom_opens_a_menu_of_sizes() {
     assert_eq!(labels[0], "Reset to 100%");
     let steps: Vec<String> = crate::zoom::STEPS.iter().map(|s| format!("{s}%")).collect();
     assert_eq!(labels[1..], steps[..]);
-    let super::Overlay::Menu(menu) = &app.overlay else {
+    let super::Overlay::Menu(menu) = &app.view.overlay else {
         unreachable!()
     };
     assert!(menu.area().bottom() <= y, "over the bar, not on it");
@@ -701,7 +701,7 @@ fn a_step_past_what_the_rows_hold_is_greyed() {
     ctrl(&mut app, '=');
     assert_eq!(app.editors[0].zoom_shown(), 110);
     press_bar_zoom(&mut app);
-    let super::Overlay::Menu(menu) = &app.overlay else {
+    let super::Overlay::Menu(menu) = &app.view.overlay else {
         panic!("no menu")
     };
     for step in crate::zoom::STEPS {

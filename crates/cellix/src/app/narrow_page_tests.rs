@@ -69,7 +69,7 @@ fn settings_at_72_columns_gives_the_page_the_window_and_a_button_opens_the_sideb
     assert!(
         app.sidebar_area().is_some(),
         "the button opens the sidebar: drawer {}",
-        app.drawer
+        app.view.drawer
     );
     let shown = text(&app);
     assert!(

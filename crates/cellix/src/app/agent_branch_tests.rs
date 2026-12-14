@@ -260,7 +260,7 @@ fn a_conflict_is_said_before_anything_merges_and_discard_asks_first() {
     assert!(text.contains("Discard Codex's worktree?"), "{text}");
     assert!(folder.exists(), "nothing yet");
     app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
-    assert!(matches!(app.overlay, Overlay::None));
+    assert!(matches!(app.view.overlay, Overlay::None));
     assert!(folder.exists(), "Escape keeps it");
     press(&mut app, crate::review::DISCARD_WORK, list);
     app.handle(Event::Key(KeyEvent::plain(Key::Char('d'))));

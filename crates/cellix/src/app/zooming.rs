@@ -16,7 +16,7 @@ impl App {
     pub(super) fn set_interface_size(&mut self, size: u16) -> String {
         let size = crate::settings::interface_size_percent(Some(size));
         self.settings.interface_size = Some(size);
-        self.interface_size_change = Some(size);
+        self.view.interface_size_change = Some(size);
         store("interface_size", size.into())
     }
 
@@ -49,7 +49,7 @@ impl App {
 
     /// Zooms the file in front in or out a step, or back to its own size.
     pub(super) fn zoom(&mut self, command: Command) {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             // Letters on cells are the terminal's, at the size it sets.
             self.say(ON_CELLS);
             return;
@@ -79,7 +79,7 @@ impl App {
     /// Sets the file in front at `size`, chosen from the bar's menu: as far as its rows hold
     /// words, and saying why not where they don't, as a press past that does.
     pub(super) fn zoom_to(&mut self, size: u16) {
-        if self.measure.in_cells() {
+        if self.view.measure.in_cells() {
             self.say(ON_CELLS);
             return;
         }
@@ -122,7 +122,7 @@ impl App {
         };
         let (shown, most) = (editor.zoom_shown(), editor.zoom_most());
         let asked = editor.zoom_asked();
-        let colour = self.theme.text.fg;
+        let colour = self.view.theme.text.fg;
         // Reset with its key at its end, as a menu row that runs a command has.
         let reset = MenuItem {
             keys: crate::palette::keys_of(Command::ResetZoom),
@@ -146,21 +146,27 @@ impl App {
         }
         // Over the bar, its panel on the left edge of the words' chip and clear of the
         // sheets' line over the bar, and the words lit while it's open.
-        let row = self.size.1.saturating_sub(1);
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let row = self.view.size.1.saturating_sub(1);
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let start = self
+            .view
             .status_zoom
             .get()
             .map_or(f32::from(at), |(start, _)| start);
         let left = (start - STATUS_PAD - PERCENT_BEARING).max(0.0);
-        let mut menu = Menu::new((left.floor() as u16, row), items, &*self.measure, screen);
-        menu.over(left, &*self.measure, screen);
-        let by = measures::clear_of_lines(&self.sheet_lines(), menu.edges(), &*self.measure);
+        let mut menu = Menu::new(
+            (left.floor() as u16, row),
+            items,
+            &*self.view.measure,
+            screen,
+        );
+        menu.over(left, &*self.view.measure, screen);
+        let by = measures::clear_of_lines(&self.sheet_lines(), menu.edges(), &*self.view.measure);
         if by != 0 {
-            menu.move_along(by, &*self.measure, screen);
+            menu.move_along(by, &*self.view.measure, screen);
         }
         menu.from = Some((at, row));
-        self.overlay = Overlay::Menu(menu);
+        self.view.overlay = Overlay::Menu(menu);
     }
 }
 

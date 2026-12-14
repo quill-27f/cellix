@@ -100,7 +100,7 @@ fn settings_stand_on_the_foot_between_the_bell_and_quit() {
         x > f32::from(at) && x < f32::from(end),
         "in its columns: {x}"
     );
-    assert_eq!(color, app.theme.status.fg, "quiet, as the bell is");
+    assert_eq!(color, app.view.theme.status.fg, "quiet, as the bell is");
     // The views' row holds the views and the button that hides the sidebar, and nothing
     // after the last view is one.
     let row = app.activity_area();
@@ -124,7 +124,7 @@ fn settings_stand_on_the_foot_between_the_bell_and_quit() {
     assert!(said.contains(SETTINGS_TIP), "named: {said}");
     assert_eq!(
         sliders(&grid)[0].2,
-        app.theme.text.fg,
+        app.view.theme.text.fg,
         "lit under the pointer"
     );
     assert_eq!(app.pointer(), "pointer");
@@ -140,7 +140,7 @@ fn settings_stand_on_the_foot_between_the_bell_and_quit() {
         .into_iter()
         .find(|(_, y, _)| *y > f32::from(foot))
         .expect("on the foot");
-    assert_eq!(on_foot.2, app.theme.accent, "in the accent while open");
+    assert_eq!(on_foot.2, app.view.theme.accent, "in the accent while open");
     // Pressed again, they close.
     press(&mut app, (at + 1, foot));
     assert!(app.settings_page.is_none(), "closed");

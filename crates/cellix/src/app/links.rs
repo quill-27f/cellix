@@ -261,9 +261,11 @@ impl App {
             if self.dock.front == Front::Comments && self.comment_link_at(at) {
                 return true;
             }
-            return self.dock.front == Front::Session && self.ctrl && self.session_ctrl_link_at(at);
+            return self.dock.front == Front::Session
+                && self.view.ctrl
+                && self.session_ctrl_link_at(at);
         }
-        self.ctrl && self.page_ctrl_link_at(at)
+        self.view.ctrl && self.page_ctrl_link_at(at)
     }
 
     /// Whether a Ctrl+press on a terminal's text at `spot` opens something: a web address, a
@@ -299,7 +301,7 @@ impl App {
             return false;
         }
         let top = self.dock.tops.of(Front::Comments);
-        let at = (x, y, self.pointer.1);
+        let at = (x, y, self.view.pointer.1);
         self.card_rows(|shown, measure| threads::hit(screen, shown, top, at, measure))
             .is_some_and(|hit| matches!(hit, ThreadHit::Link(..)))
     }
@@ -310,14 +312,14 @@ impl App {
         if self.review.is_some() || self.settings_page.is_some() {
             return false;
         }
-        if self.pane_at(x, y) != Some(self.focus) {
+        if self.pane_at(x, y) != Some(self.view.focus) {
             return false;
         }
         let area = self.focused_area();
         let Some(editor) = self.editors.get(self.active()) else {
             return false;
         };
-        let at = editor.position_at(area, self.pointer.0, y);
+        let at = editor.position_at(area, self.view.pointer.0, y);
         self.editor_linked(area, y, at).is_some()
     }
 

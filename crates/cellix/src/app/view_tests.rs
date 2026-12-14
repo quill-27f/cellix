@@ -66,7 +66,7 @@ fn bg(grid: &Grid, (x, y): (u16, u16)) -> Rgb {
 #[test]
 fn brackets_take_a_colour_by_depth_and_the_carets_pair_is_marked() {
     let (_dir, mut app) = code("fn f(a: [u8; 2]) {\n    g((1), \"(\");\n}\n");
-    let colours = app.theme.brackets();
+    let colours = app.view.theme.brackets();
     let grid = screen(&app);
     let (x, y) = find(&grid, "fn f(a: [u8; 2]) {");
     assert_eq!(fg(&grid, (x + 4, y)), colours[0], "( at the top");
@@ -83,7 +83,7 @@ fn brackets_take_a_colour_by_depth_and_the_carets_pair_is_marked() {
         colours[2],
         "a bracket in a string isn't one"
     );
-    assert_ne!(bg(&grid, (x + 2, y)), app.theme.bracket_match());
+    assert_ne!(bg(&grid, (x + 2, y)), app.view.theme.bracket_match());
 
     // The caret after `g(` touches the pair around `(1)`, from either side.
     plain(&mut app, Key::Down);
@@ -93,21 +93,21 @@ fn brackets_take_a_colour_by_depth_and_the_carets_pair_is_marked() {
     let grid = screen(&app);
     assert_eq!(
         bg(&grid, (x + 2, y)),
-        app.theme.bracket_match(),
+        app.view.theme.bracket_match(),
         "{}",
         grid.text()
     );
     assert_eq!(
         bg(&grid, (x + 4, y)),
-        app.theme.bracket_match(),
+        app.view.theme.bracket_match(),
         "its partner"
     );
-    assert_ne!(bg(&grid, (x + 1, y)), app.theme.bracket_match());
+    assert_ne!(bg(&grid, (x + 1, y)), app.view.theme.bracket_match());
     let rings = grid
         .paint
         .iter()
         .filter(
-            |p| matches!(p, Paint::Panel { border: Some(b), .. } if *b == app.theme.bracket_ring()),
+            |p| matches!(p, Paint::Panel { border: Some(b), .. } if *b == app.view.theme.bracket_ring()),
         )
         .count();
     assert_eq!(rings, 0, "cells have no ring");
@@ -116,7 +116,7 @@ fn brackets_take_a_colour_by_depth_and_the_carets_pair_is_marked() {
     app.settings.bracket_pairs = Some(false);
     app.editors[0].bracket_pairs = false;
     let grid = screen(&app);
-    assert_eq!(fg(&grid, (x + 2, y)), app.theme.text.fg);
+    assert_eq!(fg(&grid, (x + 2, y)), app.view.theme.text.fg);
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_stray_bracket_shows_in_the_error_colour_and_pixels_ring_the_pair() {
     app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
     let grid = screen(&app);
     let (x, y) = find(&grid, "(1))");
-    assert_eq!(fg(&grid, (x + 3, y)), app.theme.error);
+    assert_eq!(fg(&grid, (x + 3, y)), app.view.theme.error);
     for _ in 0..8 {
         plain(&mut app, Key::Right);
     }
@@ -134,13 +134,13 @@ fn a_stray_bracket_shows_in_the_error_colour_and_pixels_ring_the_pair() {
         .paint
         .iter()
         .filter(
-            |p| matches!(p, Paint::Wash { border: Some(b), .. } if *b == app.theme.bracket_ring()),
+            |p| matches!(p, Paint::Wash { border: Some(b), .. } if *b == app.view.theme.bracket_ring()),
         )
         .count();
     assert_eq!(rings, 2, "both brackets of the pair");
     assert_ne!(
         bg(&grid, (x, y)),
-        app.theme.bracket_match(),
+        app.view.theme.bracket_match(),
         "one rounded shape, with no square cell under it"
     );
 }
@@ -277,7 +277,7 @@ fn ctrl_shift_brackets_fold_and_unfold_and_a_jump_inside_opens_the_fold() {
     assert_eq!(grid.cell(brace, y).symbol, "}");
     assert_eq!(
         fg(&grid, (brace, y)),
-        app.theme.brackets()[1],
+        app.view.theme.brackets()[1],
         "the brace it took in keeps its pair's colour"
     );
 
@@ -910,7 +910,7 @@ fn sticky_lines_draw_a_shadow_on_pixels() {
         _ => None,
     });
     assert!(first.is_some());
-    let border = app.theme.border;
+    let border = app.view.theme.border;
     let line = grid.paint.iter().any(
         |p| matches!(p, Paint::Hairline { bounds, color } if *color == border && Some(bounds.y) == first),
     );
@@ -918,7 +918,7 @@ fn sticky_lines_draw_a_shadow_on_pixels() {
     // Light, the shadow shows and stands alone.
     app.match_terminal_background(Some((0xEF, 0xF1, 0xF5)));
     let grid = screen(&app);
-    let border = app.theme.border;
+    let border = app.view.theme.border;
     let first = grid.paint.iter().find_map(|p| match p {
         Paint::Wash { bounds, color, .. } if *color == Rgb(0, 0, 0) => Some(bounds.y),
         _ => None,

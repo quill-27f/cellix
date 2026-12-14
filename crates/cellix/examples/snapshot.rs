@@ -101,8 +101,8 @@ fn main() {
         app.set_measure(std::rc::Rc::new(measure));
     }
     if std::env::var_os("CELLIX_PANE").is_some() {
-        app.in_pane = true;
-        app.compact_width = 110;
+        app.view.in_pane = true;
+        app.view.compact_width = 110;
     }
     if let Some(columns) = std::env::var("CELLIX_SIDEBAR")
         .ok()

@@ -509,7 +509,7 @@ fn button_on_card(grid: &Grid, name: &str, button: &str) -> (u16, u16) {
 fn inside_claude_codes_pane_there_is_no_layer() {
     let (_dir, roots) = projects();
     let mut app = App::new(roots[0].clone(), (150, 40));
-    app.in_pane = true;
+    app.view.in_pane = true;
     assert!(app.status_workspaces().is_none() && app.status_bell().is_none());
     for command in [
         Command::ShowWorkspaces,

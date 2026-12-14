@@ -224,7 +224,7 @@ fn sending_comments_sends_a_documents_comments_once() {
 #[test]
 fn inside_claude_code_a_documents_comments_start_a_turn() {
     let (_dir, mut app) = page("The cache goes first.\n");
-    app.in_pane = true;
+    app.view.in_pane = true;
     comment(&mut app, "cache", "Why first?");
     app.run(Command::SendToAgent);
     assert_eq!(
@@ -402,7 +402,7 @@ fn drag_over(app: &mut App, from: &str, to: &str) {
 fn marked(app: &App, word: &str) -> bool {
     let grid = screen(app);
     let (x, y) = on_page(app, &grid, word);
-    grid.cell(x, y).style.bg == app.theme.tint
+    grid.cell(x, y).style.bg == app.view.theme.tint
 }
 
 /// An agent changes the file on disk, and Cellix sees it on its next tick.
@@ -444,7 +444,7 @@ fn a_comment_on_words_over_a_line_break_is_about_all_of_them() {
     let text = screen(&app).text();
     assert!(text.contains("every read after"), "{text}");
     // Asked to check the review, the agent hears all of them.
-    app.in_pane = true;
+    app.view.in_pane = true;
     press(&mut app, "Check My Review");
     let prompt = app.take_outgoing_prompt().expect("the check's prompt");
     assert!(
@@ -573,7 +573,7 @@ fn next_comment_goes_through_the_files_comments_and_the_mark_opens_one() {
     assert_eq!(app.lit_thread, Some(id(&app, "Second")));
     assert_eq!(app.selected_text().as_deref(), Some("Beta"));
     // Check My Review from the palette asks the agent, as the pane's button does.
-    app.in_pane = true;
+    app.view.in_pane = true;
     app.run(Command::CheckReview);
     let prompt = app.take_outgoing_prompt().expect("the check's prompt");
     assert!(prompt.contains("Second"), "{prompt}");
@@ -787,10 +787,14 @@ fn a_cards_pill_shows_what_changed_since_the_comment() {
     let pane = app.dock_area().map_or(0, |pane| pane.x);
     let text = in_pane(&app, &grid, row);
     let at = |word: &str| pane + text[..text.find(word).unwrap()].chars().count() as u16;
-    assert_eq!(grid.cell(at("fast"), row).style.fg, app.theme.error, "went");
+    assert_eq!(
+        grid.cell(at("fast"), row).style.fg,
+        app.view.theme.error,
+        "went"
+    );
     assert_eq!(
         grid.cell(at("quick"), row).style.fg,
-        app.theme.git_added,
+        app.view.theme.git_added,
         "came"
     );
     press(&mut app, crate::threads::CHANGED_SINCE);
@@ -1066,7 +1070,7 @@ fn a_comment_becomes_a_to_do_that_opens_it() {
     let (x, y) = find(&screen(&app), "#1 This should");
     app.handle(mouse(MouseKind::Right, x + 1, y));
     app.handle(mouse(MouseKind::Up, x + 1, y));
-    let labels = match &app.overlay {
+    let labels = match &app.view.overlay {
         super::Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu:\n{}", screen(&app).text()),
     };

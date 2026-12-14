@@ -231,7 +231,7 @@ fn on_the_left_with_pictures_the_frame_parts_the_sheets_and_the_buttons_mirror()
 
     // Maximized, it keeps the same button, the window with its left part filled.
     app.run(Command::MaximizePane);
-    assert_eq!(app.maximized, Some(Maximized::Pane));
+    assert_eq!(app.view.maximized, Some(Maximized::Pane));
     let drawn = icons(&app);
     assert!(drawn.contains(&Icon::HidePaneLeft), "{drawn:?}");
     assert!(!drawn.contains(&Icon::HidePane), "{drawn:?}");
@@ -281,7 +281,7 @@ fn the_pane_at_the_left_maximizes_and_comes_back_there() {
         .find(|x| app.dock.hit(title, *x) == Some(TabHit::Maximize))
         .expect("the button that maximizes it");
     click(&mut app, button, title.y);
-    assert_eq!(app.maximized, Some(Maximized::Pane));
+    assert_eq!(app.view.maximized, Some(Maximized::Pane));
     let whole = app.dock_area().unwrap();
     assert_eq!((whole.x, whole.right()), (0, 140), "the window");
     assert_eq!(app.main_area().w, 0);
@@ -290,7 +290,7 @@ fn the_pane_at_the_left_maximizes_and_comes_back_there() {
         .find(|x| app.dock.hit(title, *x) == Some(TabHit::Maximize))
         .expect("the button that restores it");
     click(&mut app, button, title.y);
-    assert_eq!(app.maximized, None);
+    assert_eq!(app.view.maximized, None);
     assert_eq!(app.dock_area(), Some(pane), "at the left as it was");
 }
 

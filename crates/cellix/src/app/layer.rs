@@ -10,7 +10,7 @@ impl App {
     /// away if it's up on that tab already. Inside Claude Code's pane there are no workspaces
     /// around it and no bar with the items that open it, so there's no layer either.
     pub(crate) fn ask_above(&mut self, tab: Tab) {
-        if self.in_pane {
+        if self.view.in_pane {
             self.say(format!(
                 "{} opens over Cellix's own window, not inside Claude Code's pane",
                 tab.name()
@@ -23,7 +23,7 @@ impl App {
     /// Where the button that opens Workspaces sits in the status bar, as (start, end)
     /// columns: before Compass's item, or the bell where Compass has none.
     pub(crate) fn status_workspaces(&self) -> Option<(u16, u16)> {
-        if self.desktop || self.in_pane {
+        if self.view.desktop || self.view.in_pane {
             return None;
         }
         let next = self.status_compass().or_else(|| self.status_bell());
@@ -37,16 +37,17 @@ impl App {
     /// The button itself: the four squares, the bell's size and in its kind of chip, lit while
     /// the layer shows Workspaces.
     pub(super) fn draw_status_workspaces(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let bar = theme.status;
         let hovered = self
+            .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        let showing = self.above.get() == Some(Tab::Workspaces);
-        let icon = status_icon(self.measure.as_ref());
+        let showing = self.view.above.get() == Some(Tab::Workspaces);
+        let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
         let middle = at as f32 + f32::from(BELL_WIDTH) - side;
-        let (top, bottom) = status_chip(self.measure.as_ref());
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
         if hovered || showing {
             let fill = if showing { theme.tint } else { theme.row_hover };
@@ -66,7 +67,7 @@ impl App {
 
     /// The pointer has gone where this workspace isn't drawn: nothing here stays lit.
     pub(crate) fn unpoint(&mut self) {
-        self.hover = None;
+        self.view.hover = None;
     }
 
     /// Only the bar at the foot, for when the layer above the workspaces covers the rest: the
@@ -74,10 +75,10 @@ impl App {
     pub(crate) fn draw_foot(&self, grid: &mut Grid) {
         grid.turn = self.turn();
         grid.cursor = None;
-        grid.roomy = measures::roomy(self.measure.as_ref());
-        grid.row_air = (self.measure.row_air() * 100.0).round() as u16;
-        grid.fill(grid.area(), self.theme.activity);
-        grid.edge = Some(self.theme.activity.bg);
+        grid.roomy = measures::roomy(self.view.measure.as_ref());
+        grid.row_air = (self.view.measure.row_air() * 100.0).round() as u16;
+        grid.fill(grid.area(), self.view.theme.activity);
+        grid.edge = Some(self.view.theme.activity.bg);
         self.draw_status(grid);
     }
 

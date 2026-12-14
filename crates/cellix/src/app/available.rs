@@ -95,12 +95,12 @@ impl App {
             C::SplitPane => !self.compact(),
             C::FocusNextPane => self.panes.len() > 1,
             C::MaximizeEditor => {
-                !self.editors.is_empty() || self.maximized == Some(Maximized::Editor)
+                !self.editors.is_empty() || self.view.maximized == Some(Maximized::Editor)
             }
             C::CloseDock => self.dock.open,
             C::GoBack => !self.back.is_empty(),
             C::GoForward => !self.forward.is_empty(),
-            C::NextWorkspace | C::PreviousWorkspace => self.workspaces > 1,
+            C::NextWorkspace | C::PreviousWorkspace => self.view.workspaces > 1,
 
             // What a language server answers, as the editor's menu greys them.
             C::GoToDefinition
@@ -188,7 +188,7 @@ impl App {
 
             // The rest open, show, toggle or start something whatever is in view.
             // The layer above the workspaces is the window's, which Claude Code's pane isn't.
-            C::ShowInbox | C::ShowWorkspaces | C::CompassAllProjects => !self.in_pane,
+            C::ShowInbox | C::ShowWorkspaces | C::CompassAllProjects => !self.view.in_pane,
             _ => true,
         }
     }

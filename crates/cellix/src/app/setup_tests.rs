@@ -113,7 +113,7 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
     let (_dir, root) = project();
     let mut app = App::new(root.clone(), (150, 60));
     assert!(
-        app.measure.in_cells(),
+        app.view.measure.in_cells(),
         "the cell tier, where every row is text"
     );
     app.run(Command::SetupProjectHarness);
@@ -380,7 +380,7 @@ fn an_offered_proposal_opens_on_the_review_with_its_reasons() {
             _ => None,
         })
     };
-    let guess = crate::setup_page::guess_colour(&app.theme);
+    let guess = crate::setup_page::guess_colour(&app.view.theme);
     assert_eq!(
         colour_of("A guess: most recent"),
         Some(guess),

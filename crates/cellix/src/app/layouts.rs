@@ -184,7 +184,7 @@ impl App {
         let s = &self.dock.splits;
         if s.cuts.is_empty()
             || (s.agents_view && !self.agents_layout())
-            || self.in_pane
+            || self.view.in_pane
             || self.docked()
             || self.dock.front != Front::Session
         {
@@ -205,7 +205,7 @@ impl App {
     /// The agents layout's list, narrower in a narrow window: under a third of it, never
     /// under `RAIL_LEAST`, and `RAIL` where there's room.
     pub(crate) fn agents_rail(&self) -> u16 {
-        RAIL.min((self.size.0 * 3 / 10).max(RAIL_LEAST))
+        RAIL.min((self.view.size.0 * 3 / 10).max(RAIL_LEAST))
     }
     /// Whether the panes stand one above another: the agents layout's area is too narrow
     /// for two to keep `PANE_LEAST` columns each.
@@ -216,7 +216,7 @@ impl App {
     /// one, the border's own column, or as many as keep `PROGRAM_AIR` pixels where a
     /// column is narrower, so the air is the same in a terminal of any cell size.
     fn program_air(&self) -> u16 {
-        let col = self.measure.cell_pixels().map_or(0, |(w, _)| w as u16);
+        let col = self.view.measure.cell_pixels().map_or(0, |(w, _)| w as u16);
         if col == 0 {
             1
         } else {
@@ -242,7 +242,7 @@ impl App {
     /// Rows past a pane's last that its sheet takes: what the line between it and the pane
     /// under it has beyond one column's width in pixels, so the gap is the same down as across.
     fn gap_below(&self, r: Rect, groups: &[(usize, Rect)]) -> f32 {
-        let Some((col, row)) = self.measure.cell_pixels() else {
+        let Some((col, row)) = self.view.measure.cell_pixels() else {
             return 0.;
         };
         let under = groups
@@ -412,7 +412,7 @@ impl App {
         let names = self.dock.session_names();
         tabs.into_iter()
             .map(|i| {
-                let text = self.measure.width(&names[i].0, Font::default());
+                let text = self.view.measure.width(&names[i].0, Font::default());
                 let context = if self.dock.sessions[i].context().is_some() {
                     5
                 } else {
@@ -448,10 +448,10 @@ impl App {
         if t.w == 0 {
             return;
         }
-        let theme = &self.theme;
-        let measure = self.measure.as_ref();
+        let theme = &self.view.theme;
+        let measure = self.view.measure.as_ref();
         let front = focused && shown;
-        let hovered = self.hover.is_some_and(|(x, y)| t.contains(x, y));
+        let hovered = self.view.hover.is_some_and(|(x, y)| t.contains(x, y));
         let style = Style {
             fg: if front || hovered {
                 theme.text.fg
@@ -563,7 +563,7 @@ impl App {
         if groups.is_empty() {
             return false;
         }
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let area = self.dock_area().unwrap();
         let agents = self.agents_layout();
         grid.fill(area, theme.activity);
@@ -602,14 +602,14 @@ impl App {
                 self.draw_group_tab(grid, i, t, Some(i) == shown, focused, tabs_alone);
             }
             let (plus, zoom) = self.pane_buttons(g, r);
-            let hover = self.hover;
+            let hover = self.view.hover;
             let on = |cell: Rect| hover.is_some_and(|(x, y)| cell.contains(x, y));
             // The + the side pane's tab row draws: a bigger plus sign, a chip under the pointer.
             let font = Font {
                 size: 125,
                 ..Default::default()
             };
-            let wide = self.measure.width("+", font);
+            let wide = self.view.measure.width("+", font);
             let middle = plus.x as f32 + plus.w as f32 / 2.0;
             if on(plus) {
                 let chip = crate::dock::ACTION_PILL.0;
@@ -617,7 +617,7 @@ impl App {
                     grid,
                     (middle - chip / 2.0, r.y, chip),
                     (16, theme.row_hover),
-                    self.measure.as_ref(),
+                    self.view.measure.as_ref(),
                 );
             }
             let plus_style = Style {
@@ -645,7 +645,7 @@ impl App {
                         grid,
                         (at, r.y, chip),
                         (30, theme.row_hover),
-                        self.measure.as_ref(),
+                        self.view.measure.as_ref(),
                     );
                 }
                 let fg = if on(cell) {
@@ -676,7 +676,7 @@ impl App {
                 } else {
                     "+ Start"
                 };
-                let width = self.measure.width(label, Font::default());
+                let width = self.view.measure.width(label, Font::default());
                 let x = r.x as f32 + (r.w as f32 - width) * 0.5;
                 let y = r.y + r.h / 2;
                 grid.row_chip((x - 1., x + width + 1.), y, theme.row_hover);
@@ -728,7 +728,7 @@ impl App {
                     );
                 }
             }
-            if focused && self.measure.in_cells() {
+            if focused && self.view.measure.in_cells() {
                 grid.put_str(
                     r.x + 1,
                     r.y,
@@ -748,9 +748,9 @@ impl App {
         let Some(a) = self.dock_area() else {
             return false;
         };
-        if let Drag::Divider(i) = self.drag {
+        if let Drag::Divider(i) = self.view.drag {
             if m.kind == MouseKind::Up {
-                self.drag = Drag::None;
+                self.view.drag = Drag::None;
             } else if m.kind == MouseKind::Drag
                 && !self.stacked(a)
                 && let Some(r) = self.dock.splits.rectangles(a, false).1.get(i)
@@ -776,7 +776,7 @@ impl App {
                 let lines = self.dock.splits.rectangles(a, stacked).1;
                 for (i, r) in lines.iter().enumerate().rev().filter(|_| !stacked) {
                     if r.contains(x, y) {
-                        self.drag = Drag::Divider(i);
+                        self.view.drag = Drag::Divider(i);
                         break;
                     }
                 }
@@ -856,7 +856,7 @@ impl App {
             groups.push((0, self.dock_area()?));
         }
         let (g, r) = groups.into_iter().find(|(_, r)| r.contains(x, y))?;
-        if self.docked() || self.in_pane {
+        if self.docked() || self.view.in_pane {
             return None;
         }
         let other = g != self.dock.splits.group(self.dock.sessions.get(i)?);
@@ -892,11 +892,11 @@ impl App {
             grid.wash(
                 Bounds::cells(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
                 28,
-                (self.theme.accent, DROP_WASH),
-                Some(self.theme.accent),
+                (self.view.theme.accent, DROP_WASH),
+                Some(self.view.theme.accent),
             );
             let label = drop_label(side);
-            let width = self.measure.width(label, Font::default());
+            let width = self.view.measure.width(label, Font::default());
             let x = r.x as f32 + ((r.w as f32 - width) / 2.).max(0.);
             let cell = r.x + r.w.saturating_sub(label.len() as u16) / 2;
             grid.label_at(
@@ -904,7 +904,7 @@ impl App {
                 cell,
                 r.y + r.h / 2,
                 label,
-                self.theme.text,
+                self.view.theme.text,
                 r.right(),
                 100,
             );
@@ -1041,7 +1041,7 @@ impl App {
             "Manage Layouts…",
             MenuAction::Run(Command::ManageLayouts),
         ));
-        self.show_menu((self.size.0.saturating_sub(42), 1), items);
+        self.show_menu((self.view.size.0.saturating_sub(42), 1), items);
     }
     pub(super) fn cycle_layout(&mut self, back: bool) {
         let count = self.layout_names().len();
@@ -1093,8 +1093,8 @@ impl App {
             self.dock.focused = self.dock.active.is_some();
             self.source.refresh(self.workspace.root());
         }
-        self.drawer = false;
-        self.maximized = self.dock.splits.agents_view.then_some(Maximized::Pane);
+        self.view.drawer = false;
+        self.view.maximized = self.dock.splits.agents_view.then_some(Maximized::Pane);
         let empty: Vec<_> = (0..=self.dock.splits.cuts.len())
             .filter(|g| self.members(*g).is_empty())
             .collect();
@@ -1138,11 +1138,11 @@ enum HeaderAction {
 impl App {
     pub(crate) fn agents_layout(&self) -> bool {
         self.dock.splits.agents_view
-            && self.maximized == Some(Maximized::Pane)
+            && self.view.maximized == Some(Maximized::Pane)
             && self.dock.open
             && !self.docked()
-            && !self.in_pane
-            && self.size.1 >= 12
+            && !self.view.in_pane
+            && self.view.size.1 >= 12
     }
     pub(crate) fn layout_branch(&self) -> (&str, bool) {
         (
@@ -1160,7 +1160,7 @@ impl App {
         Some((file_name_of(buffer.path()?), buffer.is_dirty()))
     }
     pub(super) fn layouts_button(&self) -> Rect {
-        Rect::new(self.size.0 - ACTION_WIDTH - 2, 0, ACTION_WIDTH, 1)
+        Rect::new(self.view.size.0 - ACTION_WIDTH - 2, 0, ACTION_WIDTH, 1)
     }
 
     /// Place actions from the right, with a column between adjacent targets.
@@ -1175,9 +1175,13 @@ impl App {
                 size: 91,
                 ..Font::default()
             };
-            let name =
-                crate::context::elide_in(&name, (18 - dot) as f32, font, self.measure.as_ref());
-            let width = self.measure.width(&name, font).ceil() as u16 + dot + 2;
+            let name = crate::context::elide_in(
+                &name,
+                (18 - dot) as f32,
+                font,
+                self.view.measure.as_ref(),
+            );
+            let width = self.view.measure.width(&name, font).ceil() as u16 + dot + 2;
             let file = Rect::new(end - width, 0, width, 1);
             items.push((file, HeaderAction::File { name, dirty }));
             end = file.x - 1;
@@ -1194,7 +1198,7 @@ impl App {
         items
     }
     pub(super) fn draw_agents_header(&self, grid: &mut Grid) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let dim = theme.activity;
         let strong = Style {
             fg: theme.text.fg,
@@ -1219,7 +1223,7 @@ impl App {
         };
         let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
         let room = text_end.saturating_sub(start + fixed);
-        let name = crate::context::elide(&name, room as f32, self.measure.as_ref());
+        let name = crate::context::elide(&name, room as f32, self.view.measure.as_ref());
         grid.label_at((rail + 2) as f32, rail + 2, 0, "AGENTS", strong, start, 85);
         grid.label_at(
             start as f32,
@@ -1243,7 +1247,7 @@ impl App {
                     grid.label_at(x as f32, x, 0, "Changes", dim, x + 8, 91);
                     let chip = Style {
                         fg: theme.button_text,
-                        bg: if self.measure.in_cells() {
+                        bg: if self.view.measure.in_cells() {
                             theme.accent
                         } else {
                             dim.bg
@@ -1252,6 +1256,7 @@ impl App {
                         ..dim
                     };
                     let width = self
+                        .view
                         .measure
                         .width(
                             &count,
@@ -1310,7 +1315,7 @@ impl App {
         self.review = None;
         if matches!(action, HeaderAction::Files) {
             self.show_explorer();
-            self.show_sidebar = true;
+            self.view.show_sidebar = true;
         }
         if matches!(action, HeaderAction::Changes(_)) {
             self.show_explorer();
@@ -1487,9 +1492,9 @@ fn layout_agents_outlines_the_focused_sheet_and_paints_the_live_tab() {
     assert_eq!(groups.len(), 4);
     for &(g, r) in &groups {
         let expected = if g == app.focus_group() {
-            app.theme.accent
+            app.view.theme.accent
         } else {
-            app.theme.border
+            app.view.theme.border
         };
         assert!(grid.paint.iter().any(|p|matches!(p,Paint::Panel{bounds,border:Some(c),radius,..} if *bounds==Bounds::inset(r,0.,0.) && *c==expected && *radius>0)));
     }
@@ -1500,7 +1505,7 @@ fn layout_agents_outlines_the_focused_sheet_and_paints_the_live_tab() {
     );
     assert!(
         grid.paint_on_row(r.y)
-            .any(|p| matches!(p,Paint::Spinner{color,..} if *color==app.theme.accent))
+            .any(|p| matches!(p,Paint::Spinner{color,..} if *color==app.view.theme.accent))
     );
     assert!(grid.row_text(r.y).contains("Codex"));
 }
@@ -1510,7 +1515,7 @@ fn desktop_layouts_keep_their_sheets_below_the_sidebar_breakpoint() {
     let dir = tempfile::tempdir().unwrap();
     for width in [80, 90, 96, 103, 104, 119, 120, 144] {
         let mut app = App::new(dir.path().into(), (width, 33));
-        app.desktop = true;
+        app.view.desktop = true;
         for (layout, n) in [(1, 2), (2, 4), (1, 2)] {
             app.run(Command::Layout(layout));
             let mut grid = Grid::new(width, 33, app.background());
@@ -1668,14 +1673,14 @@ fn pane_strip_has_no_lone_divider_no_grey_underline_and_an_idle_dot() {
         .paint_on_row(r.y)
         .filter(|p| {
             matches!(p, Paint::Hairline { bounds, color }
-            if bounds.h == 0 && bounds.w > 0 && *color == app.theme.popup_border)
+            if bounds.h == 0 && bounds.w > 0 && *color == app.view.theme.popup_border)
         })
         .count();
     assert_eq!(lines, 0, "no grey line under a tab");
     // An idle agent shows its dot.
     assert!(
         grid.paint_on_row(r.y)
-            .any(|p| matches!(p, Paint::Spinner { color, step: None, .. } if *color == app.theme.disabled)),
+            .any(|p| matches!(p, Paint::Spinner { color, step: None, .. } if *color == app.view.theme.disabled)),
         "an idle dot"
     );
 }

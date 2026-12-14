@@ -109,7 +109,7 @@ fn ctrl_enter(app: &mut App) {
 #[test]
 fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let (dir, mut app) = seeded();
-    assert!(app.sidebar_view == SidebarView::Todos);
+    assert!(app.view.sidebar_view == SidebarView::Todos);
     assert!(app.rail_on(Command::ShowTodos));
     let grid = screen(&app);
     let text = grid.text();
@@ -508,7 +508,7 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
         "not its id: {text}"
     );
     // Select the description's words and make them bold with the toolbar's Bold.
-    let bold = match &app.overlay {
+    let bold = match &app.view.overlay {
         Overlay::TodoForm(form) => {
             let row = app.todo_form_toolbar(form);
             let bold = crate::toolbar::layout(row, crate::toolbar::Bar::Description)
@@ -532,7 +532,7 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
         },
     }));
     click(&mut app, bold.x + 1, bold.y);
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog stays");
     };
     assert_eq!(
@@ -829,7 +829,7 @@ fn a_drawer_beside_the_pane_is_a_panel_with_an_edge() {
     app.run(Command::ShowTodos);
     let frame = app.sidebar_frame().expect("the drawer");
     let grid = screen(&app);
-    let border = app.theme.border;
+    let border = app.view.theme.border;
     let edge = cellix_render::units(f32::from(frame.right()));
     assert!(
         grid.paint.iter().any(|paint| matches!(
@@ -886,7 +886,10 @@ fn a_to_dos_menu_acts_on_the_id_it_was_opened_on() {
     // B's menu, open; an agent removes A above it; Remove still takes B.
     let b_row = row_of(&screen(&app), "B second");
     right(&mut app, b_row);
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "the menu opens");
+    assert!(
+        matches!(app.view.overlay, Overlay::Menu(_)),
+        "the menu opens"
+    );
     todos::remove(root, &a).unwrap();
     choose(&mut app, "Remove");
     let text = screen(&app).text();
@@ -908,7 +911,7 @@ fn a_to_dos_menu_acts_on_the_id_it_was_opened_on() {
     right(&mut app, c_row);
     choose(&mut app, "Open To-do");
     assert!(
-        matches!(&app.overlay, Overlay::TodoForm(form) if form.id.as_deref() == Some(c.as_str())),
+        matches!(&app.view.overlay, Overlay::TodoForm(form) if form.id.as_deref() == Some(c.as_str())),
         "its dialog"
     );
     let _ = b;
@@ -941,7 +944,7 @@ fn a_save_keeps_a_rename_made_meanwhile() {
     let area = later.sidebar_area().unwrap();
     let row = row_of(&screen(&later), "Fix the sort keys");
     click(&mut later, area.x + 5, row);
-    match &later.overlay {
+    match &later.view.overlay {
         Overlay::TodoForm(form) => {
             assert_eq!(form.title.text(), "Fix the sort keys");
             assert_eq!(form.description.text(), "The two keys disagree.");
@@ -1023,7 +1026,7 @@ fn a_failed_create_retried_writes_one_to_do() {
     typed(&mut app, "Plan the release");
     ctrl_enter(&mut app);
     assert!(
-        matches!(app.overlay, Overlay::TodoForm(_)),
+        matches!(app.view.overlay, Overlay::TodoForm(_)),
         "the dialog stays with what was written"
     );
     assert!(
@@ -1106,14 +1109,14 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
     let row = row_of(&grid, "Fix the refund");
     assert!(
         matches!(
-            app.todos.hit(area, area.x + 5, row, &*app.measure),
+            app.todos.hit(area, area.x + 5, row, &*app.view.measure),
             Some(crate::todos::Hit::Words { .. })
         ),
         "the row's words"
     );
     app.handle(mouse(cellix_input::MouseKind::Move, area.x + 5, row));
     assert_eq!(
-        app.hover,
+        app.view.hover,
         Some((area.x + 5, row)),
         "the pointer rests there"
     );
@@ -1150,7 +1153,7 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
                 bounds,
                 fill: Some(fill),
                 ..
-            } if *fill == app.theme.popup && bounds.x < i32::from(area.right()) * UNIT => {
+            } if *fill == app.view.theme.popup && bounds.x < i32::from(area.right()) * UNIT => {
                 Some(bounds.x + bounds.w)
             }
             _ => None,
@@ -1181,7 +1184,7 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     let area = app.sidebar_area().unwrap();
     click(&mut app, area.x + 5, add);
     typed(&mut app, "Plan the release");
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog");
     };
     let dialog = app.todo_form_area(form);
@@ -1225,7 +1228,7 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
             _ => None,
         })
         .collect();
-    assert_ne!(app.theme.status.fg, app.theme.gutter.fg);
+    assert_ne!(app.view.theme.status.fg, app.view.theme.gutter.fg);
     assert!(
         bold.iter()
             .all(|(_, y)| *y >= cellix_render::units(f32::from(description.y) - 1.0)),
@@ -1233,7 +1236,7 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     );
     assert_eq!(
         bold.first().map(|(colour, _)| *colour),
-        Some(app.theme.status.fg),
+        Some(app.view.theme.status.fg),
         "the marks are quiet controls, not disabled: {}",
         grid.text()
     );
@@ -1259,7 +1262,7 @@ fn the_palette_opens_a_to_do_by_typing_its_words() {
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
     app.run(Command::OpenTodoList);
-    assert!(matches!(app.overlay, Overlay::Palette(_)), "the list");
+    assert!(matches!(app.view.overlay, Overlay::Palette(_)), "the list");
     let text = screen(&app).text();
     assert!(
         text.contains("Write the notes") && text.contains("Claude Code"),
@@ -1267,7 +1270,7 @@ fn the_palette_opens_a_to_do_by_typing_its_words() {
     );
     typed(&mut app, "notes");
     key(&mut app, Key::Enter);
-    match &app.overlay {
+    match &app.view.overlay {
         Overlay::TodoForm(form) => {
             assert_eq!(form.title.text(), "Write the notes");
             assert_eq!(form.owner, "Claude Code");
@@ -1293,7 +1296,7 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
         let add = row_of(&screen(&app), "+ Add a To-do");
         click(&mut app, area.x + 5, add);
         typed(&mut app, "Plan the release");
-        let (buttons, row, raise) = match &app.overlay {
+        let (buttons, row, raise) = match &app.view.overlay {
             Overlay::TodoForm(form) => (
                 app.todo_form_buttons(form),
                 app.todo_form_area(form).y + app.todo_form_button_row(form),
@@ -1331,7 +1334,7 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
         app.handle(at(MouseKind::Left));
         app.handle(at(MouseKind::Up));
         assert!(
-            matches!(app.overlay, Overlay::None),
+            matches!(app.view.overlay, Overlay::None),
             "the {edge} edge saved: {}",
             screen(&app).text()
         );
@@ -1382,7 +1385,10 @@ fn both_fields_changed_meanwhile_settle_one_after_the_other() {
     let items = todos::list(root);
     let item = todos::find(&items, "New Fix the sort").expect("the person's title");
     assert_eq!(item.description, "Mine.");
-    assert!(matches!(app.overlay, Overlay::None), "the dialog closed");
+    assert!(
+        matches!(app.view.overlay, Overlay::None),
+        "the dialog closed"
+    );
 }
 
 /// A confirmation is for the value the person was shown: changed again after it, the field
@@ -1444,7 +1450,7 @@ fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
     ctrl_enter(&mut app);
     let text = screen(&app).text();
     assert!(
-        matches!(app.overlay, Overlay::TodoForm(_)),
+        matches!(app.view.overlay, Overlay::TodoForm(_)),
         "the dialog stays: {text}"
     );
     assert!(text.contains("Could not save"), "{text}");
@@ -1604,7 +1610,7 @@ fn a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once() {
         })
     };
     let (one, colour, size) = painted("#1").expect("the number painted");
-    assert_eq!(colour, app.theme.tab.fg, "quiet");
+    assert_eq!(colour, app.view.theme.tab.fg, "quiet");
     assert!(size < 100, "smaller than the words: {size}");
     let (twelve, ..) = painted("#12").expect("#12 painted");
     assert_eq!(one, twelve, "the numbers start together");
@@ -1660,10 +1666,10 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
     // On cells each has its glyph in its colour: urgent's `!` and high's bars clearly, in
     // the error's and the warning's colours, medium's and low's quietly.
     let marks = [
-        ("Urgent one", "!", app.theme.error),
-        ("High one", "▆", app.theme.warning()),
-        ("Medium one", "▄", app.theme.tab.fg),
-        ("Low one", "▂", app.theme.tab.fg),
+        ("Urgent one", "!", app.view.theme.error),
+        ("High one", "▆", app.view.theme.warning()),
+        ("Medium one", "▄", app.view.theme.tab.fg),
+        ("Low one", "▂", app.view.theme.tab.fg),
     ];
     for (words, glyph, colour) in marks {
         let y = row_of(&grid, words);
@@ -1709,22 +1715,26 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
         .collect();
     let square = panels
         .iter()
-        .position(|fill| *fill == Some(app.theme.error))
+        .position(|fill| *fill == Some(app.view.theme.error))
         .expect("urgent's square");
     // Its `!` is cut out of it in the row's own ground, a stroke and a dot.
     let ground = panels[square + 1].expect("the `!`");
     assert_eq!(panels[square + 2], Some(ground));
-    assert_ne!(ground, app.theme.error);
-    assert_eq!(fills(app.theme.warning()), 3, "high's three bars lit");
-    assert_eq!(fills(app.theme.tab.fg), 3, "medium's two lit and low's one");
-    let faint = crate::theme::mix(ground, app.theme.tab.fg, 0.32);
+    assert_ne!(ground, app.view.theme.error);
+    assert_eq!(fills(app.view.theme.warning()), 3, "high's three bars lit");
+    assert_eq!(
+        fills(app.view.theme.tab.fg),
+        3,
+        "medium's two lit and low's one"
+    );
+    let faint = crate::theme::mix(ground, app.view.theme.tab.fg, 0.32);
     assert_eq!(fills(faint), 3, "medium's one unlit bar and low's two");
     app.set_measure(Rc::new(cellix_render::CellMeasure));
 
     // The dialog's row picks it: Plain one made High by the pointer, and saved.
     let grid = screen(&app);
     click(&mut app, area.x + 8, row_of(&grid, "Plain one"));
-    let segments = match &app.overlay {
+    let segments = match &app.view.overlay {
         Overlay::TodoForm(form) => {
             assert_eq!(form.priority, Priority::None);
             app.todo_form_priorities(form)
@@ -1741,9 +1751,15 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
         .expect("a segment for high");
     // The picked one is filled as a pick is, on the cell tier too.
     let none = segments[0].0;
-    assert_eq!(screen(&app).cell(none.x, none.y).style.bg, app.theme.pick);
+    assert_eq!(
+        screen(&app).cell(none.x, none.y).style.bg,
+        app.view.theme.pick
+    );
     click(&mut app, high.x + 1, high.y);
-    assert_eq!(screen(&app).cell(high.x, high.y).style.bg, app.theme.pick);
+    assert_eq!(
+        screen(&app).cell(high.x, high.y).style.bg,
+        app.view.theme.pick
+    );
     ctrl_enter(&mut app);
     let items = todos::list(root);
     assert_eq!(
@@ -1800,7 +1816,7 @@ fn ctrl(app: &mut App, letter: char) {
 /// The description holds what's being written: the dialog's, or the one a tool's menu or
 /// picker stands over.
 fn description(app: &App) -> String {
-    match (&app.overlay, &app.todo_under) {
+    match (&app.view.overlay, &app.view.todo_under) {
         (Overlay::TodoForm(form), _) | (_, Some(form)) => form.description.text().to_string(),
         _ => panic!("no dialog: {}", screen(app).text()),
     }
@@ -1808,7 +1824,7 @@ fn description(app: &App) -> String {
 
 /// Presses the toolbar's button for `tool` in the open dialog.
 fn press_tool(app: &mut App, tool: crate::toolbar::Tool) {
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog");
     };
     let row = app.todo_form_toolbar(form);
@@ -1848,7 +1864,7 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     key(&mut app, Key::Tab);
 
     // The bar stands inside the box, on its first row, every button within its sides.
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog");
     };
     let frame = app.todo_form_description(form);
@@ -1907,14 +1923,14 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     // A link asks for its address, over the dialog, which comes back with the link in.
     ctrl(&mut app, 'a');
     press_tool(&mut app, Tool::Format(Format::Link));
-    assert!(matches!(app.overlay, Overlay::Prompt(_)), "asks");
+    assert!(matches!(app.view.overlay, Overlay::Prompt(_)), "asks");
     assert!(
         screen(&app).text().contains("New To-do"),
         "the dialog under it"
     );
     typed(&mut app, "https://example.test");
     key(&mut app, Key::Enter);
-    assert!(matches!(app.overlay, Overlay::TodoForm(_)), "back");
+    assert!(matches!(app.view.overlay, Overlay::TodoForm(_)), "back");
     assert_eq!(description(&app), "[fix the cache](https://example.test)");
 
     // The heading menu makes the line a heading.
@@ -1922,18 +1938,21 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     key(&mut app, Key::Backspace);
     typed(&mut app, "Notes");
     press_tool(&mut app, Tool::Styles);
-    assert!(matches!(app.overlay, Overlay::Menu(_)), "the heading menu");
+    assert!(
+        matches!(app.view.overlay, Overlay::Menu(_)),
+        "the heading menu"
+    );
     press_words(&mut app, "Heading 2");
-    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert!(matches!(app.view.overlay, Overlay::TodoForm(_)));
     assert_eq!(description(&app), "## Notes");
     let grid = screen(&app);
     assert!(grid.row_text(row.y).contains("Heading 2"));
 
     // A table, from the page's picker, below the line, its first heading to type over.
     press_tool(&mut app, Tool::Table);
-    assert!(matches!(app.overlay, Overlay::TablePicker(_)));
+    assert!(matches!(app.view.overlay, Overlay::TablePicker(_)));
     key(&mut app, Key::Enter);
-    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert!(matches!(app.view.overlay, Overlay::TodoForm(_)));
     assert!(
         description(&app).starts_with("## Notes\n\n| Column 1"),
         "{:?}",
@@ -1947,7 +1966,7 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     );
     // A diagram, from its menu of templates, fenced.
     press_tool(&mut app, Tool::Diagram);
-    assert!(matches!(app.overlay, Overlay::Menu(_)));
+    assert!(matches!(app.view.overlay, Overlay::Menu(_)));
     key(&mut app, Key::Down);
     key(&mut app, Key::Enter);
     assert!(
@@ -1959,7 +1978,7 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     let before = description(&app);
     press_tool(&mut app, Tool::Image);
     key(&mut app, Key::Esc);
-    assert!(matches!(app.overlay, Overlay::TodoForm(_)));
+    assert!(matches!(app.view.overlay, Overlay::TodoForm(_)));
     assert_eq!(description(&app), before);
 
     // By the keyboard: Tab from the box to its bar, End to its last tool, the divider, and
@@ -1994,7 +2013,7 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     key(&mut app, Key::Enter);
     key(&mut app, Key::Tab);
     typed(&mut app, "A line");
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog");
     };
     let row = app.todo_form_toolbar(form);
@@ -2024,7 +2043,7 @@ fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
     app.run(Command::ShowTodos);
     app.open_todo_form_id(&id);
     let frame = |app: &App| {
-        let Overlay::TodoForm(form) = &app.overlay else {
+        let Overlay::TodoForm(form) = &app.view.overlay else {
             panic!("the dialog: {}", screen(app).text());
         };
         app.todo_form_description(form)
@@ -2043,7 +2062,7 @@ fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
             })
             .collect()
     };
-    let caret = |app: &App| match &app.overlay {
+    let caret = |app: &App| match &app.view.overlay {
         Overlay::TodoForm(form) => form.description.caret(),
         _ => panic!("the dialog"),
     };
@@ -2094,7 +2113,7 @@ fn a_long_description_opens_at_its_start_and_scrolls_under_the_wheel() {
     let before = shown(&app);
     click(&mut app, box_rect.x + 3, box_rect.y + 2);
     assert_eq!(shown(&app), before, "the rows didn't move under the press");
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog");
     };
     // On the line pressed, the second in view.
@@ -2160,7 +2179,7 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
     };
     // Read off the grid: the step the box's first row shows.
     let first_step = |app: &App| -> usize {
-        let Overlay::TodoForm(form) = &app.overlay else {
+        let Overlay::TodoForm(form) = &app.view.overlay else {
             panic!("the dialog: {}", screen(app).text());
         };
         let text = app.todo_form_text(form);
@@ -2176,7 +2195,7 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
     let box_steps = |app: &mut App, kind, ms: u64, events: usize| -> Vec<usize> {
         gap(app, 1_000);
         let over = {
-            let Overlay::TodoForm(form) = &app.overlay else {
+            let Overlay::TodoForm(form) = &app.view.overlay else {
                 panic!("the dialog");
             };
             let text = app.todo_form_text(form);
@@ -2266,7 +2285,7 @@ fn the_pointer_beside_the_list_is_on_none_of_its_rows() {
     for x in [area.right() + 1, area.right() + 30, app.size().0 - 2] {
         for y in area.y..area.bottom() {
             assert!(
-                app.todos.hit(area, x, y, &*app.measure).is_none(),
+                app.todos.hit(area, x, y, &*app.view.measure).is_none(),
                 "({x}, {y}) beside the list hit it"
             );
         }
@@ -2280,7 +2299,7 @@ fn the_pointer_beside_the_list_is_on_none_of_its_rows() {
     let right = area.right() - 2;
     assert!(
         matches!(
-            app.todos.hit(area, right, row, &*app.measure),
+            app.todos.hit(area, right, row, &*app.view.measure),
             Some(crate::todos::Hit::Remove { .. })
         ),
         "the row's ×"
@@ -2310,7 +2329,7 @@ fn a_to_do_dialog_says_when_it_was_made() {
         key(&mut app, Key::Char(c));
     }
     ctrl_enter(&mut app);
-    assert!(matches!(app.overlay, Overlay::None), "saved");
+    assert!(matches!(app.view.overlay, Overlay::None), "saved");
     let items = todos::list(dir.path());
     assert_eq!(items[0].text, "Write the notes today");
     assert_eq!(items[0].at, made);
@@ -2340,7 +2359,7 @@ fn a_narrow_to_do_dialog_offers_every_priority() {
         let mut app = App::new(dir.path().to_path_buf(), (width, 34));
         app.run(Command::ShowTodos);
         app.open_todo_form(0);
-        let Overlay::TodoForm(form) = &app.overlay else {
+        let Overlay::TodoForm(form) = &app.view.overlay else {
             panic!("the dialog");
         };
         let segments = app.todo_form_priorities(form);
@@ -2368,7 +2387,7 @@ fn a_moment_reads_in_full() {
 
 /// The foot's buttons of the open dialog, and the row they stand on.
 fn foot(app: &App) -> (Vec<super::todos_form::FootButton>, u16) {
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         panic!("the dialog: {}", screen(app).text());
     };
     let row = app.todo_form_area(form).y + app.todo_form_button_row(form);
@@ -2391,7 +2410,7 @@ fn open_row(app: &mut App, words: &str) {
     let row = row_of(&screen(app), words);
     click(app, area.x + 5, row);
     assert!(
-        matches!(app.overlay, Overlay::TodoForm(_)),
+        matches!(app.view.overlay, Overlay::TodoForm(_)),
         "{words}'s dialog: {}",
         screen(app).text()
     );
@@ -2438,7 +2457,7 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     let (buttons, row) = foot(&app);
     let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
     assert_eq!(feet, [Foot::Delete, Foot::Cancel, Foot::Save]);
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         unreachable!()
     };
     assert_eq!(
@@ -2456,8 +2475,8 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     // Its words are in the error's red, as a quiet button: no chip, the dialog's ground.
     let x = buttons[0].x;
     let cell = screen(&app).cell(x, row).clone();
-    assert_eq!(cell.style.fg, app.theme.error, "red words");
-    assert_eq!(cell.style.bg, app.theme.popup, "no fill");
+    assert_eq!(cell.style.fg, app.view.theme.error, "red words");
+    assert_eq!(cell.style.bg, app.view.theme.popup, "no fill");
 
     // Pressed, the foot asks, by its number, and nothing is removed yet.
     press_foot(&mut app, Foot::Delete);
@@ -2472,7 +2491,7 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     assert!(text.contains("Keep it"), "{text}");
     assert!(!text.contains("Cancel"), "in place of the buttons: {text}");
     let cell = screen(&app).cell(buttons[0].x + 1, row).clone();
-    assert_eq!(cell.style.fg, app.theme.error, "its Delete is red");
+    assert_eq!(cell.style.fg, app.view.theme.error, "its Delete is red");
     assert_eq!(kept(root).len(), 3, "nothing removed by asking");
 
     // Keep it: the foot as it was, the dialog open, nothing changed.
@@ -2480,13 +2499,16 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     let (buttons, row) = foot(&app);
     assert_eq!(buttons[0].foot, Foot::Delete, "the foot back");
     assert!(screen(&app).row_text(row).contains("Cancel"));
-    assert!(matches!(app.overlay, Overlay::TodoForm(_)), "still open");
+    assert!(
+        matches!(app.view.overlay, Overlay::TodoForm(_)),
+        "still open"
+    );
     assert_eq!(kept(root).len(), 3, "nothing removed");
 
     // Delete: removed, closed, and said.
     press_foot(&mut app, Foot::Delete);
     press_foot(&mut app, Foot::Remove);
-    assert!(matches!(app.overlay, Overlay::None), "closed");
+    assert!(matches!(app.view.overlay, Overlay::None), "closed");
     assert_eq!(*app.message.borrow(), "Deleted #2");
     let text = screen(&app).text();
     assert!(
@@ -2525,7 +2547,7 @@ fn a_parents_delete_counts_its_sub_tasks_and_takes_them() {
     press_foot(&mut app, Foot::Delete);
     let (_, row) = foot(&app);
     // Where there's room it says who loses them; on this narrow foot of cells, "everyone".
-    let Overlay::TodoForm(form) = &app.overlay else {
+    let Overlay::TodoForm(form) = &app.view.overlay else {
         unreachable!()
     };
     assert_eq!(
@@ -2538,7 +2560,7 @@ fn a_parents_delete_counts_its_sub_tasks_and_takes_them() {
         "{text}"
     );
     press_foot(&mut app, Foot::Remove);
-    assert!(matches!(app.overlay, Overlay::None));
+    assert!(matches!(app.view.overlay, Overlay::None));
     assert_eq!(*app.message.borrow(), "Deleted #1 and its 3 sub-tasks");
     let left: Vec<String> = kept(root).into_iter().map(|(_, text)| text).collect();
     for gone in [
@@ -2579,7 +2601,7 @@ fn a_to_do_removed_meanwhile_is_never_deleted_for_another() {
         } else {
             press_foot(&mut app, Foot::Delete);
         }
-        assert!(matches!(app.overlay, Overlay::None), "{when}: closed");
+        assert!(matches!(app.view.overlay, Overlay::None), "{when}: closed");
         assert!(
             app.message.borrow().contains("removed meanwhile"),
             "{when}: {}",
@@ -2602,7 +2624,7 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
     open_row(&mut app, "Fix the sort");
-    let at = |app: &App| match &app.overlay {
+    let at = |app: &App| match &app.view.overlay {
         Overlay::TodoForm(form) => (form.field, form.button, form.asking),
         _ => panic!("the dialog: {}", screen(app).text()),
     };
@@ -2651,7 +2673,10 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     key(&mut app, Key::Left);
     assert_eq!(at(&app), (FOOT, 0, Some(0)));
     key(&mut app, Key::Enter);
-    assert!(matches!(app.overlay, Overlay::None), "deleted and closed");
+    assert!(
+        matches!(app.view.overlay, Overlay::None),
+        "deleted and closed"
+    );
     assert_eq!(kept(root), vec![(2, "Write the notes".to_string())]);
 }
 
@@ -2683,7 +2708,7 @@ fn a_narrow_to_do_dialog_keeps_every_foot_button() {
                 .unwrap();
             app.open_todo_form(at);
             let inside = |app: &App, buttons: &[FootButton]| {
-                let Overlay::TodoForm(form) = &app.overlay else {
+                let Overlay::TodoForm(form) = &app.view.overlay else {
                     panic!("the dialog");
                 };
                 let area = app.todo_form_area(form);
@@ -2712,7 +2737,7 @@ fn a_narrow_to_do_dialog_keeps_every_foot_button() {
             let feet: Vec<Foot> = buttons.iter().map(|button| button.foot).collect();
             assert_eq!(feet, [Foot::Remove, Foot::Keep], "{says}");
             inside(&app, &buttons);
-            let Overlay::TodoForm(form) = &app.overlay else {
+            let Overlay::TodoForm(form) = &app.view.overlay else {
                 unreachable!()
             };
             let room = f32::from(buttons[0].x) - f32::from(app.todo_form_area(form).x + 4);
@@ -2734,7 +2759,7 @@ fn a_narrow_to_do_dialog_keeps_every_foot_button() {
             }
             // Each still answers a press: Keep it puts the foot back.
             press_foot(&mut app, Foot::Keep);
-            assert!(matches!(app.overlay, Overlay::TodoForm(_)), "{says}");
+            assert!(matches!(app.view.overlay, Overlay::TodoForm(_)), "{says}");
             assert_eq!(foot(&app).0[0].foot, Foot::Delete, "{says}");
         }
     }

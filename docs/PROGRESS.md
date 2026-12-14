@@ -3976,3 +3976,8 @@ Project setup's Team and Review steps put one dim line under each lead choice an
 - Tests: `crates/cellix-wire/tests/codec.rs` (every message through a pipe and a stream, plain, deflated and armored; a newer peer's message, shape and reason; a grid's parts crossing the wire equal field for field). The plan's ledger tests come with steps 2–4.
 - Next: encode/apply with scroll hints and paint edits, the bitmap ledger's test, the golden encoding, `wire_sizes`.
 
+## 2026-12-14 · Views in the App, step 1: each window's state moved into `View` (to-do #78, B1)
+
+- The server plan's state split (docs/plans/server-client.md §3.2): the 66 fields that describe one window rather than the workspace (its size, measure and theme, the pointer and hover, gestures under way, the overlay and completions it opened, the sidebar's arrangement, the wheel and blink, what the client's chrome asks of the status bar, the hand-offs back to its terminal, and where its last press landed) moved from `App` into `app/view.rs::View`, reached as `app.view.<field>`. Everything else stays on `App` and is shared.
+- Mechanical: `self.<field>` inside `impl App` and `app.<field>` everywhere became `self.view.<field>` / `app.view.<field>`, by a script that skipped comments and literals; the compiler found the rest (chains split over lines, `spaces.app()`, the snapshot example). No behaviour changes; there is still one view.
+- Tests: none new; every existing test passes unchanged except for the field paths. Next: the pinned view methods (`add_view`, `with_view`, `draw_view`…) once `cellix-wire`'s types land, `Overlay::Confirm` to a shared `App::asking`, the sizing gate, two-entry width caches and the four two-view tests.

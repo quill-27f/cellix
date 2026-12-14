@@ -347,7 +347,7 @@ impl App {
     /// The box's rows as what's written wraps in it, as byte ranges.
     fn acp_box_rows(&self, tab: &acp::Tab, width: u16) -> Vec<(usize, usize)> {
         let inner = f32::from(width.saturating_sub(2).max(1));
-        crate::threads::wrap_spans(tab.input.text(), inner, &*self.measure)
+        crate::threads::wrap_spans(tab.input.text(), inner, &*self.view.measure)
     }
 
     /// What the card asking the person says under its title, at a card `width` wide.
@@ -450,8 +450,12 @@ impl App {
                 }
                 Entry::Agent(text) => {
                     let size = 100;
-                    let laid =
-                        crate::card_page::lay_out(text.trim_start(), room, size, &*self.measure);
+                    let laid = crate::card_page::lay_out(
+                        text.trim_start(),
+                        room,
+                        size,
+                        &*self.view.measure,
+                    );
                     lines.extend(laid.into_iter().map(|row| Line::Page(Box::new(row))));
                 }
                 Entry::Thought(text) => {
@@ -540,7 +544,7 @@ impl App {
         let Some(tab) = session.acp.as_deref() else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         grid.fill(screen, theme.sidebar);
         let places = self.acp_places(screen, tab);
         self.draw_acp_talk(grid, places.talk, tab);
@@ -553,7 +557,7 @@ impl App {
     }
 
     fn draw_acp_talk(&self, grid: &mut Grid, talk: Rect, tab: &acp::Tab) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let lines = self.acp_lines(tab, talk.w);
         let rows = talk.h as usize;
         let last_top = lines.len().saturating_sub(rows);
@@ -564,7 +568,7 @@ impl App {
             ..base
         };
         let right = talk.right();
-        let look = (&*self.measure, theme);
+        let look = (&*self.view.measure, theme);
         // What a reply's words stand on, as a page's: a table's box and lines, code's ground.
         let paged: Vec<(&crate::rendered::Row, f32)> = lines
             .iter()
@@ -670,7 +674,7 @@ impl App {
     /// A tool call's or a step's mark in the column before its words, every kind centred on
     /// one line down the column (the ui-expert: the ✓ stood 6 px left of the dots).
     fn draw_acp_mark(&self, grid: &mut Grid, (x, y): (u16, u16), mark: Mark) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let base = theme.sidebar;
         let size = measures::WAIT_SPIN;
         let at = f32::from(x);
@@ -687,7 +691,7 @@ impl App {
     /// The line over the box: what's going on, and Stop while a turn runs, or Start Again
     /// once the agent has ended.
     fn draw_acp_status(&self, grid: &mut Grid, screen: Rect, y: u16, tab: &acp::Tab) {
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let base = theme.sidebar;
         let dim = Style {
             fg: theme.gutter.fg,
@@ -710,10 +714,11 @@ impl App {
         let at = left + 2;
         let end = match acp_status_button(tab) {
             Some(label) => {
-                let cells = measures::button_cells(label, &*self.measure);
+                let cells = measures::button_cells(label, &*self.view.measure);
                 let width = cells.chars().count() as u16;
                 let bx = right.saturating_sub(width);
                 let hovered = self
+                    .view
                     .hover
                     .is_some_and(|(hx, hy)| hy == y && hx >= bx && hx < bx + width);
                 // Start Again is the one way on once it has ended: filled, as Allow is.
@@ -748,6 +753,7 @@ impl App {
                 format!("{words} · {part}")
             };
             let wide = self
+                .view
                 .measure
                 .width(&longer, Font::default())
                 .max(longer.chars().count() as f32);
@@ -761,7 +767,7 @@ impl App {
         grid.label(at, y, state, base, end);
         if !hints.is_empty() {
             let hints = format!(" · {hints}");
-            let px = f32::from(at) + self.measure.width(state, Font::default());
+            let px = f32::from(at) + self.view.measure.width(state, Font::default());
             let cell = at + state.chars().count() as u16;
             grid.label_at(px, cell, y, &hints, dim, end, 100);
         }
@@ -770,8 +776,8 @@ impl App {
     /// The box to write in: an outlined well, as the commit message's, its words wrapped, the
     /// caret where they're written.
     fn draw_acp_box(&self, grid: &mut Grid, field: Rect, tab: &acp::Tab, keys: bool) {
-        let theme = &self.theme;
-        let measure = &*self.measure;
+        let theme = &self.view.theme;
+        let measure = &*self.view.measure;
         let ended = matches!(tab.acp.session.phase, Phase::Failed(_));
         let edge = if keys && !ended {
             theme.accent
@@ -833,7 +839,7 @@ impl App {
         let Some((title, words)) = self.acp_card_words(tab, area.w) else {
             return;
         };
-        let theme = &self.theme;
+        let theme = &self.view.theme;
         let lead = self.card_lead(area);
         let last = measures::DialogLast::Words;
         self.draw_card_led(grid, area, (lead, last, 0.0));
@@ -928,7 +934,7 @@ impl App {
         if mouse.y == places.status
             && let Some(label) = acp_status_button(tab)
         {
-            let cells = measures::button_cells(label, &*self.measure);
+            let cells = measures::button_cells(label, &*self.view.measure);
             let width = cells.chars().count() as u16;
             let right = screen.right().saturating_sub(SIDE);
             let bx = right.saturating_sub(width);

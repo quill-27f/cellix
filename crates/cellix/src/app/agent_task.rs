@@ -70,7 +70,7 @@ impl App {
         let task = self.task_page.as_ref().and_then(|page| page.task());
         match task {
             Some(task) => {
-                let name = crate::context::elide(&task.name, TASK_TAB_NAME, &*self.measure);
+                let name = crate::context::elide(&task.name, TASK_TAB_NAME, &*self.view.measure);
                 format!("Task · {name}")
             }
             None => "Task".to_string(),
@@ -80,8 +80,11 @@ impl App {
     /// Columns that tab takes: a file's tab's, and on cells its mark's, which a file's tab
     /// has only where there are pictures.
     pub(super) fn task_tab_width(&self) -> u16 {
-        let name = self.measure.width(&self.task_tab_title(), Font::default());
-        if self.measure.in_cells() {
+        let name = self
+            .view
+            .measure
+            .width(&self.task_tab_title(), Font::default());
+        if self.view.measure.in_cells() {
             return name.ceil() as u16 + TAB_PADDING + TASK_TAB_ICON;
         }
         self.tab_columns(name)
@@ -100,7 +103,7 @@ impl App {
             threads: &self.threads,
             running: &self.agents.running,
             pending_plan: self.plan.as_ref().map(|p| p.path.as_path()),
-            measure: &*self.measure,
+            measure: &*self.view.measure,
         }
     }
 
@@ -115,7 +118,7 @@ impl App {
         page.draw(
             grid,
             self.task_area(),
-            self.hover,
+            self.view.hover,
             &self.task_context(),
             theme,
         );
@@ -177,7 +180,7 @@ impl App {
         let hit = {
             let context = self.task_context();
             let page = self.task_page.as_ref();
-            page.and_then(|p| p.hit(area, mouse.x, mouse.y, &context, &self.theme))
+            page.and_then(|p| p.hit(area, mouse.x, mouse.y, &context, &self.view.theme))
         };
         match mouse.kind {
             MouseKind::Left => {
@@ -195,9 +198,9 @@ impl App {
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta = if mouse.kind == MouseKind::ScrollUp {
-                    -self.wheel_lines
+                    -self.view.wheel_lines
                 } else {
-                    self.wheel_lines
+                    self.view.wheel_lines
                 };
                 if let Some(page) = &mut self.task_page {
                     page.scroll_by(area, mouse.x, delta);
@@ -296,7 +299,7 @@ impl App {
                     .map(|t| t.name.clone())
                     .unwrap_or_default();
                 let action = PromptAction::RenameTask;
-                self.overlay = Overlay::Prompt(Prompt::new("Name this task", name, action));
+                self.view.overlay = Overlay::Prompt(Prompt::new("Name this task", name, action));
             }
         }
     }
@@ -368,7 +371,7 @@ impl App {
                 } else {
                     format!("Puts back {what}. A checkpoint is kept, so you can redo.")
                 };
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title: format!("Undo turn {}?", turn.number),
                     detail,
                     buttons: vec![
@@ -416,7 +419,7 @@ impl App {
                         also.join(" and ")
                     )
                 };
-                self.overlay = Overlay::Confirm(Confirm {
+                self.view.overlay = Overlay::Confirm(Confirm {
                     title,
                     detail,
                     buttons: vec![("Undo", Choice::Undo(commit)), ("Cancel", Choice::Cancel)],
@@ -430,7 +433,7 @@ impl App {
                 let text = format!("$ {}\n\n{}", run.command, run.output);
                 let editor = Editor::new(
                     Buffer::from_text(&text),
-                    self.measure.clone(),
+                    self.view.measure.clone(),
                     self.registry.clone(),
                 );
                 self.editors.push(editor);
@@ -749,7 +752,7 @@ mod tests {
         app.run(Command::ShowAgentTask);
         wait_for(&mut app, "1 file +1 -0");
         app.handle(Input::Key(KeyEvent::ctrl('f')));
-        let on_task = matches!(&app.overlay, crate::app::Overlay::Find(find)
+        let on_task = matches!(&app.view.overlay, crate::app::Overlay::Find(find)
             if find.listed && find.looked == crate::find::Looked::Task);
         assert!(on_task, "Find is the Task page's");
         for letter in "refund".chars() {
@@ -759,11 +762,11 @@ mod tests {
         let text = grid.text();
         assert!(text.contains("1 of "), "{text}");
         let marked = (0..grid.height()).any(|y| {
-            (0..grid.width()).any(|x| grid.cell(x, y).style.bg == app.theme.current_match())
+            (0..grid.width()).any(|x| grid.cell(x, y).style.bg == app.view.theme.current_match())
         });
         assert!(marked, "the one Find is on is marked:\n{text}");
         press(&mut app, Key::Esc);
-        assert!(matches!(app.overlay, crate::app::Overlay::None));
+        assert!(matches!(app.view.overlay, crate::app::Overlay::None));
     }
 
     #[test]
@@ -923,7 +926,7 @@ mod tests {
             assert_eq!(icons.len(), 2, "the two arrows: {icons:?}");
             (icons[0].1, icons[1].1)
         };
-        let (lit, quiet) = (app.theme.text.fg, app.theme.disabled);
+        let (lit, quiet) = (app.view.theme.text.fg, app.view.theme.disabled);
         // The last step: the next arrow is quiet.
         assert_eq!(arrows(&app), (lit, quiet));
         press(&mut app, Key::Left);
@@ -1000,7 +1003,7 @@ mod tests {
             .find(|y| grid.row_text(*y).contains("1  Add"))
             .expect("the picked turn");
         let (top, bottom) = (i32::from(y) * UNIT, i32::from(y + 1) * UNIT);
-        let picked = app.theme.row_active;
+        let picked = app.view.theme.row_active;
         let band = grid.paint.iter().find_map(|p| match p {
             Paint::Panel {
                 bounds,
@@ -1261,7 +1264,10 @@ mod tests {
         let before = chips.iter().filter(|b| b.x < x).map(|b| b.x + b.w).max();
         let after = chips.iter().filter(|b| b.x > x).map(|b| b.x).min();
         let (before, after) = (before.expect("◂"), after.expect("▸"));
-        let wide = app.measure.width(&place, cellix_render::Font::default());
+        let wide = app
+            .view
+            .measure
+            .width(&place, cellix_render::Font::default());
         let end = x + cellix_render::units(wide);
         let (left, right) = (x - before, after - end);
         assert!(
