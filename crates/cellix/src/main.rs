@@ -1448,7 +1448,7 @@ fn print_project(project: &cellix_review::compass::Project, seen: Option<u64>) {
     }
 }
 
-/// Where this Cellix was started with a thin PATH, as launchd gives,
+/// Where this Cellix was started with a thin PATH, as launchd and a command run over SSH give,
 /// and nothing that started it asked the login shell for its: asks it, once, and runs with
 /// what it says merged in, and says in `shell_path::VAR` what came of it, for what it starts
 /// and for where agents are listed (`cellix::shell_path`).
@@ -1651,6 +1651,12 @@ fn main() -> ExitCode {
         _ => None,
     };
     let embedded = desktop.is_some();
+    // Desktop's Cellix, here or over SSH, finds and starts agents with the PATH the person's
+    // terminal has, which neither Finder nor a command run over SSH gives it.
+    #[cfg(unix)]
+    if embedded {
+        take_shell_path();
+    }
     if let Some((theme, folder, runtime)) = desktop {
         if !matches!(theme, "dark" | "light" | "auto") || !std::path::Path::new(folder).is_dir() {
             eprint!("\x1b]777;cellix;1;missing\x1b\\");

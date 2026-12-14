@@ -11674,5 +11674,12 @@
     "title": "With no agent on PATH, Start says what it looked for and where in one row a press copies, and says plainly when the shell's PATH couldn't be read",
     "test": "with_no_agent_found_start_says_where_it_looked_and_that_the_shells_path_was_missing",
     "passes": true
+  },
+  {
+    "id": "remote-desktop-thin-path",
+    "milestone": 15,
+    "title": "Desktop's Cellix started with a thin PATH, as a workspace over SSH is, asks the login shell for its PATH and lists the agent only that PATH has",
+    "test": "desktop_with_a_thin_path_lists_the_agent_the_login_shell_has",
+    "passes": true
   }
 ]

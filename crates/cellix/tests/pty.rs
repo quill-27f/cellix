@@ -9812,3 +9812,69 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
     first.send(b"\x11");
     first.wait_exit();
 }
+
+/// Desktop's Cellix started with a thin PATH, as a command run over SSH is (a shell neither
+/// a login nor interactive, which reads none of the startup files) and as launchd starts one:
+/// it asks the person's login shell for its PATH, from their home folder, and Start lists
+/// the agent only that PATH has. A new workspace over SSH listed none where the terminal ran
+/// Claude Code and Codex (0.36.0).
+#[test]
+#[cfg(unix)]
+fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = project();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let scratch = scratch.path().canonicalize().unwrap();
+    let home = scratch.join("home");
+    let agents = scratch.join("nvm/versions/node/v22.3.0/bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&agents).unwrap();
+    let write = |path: &Path, text: &str| {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(&agents.join("claude"), "#!/bin/sh\nexec sleep 30\n");
+    // The person's login shell: its startup files greet, put the agent's folder on PATH as
+    // nvm does, and leave word of where it was asked from; then it runs what -c gives it.
+    let shell = scratch.join("login-shell");
+    write(
+        &shell,
+        &format!(
+            "#!/bin/sh\necho 'Welcome back!'\npwd > '{s}/asked-from'\n\
+             PATH='{a}':\"$PATH\"; export PATH\nfor last; do :; done\nexec /bin/sh -c \"$last\"\n",
+            s = scratch.display(),
+            a = agents.display()
+        ),
+    );
+    let thin = Path::new("/usr/bin:/bin:/usr/sbin:/sbin");
+    let env = [
+        ("HOME", home.as_path()),
+        ("PATH", thin),
+        ("SHELL", shell.as_path()),
+        // Nothing has asked for it yet.
+        ("CELLIX_SHELL_PATH", Path::new("")),
+        // Words on cells, to read, not pictures, even when the test runs inside Desktop.
+        ("CELLIX_DESKTOP_PIXELS", Path::new("")),
+    ];
+    let mut desktop = Screen::start_with(dir.path(), &["--desktop", "dark", "."], &env);
+    wait_written(&mut desktop, b"777;cellix;1;ready;");
+    let asked = std::fs::read_to_string(scratch.join("asked-from")).unwrap();
+    assert_eq!(asked.trim(), home.display().to_string(), "asked from home");
+    desktop.send(b"\x1b[112;6u");
+    desktop.wait_for("Type to search");
+    desktop.send(b"List Agents");
+    desktop.wait_for("Agent: List Agents");
+    std::thread::sleep(Duration::from_millis(200));
+    desktop.send(b"\r");
+    desktop.wait_for("ROLES");
+    let contents = desktop.contents();
+    assert!(
+        contents
+            .lines()
+            .any(|line| line.contains("Claude Code") && line.contains("claude")),
+        "Claude Code isn't under Start:\n{contents}"
+    );
+    assert!(!contents.contains("Couldn't read"), "{contents}");
+    desktop.close();
+    let _ = desktop.wait_end();
+}

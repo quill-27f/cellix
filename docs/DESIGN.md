@@ -5830,6 +5830,15 @@ Start, in plain words; where no agent Cellix knows is on PATH at all, Start says
 for and where in one row, which a press copies whole for a report. Remote commands and custom
 programs are left alone.
 
+A workspace over SSH runs its Cellix as `ssh host 'exec sh -c …'`, a shell that is neither a
+login nor interactive, so `~/.profile`, `~/.bashrc` past its interactive guard and `~/.zshrc`
+never run, and 0.36.0 listed no agents in a new SSH workspace. One opened through a guest's
+console found them: its line is typed at an interactive login shell's prompt, and the channels
+it starts later inherit that shell's environment. So a Desktop client (`--desktop`,
+`--desktop-pick`, `--desktop-attach`) started with a thin PATH and no `CELLIX_SHELL_PATH` asks
+the login shell itself, first thing, and runs with the merged PATH; the broker and hosts it
+starts inherit it. A remote client started from a terminal's prompt isn't slowed.
+
 A Unix broker has a random identity for its lifetime. A restored desktop client
 requests that exact identity on the attach socket before becoming the front window.
 No process starts when a reconnect cannot find that broker. A new interactive open
