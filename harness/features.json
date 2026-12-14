@@ -12291,5 +12291,12 @@
     "title": "The workspace filter in Notifications keeps its bottom edge clear of the next message",
     "test": "the_notification_filter_menu_fits_its_rows_above_the_next_message",
     "passes": true
+  },
+  {
+    "id": "terminal-in-process-frames",
+    "milestone": 16,
+    "title": "A workspace held in process matches the local grid through typing, clicking, scrolling, overlays and resizing",
+    "test": "a_workspace_held_in_process_shows_what_its_app_draws",
+    "passes": true
   }
 ]

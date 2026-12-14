@@ -3992,6 +3992,12 @@ space draws the grid it receives, uses the server's view data to position the ba
 reads the workspace summary for cards and notifications. Both paths use the same
 layout for the cards.
 
+With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window's
+process. The two sides exchange encoded messages through a pipe and share the wake
+for each half-second tick. When the workspace bar takes or gives a row, the window
+waits for a frame at the new size before showing the new layout. When a layer covers
+the workspace, the server draws just the status bar on a clear background.
+
 `App::with_view` puts the chosen view in `App::view` for the duration of a call. That lets one
 window and several windows use the same code for input and drawing.
 

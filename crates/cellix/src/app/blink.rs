@@ -101,7 +101,9 @@ impl App {
         self.settings.cursor_blink != Some(false)
             && self.view.blink.focused
             && !self.view.in_pane
-            && self.blink_clock().is_some()
+            // The server leaves the caret visible and tells the client
+            // whether its own clock should blink this cursor.
+            && (self.view.steady || self.blink_clock().is_some())
     }
 
     /// Shows the caret and starts its blink over.

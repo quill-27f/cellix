@@ -20,6 +20,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace 2>&1 | tee test.log
         shell: bash -o pipefail {0}
+      # The real binary's tests once more with every workspace held by a server in the same
+      # process, through the protocol's encoder and decoder (docs/plans/server-client.md §6).
+      - name: PTY tests with workspaces held in process
+        run: CELLIX_SERVER=inproc cargo test -p cellix --test pty
       # The air check's own crate, outside the workspace: harness/x check runs it too.
       - name: The air check
         shell: bash -o pipefail {0}

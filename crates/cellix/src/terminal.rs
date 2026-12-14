@@ -237,6 +237,27 @@ struct Look {
     wheel_lines: isize,
     light: Option<bool>,
     background: Option<(u8, u8, u8)>,
+    /// The same as a workspace's server is told it, but for the size each workspace has.
+    wire: cellix_wire::Display,
+}
+
+/// Where the terminal client's workspaces are held (`CELLIX_SERVER`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Each `App` in this process, as before there was a server.
+    Local,
+    /// Each by a `server::Core` in this process, through the protocol's encoder and decoder
+    /// (`inproc`): what a server elsewhere does, without its socket.
+    InProcess,
+}
+
+impl Held {
+    fn chosen() -> Self {
+        match std::env::var("CELLIX_SERVER").as_deref() {
+            Ok("inproc") => Self::InProcess,
+            _ => Self::Local,
+        }
+    }
 }
 
 /// Makes a folder's workspace: its socket for agents and the IDE, what it left unsaved and
@@ -339,6 +360,24 @@ fn finish_workspace(
     app.follow_terminal_theme(look.light);
     app.rejoin_sessions();
     app.match_terminal_background(look.background);
+    // Held by a server in this process, the window shows its frames. Desktop's own client
+    // and an editor for another program keep their `App` here.
+    if Held::chosen() == Held::InProcess && !wait && !app.view.desktop {
+        let mut display = look.wire.clone();
+        (display.cols, display.rows) = app.size();
+        let core = Rc::new(std::cell::RefCell::new(crate::server::Core::new(
+            app, server,
+        )));
+        match crate::client::Remote::in_process(core, &display) {
+            Ok(remote) => {
+                return Workspace {
+                    space: Space::Remote(Box::new(remote)),
+                    server: None,
+                };
+            }
+            Err(e) => panic!("the in-process server refused its window: {e}"),
+        }
+    }
     Workspace {
         space: Space::local(app),
         server,
@@ -1402,6 +1441,42 @@ impl Display {
         }
     }
 
+    /// The display as a workspace's server lays its view out for it (docs/plans/
+    /// server-client.md §4.2): the grid's own cell in pixels after Interface size and Row
+    /// height, and how many of the lines words take their size from a row is, so the server
+    /// measures as `measure` does here. What's under the last row stays the window's.
+    fn wire(&self, (cols, rows): (u16, u16), wheel_lines: isize) -> cellix_wire::Display {
+        use cellix_wire::{Link, Tier};
+        let cell = self.grid_cell().filter(|_| self.placement.is_some());
+        let rows_tall = match (cell, self.type_row()) {
+            (Some((_, row)), Some(type_row)) if type_row > 0 => row as f32 / type_row as f32,
+            _ => 1.0,
+        };
+        let pixels = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        cellix_wire::Display {
+            cols,
+            rows,
+            cell: cell.map(|(width, row)| (pixels(width), pixels(row))),
+            scale: 1.0,
+            interface_size: (self.size * 100.0).round() as u16,
+            rows_tall,
+            tier: match self.placement {
+                Some(Placement::Direct) => Tier::Direct,
+                Some(Placement::Placeholder) => Tier::Placeholder,
+                None => Tier::Cells,
+            },
+            light: self.light,
+            background: (self.background).map(|(r, g, b)| cellix_render::Rgb(r, g, b)),
+            theme: None,
+            link: if self.remote {
+                Link::Remote
+            } else {
+                Link::Local
+            },
+            wheel_lines: u8::try_from(wheel_lines).unwrap_or(1),
+        }
+    }
+
     /// Any failure on the way to pixels lands on cells, which always work.
     fn backend(&self) -> Box<dyn Backend> {
         let pixels = self.placement.zip(self.cell).and_then(|(placement, cell)| {
@@ -1852,16 +1927,18 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut causes = Causes::default();
     causes.add(Cause::Resize);
     let mut last_present = Instant::now();
+    // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
+    let wheel_lines = if display.placement == Some(Placement::Direct) {
+        3
+    } else {
+        1
+    };
     let look = Rc::new(std::cell::RefCell::new(Look {
         measure: display.measure(),
-        // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
-        wheel_lines: if display.placement == Some(Placement::Direct) {
-            3
-        } else {
-            1
-        },
+        wheel_lines,
         light: display.light,
         background: display.background,
+        wire: display.wire(display.grid_size(size()?), wheel_lines),
     }));
     let wait = options.wait;
     #[cfg(not(unix))]
@@ -2060,8 +2137,11 @@ pub fn run(options: Options) -> io::Result<()> {
                 backend = display.backend();
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
+                let wire = display.wire(spaces.size(), wheel_lines);
+                look.borrow_mut().wire = wire.clone();
                 for workspace in &mut spaces.list {
                     workspace.space.set_measure(measure.clone());
+                    workspace.space.set_display(&wire);
                 }
                 backend.invalidate();
                 shown = None;
@@ -2102,8 +2182,11 @@ pub fn run(options: Options) -> io::Result<()> {
                         backend = display.backend();
                         let measure = display.measure();
                         look.borrow_mut().measure = measure.clone();
+                        let wire = display.wire(spaces.size(), wheel_lines);
+                        look.borrow_mut().wire = wire.clone();
                         for workspace in &mut spaces.list {
                             workspace.space.set_measure(measure.clone());
+                            workspace.space.set_display(&wire);
                         }
                         backend.invalidate();
                         shown = None;
@@ -2143,8 +2226,11 @@ pub fn run(options: Options) -> io::Result<()> {
                 backend = display.backend();
                 let measure = display.measure();
                 look.borrow_mut().measure = measure.clone();
+                let wire = display.wire(spaces.size(), wheel_lines);
+                look.borrow_mut().wire = wire.clone();
                 for workspace in &mut spaces.list {
                     workspace.space.set_measure(measure.clone());
+                    workspace.space.set_display(&wire);
                 }
                 let now = display.grid_size(lines);
                 if now != spaces.size() {
@@ -2192,11 +2278,27 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
                 blinking = spaces.space().next_blink(grid);
             }
-            if frame == Frame::Whole {
+            if frame == Frame::Whole
+                && matches!(spaces.space(), Space::Remote(remote) if !remote.frame_fits())
+            {
+                // Leave the last screen up until the frame at the new size arrives.
+                turning = None;
+                blinking = None;
+                redraw = false;
+            } else if frame == Frame::Whole {
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
                 spaces.draw(&mut grid);
+                if matches!(spaces.space(), Space::Remote(_)) {
+                    // The server keeps animation steady. The window owns the clock.
+                    grid.turn_to(cellix_render::spinner::step_at(
+                        cellix_render::spinner::clock(),
+                    ));
+                    if !spaces.space().measure().in_cells() {
+                        grid.blink_to(spaces.space().blink_shown());
+                    }
+                }
                 phases.draw = started.elapsed();
                 if let Some(prof) = &mut prof {
                     prof.drew(causes);
@@ -2516,6 +2618,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     let mut look = look.borrow_mut();
                     look.light = Some(light);
                     look.background = Some(background);
+                    look.wire.light = Some(light);
+                    let (r, g, b) = background;
+                    look.wire.background = Some(cellix_render::Rgb(r, g, b));
                     for workspace in &mut spaces.list {
                         workspace.space.follow_look(light, background);
                     }

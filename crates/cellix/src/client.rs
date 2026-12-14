@@ -21,6 +21,7 @@ use wire::{ClientConn, ClientMsg, ServerMsg, WireCommand};
 
 use crate::above::{Card, Tab};
 use crate::agents::Row;
+use crate::app::view::measure_for;
 use crate::app::{App, TileState, WorkspaceRequest};
 use crate::compass::Compass;
 use crate::inbox::{Listed, Waiting};
@@ -32,13 +33,6 @@ pub enum Space {
     /// and the tests that build `Workspaces` over real `App`s.
     Local(Box<App>),
     /// A workspace held by its server, shown from the frames it sends.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "only tests connect a server until the in-process client lands"
-        )
-    )]
     Remote(Box<Remote>),
 }
 
@@ -166,7 +160,7 @@ impl Space {
     pub fn update_deadline(&self) -> Option<Instant> {
         match self {
             Self::Local(app) => app.update_deadline(),
-            Self::Remote(_) => None,
+            Self::Remote(remote) => remote.next,
         }
     }
 
@@ -177,10 +171,19 @@ impl Space {
         }
     }
 
+    /// How text is measured in the window now. A remote workspace measures by its display
+    /// (`set_display`), as its server does.
     pub fn set_measure(&mut self, measure: Rc<dyn Measure>) {
-        match self {
-            Self::Local(app) => app.set_measure(measure),
-            Self::Remote(remote) => remote.measure = measure,
+        if let Self::Local(app) = self {
+            app.set_measure(measure);
+        }
+    }
+
+    /// The window's display, for a remote workspace's server to lay its view out for: its
+    /// cell, row height, interface size and tier. A local `App` takes it as a measure.
+    pub fn set_display(&mut self, display: &wire::Display) {
+        if let Self::Remote(remote) = self {
+            remote.set_display(display);
         }
     }
 
@@ -446,7 +449,7 @@ impl Space {
     pub fn asking(&self) -> bool {
         match self {
             Self::Local(app) => app.asking(),
-            Self::Remote(remote) => remote.summary.asking,
+            Self::Remote(remote) => remote.quitting || remote.summary.asking,
         }
     }
 
@@ -785,7 +788,7 @@ impl Space {
     pub fn transfer_waiting(&self) -> bool {
         match self {
             Self::Local(app) => app.transfer_waiting(),
-            Self::Remote(remote) => remote.facts.transfer,
+            Self::Remote(remote) => remote.transfer_waiting(),
         }
     }
 
@@ -891,7 +894,6 @@ struct Chrome {
 struct Blink {
     /// Whether the window keeps the blink's time at all: the tour holds it still.
     live: bool,
-    on: bool,
     focused: bool,
     since: Cell<Instant>,
 }
@@ -901,7 +903,7 @@ const BLINK: Duration = Duration::from_millis(500);
 
 impl Blink {
     fn shown(&self) -> bool {
-        if !self.live {
+        if !self.live || !self.focused {
             return true;
         }
         let into = Instant::now().saturating_duration_since(self.since.get());
@@ -950,29 +952,72 @@ pub struct Remote {
     pointer: wire::Pointer,
     change: wire::DisplayChange,
     scroll: Option<(Rect, i32)>,
+    /// When kitty's file transfer last sent the terminal a packet.
+    transferred: Option<Instant>,
     terminal_clipboard: bool,
     /// A read of the clipboard the server asked for, and when.
     reading: Option<(u32, Instant)>,
     /// Something came that changes what's drawn, since the loop asked.
     changed: bool,
     closing: bool,
+    /// Quit was asked here, and the summary's quit says how it went.
+    quitting: bool,
     quit: bool,
+    /// The server's turn, where it runs in this process (`CELLIX_SERVER=inproc`): taken
+    /// before what it sent is read, so a key's frame is there in the same poll.
+    core: Option<Rc<RefCell<crate::server::Core>>>,
+    tick: bool,
+    /// When the server in this process wants its next turn at the latest.
+    next: Option<Instant>,
 }
+
+/// How long after kitty's transfer last sent a packet its answers are still read for.
+const TRANSFER_WAIT: Duration = Duration::from_secs(30);
 
 /// How long a read of the clipboard the server asked for may wait for the terminal.
 const READ_WAIT: Duration = Duration::from_secs(5);
 
 impl Remote {
+    /// A workspace held by `core` in this process, through the real encoder and decoder
+    /// (`CELLIX_SERVER=inproc`): what the terminal client does over the socket, without
+    /// one.
+    pub fn in_process(
+        core: Rc<RefCell<crate::server::Core>>,
+        display: &wire::Display,
+    ) -> io::Result<Remote> {
+        let (server, client) = wire::Pipe::pair();
+        let root = core.borrow().app().workspace.root().to_path_buf();
+        let mut remote = Remote::over(client, root, display.clone(), None);
+        // The server reads the hello as it takes the connection, and answers it.
+        core.borrow_mut().connect(server)?;
+        remote.core = Some(core);
+        remote.poll();
+        match (&remote.welcome, &remote.refused) {
+            (Some(_), _) => Ok(remote),
+            (None, Some(refused)) => Err(io::Error::other(format!(
+                "the workspace's server refused this window: {:?}",
+                refused.reason
+            ))),
+            (None, None) => Err(io::Error::other("the workspace's server didn't answer")),
+        }
+    }
+
     /// A workspace over `conn`, which has said nothing yet: says hello, at the window's
     /// display.
-    #[cfg(test)]
-    fn over(
+    pub fn over(
         conn: ClientConn,
         root: PathBuf,
         display: wire::Display,
-        measure: Rc<dyn Measure>,
         runtime: Option<&str>,
     ) -> Remote {
+        let mut remote = Remote::over_unsaid(conn, root, display.clone());
+        remote.send(hello(display, runtime));
+        remote
+    }
+
+    /// The same, where the hello has been said already.
+    fn over_unsaid(conn: ClientConn, root: PathBuf, display: wire::Display) -> Remote {
+        let measure = measure_for(&display);
         let settings = crate::settings::Settings::load(&root);
         let keys = crate::keys::Bindings::new(&settings.keybindings);
         let desktop = display.theme.is_some();
@@ -982,7 +1027,7 @@ impl Remote {
             display.background.map(|c| (c.0, c.1, c.2)),
             desktop,
         );
-        let mut remote = Remote {
+        Remote {
             conn,
             grid: wire::grid::blank((display.cols, display.rows)),
             seq: 0,
@@ -1005,7 +1050,6 @@ impl Remote {
             chrome: Chrome::default(),
             blink: Blink {
                 live: std::env::var("CELLIX_CURSOR_BLINK").as_deref() != Ok("0"),
-                on: settings.cursor_blink != Some(false),
                 focused: true,
                 since: Cell::new(Instant::now()),
             },
@@ -1015,29 +1059,19 @@ impl Remote {
             pointer: wire::Pointer::Default,
             change: wire::DisplayChange::default(),
             scroll: None,
+            transferred: None,
             terminal_clipboard: false,
             reading: None,
             changed: true,
             closing: false,
+            quitting: false,
             quit: false,
+            core: None,
+            tick: false,
+            next: None,
             root,
-            display: display.clone(),
-        };
-        remote.send(ClientMsg::Hello(wire::Hello {
-            major: wire::MAJOR,
-            minor: wire::MINOR,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            client: wire::ClientKind::Terminal,
-            runtime: runtime.map(str::to_string),
             display,
-            caps: wire::Caps {
-                regions: false,
-                bitmaps: true,
-                clipboard_read: true,
-                files: false,
-            },
-        }));
-        remote
+        }
     }
 
     pub fn send(&mut self, msg: ClientMsg) {
@@ -1058,9 +1092,20 @@ impl Remote {
         (self.display.cols, self.display.rows)
     }
 
+    /// A change to the workspace bar can take or give a row as a dialog opens.
+    /// A click on the previous frame would land a row away on the server.
+    pub(crate) fn frame_fits(&self) -> bool {
+        self.size() == (self.grid.width(), self.grid.height())
+    }
+
     fn handle(&mut self, event: Event) {
         self.flush_said();
         match event {
+            // Quit asked here is this window's: with other windows on the workspace it goes
+            // alone, and only the last asks what Quit asks of the workspace.
+            Event::Key(key) if self.keys.command(key) == Some(Command::Quit) => {
+                self.run(Command::Quit);
+            }
             Event::Key(key) => {
                 self.blink.restart();
                 self.send(ClientMsg::Input(wire::Input::Key {
@@ -1085,10 +1130,14 @@ impl Remote {
                     self.display.rows = height;
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
+                    // fit() may have sent this just after the server took its turn.
+                    if self.core.is_some() {
+                        self.next = Some(Instant::now());
+                    }
                 }
             }
-            // The server keeps its own time.
-            Event::Tick => {}
+            // The in-process server shares the window's half-second tick.
+            Event::Tick => self.tick = self.core.is_some(),
         }
         self.send_chrome();
     }
@@ -1096,6 +1145,7 @@ impl Remote {
     fn run(&mut self, command: Command) {
         let wire = match command {
             Command::Quit => {
+                self.quitting = true;
                 if self.closing {
                     WireCommand::CloseWorkspace
                 } else {
@@ -1125,6 +1175,11 @@ impl Remote {
     /// Copies the last frame into `grid`, which is the window's size: rows under the
     /// workspace's (the bar's) are the frame's colour, as `App::draw` fills them.
     fn draw(&self, grid: &mut Grid) {
+        self.draw_frame(grid);
+        grid.cursor_blinks &= self.blink.live && self.blink.focused;
+    }
+
+    fn draw_frame(&self, grid: &mut Grid) {
         let (width, height) = (grid.width(), grid.height());
         if (width, height) == (self.grid.width(), self.grid.height()) {
             *grid = self.grid.clone();
@@ -1155,18 +1210,37 @@ impl Remote {
         if self.reading.is_some_and(|(_, at)| at.elapsed() > READ_WAIT) {
             self.answer_clipboard(None);
         }
+        self.send_chrome();
+        if let Some(core) = &self.core {
+            self.next = core
+                .borrow_mut()
+                .step_in_window(Instant::now(), std::mem::take(&mut self.tick));
+        }
         while let Some(msg) = self.conn.try_recv() {
             self.take(msg);
-        }
-        if self.conn.closed() && !self.quit && self.bye.is_none() {
-            self.changed = true;
         }
         std::mem::take(&mut self.changed)
     }
 
+    /// The window's display changed: another cell, row height or interface size, another
+    /// look. The size stays what the window gave this workspace last.
+    fn set_display(&mut self, display: &wire::Display) {
+        let mut display = display.clone();
+        display.cols = self.display.cols;
+        display.rows = self.display.rows;
+        if display == self.display {
+            return;
+        }
+        self.measure = measure_for(&display);
+        self.display = display.clone();
+        self.send(ClientMsg::Resize(display));
+    }
+
     fn take(&mut self, msg: ServerMsg) {
         match msg {
-            ServerMsg::Welcome(welcome) => self.welcome = Some(welcome),
+            ServerMsg::Welcome(welcome) => {
+                self.welcome = Some(welcome);
+            }
             ServerMsg::Refused(refused) => self.refused = Some(refused),
             ServerMsg::View(facts) => self.take_facts(facts),
             ServerMsg::Frame(frame) => {
@@ -1202,11 +1276,14 @@ impl Remote {
             ServerMsg::Pointer(pointer) => self.pointer = pointer,
             ServerMsg::Clipboard(text) => self.clipboard = Some(text),
             ServerMsg::ReadClipboard { id } => self.read_clipboard(id),
-            ServerMsg::Notify { title, kind, .. } => {
-                self.fresh.push((title, kind == wire::NotifyKind::NeedsYou));
+            ServerMsg::Notify { body, kind, .. } => {
+                self.fresh.push((body, kind == wire::NotifyKind::NeedsYou));
             }
             ServerMsg::Summary(summary) => self.take_summary(summary),
-            ServerMsg::Transfer(packet) => self.terminal.push(packet),
+            ServerMsg::Transfer(packet) => {
+                self.transferred = Some(Instant::now());
+                self.terminal.push(packet);
+            }
             ServerMsg::Workspace(ask) => {
                 if let Some(request) = request_in(ask) {
                     self.requests.push_back(request);
@@ -1219,12 +1296,19 @@ impl Remote {
                 if change.rows_tall.is_some() {
                     self.change.rows_tall = change.rows_tall;
                 }
-                if change.interface_size.is_some() {
-                    self.change.interface_size = change.interface_size;
+                // The greeting reports the existing settings. Reapplying the
+                // same zoom would cover restore messages with a cell-tier hint.
+                if let Some(size) = change.interface_size
+                    && (self.seq != 0 || size != self.display.interface_size)
+                {
+                    self.change.interface_size = Some(size);
                 }
             }
             ServerMsg::Bye { reason } => {
                 self.bye = Some(reason);
+                // Quit's Stop, or asked to end: the workspace is gone from this window. One
+                // stepping down for a newer Cellix, or taken over, is reached again.
+                self.quit |= matches!(reason, wire::ByeReason::Stopped | wire::ByeReason::Shutdown);
                 self.changed = true;
             }
             ServerMsg::Title(_) | ServerMsg::Said(_) | ServerMsg::Unknown => {}
@@ -1240,6 +1324,12 @@ impl Remote {
             .filter(|item| item.answerable)
             .map(|item| item.key.clone())
             .collect();
+        // The server can also receive Quit through a command inside its own palette.
+        match summary.quit.result {
+            wire::QuitResult::Kept | wire::QuitResult::Stopped => self.quit = true,
+            wire::QuitResult::Cancelled => self.quitting = false,
+            _ => {}
+        }
         self.summary = summary;
         self.changed = true;
     }
@@ -1311,7 +1401,7 @@ impl Remote {
     }
 
     fn next_blink(&self, grid: &Grid) -> Option<Instant> {
-        let blinks = self.blink.on && self.blink.focused && self.blink.live;
+        let blinks = self.blink.focused && self.blink.live;
         if !grid.blinks() || self.measure.in_cells() || !blinks {
             return None;
         }
@@ -1442,6 +1532,15 @@ impl Remote {
         self.compass.read();
     }
 
+    /// Whether the terminal's kitty transfer messages are read: the server says a transfer
+    /// is under way, or one sent the terminal a packet a moment ago, which its answer follows.
+    fn transfer_waiting(&self) -> bool {
+        self.facts.transfer
+            || self
+                .transferred
+                .is_some_and(|at| at.elapsed() < TRANSFER_WAIT)
+    }
+
     fn asking_clipboard(&self) -> bool {
         self.reading.is_some()
     }
@@ -1505,10 +1604,41 @@ impl Remote {
 
     /// This window goes; the workspace stays.
     fn detach(&mut self) {
-        if !self.ended() {
-            self.command(WireCommand::Detach);
+        if self.ended() {
+            return;
         }
+        // A server in this process ends with it: it writes what it keeps first, as a
+        // window hung up on does, and its sessions run on in their hosts.
+        if let Some(core) = self.core.take() {
+            self.send(ClientMsg::Shutdown {
+                keep_sessions: true,
+            });
+            core.borrow_mut().step(Instant::now());
+            return;
+        }
+        self.command(WireCommand::Detach);
+        // The server keeps the workspace; this end closes, which is what tells it.
+        let (_, closed) = wire::Pipe::pair();
+        self.conn = closed;
     }
+}
+
+/// What a terminal client says first.
+fn hello(display: wire::Display, runtime: Option<&str>) -> ClientMsg {
+    ClientMsg::Hello(wire::Hello {
+        major: wire::MAJOR,
+        minor: wire::MINOR,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        client: wire::ClientKind::Terminal,
+        runtime: runtime.map(str::to_string),
+        display,
+        caps: wire::Caps {
+            regions: false,
+            bitmaps: true,
+            clipboard_read: true,
+            files: false,
+        },
+    })
 }
 
 /// The theme a window draws its chrome in, as `App` works it out: the setting, then the
@@ -1727,7 +1857,6 @@ mod tests {
             client,
             dir.path().to_owned(),
             wire::Display::default(),
-            Rc::new(cellix_render::CellMeasure),
             None,
         );
         let mut space = Space::Remote(Box::new(remote));

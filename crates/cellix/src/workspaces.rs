@@ -353,6 +353,17 @@ impl Workspaces {
         }
     }
 
+    /// Tells each workspace what of its status bar's row the bar has, and whether the layer
+    /// is up over it and on which tab.
+    fn tell_chrome(&self) {
+        self.share_row();
+        let tab = self.layer.as_ref().map(|layer| layer.tab);
+        for (index, workspace) in self.list.iter().enumerate() {
+            let shown = tab.filter(|_| index == self.active);
+            workspace.space.set_above(shown);
+        }
+    }
+
     /// Whether a place on the bar's row is the bar's: all of it where the bar has the row,
     /// and where it shares the status bar's, the workspaces at its start and Resume.
     fn bar_owns(&self, mouse: &MouseEvent) -> bool {
@@ -610,6 +621,9 @@ impl Workspaces {
     /// What changes in a workspace not in front is out of sight but for its tile in the bar,
     /// which the tick brings up to date.
     pub fn poll(&mut self) -> bool {
+        // A workspace held by its server hears what the window draws round it before it
+        // draws its next frame.
+        self.tell_chrome();
         let mut changed = false;
         let shown = self.shown();
         let look = self.agents_look.elapsed() >= AGENTS_LOOK;
@@ -1401,12 +1415,7 @@ impl Workspaces {
             self.draw_choice(grid);
             return;
         }
-        self.share_row();
-        let tab = self.layer.as_ref().map(|layer| layer.tab);
-        for (index, workspace) in self.list.iter().enumerate() {
-            let shown = tab.filter(|_| index == self.active);
-            workspace.space.set_above(shown);
-        }
+        self.tell_chrome();
         if self.layer.is_some() {
             // Under the layer only the foot shows, so only the foot is drawn.
             self.space().draw_foot(grid);
@@ -4408,5 +4417,132 @@ mod tests {
         );
         heard(&mut spaces, &first, "\x1b[O\x1b[I\x1b[O");
         heard(&mut spaces, &second, "\x1b[O");
+    }
+
+    /// A workspace held by a server in this process (`CELLIX_SERVER=inproc`) shows, through
+    /// the protocol's encoder and decoder, what the same workspace shows held here: after
+    /// each key, press and wheel notch the window's grid is the local one, field for field.
+    #[test]
+    fn a_workspace_held_in_process_shows_what_its_app_draws() {
+        use std::cell::RefCell;
+        // Two copies of one project under the same name, so neither App writes the other's
+        // state.
+        let made = |dir: &Path| {
+            let root = dir.join("api-server");
+            fs::create_dir(&root).unwrap();
+            let lines: String = (1..=80)
+                .map(|n| format!("line {n} of the notes\n"))
+                .collect();
+            fs::write(root.join("notes.txt"), lines).unwrap();
+            root
+        };
+        let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (local_root, held_root) = (made(here.path()), made(there.path()));
+        let mut local = spaces();
+        let held: Starter = Box::new(|root, size| {
+            let core = crate::server::Core::new(App::new(root, size), None);
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(Rc::new(RefCell::new(core)), &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut remote = Workspaces::new((100, 30), "dev-box".to_string(), held);
+        local.open(local_root.clone());
+        // A server always draws its spinner at step zero. Freeze the local
+        // clock at that same step, including the grid's animation metadata.
+        local.app_mut().turn_at = Some(0);
+        if std::env::var("CELLIX_CURSOR_BLINK").as_deref() != Ok("0") {
+            local.app_mut().keep_blink_time();
+        }
+        remote.open(held_root.clone());
+        local
+            .space_mut()
+            .open(&local_root.join("notes.txt"))
+            .unwrap();
+        remote
+            .space_mut()
+            .open(&held_root.join("notes.txt"))
+            .unwrap();
+        let drawn = |spaces: &Workspaces| {
+            let (width, height) = spaces.size();
+            let mut grid = Grid::new(width, height, spaces.space().background());
+            spaces.draw(&mut grid);
+            grid
+        };
+        // The same, once the server has drawn what it was told: a press's frame may wait out
+        // the server's pace.
+        let same = |local: &mut Workspaces, remote: &mut Workspaces, what: &str| {
+            local.poll();
+            let want = drawn(local);
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                remote.poll();
+                let got = drawn(remote);
+                if got == want {
+                    return;
+                }
+                if Instant::now() > deadline {
+                    assert_eq!(got.text(), want.text(), "after {what}");
+                    assert_eq!(got.cursor, want.cursor, "cursor after {what}");
+                    assert_eq!(got.turn, want.turn, "spinner after {what}");
+                    assert_eq!(got.paint, want.paint, "paint after {what}");
+                    panic!("after {what}: the grids differ");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        same(&mut local, &mut remote, "opening the file");
+        for spaces in [&mut local, &mut remote] {
+            key(spaces, Key::Down, Mods::default());
+            key(spaces, Key::Down, Mods::default());
+            key(spaces, Key::End, Mods::default());
+            type_text(spaces, " and more");
+        }
+        same(&mut local, &mut remote, "typing");
+        let line = {
+            let grid = drawn(&local);
+            let y = (0..30)
+                .find(|&y| grid.row_text(y).contains("line 9 of"))
+                .expect("line 9 in view");
+            spot(&grid, y, "line 9 of")
+        };
+        for spaces in [&mut local, &mut remote] {
+            click(spaces, MouseKind::Left, line);
+            click(spaces, MouseKind::Up, line);
+        }
+        same(&mut local, &mut remote, "a press");
+        for spaces in [&mut local, &mut remote] {
+            click(spaces, MouseKind::ScrollDown, line);
+        }
+        same(&mut local, &mut remote, "a wheel notch");
+        // The palette is the window's own, and opens over the file in both.
+        for spaces in [&mut local, &mut remote] {
+            spaces.handle(Event::Key(KeyEvent::ctrl('p')));
+        }
+        same(&mut local, &mut remote, "the palette");
+        for spaces in [&mut local, &mut remote] {
+            key(spaces, Key::Esc, Mods::default());
+            spaces.show_tab(Tab::Notifications);
+        }
+        same(&mut local, &mut remote, "Notifications covering the editor");
+        assert!(drawn(&remote).text().contains("Notifications"));
+        for spaces in [&mut local, &mut remote] {
+            key(spaces, Key::Esc, Mods::default());
+            spaces.handle(Event::Resize(102, 32));
+        }
+        assert!(matches!(remote.space(), Space::Remote(r) if !r.frame_fits()));
+        same(
+            &mut local,
+            &mut remote,
+            "closing Notifications and resizing",
+        );
+        assert!(matches!(remote.space(), Space::Remote(r) if r.frame_fits()));
     }
 }

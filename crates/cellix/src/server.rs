@@ -263,6 +263,16 @@ impl Core {
         Ok(())
     }
 
+    /// The terminal loop already wakes on the tick, synchronized with its
+    /// caret. Only ask it to wake sooner for work between ticks.
+    pub(crate) fn step_in_window(&mut self, now: Instant, tick: bool) -> Option<Instant> {
+        if tick {
+            self.tick_at = now;
+        }
+        let step = self.step(now);
+        step.next.filter(|at| *at < self.tick_at)
+    }
+
     /// Does everything that's due at `now`, and says when it next wants to.
     pub fn step(&mut self, now: Instant) -> Step {
         if self.ended.is_none() {

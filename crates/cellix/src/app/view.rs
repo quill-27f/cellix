@@ -420,7 +420,11 @@ impl App {
             }
             let (width, height) = app.view.size;
             *grid = Grid::new(width, height, app.background());
-            app.draw(grid);
+            if app.view.above.get().is_some() {
+                app.draw_foot(grid);
+            } else {
+                app.draw(grid);
+            }
         });
     }
 
@@ -469,23 +473,7 @@ impl App {
     /// device pixels as the client laid it out (after Interface size and Row height), and the
     /// type's line is that row over `rows_tall`, as the terminal loop's measure has it.
     fn take_display(&mut self, display: &cellix_wire::Display) {
-        let measure: Rc<dyn Measure> = match display.cell {
-            Some((width, row))
-                if display.tier != cellix_wire::Tier::Cells && width != 0 && row != 0 =>
-            {
-                let tall = if display.rows_tall.is_finite() && display.rows_tall > 0.0 {
-                    display.rows_tall
-                } else {
-                    1.0
-                };
-                let type_row = (f32::from(row) / tall).round() as usize;
-                Rc::new(
-                    cellix_render::FontMeasure::new(usize::from(width), usize::from(row))
-                        .with_type_row(type_row.max(1)),
-                )
-            }
-            _ => Rc::new(CellMeasure),
-        };
+        let measure = measure_for(display);
         // A measure like another view's is that view's, so what the shared caches measured
         // with it holds while the two take turns.
         let alike = |m: &&Rc<dyn Measure>| {
@@ -714,4 +702,25 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
             target,
         },
     })
+}
+
+/// The terminal window and its server use the same type row for a grid cell.
+pub(crate) fn measure_for(display: &cellix_wire::Display) -> Rc<dyn Measure> {
+    match display.cell {
+        Some((width, row))
+            if display.tier != cellix_wire::Tier::Cells && width != 0 && row != 0 =>
+        {
+            let tall = if display.rows_tall.is_finite() && display.rows_tall > 0.0 {
+                display.rows_tall
+            } else {
+                1.0
+            };
+            let type_row = (f32::from(row) / tall).round() as usize;
+            Rc::new(
+                cellix_render::FontMeasure::new(usize::from(width), usize::from(row))
+                    .with_type_row(type_row.max(1)),
+            )
+        }
+        _ => Rc::new(CellMeasure),
+    }
 }

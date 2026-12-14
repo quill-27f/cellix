@@ -4370,3 +4370,9 @@ given out, which Doing then lists one after the other.
 - The workspace tour for C step 1 found a one-pixel gap between the menu edge and the end of a longer permission request in 142. The popup extended 0.30 rows below its items and started 0.08 rows below the top. It now takes exactly one row per item, with the original top offset. Click targets are unchanged.
 - The regression test failed at the original bounds and passed after the change. Scenes 140–142 passed air and visual review with about 12 px below the popup. Removed the stale exception for the shorter message. The other 11 workspace scenes had no new findings.
 - The tour did not hover an individual workspace in the popup. Next is the in-process terminal client.
+
+## 2026-12-14 · Run a terminal workspace through the wire in process (#78, C step 2)
+
+- `CELLIX_SERVER=inproc` holds each regular terminal workspace in a Core over a Pipe. The window owns animation and shares its tick with the server. Added a comparison of the complete grid with a local App and a Linux CI run of the PTY suite in this mode.
+- The PTY runs exposed an initial zoom hint hiding restore messages, extra wakes, missing blink information and the wrong notification text. The split-session test also caught a click on row 22 after the server had moved Stop and Quit to row 23. The window now waits for a frame at the new size. All 107 in-process PTY tests passed.
+- Tour scenes 142 and 143 showed the editor through the workspace layer. The server now draws only the foot there, covered by the grid comparison. Both scenes match their earlier local captures apart from the spinner. All 14 scenes passed air. No real terminal or SSH check. Next is the socket client and reconnect.
