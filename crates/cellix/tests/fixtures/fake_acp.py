@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""A stand-in agent that speaks the Agent Client Protocol (version 1) over stdio, for tests.
+
+It answers initialize and session/new, and plays a turn for each session/prompt by what the
+prompt says:
+
+- always: a reply in two chunks, a plan, and a tool call that reads notes.txt through the
+  client (fs/read_text_file);
+- "edit": asks permission to edit notes.txt; allowed, it writes it through the client
+  (fs/write_text_file) with a line added, denied, it says so;
+- "run": runs `echo` through the client's terminal (terminal/create, wait_for_exit, output,
+  release) and shows it;
+- "slow": works until session/cancel comes, then ends the turn as cancelled;
+- "die": prints why to stderr and exits 3.
+
+Every turn that isn't cancelled ends with "Done." and stopReason end_turn. No network.
+"""
+
+import json
+import os
+import queue
+import sys
+import threading
+import time
+
+incoming = queue.Queue()
+answers = {}
+answered = threading.Condition()
+cancelled = threading.Event()
+next_id = [100]
+lock = threading.Lock()
+
+
+def send(message):
+    message["jsonrpc"] = "2.0"
+    with lock:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+
+def ask(method, params):
+    """A request to the client, waiting for its answer."""
+    with lock:
+        next_id[0] += 1
+        mine = next_id[0]
+    send({"id": mine, "method": method, "params": params})
+    with answered:
+        while mine not in answers:
+            answered.wait(30)
+        return answers.pop(mine)
+
+
+def update(session, what):
+    send({"method": "session/update", "params": {"sessionId": session, "update": what}})
+
+
+def say(session, text):
+    update(session, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": text}})
+
+
+def reader():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        message = json.loads(line)
+        if "method" not in message and "id" in message:
+            with answered:
+                answers[message["id"]] = message
+                answered.notify_all()
+        elif message.get("method") == "session/cancel":
+            cancelled.set()
+        else:
+            incoming.put(message)
+    os._exit(0)
+
+
+def turn(message, cwd):
+    params = message["params"]
+    session = params["sessionId"]
+    text = " ".join(block.get("text", "") for block in params["prompt"])
+    cancelled.clear()
+    if "die" in text:
+        sys.stderr.write("fake agent fell over\n")
+        sys.stderr.flush()
+        os._exit(3)
+    say(session, "Looking ")
+    say(session, "at it.")
+    update(session, {"sessionUpdate": "plan", "entries": [
+        {"content": "Read the notes", "priority": "high", "status": "in_progress"},
+        {"content": "Answer", "priority": "medium", "status": "pending"}]})
+    named = os.environ.get("FAKE_ACP_FILE", "notes.txt")
+    notes = os.path.join(cwd, named)
+    update(session, {"sessionUpdate": "tool_call", "toolCallId": "read-1",
+                     "title": "Read " + named, "kind": "read", "status": "in_progress",
+                     "locations": [{"path": notes}]})
+    read = ask("fs/read_text_file", {"sessionId": session, "path": notes})
+    content = read.get("result", {}).get("content", "")
+    first = content.splitlines()[0] if content else "(empty)"
+    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "read-1",
+                     "status": "completed",
+                     "content": [{"type": "content",
+                                  "content": {"type": "text", "text": "first line: " + first}}]})
+    update(session, {"sessionUpdate": "plan", "entries": [
+        {"content": "Read the notes", "priority": "high", "status": "completed"},
+        {"content": "Answer", "priority": "medium", "status": "in_progress"}]})
+    if "edit" in text:
+        call = {"toolCallId": "edit-1", "title": "Edit " + named, "kind": "edit",
+                "status": "pending", "locations": [{"path": notes}]}
+        update(session, dict(call, sessionUpdate="tool_call"))
+        answer = ask("session/request_permission", {
+            "sessionId": session, "toolCall": call,
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]})
+        outcome = answer.get("result", {}).get("outcome", {})
+        if outcome.get("outcome") == "cancelled":
+            send({"id": message["id"], "result": {"stopReason": "cancelled"}})
+            return
+        if outcome.get("optionId") in ("allow", "always"):
+            new = content + "edited by the fake agent\n"
+            ask("fs/write_text_file", {"sessionId": session, "path": notes, "content": new})
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "edit-1",
+                             "status": "completed",
+                             "content": [{"type": "diff", "path": notes,
+                                          "oldText": content, "newText": new}]})
+        else:
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "edit-1",
+                             "status": "failed"})
+            say(session, " Not allowed, so I left it.")
+    if "run" in text:
+        made = ask("terminal/create", {"sessionId": session, "command": "echo",
+                                       "args": ["hello from a command"], "cwd": cwd})
+        terminal = made["result"]["terminalId"]
+        update(session, {"sessionUpdate": "tool_call", "toolCallId": "run-1",
+                         "title": "Run echo", "kind": "execute", "status": "in_progress",
+                         "content": [{"type": "terminal", "terminalId": terminal}]})
+        ask("terminal/wait_for_exit", {"sessionId": session, "terminalId": terminal})
+        out = ask("terminal/output", {"sessionId": session, "terminalId": terminal})
+        update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "run-1",
+                         "status": "completed"})
+        say(session, " It printed: " + out["result"]["output"].strip())
+        ask("terminal/release", {"sessionId": session, "terminalId": terminal})
+    if "slow" in text:
+        update(session, {"sessionUpdate": "tool_call", "toolCallId": "slow-1",
+                         "title": "Think for a long while", "kind": "think",
+                         "status": "in_progress"})
+        if cancelled.wait(60):
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "slow-1",
+                             "status": "failed"})
+            send({"id": message["id"], "result": {"stopReason": "cancelled"}})
+            return
+    say(session, " Done.")
+    send({"id": message["id"], "result": {"stopReason": "end_turn"}})
+
+
+def main():
+    threading.Thread(target=reader, daemon=True).start()
+    cwd = os.getcwd()
+    while True:
+        message = incoming.get()
+        method = message.get("method")
+        if method == "initialize":
+            send({"id": message["id"], "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"loadSession": False},
+                "agentInfo": {"name": "fake-acp", "title": "Fake ACP", "version": "1.0"},
+                "authMethods": []}})
+        elif method == "session/new":
+            cwd = message["params"]["cwd"]
+            send({"id": message["id"], "result": {"sessionId": "fake-1"}})
+        elif method == "session/prompt":
+            threading.Thread(target=turn, args=(message, cwd), daemon=True).start()
+        elif "id" in message:
+            send({"id": message["id"],
+                  "error": {"code": -32601, "message": method + " isn't known"}})
+
+
+if __name__ == "__main__":
+    main()

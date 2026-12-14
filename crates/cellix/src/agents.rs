@@ -68,6 +68,22 @@ pub const AGENTS: [(&str, &str); 7] = [
     ("Cursor CLI", "cursor-agent"),
     ("Kiro CLI", "kiro-cli"),
 ];
+/// What the person's own agent works like when it speaks the Agent Client Protocol, and the
+/// word kept for that in its `like`: Cellix talks to it over the protocol in a tab of its
+/// own (`acp.rs`) rather than running it in a terminal.
+pub const ACP: (&str, &str) = ("ACP agent", "acp");
+
+/// What an agent the person added can work like, in the order the Add Agent dialog lists
+/// them: Cellix's own agents, then any that speaks the Agent Client Protocol.
+pub fn likes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    AGENTS.iter().copied().chain([ACP])
+}
+
+/// Whether an agent offered speaks the Agent Client Protocol.
+pub fn speaks_acp(offered: &Offered) -> bool {
+    offered.like == ACP.1
+}
+
 /// The name of an agent's tab for the name its hooks give it: Gemini CLI's say "Gemini",
 /// Copilot CLI's "Copilot", Cursor's "Cursor" and Kiro CLI's "Kiro".
 pub fn tab_name(agent: &str) -> &str {
@@ -143,6 +159,9 @@ pub fn mark_of(kind: &str) -> (Icon, &'static str) {
 
 /// What the panel calls a program.
 pub fn display_name(program: &str) -> &'static str {
+    if program == ACP.1 {
+        return ACP.0;
+    }
     let named = AGENTS.iter().find(|(_, p)| *p == program);
     named.map_or(SHELL.0, |(name, _)| name)
 }
@@ -1091,8 +1110,12 @@ impl Agents {
                     let (icon, color) = mark(&offered.like, theme);
                     let fallback = crate::toolbar::fallback(icon);
                     grid.glyph(side as f32, y, icon, color, fallback, theme.sidebar);
+                    // An ACP agent's command is a whole command line, which would push its
+                    // name off the row: it says what it speaks instead.
                     let shown = if offered.program == SHELL.1 {
                         "shell"
+                    } else if speaks_acp(offered) {
+                        "ACP"
                     } else {
                         &offered.program
                     };
@@ -1478,10 +1501,20 @@ impl Agents {
             }
             integrations::on_path(program, var)
         };
-        let custom_found = |command: &str| {
-            crate::ask::find(command, path).is_some() || Path::new(command).is_file()
+        let custom_found = |command: &str, like: &str| {
+            // An ACP agent's command is a whole command line, `npx -y some-agent --acp`: its
+            // first word is what must be there.
+            let program = if like == ACP.1 {
+                crate::acp::split_command(command)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                command.to_string()
+            };
+            crate::ask::find(&program, path).is_some() || Path::new(&program).is_file()
         };
-        let like_known = |like: &str| AGENTS.iter().any(|(_, program)| *program == like);
+        let like_known = |like: &str| likes().any(|(_, program)| program == like);
         let off = |name: &str| disabled.iter().any(|d| d == name);
         self.installed = AGENTS
             .iter()
@@ -1489,8 +1522,9 @@ impl Agents {
             .filter(|(_, program)| found(program) && !off(program))
             .map(|(name, program)| Offered::built_in(name, program))
             .chain(added.iter().filter_map(|agent| {
-                let known =
-                    like_known(&agent.like) && custom_found(&agent.command) && !off(&agent.name);
+                let known = like_known(&agent.like)
+                    && custom_found(&agent.command, &agent.like)
+                    && !off(&agent.name);
                 known.then(|| Offered {
                     name: if agent.name.is_empty() {
                         agent.command.clone()

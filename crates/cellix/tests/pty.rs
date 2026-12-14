@@ -9815,3 +9815,60 @@ fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes()
     first.send(b"\x11");
     first.wait_exit();
 }
+
+/// An agent that speaks the Agent Client Protocol, added by its command line in the person's
+/// settings, started from the side pane's + menu of the real binary, asked something, its
+/// permission answered with a press on the card's Allow, and its edit landing through Cellix.
+/// The agent is a stand-in speaking JSON-RPC over its standard input and output.
+#[test]
+#[cfg(unix)]
+fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
+    let dir = project();
+    std::fs::write(dir.path().join("notes.txt"), "remember the milk\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(config.join("cellix")).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+    let settings = serde_json::json!({"agents": [{
+        "name": "Fake ACP",
+        "command": format!("python3 -I {fake}"),
+        "like": "acp",
+    }]});
+    std::fs::write(config.join("cellix/settings.json"), settings.to_string()).unwrap();
+    let env = [("HOME", home.path()), ("XDG_CONFIG_HOME", config.as_path())];
+    let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
+    screen.wait_for("remember the milk");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane, with its + after the tab
+    let deadline = Instant::now() + WAIT;
+    let top = |screen: &Screen| screen.contents().lines().next().unwrap_or("").to_string();
+    while !top(&screen).contains(" + ") {
+        assert!(Instant::now() < deadline, "no +: {}", screen.contents());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let line = top(&screen);
+    let column = line[..line.rfind(" + ").unwrap()].chars().count() + 2;
+    screen.send(format!("\x1b[<0;{column};1M\x1b[<0;{column};1m").as_bytes());
+    click_on(&mut screen, "Fake ACP");
+    screen.wait_for("Enter to send");
+    screen.send(b"please edit the notes\r");
+    screen.wait_for("wants to edit notes.txt");
+    let contents = screen.contents();
+    let (row, line) = contents
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("Deny"))
+        .unwrap_or_else(|| panic!("no Deny:\n{contents}"));
+    let x = line[..line.rfind("Allow").unwrap()].chars().count() + 2;
+    let y = row + 1;
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.wait_for("Done.");
+    let deadline = Instant::now() + WAIT;
+    let notes = || std::fs::read_to_string(dir.path().join("notes.txt")).unwrap();
+    while !notes().contains("edited by the fake agent") {
+        assert!(Instant::now() < deadline, "the edit never landed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(screen.contents().contains("Edit notes.txt"));
+    // The editor took the agent's write in, as it takes any agent's.
+    screen.wait_for("edited by the fake agent");
+}

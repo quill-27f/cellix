@@ -1412,6 +1412,50 @@ def agent_tabs(scratch):
         shutil.rmtree(cache, ignore_errors=True)
 
 
+def acp_scenes(scratch):
+    """An agent that speaks the Agent Client Protocol, added as the person's own agent and
+    started from the Agents tab: its conversation, drawn by Cellix, mid-turn, asking with its
+    card, after a turn, and ended. The agent is the tests' stand-in, speaking JSON-RPC over its
+    standard input and output, which reads and asks to edit the project's README."""
+    settings = f"{HOME}/.config/cellix/settings.json"
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+    try:
+        with open(settings) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {}
+    fake = os.path.join(here, "..", "..", "crates", "cellix", "tests", "fixtures", "fake_acp.py")
+    fake = os.path.realpath(fake)
+    kept["agents"] = [{"name": "Fake ACP", "command": f"python3 -I {fake}", "like": "acp"}]
+    with open(settings, "w") as f:
+        json.dump(kept, f)
+    env = {"FAKE_ACP_FILE": PAGE_FILE}
+    start = [*LIST_AGENTS, ["until", "Fake ACP"], ["click", *ON("Fake ACP")],
+             ["until", "Enter to send"], ["wait", 0.4]]
+    asked = [*start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
+    scenes = [
+        ("253-acp-ready", start, {}),
+        ("253-acp-turn", asked, {}),
+        ("253-acp-turn-light", asked, {"background": "eff1f5"}),
+        ("253-acp-turn-cells", asked, {"env": {**env, "CELLIX_TIER": "cells"}}),
+        ("253-acp-working", [*start, ["keys", "a slow one\r"], ["until", "Think for a long"],
+                             ["wait", 0.4]], {}),
+        ("253-acp-asking", [*start, ["keys", "please edit it\r"], ["until", "wants to"],
+                            ["wait", 0.4]], {}),
+        ("253-acp-ended", [*start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]], {}),
+        ("253-acp-narrow", asked, {"size": "96x40"}),
+    ]
+    for name, steps, extra in scenes:
+        shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
+              env=extra.get("env", env), background=extra.get("background", DARK))
+    # Its Edit in Settings › Integrations: the dialog with ACP agent picked, and what that means.
+    edit = [*command("Open Settings", F1), ["until", "Changes apply"], ["click", ["Integrations"]],
+            ["wheel", 40, 20, 40], ["wait", 0.8], ["until", "Fake ACP"],
+            ["click", ["Edit", 1, 0, -1]], ["until", "Works like"], ["wait", 0.6]]
+    shoot("253-acp-edit-agent", edit, CODE_FILE, size="150x44", expect="Agent Client Protocol")
+    forget_setting("agents")
+
+
 def side_pane_left(scratch):
     """Settings' Side pane on Left: the pane at the window's left, then the sidebar, then the
     file, for someone used to the chat on the left. Kept for the machine, with an
@@ -3563,6 +3607,7 @@ with tempfile.TemporaryDirectory() as made:
     install_card(scratch)
     transcripts(scratch)
     agent_tabs(scratch)
+    acp_scenes(scratch)
     stop_and_resume(scratch)
     side_pane_left(scratch)
     agent_names(scratch)
